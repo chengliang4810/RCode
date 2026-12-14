@@ -48,6 +48,8 @@ import {
   summarizeSeriesShares,
   summarizeUsageHero,
   usagePeakCost,
+  usageBarLayout,
+  usageAxisTicks,
 } from './usage-insights-core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -269,6 +271,41 @@ describe('NSH usage-insights core & Settings entry', () => {
       expect(controller.state().analytics?.summary.costUsd).toBe(0);
       expect(readCachedUsageHeroSummary(id)?.costUsd).toBe(0);
     } finally { controller.dispose(); vi.useRealTimers(); }
+  });
+
+  it('keeps host dates and hours, compacting dates only within a year', () => {
+    const week = Array.from({ length: 7 }, (_, i) => ({ ts: i, label: '2026-12-' + String(9 + i).padStart(2, '0') }));
+    expect(usageAxisTicks(week, 401, 2).map(t => t.label)).toEqual(['12-09', '12-10', '12-11', '12-12', '12-13', '12-14', '12-15']);
+    const calendar = [{ ts: 0, label: '2026-12-31' }, { ts: 1, label: '2027-01-01' }];
+    expect(usageAxisTicks(calendar, 401, 2).map(t => t.label)).toEqual(calendar.map(t => t.label));
+    expect(usageAxisTicks([{ ts: 0, label: '23:00' }], 120, 2)[0]?.label).toBe('23:00');
+    expect(usageAxisTicks(week, 0, 2)).toEqual([]);
+  });
+
+  it.each([92, 160, 226, 287.5, 320, 401, 520, 950])('keeps narrow bars and axis labels within a %d point plot', width => {
+    for (const [count, preferredGap] of [[7, 2], [24, 2], [30, 2], [90, 2], [7, 10], [24, 3], [30, 3]] as const) {
+      const buckets = Array.from({ length: count }, (_, i) => ({ ts: i, label: count === 24 ? String(i).padStart(2, '0') + ':00' : new Date(Date.UTC(2026, 9, 1 + i)).toISOString().slice(0, 10) }));
+      const { step, gap, slotWidth, barWidth } = usageBarLayout(width, count, preferredGap);
+      expect(barWidth).toBeGreaterThan(0);
+      expect(barWidth).toBeLessThanOrEqual(slotWidth);
+      const ticks = usageAxisTicks(buckets, width, preferredGap);
+      expect(ticks.at(-1)).toMatchObject({ ts: count - 1, isNow: true });
+      let right = -6;
+      for (const tick of ticks) {
+        expect(tick.left).toBeGreaterThanOrEqual(right + 6 - 1e-8);
+        right = tick.left + tick.width;
+        expect(right).toBeLessThanOrEqual(width + 1e-8);
+        const center = tick.ts * step + slotWidth / 2;
+        expect(center).toBeGreaterThanOrEqual(tick.left);
+        expect(center).toBeLessThanOrEqual(right);
+      }
+      for (let i = 0; i < count; i++) {
+        const center = i * step + slotWidth / 2;
+        expect(center - barWidth / 2).toBeGreaterThanOrEqual(-1e-8);
+        expect(center + barWidth / 2).toBeLessThanOrEqual(width + 1e-8);
+        expect(resolveScrubSlotIndex(center, width, count, gap)).toBe(i);
+      }
+    }
   });
 
   it('distinguishes empty chart windows, free records and unknown prices for all and solo series', () => {

@@ -31,7 +31,7 @@ import {
   formatInsightsCompact,
   formatInsightsCurrency,
   formatInsightsDelta,
-  formatInsightsShare, hasSpendShares, zeroUsageLabel,
+  formatInsightsShare, hasSpendShares, usageAxisTicks, usageBarLayout, resolveScrubSlotIndex, zeroUsageLabel,
   resolveHeatmapGridCell,
   summarizeSeriesShares,
 } from './usage-insights-core';
@@ -541,30 +541,17 @@ function AppleBarPlot(props: {
     return 'center';
   });
 
-  const xAxisTicks = computed(() => {
-    const list = props.buckets();
-    const n = list.length;
-    if (n === 0) return [];
-    const step = n <= 8 ? 1 : n <= 16 ? 2 : n <= 24 ? 4 : 6;
-    return list.map((b, idx) => ({
-      ts: b.ts,
-      idx,
-      show: idx === 0 || idx === n - 1 || idx % step === 0,
-      label: b.label,
-      isNow: idx === n - 1,
-    }));
-  });
+  const layout = computed(() => usageBarLayout(plotWidth.width(), props.buckets().length, 2));
+  const xAxisTicks = computed(() => usageAxisTicks(props.buckets(), plotWidth.width(), layout().gap));
 
   const barsSvg = computed(() => {
     const list = props.buckets();
     const n = list.length;
     if (n === 0 || maxVal() <= 0) return '';
-    const w = Math.max(160, plotWidth.width());
+    const w = plotWidth.width();
     const h = PLOT_H;
     const sMax = scaleMax();
-    const slotGap = 2;
-    const slotW = (w - slotGap * (n - 1)) / n;
-    const barW = Math.max(4, Math.min(20, slotW * 0.56));
+    const { step, slotWidth: slotW, barWidth: barW } = layout();
     const activeIdx = props.activeIndex();
     const hoveredSeries = props.hoveredKey();
     const grouped = isGrouped();
@@ -580,7 +567,7 @@ function AppleBarPlot(props: {
     let shapes = '';
     for (let i = 0; i < n; i++) {
       const bucket = list[i]!;
-      const slotX = i * (slotW + slotGap);
+      const slotX = i * step;
       const isSelected = activeIdx === i;
       const isNow = i === n - 1;
 
@@ -638,10 +625,7 @@ function AppleBarPlot(props: {
   });
 
   function resolveIdx(x: number): number | null {
-    const n = props.buckets().length;
-    if (n === 0) return null;
-    const w = Math.max(1, plotWidth.width());
-    return Math.max(0, Math.min(n - 1, Math.floor((x / w) * n)));
+    return resolveScrubSlotIndex(x, plotWidth.width(), props.buckets().length, layout().gap);
   }
 
   return (
@@ -781,9 +765,9 @@ function AppleBarPlot(props: {
                 style={{ width: '100%', height: PLOT_H, overflow: 'hidden' }}
                 onLayout={e => {
                   const nextW = e.bounds?.size?.width;
-                  if (typeof nextW === 'number' && nextW > 80) {
-                    const quantized = Math.round(nextW / 12) * 12;
-                    if (quantized !== untracked(plotWidth.width)) setPlotWidth('width', quantized);
+                  if (typeof nextW === 'number' && nextW >= 1) {
+                    const width = Math.floor(nextW);
+                    if (width !== untracked(plotWidth.width)) setPlotWidth('width', width);
                   }
                 }}
                 onMouseMove={e => {
@@ -822,20 +806,13 @@ function AppleBarPlot(props: {
           </View>
 
           {/* X-Axis Labels */}
-          <View style={{ flexDirection: 'row', gap: 2, marginTop: 6, marginRight: AXIS_W, height: 14 }}>
+          <View style={{ position: 'relative', marginTop: 6, marginRight: AXIS_W, height: 14 }}>
             <Each of={xAxisTicks()} key={tick => tick.ts}>
               {tick => (
-                <View style={{ flex: 1, minWidth: 0, alignItems: 'center' }}>
-                  <Text
-                    style={txt(10.5, tick().isNow ? u().l1 : u().l3, {
-                      fontWeight: tick().isNow ? '600' : '400',
-                      ...TABULAR,
-                      numberOfLines: 1,
-                    })}
-                  >
-                    {tick().show ? tick().label : ''}
-                  </Text>
-                </View>
+                <Text style={txt(10.5, tick().isNow ? u().l1 : u().l3, {
+                  position: 'absolute', left: tick().left, width: tick().width, textAlign: 'center',
+                  fontWeight: tick().isNow ? '600' : '400', ...TABULAR, numberOfLines: 1,
+                })}>{tick().label}</Text>
               )}
             </Each>
           </View>

@@ -114,6 +114,35 @@ export function formatInsightsShare(share: number | null): string {
   return pct === 0 ? '0%' : pct < 1 ? '<1%' : `${Math.round(pct)}%`;
 }
 
+export function usageBarLayout(width: number, count: number, preferredGap: number) {
+  const gap = count > 1 ? Math.min(preferredGap, width / count / 3) : 0;
+  const step = (width + gap) / Math.max(1, count);
+  const slotWidth = step - gap;
+  const barWidth = Math.min(slotWidth, Math.max(4, Math.min(20, slotWidth * 0.56)));
+  return { gap, step, slotWidth, barWidth };
+}
+
+export function usageAxisTicks(buckets: readonly Pick<UsageAnalyticsBucket, 'ts' | 'label'>[], width: number, preferredGap: number) {
+  const ticks: { ts: number; label: string; left: number; width: number; isNow: boolean }[] = [];
+  if (!fin(width) || width < 40 || !buckets.length) return ticks;
+  // Labels already include the host's timezone offset. Keep the year across a year boundary.
+  const year = buckets[0]!.label.slice(0, 4);
+  const compact = buckets[buckets.length - 1]!.label.startsWith(year + '-');
+  const { step, gap } = usageBarLayout(width, buckets.length, preferredGap);
+  let right = width;
+  for (let index = buckets.length - 1; index >= 0; index--) {
+    const bucket = buckets[index]!;
+    const label = compact && /^\d{4}-\d{2}-\d{2}$/.test(bucket.label) ? bucket.label.slice(5) : bucket.label;
+    const span = Math.min(width, label.length > 5 ? 76 : 40);
+    const center = (index + 0.5) * step - gap / 2;
+    const left = clampNum(center - span / 2, 0, width - span);
+    if (left + span > right) continue;
+    ticks.push({ ts: bucket.ts, label, left, width: span, isNow: index === buckets.length - 1 });
+    right = left - 6;
+  }
+  return ticks.reverse();
+}
+
 /** Resolves a local x coordinate across `count` equally spaced slots with `gap` into a clamped slot index. */
 export function resolveScrubSlotIndex(x: number, width: number, count: number, gap = 0): number | null {
   if (!fin(x) || !fin(width) || width <= 0 || count <= 0) return null;

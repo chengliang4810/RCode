@@ -18,7 +18,7 @@ import type { SettingsCallbacks, SettingsRoute } from './settings';
 import { SettingsPageActions, SettingsSheetLoading, settingsPageContent } from './settings-controls';
 import {
   createUsageInsightsController, formatInsightsCompact, formatInsightsCompactOrbCurrency,
-  formatInsightsCurrency, formatInsightsDelta, formatInsightsShare, usagePeakCost, hasSpendShares, zeroUsageLabel,
+  formatInsightsCurrency, formatInsightsDelta, formatInsightsShare, usagePeakCost, hasSpendShares, usageAxisTicks, usageBarLayout, zeroUsageLabel,
   resolveScrubSlotIndex, resolveHeatmapGridCell, resolveHeatmapWeekDay, summarizeSeriesShares,
   type UsageSeriesShare,
 } from './usage-insights-core';
@@ -112,24 +112,12 @@ const SPEND_PLOT_HEIGHT = 128, SPEND_AXIS_WIDTH = 44;
 function SpendBarPlot(props: { buckets: () => UsageAnalyticsBucket[]; series: () => ChartSeries[]; selectedTs: () => number | null; onSelect: (ts: number | null) => void; formatAxis: (usd: number) => string; formatCost: (usd: number, unpricedCalls?: number) => string; reveal: () => number }) {
   const visibleBuckets = computed(() => { const all = props.buckets(); return all.length > 30 ? all.slice(all.length - 30) : all; });
   const [plot, setPlot] = createStore({ width: 0 }), maxVal = computed(() => visibleBuckets().reduce((m, b) => Math.max(m, b.totalCostUsd), 0));
-  const barGap = computed(() => (visibleBuckets().length > 16 ? 3 : visibleBuckets().length > 10 ? 5 : 10)), barWidth = computed(() => (visibleBuckets().length <= 8 ? 22 : 12));
-  const ticks = computed(() => {
-    const buckets = visibleBuckets(), width = plot.width(), gap = barGap();
-    if (!width || !buckets.length) return [];
-    const step = (width + gap) / buckets.length, last = buckets.length - 1;
-    const every = buckets.length <= 8 ? 1 : buckets.length <= 24 ? 4 : 6;
-    const marks: Array<{ ts: number; label: string; center: number }> = [];
-    for (let i = 0; i <= last; i++) {
-      if (i !== last && i % every !== 0) continue;
-      const center = Math.max(16, (i + 0.5) * step - gap / 2);
-      if (marks.length && center - marks[marks.length - 1].center < 36) {
-        if (i !== last || marks[marks.length - 1].label === '00:00') continue;
-        marks.pop();
-      }
-      marks.push({ ts: buckets[i].ts, label: buckets[i].label, center });
-    }
-    return marks;
+  const barGap = computed(() => {
+    const count = visibleBuckets().length;
+    return usageBarLayout(plot.width(), count, count > 16 ? 3 : count > 10 ? 5 : 10).gap;
   });
+  const barWidth = computed(() => (visibleBuckets().length <= 8 ? 22 : 12));
+  const ticks = computed(() => usageAxisTicks(visibleBuckets(), plot.width(), barGap()));
   const pan = createChartScrubPan({ enabled: () => visibleBuckets().length > 0, onPoint: (x, _y, toggle) => { const b = visibleBuckets(), i = resolveScrubSlotIndex(x, plot.width(), b.length, barGap()); if (i !== null && b[i]) applySelection(props.selectedTs(), b[i].ts, toggle, props.onSelect); } });
 
   return <If when={visibleBuckets().length > 0 && maxVal() > 0} else={<NoticeBox kind="dashed" height={SPEND_PLOT_HEIGHT} text={zeroUsageLabel(visibleBuckets(), t('usageInsights.empty.noRangeData'), props.formatCost)} />}>
@@ -155,7 +143,7 @@ function SpendBarPlot(props: { buckets: () => UsageAnalyticsBucket[]; series: ()
           <Each of={[props.formatAxis(maxVal()), props.formatAxis(maxVal() / 2), '0']} key={(_, i) => i}>{(lbl) => <Text style={txt(10.5, u().l3, { ...TABULAR, ...ONE_LINE })}>{lbl()}</Text>}</Each>
         </View>
       </View>
-      <View style={{ marginTop: 6, height: 15, position: 'relative' }}><Each of={ticks()} key={b => b.ts}>{(b) => <Text style={txt(11, u().l3, { ...TABULAR, ...ONE_LINE, position: 'absolute', left: b().center - 18, width: 36, textAlign: 'center' })}>{b().label}</Text>}</Each></View>
+      <View style={{ marginTop: 6, height: 15, position: 'relative' }}><Each of={ticks()} key={b => b.ts}>{(b) => <Text style={txt(11, u().l3, { ...TABULAR, ...ONE_LINE, position: 'absolute', left: b().left, width: b().width, textAlign: 'center' })}>{b().label}</Text>}</Each></View>
     </View>
   </If>;
 }
