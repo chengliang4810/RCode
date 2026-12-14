@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
-import { compileNativePrompt, magicCommand, magicCommands, renderNativeTemplate } from './composer';
+import { magicCommands } from './prompt-commands';
+import { compileNativePrompt, magicCommand, renderNativeTemplate } from './composer';
 import { nativeMagicDefaults } from './settings-magic-defaults';
 
 describe('native composer prompt compilation', () => {

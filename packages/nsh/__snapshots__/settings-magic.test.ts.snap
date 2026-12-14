@@ -524,34 +524,6 @@ exports[`Native magic prompts > retains every mobile sidebar group and item in i
     "label": "githubSinglePrCommentReview",
   },
   {
-    "id": "session.explore",
-    "label": "sessionExplore",
-  },
-  {
-    "id": "session.summary",
-    "label": "sessionSummary",
-  },
-  {
-    "id": "session.review",
-    "label": "sessionWorkspaceReview",
-  },
-  {
-    "id": "session.craftGoal",
-    "label": "sessionCraftGoal",
-  },
-  {
-    "id": "session.catchup",
-    "label": "sessionCatchUp",
-  },
-  {
-    "id": "session.debug",
-    "label": "sessionDebug",
-  },
-  {
-    "id": "session.weigh",
-    "label": "sessionWeigh",
-  },
-  {
     "id": "session.fusion",
     "label": "sessionFusion",
   },

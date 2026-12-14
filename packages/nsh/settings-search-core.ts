@@ -1,3 +1,4 @@
+import { magicCommands } from './prompt-commands';
 import type { I18nKey } from './shared/lib/i18n/messages/en';
 
 type SearchPage =
@@ -10,6 +11,7 @@ type SearchPage =
   | 'summary-ai'
   | 'behavior'
   | 'agents'
+  | 'commands'
   | 'mcp-servers'
   | 'about'
   | 'mcp'
@@ -56,6 +58,9 @@ export function prepareCollectionSearchTarget(page: string, target?: string): { 
 
 export const settingsSearchItems: readonly SettingsSearchItem[] = [
   ...collectionSearchItems,
+  ...magicCommands.map(({ name, label }): SettingsSearchItem => ({
+    page: 'commands', id: '/' + name, title: `settings.magicPrompts.sidebar.item.${label}`, keywords: `/${name} slash command 内置命令 指令`,
+  })),
   ...toItems([
     // General (Appearance + Typography & Layout + Chat core)
     ['general', 'appearance.theme-mode', 'settings.gcode.visual.section.colorMode', 'theme dark light system 主题 深色 浅色 外观'],
@@ -92,6 +97,7 @@ export const settingsSearchItems: readonly SettingsSearchItem[] = [
     ['summary-ai', 'summary-ai.test-connection', 'settings.gcode.defaults.summary.testConnection', 'test connection 连接 测试'],
     ['summary-ai', 'summary-ai.commit-prompt', 'settings.gcode.defaults.summary.commitPrompt', 'git commit prompt 提交 提示词'],
     ['summary-ai', 'summary-ai.title-prompt', 'settings.gcode.defaults.summary.sessionTitlePrompt', 'session title prompt 标题 提示词'],
+    ['behavior', 'behavior.builtin-prompts', 'settings.page.magicPrompts.title', 'built-in prompts GitHub fusion 内置提示词 融合'],
     ['behavior', 'behavior.system-prompt', 'settings.behavior.page.section.systemPrompt', 'AGENTS.md global instructions system prompt 全局 提示词 行为'],
     ['behavior', 'behavior.responseStylePreset', 'settings.behavior.page.section.responseStyle', 'response style tone concise 回复 风格 行为'],
 

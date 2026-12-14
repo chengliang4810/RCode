@@ -3,17 +3,19 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { runSettingsEngineFixture } from './tests/settings-engine-fixture-runner.mjs';
 import { nativeMagicDefaults, nativeMagicDescriptions, nativeMagicPlaceholders } from './settings-magic-defaults';
-import { createMagicPromptsEditor, magicPromptGroups, parseMagicOverrides } from './settings-magic-state';
+import { magicCommands } from './prompt-commands';
+import { commandPromptEntries, createMagicPromptsEditor, magicPromptGroups, parseMagicOverrides } from './settings-magic-state';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 
 describe('Native magic prompts', () => {
   it('preserves templates, descriptions, empty instructions and placeholders', () => {
     expect({ nativeMagicDefaults, nativeMagicDescriptions, nativeMagicPlaceholders }).toMatchSnapshot();
-    expect(magicPromptGroups.flatMap(group => group.entries.flatMap(item => [item.id + '.visible', item.id + '.instructions'])).sort()).toEqual(Object.keys(nativeMagicDefaults).sort());
+    expect([...magicPromptGroups.flatMap(group => group.entries), ...commandPromptEntries].flatMap(item => [item.id + '.visible', item.id + '.instructions']).sort()).toEqual(Object.keys(nativeMagicDefaults).sort());
   });
   it('retains every mobile sidebar group and item in its original order', () => {
-    expect(magicPromptGroups.map(group => group.group)).toEqual(['git', 'github', 'session']);
+    expect(magicPromptGroups.map(group => group.group)).toEqual(['git', 'github', 'multiRun']);
+    expect(commandPromptEntries.map(entry => entry.id)).toEqual(magicCommands.map(command => command.prompt));
     expect(magicPromptGroups.flatMap(group => group.entries.map(({ id, label }) => ({ id, label })))).toMatchSnapshot();
   });
   it('migrates legacy combined prompts without overriding newer split values', () => {
@@ -119,7 +121,7 @@ it('renders the production catalog, scrolls to a search target and saves or rese
     'expect([git.x, git.width, first.x, first.width, second.y - first.y - first.height]).toEqual([32, 286, 33, 285, 0]);',
     'expect(app.shows("id:magic-reset-all")).toBe(false);',
     'await app.press("id:magic-group-git.commit.generate");',
-    'await app.waitFor("text:Failed to load Magic Prompts");',
+    'await app.waitFor("text:Failed to load Built-in Prompts");',
     'expect(app.enabled("id:magic-reset-all")).toBe(false);',
     'expect(app.shows("id:magic-draft-visible")).toBe(false);',
     'expect(app.shows("id:magic-retry")).toBe(false);',
@@ -142,10 +144,10 @@ it('renders the production catalog, scrolls to a search target and saves or rese
     'await app.type("id:magic-draft-instructions", "New instructions");',
     'await app.scroll("id:magic-editor", -500);',
     'await app.press("id:magic-save-visible");',
-    'await app.waitFor("text:Failed to save magic prompt");',
+    'await app.waitFor("text:Failed to save prompt");',
     'expect(app.value("id:magic-draft-visible")).toBe("New visible prompt");',
     'await app.press("id:magic-save-visible");',
-    'await app.waitFor("text:Magic prompt saved");',
+    'await app.waitFor("text:Prompt saved");',
     'expect(app.enabled("id:magic-save-visible")).toBe(false);',
     'expect(app.value("id:magic-draft-instructions")).toBe("New instructions");',
     'expect(app.enabled("id:magic-save-instructions")).toBe(true);',

@@ -9,6 +9,7 @@ export type SettingsPageID =
   | 'summary-ai'
   | 'behavior'
   | 'agents'
+  | 'commands'
   | 'mcp-servers'
   | 'about'
   // Retained route IDs for deep links, secondary triggers, and MCP item editing:
@@ -23,7 +24,6 @@ export type SettingsPageID =
   | 'usage-insights'
   | 'magic-prompts'
   | 'git'
-  | 'commands'
   | 'skills.installed';
 
 export type SettingsGroupID = 'general' | 'ai' | 'engine';
@@ -45,6 +45,7 @@ const ENTRY_SPECS: readonly (readonly [SettingsPageID, I18nKey, SettingsGroupID,
   ['summary-ai', 'settings.nsh.page.defaultsSummary.title', 'ai', 'ai-generate-2'],
   ['behavior', 'settings.behavior.page.title', 'ai', 'brain'],
   ['agents', 'settings.page.agents.title', 'ai', 'node-tree'],
+  ['commands', 'settings.page.commands.title', 'ai', 'terminal-box'],
   ['mcp-servers', 'settings.page.mcp.title', 'engine', 'file-code'],
   ['about', 'settings.page.about.title', 'engine', 'information'],
 ];

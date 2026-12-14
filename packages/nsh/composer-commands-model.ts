@@ -2,7 +2,7 @@ import { rankCommandsForQuery } from './shared/lib/composer-autocomplete/slash-r
 import { buildSlashCommandRows } from './shared/lib/composer-autocomplete/rows';
 import { shouldSubmitCommandOnSelection as shouldSubmitWebCommandOnSelection } from './shared/components/chat/commandSelection';
 import { text, type Row } from './model';
-import { magicCommands } from './composer';
+import { magicCommands } from './prompt-commands';
 import type { I18nKey } from './shared/lib/i18n/messages/en';
 import type { ReferenceScope } from './composer-references';
 

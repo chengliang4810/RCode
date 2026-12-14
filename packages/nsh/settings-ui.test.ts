@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { nativeMagicDefaults } from './settings-magic-defaults';
+import { magicCommands } from './prompt-commands';
 import { magicPromptGroups } from './settings-magic-state';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
@@ -155,10 +156,10 @@ test('native Magic Prompts saves, reloads, resets one block and resets all using
     'await app.type("id:magic-draft-visible", "Native edited magic");',
     'const draft = app.value("id:magic-draft-visible");',
     'await app.press("id:magic-save-visible");',
-    'await app.waitFor("text:Failed to save magic prompt");',
+    'await app.waitFor("text:Failed to save prompt");',
     'expect(app.value("id:magic-draft-visible")).toBe(draft);',
     'await app.press("id:magic-save-visible");',
-    'await app.waitFor("text:Magic prompt saved");',
+    'await app.waitFor("text:Prompt saved");',
     'await app.back();',
     'await app.waitFor("id:magic-group-git.commit.generate");',
     'await app.press("id:magic-group-git.commit.generate");',
@@ -183,6 +184,39 @@ test('native Magic Prompts saves, reloads, resets one block and resets all using
   expect(result.error, result.stdout + result.stderr).toBeUndefined();
   expect(result.status, result.stdout + result.stderr).toBe(0);
 }, 60_000);
+
+test('built-in commands open their own prompt editors without global reset', () => {
+  const steps = ['await app.press("id:fixture-commands");'];
+  for (const { name, prompt } of magicCommands) {
+    steps.push(
+      `await app.press("text:/${name}");`,
+      'await app.waitFor("id:magic-draft-visible");',
+      'expect(app.shows("id:magic-reset-all")).toBe(false);',
+      `expect(app.value("id:magic-draft-visible")).toBe(${JSON.stringify(nativeMagicDefaults[prompt + '.visible'])});`,
+      `expect(app.value("id:magic-draft-instructions")).toBe(${JSON.stringify(nativeMagicDefaults[prompt + '.instructions'])});`,
+      'await app.back();',
+    );
+  }
+  steps.push(
+    'await app.press("text:/debug");',
+    'await app.waitFor("id:magic-draft-visible");',
+    'await app.type("id:magic-draft-visible", "Native edited magic debug");',
+    'const edited = app.value("id:magic-draft-visible");',
+    'await app.press("id:magic-save-visible");',
+    'await app.waitFor("text:Failed to save prompt");',
+    'await app.press("id:magic-save-visible");',
+    'await app.waitFor("text:Prompt saved");',
+    'await app.back();',
+    'await app.press("text:/debug");',
+    'await app.waitFor("id:magic-draft-visible");',
+    'expect(app.value("id:magic-draft-visible")).toBe(edited);',
+    'await app.press("id:magic-reset-visible");',
+    'await app.waitFor("text:Prompt reset to default");',
+    `expect(app.value("id:magic-draft-visible")).toBe(${JSON.stringify(nativeMagicDefaults['session.debug.visible'])});`,
+  );
+  const result = runSettingsEngineFixture(directory, 'settings-test-app.tsx', 'tests/settings-host.js', steps, 90_000, [], 'ios');
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+}, 100_000);
 
 test('every Web Magic Prompts group opens both native editors with the exact effective default', () => {
   const steps = ['await app.waitFor("id:fixture-magic");', 'await app.press("id:fixture-magic");'];

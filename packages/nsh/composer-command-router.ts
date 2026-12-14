@@ -1,5 +1,5 @@
 import { shouldSubmitCommandOnSelection, nativeCommandAvailable, nativeLocalAction, nativeComposerActions, type NativeCommandContext, type NativeComposerAction, type NativeSlashCommand } from './composer-commands-model';
-import { magicCommands } from './composer';
+import { magicCommands } from './prompt-commands';
 import { editNativeReferences, sameReferenceScope, type ScopedReferenceDocument } from './composer-references';
 import type { ReferenceKeyboardContext } from './composer-reference-keyboard';
 import { promoteTypedSlashChipSlots } from './shared/components/chat/typedSlashChipPromotion';

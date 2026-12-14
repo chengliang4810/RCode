@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { normalizeSettingsPage, SETTINGS_ENTRIES } from './settings-entries';
 
 describe('streamlined NSH settings entries contract', () => {
-  it('exposes exactly 3 groups and 10 shared entries (projects moved to context menu; notifications, voice under general; AI grouped; runtime isolated)', () => {
+  it('exposes exactly 3 groups and 11 shared entries (projects moved to context menu; notifications, voice under general; AI grouped; runtime isolated)', () => {
     const groups = [...new Set(SETTINGS_ENTRIES.map(e => e.group))];
     expect(groups).toEqual(['general', 'ai', 'engine']);
 
@@ -17,6 +17,7 @@ describe('streamlined NSH settings entries contract', () => {
       'summary-ai',
       'behavior',
       'agents',
+      'commands',
     ]);
     expect(SETTINGS_ENTRIES.filter(e => e.group === 'engine').map(e => e.page)).toEqual([
       'mcp-servers',

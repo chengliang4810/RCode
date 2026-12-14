@@ -1,13 +1,9 @@
+import { magicCommands } from './prompt-commands';
 import { nativeMagicDefaults } from './settings-magic-defaults';
 import { parseMagicOverrides } from './settings-magic-state';
 import { slashCommand, type Attachment, type CompiledSubmission } from './model';
 import { contactDescriptor } from './attachments';
 import { compileNativeReferences, sameReferenceScope, type ReferenceScope, type ScopedReferenceDocument } from './composer-references';
-
-export const magicCommands = [
-  { name: 'explore', prompt: 'session.explore' }, { name: 'summary', prompt: 'session.summary' }, { name: 'workspace-review', prompt: 'session.review' },
-  { name: 'craft-goal', prompt: 'session.craftGoal' }, { name: 'catch-up', prompt: 'session.catchup' }, { name: 'debug', prompt: 'session.debug' }, { name: 'weigh', prompt: 'session.weigh' },
-] as const;
 
 export function magicCommand(value: string) {
   const inv = slashCommand(value.replace(/^([\s]*)\/\u2003/, '$1/'));

@@ -44,6 +44,8 @@ describe('Native Settings field search (streamlined 3-group layout)', () => {
     expect(ids.has('appearance.terminal-font-size')).toBe(false);
     expect(ids.has('sessions.passkeys')).toBe(false);
     expect(ids.has('git.github-account')).toBe(false);
+    expect(searchSettingsFields('/debug', t)).toMatchObject([{ page: 'commands', id: '/debug' }]);
+    expect(searchSettingsFields('内置提示词', t)).toMatchObject([{ page: 'behavior', id: 'behavior.builtin-prompts' }]);
     expect(ids.has('commands.name')).toBe(false);
     expect(ids.has('skills.basic-information')).toBe(false);
   });

@@ -1,3 +1,4 @@
+import { magicCommands } from './prompt-commands';
 import type { I18nKey } from './shared/lib/i18n/messages/en';
 import { nativeMagicDefaults } from './settings-magic-defaults';
 import { createSettingsLaneOwner, createSettingsTransaction, settingsObject, type SettingsRequest, type SettingsRequestLane } from './settings-protocol';
@@ -5,10 +6,11 @@ import { createSettingsLaneOwner, createSettingsTransaction, settingsObject, typ
 const groupSpecs = {
   git: [['git.commit.generate', 'gitCommitGenerate'], ['git.pr.generate', 'gitPrGenerate'], ['git.conflict.resolve', 'gitConflictResolve'], ['git.integrate.cherrypick.resolve', 'gitCherrypickConflictResolve']],
   github: [['github.pr.review', 'githubPrReview'], ['github.issue.review', 'githubIssueReview'], ['github.pr.checks.review', 'githubPrFailedChecksReview'], ['github.pr.comments.review', 'githubPrCommentsReview'], ['github.pr.comment.single', 'githubSinglePrCommentReview']],
-  session: [['session.explore', 'sessionExplore'], ['session.summary', 'sessionSummary'], ['session.review', 'sessionWorkspaceReview'], ['session.craftGoal', 'sessionCraftGoal'], ['session.catchup', 'sessionCatchUp'], ['session.debug', 'sessionDebug'], ['session.weigh', 'sessionWeigh'], ['session.fusion', 'sessionFusion']],
+  multiRun: [['session.fusion', 'sessionFusion']],
 } as const;
-export const magicPromptGroups = (['git', 'github', 'session'] as const).map(group => ({ group, entries: groupSpecs[group].map(([id, key]) => ({ id, label: key, section: key })) }));
-export type MagicPromptEntry = { readonly id: typeof groupSpecs[keyof typeof groupSpecs][number][0]; readonly label: typeof groupSpecs[keyof typeof groupSpecs][number][1]; readonly section: typeof groupSpecs[keyof typeof groupSpecs][number][1] };
+export const commandPromptEntries = magicCommands.map(({ name, prompt, label }) => ({ name, entity: '/' + name, id: prompt, label, section: label }));
+export const magicPromptGroups = (['git', 'github', 'multiRun'] as const).map(group => ({ group, entries: groupSpecs[group].map(([id, key]) => ({ id, label: key, section: key })) }));
+export type MagicPromptEntry = typeof commandPromptEntries[number] | { readonly id: typeof groupSpecs[keyof typeof groupSpecs][number][0]; readonly label: typeof groupSpecs[keyof typeof groupSpecs][number][1]; readonly section: typeof groupSpecs[keyof typeof groupSpecs][number][1] };
 
 export type MagicPromptsSnapshot = { ready: boolean; busy: string | null; overrides: Record<string, string>; drafts: Record<string, string>; error: I18nKey | null; detail: string; notice: I18nKey | null };
 export const emptyMagicPromptsSnapshot = (): MagicPromptsSnapshot => ({ ready: false, busy: null, overrides: {}, drafts: {}, error: null, detail: '', notice: null });

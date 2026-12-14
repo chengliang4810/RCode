@@ -8,6 +8,8 @@ import { nativeCodeTextViewStyles } from './appearance';
 import { nativeEditorTextStyle } from './native-editor-style';
 import { Icon } from './Icon';
 import type { I18nKey } from './shared/lib/i18n/messages/en';
+import { commandPromptEntries } from './settings-magic-state';
+import { MagicPromptsEditor } from './settings-magic-prompts';
 import { record, text, type Row } from './model';
 import type { SettingsCallbacks, SettingsRoute } from './settings';
 import { SettingsProviders } from './settings-providers';
@@ -53,6 +55,10 @@ const SKILL_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 const parsePosInt = (raw: unknown) => { const n = Number(raw); if (!Number.isSafeInteger(n) || n < 1) throw new Error(t('assistants.state.invalidConfiguration')); return n; };
 
 export function SettingsCollection(props: Props) {
+  if (props.page === 'commands' && !props.create) {
+    const command = commandPromptEntries.find(item => item.entity === (props.entity ?? props.target));
+    if (command) return <MagicPromptsEditor entry={command} registerHeader={props.registerHeader} />;
+  }
   if (props.page === 'providers') return <SettingsProviders {...props} />;
   const isDesktop = () => platform?.desktop === true;
   const domain = props.page as SettingsDomain, directory = props.directory;
@@ -258,7 +264,11 @@ export function SettingsCollection(props: Props) {
   };
 
   const collectionGroups = (): { label?: string; items: Row[] }[] => {
-    const items = s.rows(), cfg = GROUP_CONFIG[domain];
+    const cfg = GROUP_CONFIG[domain];
+    const items = domain === 'commands' ? [
+      ...commandPromptEntries.map(entry => ({ id: entry.entity, name: entry.entity, isBuiltIn: true, description: t(`settings.magicPrompts.sidebar.item.${entry.label}`) })),
+      ...s.rows().filter(row => !row.isBuiltIn || !commandPromptEntries.some(command => command.name === text(row.name).toLowerCase())),
+    ] : s.rows();
     return cfg ? [{ label: t(cfg[0]), items: items.filter(cfg[2]) }, { label: t(cfg[1]), items: items.filter(i => !cfg[2](i)) }].filter(g => g.items.length > 0) : items.length ? [{ label: undefined, items }] : [];
   };
   const canManageRows = ['agents', 'commands', 'skills.installed'].includes(domain), hasScope = (creating || domain === 'agents');
@@ -276,7 +286,7 @@ export function SettingsCollection(props: Props) {
             <If when={canManageRows && !builtInCommand(item())}><NativeActionMenuButton title={text(item().displayName) || text(item().name)} class={isDesktop() ? 'size-7 rounded-md items-center justify-center hover:bg-accent active:bg-accent disabled:opacity-40' : 'size-11 rounded-full items-center justify-center active:bg-accent disabled:opacity-40'} disabled={state.busy()} items={rowMenuItems(item())} onSelect={action => { void runMenuAction(item(), action); }} accessibilityLabel={text(item().displayName) || text(item().name)}><Icon name="more" size={isDesktop() ? 15 : 20} /></NativeActionMenuButton></If>
           </SettingsRow>}</Each>
         </SettingsGroup>}</Each>
-        <If when={state.ready() && !s.rows().length}><SettingsField label={t(EMPTY_LABELS[domain] ?? 'settings.mcp.sidebar.empty.title')} /></If>
+        <If when={state.ready() && domain !== 'commands' && !s.rows().length}><SettingsField label={t(EMPTY_LABELS[domain] ?? 'settings.mcp.sidebar.empty.title')} /></If>
       <NativeSheet open={s.renameOpen()} closeOnSwipe={!state.busy()} closeOnBackdropPress={!state.busy()} closeOnEscape={!state.busy()} onOpenChange={e => setS('renameOpen', e.open)} popupStyle={settingsCanvasStyle()}>
         <SettingsEditorSheetHeader title={t('settings.common.actions.rename')} onClose={() => setS('renameOpen', false)} closeDisabled={state.busy()} actions={<SettingsConfirmButton label={t('settings.common.actions.rename')} disabled={state.busy()} onPress={() => { void rename(); }} />} />
         <Scroll class="flex-1" contentStyle={settingsPageContent(safeArea().bottom)}><SettingsFeedback state={state} /><SettingsGroup><SettingsInputRow label={t('settings.common.actions.rename')} value={s.renameName()} disabled={state.busy() || (!!renamePhase() && renamePhase() !== 'draft')} onChange={n => setS('renameName', n)} /></SettingsGroup></Scroll>

@@ -119,12 +119,13 @@ const DESKTOP_PAGE_TITLE = (page: SettingsSearchItem['page'] | DesktopSettingsNa
 const MASTER_DETAIL_PAGES = new Set<SettingsPageID>([
   'providers',
   'agents',
+  'commands',
   // Retained for secondary triggers / MCP entity editing:
   'mcp',
   'magic-prompts',
 ]);
 
-const PROJECT_SCOPE_PAGES = new Set<SettingsPageID>(['agents', 'providers', 'mcp']);
+const PROJECT_SCOPE_PAGES = new Set<SettingsPageID>(['agents', 'commands', 'providers', 'mcp']);
 
 const MASTER_DETAIL_EMPTY_HINTS: Partial<Record<SettingsPageID, { title: I18nKey; description?: I18nKey }>> = {
   mcp: { title: 'settings.mcp.page.empty.selectServer', description: 'settings.mcp.page.empty.addNewOne' },
@@ -721,13 +722,13 @@ function DesktopSettingsMasterDetailLayout(props: {
     return Boolean(
       r.entity ||
       r.create ||
-      (r.page === 'magic-prompts' && r.target) ||
+      ((r.page === 'magic-prompts' || r.page === 'commands') && r.target) ||
       prepareCollectionSearchTarget(r.page, r.target),
     );
   };
   const masterSelectedEntity = () => {
     const r = props.route();
-    return r.entity;
+    return r.entity ?? (r.page === 'commands' ? r.target : undefined);
   };
   const detailRoute = () => props.route();
   const pageIcon = () => DESKTOP_SETTINGS_ENTRIES.find(e => e.page === page())?.icon ?? 'folder';

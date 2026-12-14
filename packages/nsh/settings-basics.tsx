@@ -351,11 +351,11 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
         <SettingsRow separated layout="flush"><SettingsCodeEditor testID="settings-behavior-prompt" accessibilityLabel={t('settings.behavior.page.section.systemPrompt')} placeholder={t('settings.behavior.page.field.systemPromptPlaceholder')} language="markdown" variant="flush" minRows={8} maxRows={16} maxHeight={340} value={s.prompt()} disabled={fieldsDisabled()} onChange={next => { if (!fieldsDisabled()) setS('prompt', next); }} /></SettingsRow>
       </SettingsGroup></SettingsTarget>
       <SettingsGroup label={t('settings.behavior.page.section.responseStyle')}>{fields(pageFields)}</SettingsGroup>
-      <SettingsGroup label={t('settings.nsh.behavior.advancedPrompts')}>
+      <SettingsTarget id="behavior.builtin-prompts" target={props.target} onReveal={reveal}><SettingsGroup>
         <SettingsRow testID="settings-behavior-magic-prompts" label={t('settings.page.magicPrompts.title')} onLabelPress={() => props.onOpen({ page: 'magic-prompts' })}>
           <Icon name="arrow-right-s" size={16} color={settingsPalette().chevron} />
         </SettingsRow>
-      </SettingsGroup>
+      </SettingsGroup></SettingsTarget>
     </If>
     <If when={props.page === 'sessions' && state.ready()}><SettingsGroup label={t('settings.gcode.defaults.title')}>{fields(pageFields)}</SettingsGroup></If>
     <If when={props.page === 'voice' && state.ready()}>
