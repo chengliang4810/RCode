@@ -2008,6 +2008,7 @@ export const dict: Record<I18nKey, string> = {
   "session.newWorktree.error.noActiveProject": "Немає активного проєкту",
   "session.newWorktree.error.branchNameRequired": "Необхідно вказати назву гілки",
   "session.newWorktree.error.worktreeDirectoryRequired": "Потрібен каталог worktree",
+  "session.newWorktree.error.worktreePathTooLong": "Шлях до робочого дерева задовгий. Скоротіть назву робочого дерева або шлях до каталогу даних.",
   "session.newWorktree.error.sendGitHubContextFailed": "Не вдалося надіслати контекст GitHub",
   "session.newWorktree.error.createWorktreeFailed": "Не вдалося створити worktree",
   "session.newWorktree.toast.sessionFromIssue": "Сесію створено з issue",

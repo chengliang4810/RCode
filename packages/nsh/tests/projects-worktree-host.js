@@ -3,7 +3,7 @@ import { projectsFixtureAuthority } from './projects-fixture-authority.js';
 /** Worktree form interaction Host: records synthetic writes, never accesses Git. */
 export function createHost() {
   const authority = projectsFixtureAuthority('worktree-fixture');
-  let validations = 0, creates = 0, hold = false, release;
+  let validations = 0, creates = 0, hold = false, release, rechecks = 0;
   let branchReads = 0, branchMode = 'normal', releaseBranches;
   return { call(name, input) {
     if (name === 'connection.list') return authority.snapshot();
@@ -20,7 +20,10 @@ export function createHost() {
     else if (path.startsWith('/api/git/worktrees/validate') && input.method === 'POST') {
       validations++;
       if (hold) { hold = false; return new Promise(resolve => { release = () => resolve({ status: 200, body: { ok: false, errors: [{ code: 'branch_exists', message: 'Late prior draft conflict' }] } }); }); }
-      body = validations === 1 ? { ok: false, errors: [{ code: 'worktree_exists', message: 'Isolated directory conflict' }] } : { ok: true };
+      const folder = input.body.worktreeName;
+      if (folder === 'long-preview' || (folder === 'long-submit' && ++rechecks > 1)) {
+        body = { ok: false, errors: [{ code: 'worktree_path_too_long', message: 'Host path diagnostic' }] };
+      } else body = validations === 1 ? { ok: false, errors: [{ code: 'worktree_exists', message: 'Isolated directory conflict' }] } : { ok: true };
     } else if (path.startsWith('/api/git/worktrees?') && input.method === 'POST') { creates++; body = { path: '/isolated/created' }; }
     else if ((input.method || 'GET') !== 'GET' || input.body !== undefined) throw new Error('Unexpected worktree fixture mutation');
     else if (path === '/api/gcode/session-index') body = { available: true, directories: [] };

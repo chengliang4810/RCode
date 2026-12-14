@@ -10,6 +10,9 @@ import type { PageOperation } from './page-operations';
 
 type FieldErrors = { branch: string; folder: string; request: string };
 const emptyErrors = (): FieldErrors => ({ branch: '', folder: '', request: '' });
+export class WorktreePathError extends Error {
+  constructor() { super(t('session.newWorktree.error.worktreePathTooLong')); }
+}
 const worktreePayload = (i: { mode: 'new' | 'existing'; branch: string; folder: string; startRef?: string }) => ({
   mode: i.mode, worktreeName: slugifyWorktreeName(i.folder),
   ...(i.mode === 'new' ? { branchName: normalizeBranchName(i.branch), ...(i.startRef?.trim() ? { startRef: i.startRef.trim() } : {}) } : { existingBranch: normalizeBranchName(i.branch) }),
@@ -22,7 +25,11 @@ export function uniqueWorktreeName(taken: ReadonlySet<string>, generate = genera
 export async function requestWorktree(op: Pick<PageOperation, 'current' | 'request'>, directory: string, input: { branch: string; folder: string; mode: 'new' | 'existing'; startRef?: string }) {
   const body = worktreePayload(input), val = record(await op.request(`/api/git/worktrees/validate?${query(directory)}`, 'POST', body));
   if (!op.current()) return;
-  if (val.ok !== true) throw new Error((Array.isArray(val.errors) ? val.errors : []).map(r => text(record(r).message)).filter(Boolean).join('\n') || t('session.newWorktree.error.createWorktreeFailed'));
+  if (val.ok !== true) {
+    const issues = Array.isArray(val.errors) ? val.errors : [];
+    if (issues.some(item => record(item).code === 'worktree_path_too_long')) throw new WorktreePathError();
+    throw new Error(issues.map(r => text(record(r).message)).filter(Boolean).join('\n') || t('session.newWorktree.error.createWorktreeFailed'));
+  }
   const path = text(record(await op.request(`/api/git/worktrees?${query(directory)}`, 'POST', body)).path);
   if (!path) throw new Error(t('session.newWorktree.error.createWorktreeFailed'));
   return path;
@@ -57,11 +64,12 @@ export function createWorktreeForm(options: { directory: string; hostKey: string
   const initial = generateBranchSlug(), branch = signal(initial), folder = signal(initial), source = signal(''), existingBranch = signal(''), existingFolder = signal(''), mode = signal<'new' | 'existing'>('new');
   const branches = signal<string[]>([]), currentBranch = signal(''), ready = signal(false), contextError = signal(''), contextLoading = signal(false);
   const errors = signal(emptyErrors()), touched = signal(false), validating = signal(false), submitting = signal(false), confirmedPath = signal(''), retry = signal(0);
+  let rejectedPath: { folder: string; mode: string; attempt: number } | undefined;
   let alive = true, rev = 0, ctxRev = 0, srcRev = 0, namesEdited = false, live = false, valFlight = false, queued: (() => void) | undefined;
   const memoryKey = `worktree-source-v1:${options.hostKey}`, selectedBranch = () => mode() === 'new' ? branch() : existingBranch(), selectedFolder = () => mode() === 'new' ? folder() : existingFolder();
   const active = () => alive && options.active() && options.current(), msg = errMsg;
 
-  const reset = () => { rev++; srcRev++; namesEdited = false; const next = generateBranchSlug(); ready.set(false); contextError.set(''); branch.set(next); folder.set(next); source.set(''); existingBranch.set(''); existingFolder.set(''); mode.set('new'); touched.set(false); errors.set(emptyErrors()); confirmedPath.set(''); };
+  const reset = () => { rejectedPath = undefined; rev++; srcRev++; namesEdited = false; const next = generateBranchSlug(); ready.set(false); contextError.set(''); branch.set(next); folder.set(next); source.set(''); existingBranch.set(''); existingFolder.set(''); mode.set('new'); touched.set(false); errors.set(emptyErrors()); confirmedPath.set(''); };
   async function prepare() {
     if (!active() || contextLoading()) return;
     const op = options.capture(), serial = ++ctxRev, srcAtStart = srcRev, valid = () => active() && op.current() && ctxRev === serial;
@@ -86,9 +94,15 @@ export function createWorktreeForm(options: { directory: string; hostKey: string
   effect(() => { const cat = options.worktrees(), all = branches(); if (active() && cat) untracked(() => { if (namesEdited) return; const taken = new Set([...cat.flatMap(r => [r.name, r.branch]), ...all]); if (taken.has(branch()) || taken.has(folder())) { const next = uniqueWorktreeName(taken); branch.set(next); folder.set(next); } }); });
   effect(() => {
     const on = active(), checked = touched(), loaded = ready(), busy = submitting(), created = confirmedPath();
-    const snap = { mode: mode(), branch: selectedBranch(), folder: selectedFolder(), startRef: source() }; retry();
+    const snap = { mode: mode(), branch: selectedBranch(), folder: selectedFolder(), startRef: source() }, attempt = retry();
     const serial = ++rev; untracked(() => { queued = undefined; validating.set(false); if (!created && !busy) errors.set(emptyErrors()); });
-    if (!on || !checked || !loaded || busy || created) return;
+    if (!on || !loaded || busy || created) return;
+    if (rejectedPath && rejectedPath.folder === snap.folder && rejectedPath.mode === snap.mode && rejectedPath.attempt === attempt) {
+      errors.set({ ...emptyErrors(), folder: t('session.newWorktree.error.worktreePathTooLong') });
+      return;
+    }
+    rejectedPath = undefined;
+    if (!checked) return;
     untracked(() => validating.set(true));
     const op = options.capture(), valid = () => active() && op.current() && rev === serial;
     const run = async () => {
@@ -102,7 +116,13 @@ export function createWorktreeForm(options: { directory: string; hostKey: string
         const res = record(await op.request(`/api/git/worktrees/validate?${query(options.directory)}`, 'POST', worktreePayload(snap)));
         if (typeof res.ok !== 'boolean' || (res.ok === false && !Array.isArray(res.errors))) throw new Error('Invalid worktree validation');
         if (res.ok === false) {
-          for (const item of res.errors as unknown[]) { const e = record(item), c = text(e.code), d = text(e.message); if (c === 'worktree_exists') result.folder ||= d; else if (c.startsWith('branch_')) result.branch ||= d; else result.request ||= d; }
+          for (const item of res.errors as unknown[]) {
+            const issue = record(item), code = text(issue.code), message = text(issue.message);
+            if (code === 'worktree_path_too_long') result.folder = t('session.newWorktree.error.worktreePathTooLong');
+            else if (code === 'worktree_exists') result.folder ||= message;
+            else if (code.startsWith('branch_')) result.branch ||= message;
+            else result.request ||= message;
+          }
           if (!result.folder && !result.branch && !result.request) result.request = t('session.newWorktree.error.createWorktreeFailed');
         }
         if (valid()) errors.set(result);
@@ -115,9 +135,16 @@ export function createWorktreeForm(options: { directory: string; hostKey: string
   async function submit(create: () => Promise<string | undefined>) {
     if (!active() || !ready() || submitting()) return;
     const remembered = resolveWorktreeSourceBranchToPersist({ mode: mode() === 'new' ? 'new-branch' : 'existing-branch', sourceBranch: source(), selectedBranch: existingBranch(), linkedPr: false });
+    const submitted = { folder: selectedFolder(), mode: mode(), attempt: retry() };
     const op = options.capture(); rev++; queued = undefined; submitting.set(true); validating.set(false);
     try { const path = confirmedPath() || await create(); if (!path || !active() || !op.current()) return; confirmedPath.set(path); if (remembered) await Storage.setItem(memoryKey, remembered); if (active() && op.current()) return path; }
-    catch (f) { if (active() && op.current()) errors.set({ ...emptyErrors(), request: msg(f) }); } finally { if (active() && op.current()) submitting.set(false); }
+    catch (f) {
+      if (!active() || !op.current()) return;
+      if (f instanceof WorktreePathError) {
+        rejectedPath = submitted;
+        errors.set({ ...emptyErrors(), folder: f.message });
+      } else errors.set({ ...emptyErrors(), request: msg(f) });
+    } finally { if (active() && op.current()) submitting.set(false); }
   }
   cleanup(() => { alive = false; rev++; ctxRev++; queued = undefined; });
   return {

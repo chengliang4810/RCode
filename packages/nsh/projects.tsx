@@ -36,7 +36,7 @@ import { outerHeaderContentTop } from './outer-header-core';
 import { nativeProjectHomeSummaries } from './projects-summary';
 import { NativeWorktreeFields } from './projects-worktree-fields';
 import { buildProjectMenuItems, buildSessionMenuItems, type MobileMenuItem } from './shared/mobile/sessionMenuModel';
-import { createWorktreeForm, requestWorktree } from './projects-worktree-form';
+import { createWorktreeForm, requestWorktree, WorktreePathError } from './projects-worktree-form';
 import { createSessionOwnershipIndex } from './shared/components/session/sidebar/sessionOwnership';
 import { isVisibleGlobalSession } from './shared/lib/session-retention-policy';
 import { orderTaskSessions, PINNED_SESSION_ORDER_SCOPE, TASK_SESSION_ORDER_SCOPE } from './session-order';
@@ -231,7 +231,12 @@ export function createProjectsController(active: () => boolean = () => true, tra
   async function withPending<T>(key: string, work: (req: ScopeLaneRequest, valid: () => boolean) => Promise<T>): Promise<T | undefined> {
     const lane = ops.capture(); if (!current() || pendingSet.peekHas(key)) return;
     const valid = () => alive && lane.current(); error.set(''); pendingSet.add(key);
-    try { return await work(lane.request, valid); } catch (f) { if (valid()) fail(f); } finally { if (valid()) pendingSet.delete(key); }
+    try { return await work(lane.request, valid); }
+    catch (f) {
+      if (!valid()) return;
+      if (f instanceof WorktreePathError) throw f;
+      fail(f);
+    } finally { if (valid()) pendingSet.delete(key); }
   }
   async function walkPages(req: ScopeLaneRequest, valid: () => boolean, baseUrl: string, onRow: (value: unknown) => void, pageErr: string, cursorErr: string) {
     const seen = new Set<string>(); let cursor: string | null = null;

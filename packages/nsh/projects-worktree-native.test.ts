@@ -55,6 +55,34 @@ test('validation rejection preserves the typed form and explicit retry creates o
   ]);
 }, 60000);
 
+test('path length failures stay on the directory field at preview and submit until the draft is shortened', () => {
+  const rejected = [
+    'await app.waitFor("id:projects-worktree-folder-error");',
+    'await app.waitFor("text:The worktree path is too long. Shorten the worktree name or the data directory path.");',
+    'expect(app.texts().join(" ")).not.toContain("Host path diagnostic");',
+    'expect(app.enabled("id:projects-worktree-create")).toBe(false);',
+    'expect(app.value("id:projects-worktree-branch")).toBe(branch);',
+  ];
+  run([
+    'await app.waitFor("id:projects-worktree-branch");',
+    'const branch = app.value("id:projects-worktree-branch");',
+    'await app.clear("id:projects-worktree-folder"); await app.type("id:projects-worktree-folder", "long-preview");',
+    ...rejected,
+    'expect(app.value("id:projects-worktree-folder")).toBe("long-preview");',
+    'await app.clear("id:projects-worktree-folder"); await app.type("id:projects-worktree-folder", "long-submit");',
+    'await app.waitUntil(() => app.enabled("id:projects-worktree-create"));',
+    'await app.press("id:projects-worktree-create");',
+    ...rejected,
+    'expect(app.value("id:projects-worktree-folder")).toBe("long-submit");',
+    'await app.press("id:fixture-audit-worktree"); await app.waitFor("text:validations:3 creates:0");',
+    'await app.clear("id:projects-worktree-folder"); await app.type("id:projects-worktree-folder", "short");',
+    'await app.waitUntil(() => app.enabled("id:projects-worktree-create"));',
+    'await app.press("id:projects-worktree-create");',
+    'await app.waitFor("text:Created /isolated/created");',
+    'await app.press("id:fixture-audit-worktree"); await app.waitFor("text:validations:5 creates:1");',
+  ]);
+}, 60000);
+
 test('source defaults to the root, a canceled choice is not saved, and a successful choice survives owner reopen', () => {
   run([
     'await app.waitFor("id:fixture-owner"); await app.press("id:fixture-owner");',

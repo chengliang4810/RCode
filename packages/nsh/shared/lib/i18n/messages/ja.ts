@@ -2018,6 +2018,7 @@ export const dict: Record<I18nKey, string> = {
   'session.newWorktree.error.noActiveProject': 'アクティブなプロジェクトがありません',
   'session.newWorktree.error.branchNameRequired': 'ブランチ名が必要です',
   'session.newWorktree.error.worktreeDirectoryRequired': 'ワークツリーディレクトリが必要です',
+  'session.newWorktree.error.worktreePathTooLong': 'ワークツリーのパスが長すぎます。ワークツリー名またはデータディレクトリのパスを短くしてください。',
   'session.newWorktree.error.sendGitHubContextFailed': 'GitHubコンテキストの送信に失敗しました',
   'session.newWorktree.error.createWorktreeFailed': 'ワークツリーの作成に失敗しました',
   'session.newWorktree.toast.sessionFromIssue': 'Issueからセッションを作成しました',

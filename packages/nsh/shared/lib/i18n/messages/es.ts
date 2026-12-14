@@ -2008,6 +2008,7 @@ export const dict: Record<I18nKey, string> = {
   "session.newWorktree.error.noActiveProject": "No hay ningún proyecto activo",
   "session.newWorktree.error.branchNameRequired": "Se requiere el nombre de la rama",
   "session.newWorktree.error.worktreeDirectoryRequired": "Se requiere el directorio del worktree",
+  "session.newWorktree.error.worktreePathTooLong": "La ruta del árbol de trabajo es demasiado larga. Acorta el nombre del árbol de trabajo o la ruta del directorio de datos.",
   "session.newWorktree.error.sendGitHubContextFailed": "No se pudo enviar el contexto de GitHub",
   "session.newWorktree.error.createWorktreeFailed": "No se pudo crear el worktree",
   "session.newWorktree.toast.sessionFromIssue": "Sesión creada desde issue",

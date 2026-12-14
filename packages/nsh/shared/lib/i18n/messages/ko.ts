@@ -2024,6 +2024,7 @@ export const dict: Record<I18nKey, string> = {
   'session.newWorktree.error.noActiveProject': '활성 프로젝트가 없습니다',
   'session.newWorktree.error.branchNameRequired': '브랜치 이름은 필수입니다',
   'session.newWorktree.error.worktreeDirectoryRequired': '워크트리 디렉터리 필수',
+  'session.newWorktree.error.worktreePathTooLong': '워크트리 경로가 너무 깁니다. 워크트리 이름이나 데이터 디렉터리 경로를 줄이세요.',
   'session.newWorktree.error.sendGitHubContextFailed': 'GitHub 컨텍스트 전송에 실패했습니다',
   'session.newWorktree.error.createWorktreeFailed': '워크트리 생성에 실패했습니다',
   'session.newWorktree.toast.sessionFromIssue': '이슈에서 세션을 생성했습니다',

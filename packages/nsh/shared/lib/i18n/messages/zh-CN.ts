@@ -1988,6 +1988,7 @@ export const dict: Record<I18nKey, string> = {
   'session.newWorktree.error.noActiveProject': '没有活动项目',
   'session.newWorktree.error.branchNameRequired': '分支名是必填项',
   'session.newWorktree.error.worktreeDirectoryRequired': '工作树目录为必填项',
+  'session.newWorktree.error.worktreePathTooLong': '工作树路径过长，请缩短工作树名称或数据目录路径。',
   'session.newWorktree.error.sendGitHubContextFailed': '发送 GitHub 上下文失败',
   'session.newWorktree.error.createWorktreeFailed': '创建工作树失败',
   'session.newWorktree.toast.sessionFromIssue': '已从 Issue 创建会话',

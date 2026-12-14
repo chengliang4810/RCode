@@ -3045,6 +3045,7 @@ export const dict: Record<I18nKey, string> = {
   'session.newWorktree.error.noModelSelected': 'Nie wybrano modelu',
   'session.newWorktree.error.sendGitHubContextFailed': 'Nie udało się wysłać kontekstu GitHub',
   'session.newWorktree.error.worktreeDirectoryRequired': 'Katalog drzewa pracy jest wymagany',
+  'session.newWorktree.error.worktreePathTooLong': 'Ścieżka drzewa roboczego jest zbyt długa. Skróć nazwę drzewa roboczego lub ścieżkę katalogu danych.',
   'session.newWorktree.fetchBranches': 'Pobierz gałęzie',
   'session.newWorktree.fromIssue': 'Ze zgłoszenia #{number}: {title}',
   'session.newWorktree.fromSource': 'z {source}',

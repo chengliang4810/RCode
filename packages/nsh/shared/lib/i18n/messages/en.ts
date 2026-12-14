@@ -2023,6 +2023,7 @@ export const dict = {
   'session.newWorktree.error.noActiveProject': 'No active project',
   'session.newWorktree.error.branchNameRequired': 'Branch name is required',
   'session.newWorktree.error.worktreeDirectoryRequired': 'Worktree directory is required',
+  'session.newWorktree.error.worktreePathTooLong': 'The worktree path is too long. Shorten the worktree name or the data directory path.',
   'session.newWorktree.error.sendGitHubContextFailed': 'Failed to send GitHub context',
   'session.newWorktree.error.createWorktreeFailed': 'Failed to create worktree',
   'session.newWorktree.toast.sessionFromIssue': 'Session created from issue',
