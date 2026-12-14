@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { dict as en } from './shared/lib/i18n/messages/en';
+import { dict as zhCN } from './shared/lib/i18n/messages/zh-CN';
 import {
   createSettingsTargetNavigation,
   groupSettingsSearchResults,
@@ -11,6 +12,14 @@ import {
 const t = (key: keyof typeof en) => en[key];
 
 describe('Native Settings field search (streamlined 3-group layout)', () => {
+  it.each(['自动归档', '自动清理调度器', 'auto archive'])('locates the automatic cleanup switch for %s', query => {
+    for (const dictionary of [en, zhCN]) {
+      expect(searchSettingsFields(query, key => dictionary[key])).toMatchObject([
+        { page: 'general', id: 'sessions.autoDeleteEnabled' },
+      ]);
+    }
+  });
+
   it('indexes streamlined General, AI & Models, MCP, and About fields without ghost entries', () => {
     const ids = new Set(settingsSearchItems.map(item => item.id));
     // Core retained fields
