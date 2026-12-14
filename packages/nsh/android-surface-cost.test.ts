@@ -296,6 +296,45 @@ test('the scan reports unguarded Tailwind shadow classes and accepts guarded or 
   expect(scan(`const a = <View class="rounded-xl focus-visible:ring-2 focus-visible:ring-ring" />`)).toBe(0);
 });
 
+function mountsAndroidShader(code: string) {
+  const source = ts.createSourceFile('surface.tsx', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const mounts: (ts.JsxOpeningElement | ts.JsxSelfClosingElement)[] = [];
+  function visit(node: ts.Node) {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) mounts.push(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  function guarded(node: ts.Node) {
+    if (outsideAndroid(node, source)) return true;
+    for (let child = node; child.parent; child = child.parent) {
+      if (!ts.isBlock(child.parent)) continue;
+      for (const stmt of child.parent.statements) {
+        if (stmt.end > child.pos) break;
+        if (!ts.isIfStatement(stmt) || androidTruthiness(stmt.expression, source) !== true) continue;
+        const branch = stmt.thenStatement;
+        if (ts.isReturnStatement(branch) || (ts.isBlock(branch) && branch.statements.some(ts.isReturnStatement))) return true;
+      }
+    }
+    return false;
+  }
+  return mounts.some(node => {
+    if (!['Shader', 'ShaderEffect'].includes(node.tagName.getText(source)) || guarded(node)) return false;
+    const owner = ts.findAncestor(node, ts.isFunctionDeclaration);
+    if (!owner?.name || owner.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) return true;
+    const calls = mounts.filter(m => m.tagName.getText(source) === owner.name!.text);
+    return !calls.length || calls.some(call => !guarded(call));
+  });
+}
+
+test('shader fallback must return before every Android mount, including local wrappers', () => {
+  const wrapper = 'function Fx() { return <ShaderEffect />; }';
+  const app = (branch: string) => wrapper + 'export function App() {' + branch + ' return <Fx />; }';
+  expect(mountsAndroidShader(app("if (platform.os === 'android' || platform.desktop) { return <View />; }"))).toBe(false);
+  expect(mountsAndroidShader(app("if (platform.os === 'android' && ready) return <View />;"))).toBe(true);
+  expect(mountsAndroidShader(app("if (platform.os === 'android') return <Fx />;"))).toBe(true);
+  expect(mountsAndroidShader(app("if (platform.os === 'android') return <View />;") + 'const bad = <Fx />;')).toBe(true);
+});
+
 test('no Android home or chat surface mounts a live Shader without an Android fallback', () => {
   // Welcome art only renders on the unpaired onboarding screen, never in connected Home/Chat hot paths.
   const onboardingOnly = new Set(['mobile-welcome-art.tsx']);
@@ -303,7 +342,7 @@ test('no Android home or chat surface mounts a live Shader without an Android fa
     if (onboardingOnly.has(file)) return false;
     const code = readFileSync(path.join(root, file), 'utf8');
     if (!/<Shader(?:Effect)?\b/.test(code)) return false;
-    return !/if\s*\(\s*platform\.os\s*===\s*['"]android['"]\s*\)/.test(code);
+    return mountsAndroidShader(code);
   });
   expect(unguarded).toEqual([]);
 });
