@@ -197,6 +197,11 @@ test("Android worktree sheet", async () => {
       await app.setViewport(432, height);
       await app.setKeyboardHeight(keyboard);
       await app.wait(350);
+      if (keyboard > 0) {
+        const input = app.layout(folder);
+        expect(input.y).toBeGreaterThan(0);
+        expect(input.y + input.height).toBeLessThanOrEqual(app.layout("id:projects-worktree-footer").y + 1);
+      }
       for (const target of [create, "id:projects-worktree-cancel"]) {
         const bounds = app.layout(target);
         expect(bounds.height).toBeGreaterThan(0);
