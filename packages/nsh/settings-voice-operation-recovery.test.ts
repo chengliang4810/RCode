@@ -37,7 +37,7 @@ type Operation = ReturnType<typeof import('./state').captureHostOperation>;
  * Voice journal, recognition adapter, bindRequest and the original state's
  * captureHostOperation declaration. Inert JSX observes props; it is not an NSH
  * engine, UIKit renderer, lifecycle bridge, microphone or real Host. */
-async function fixture(options: { covered?: boolean; rootToken?: boolean; legacy?: boolean; throughSettingsPage?: boolean; initialTokenGap?: boolean;
+async function fixture(options: { desktop?: boolean; covered?: boolean; rootToken?: boolean; legacy?: boolean; throughSettingsPage?: boolean; initialTokenGap?: boolean;
   surface?: 'collection' | 'projects' | 'downloads' | 'archive' | 'providers'; props?: Record<string, unknown>;
   respond?: (path: string, method: string, body: unknown) => Promise<unknown>;
 } = {}) {
@@ -99,7 +99,7 @@ async function fixture(options: { covered?: boolean; rootToken?: boolean; legacy
     return { type, props: observed, children };
   };
   const modules: Record<string, unknown> = {
-    nsh: { signal: source, computed: (work: () => unknown) => work, platform: { os: 'ios', desktop: false }, colorScheme: () => 'light', token: () => '#000000ff', effect, untracked, cleanup: (work: () => void) => cleanup.push(work), lifecycle: () => foreground() ? 'active' : 'inactive', host: { available: () => true, call: native, on }, Picker: { pickFiles: async () => [] }, safeArea: () => ({ top: 0, right: 0, bottom: 0, left: 0 }), Scroll: 'Scroll', Text: 'Text', View: 'View' },
+    nsh: { signal: source, computed: (work: () => unknown) => work, platform: { os: options.desktop ? 'macos' : 'ios', desktop: options.desktop === true }, colorScheme: () => 'light', token: () => '#000000ff', effect, untracked, cleanup: (work: () => void) => cleanup.push(work), lifecycle: () => foreground() ? 'active' : 'inactive', host: { available: () => true, call: native, on }, Picker: { pickFiles: async () => [] }, safeArea: () => ({ top: 0, right: 0, bottom: 0, left: 0 }), Scroll: 'Scroll', Text: 'Text', View: 'View' },
     'nsh/updater': { runningPackage: () => null, shellInfo: () => null },
     './projects-icon': { NativeProjectIcon: 'NativeProjectIcon' },
     './desktop-theme': { DESKTOP_BUTTON_ACTIVE_STYLE: {}, desktopButtonHoverStyle: () => ({}), desktopButtonStyle: () => ({}), desktopColorWithAlpha: (c: string) => c, desktopGlassDividerColor: () => '#0000001a', desktopGlassSegmentThumbStyle: () => ({}), desktopGlassSegmentTrackStyle: () => ({}), desktopIconButtonHoverStyle: () => ({}), desktopIconButtonStyle: () => ({}), desktopPalette: () => ({ dark: false, foreground: '#000', muted: '#666', error: '#f00', success: '#0f0', primary: '#00f', accent: '#eee', background: '#fff' }) },
@@ -129,7 +129,7 @@ async function fixture(options: { covered?: boolean; rootToken?: boolean; legacy
     './catalog-persistence': { changedAgentCatalog: source(null) },
     './Icon': { Icon: 'Icon' }, './settings-permissions': { SettingsPermissions: 'SettingsPermissions', SettingsSavedPermissions: 'SettingsSavedPermissions' },
     './navigation-actions': { navigationIconActionClass: () => '' }, './error-notice': { NativeToast: 'NativeToast' },
-    './connection-surface': { pendingPasswordTarget: () => null, scanWelcomeConnection: async () => undefined, welcomeSharedProps: { error: () => null } },
+    './connection-surface': { scanWelcomeConnection: async () => undefined, welcomeSharedProps: { error: () => null } },
     './mobile-init-model': { connectErrorKey: () => 'error' }, './mobile-welcome': { createWelcomeUiController: () => { throw new Error('Voice settings must not create the instance welcome controller'); }, WelcomeOptionsSheet: 'WelcomeOptionsSheet' },
     './settings-skill-files': { SettingsSkillFiles: 'SettingsSkillFiles' }, './settings-mcp-live': { SettingsMcpLive: 'SettingsMcpLive' },
     './settings-mcp-import': { SettingsMcpImport: 'SettingsMcpImport' },
@@ -403,7 +403,7 @@ const press = (page: Awaited<ReturnType<typeof fixture>>, label: string) => {
 describe('persistent Settings page operation recovery (pure production callbacks)', () => {
   it.each([true, false])('an unknown custom Provider create cannot allocate a second instance after resume and Save retry; same stable identity=%s', async sameIdentity => {
     const reply = deferred<unknown>(); let created = false, providerId = '';
-    const page = await fixture({ surface: 'providers', props: { page: 'providers', create: true, directory: '/actual/worktree' }, respond: async (path, method, body) => {
+    const page = await fixture({ desktop: true, surface: 'providers', props: { page: 'providers', create: true, directory: '/actual/worktree' }, respond: async (path, method, body) => {
       if (method === 'POST') { expect(path).toBe('/api/config/providers/custom'); expect(Object.keys(body as object).sort()).toEqual(['apiKey', 'config', 'providerId']); providerId = String((body as { providerId: unknown }).providerId); expect(typeof (body as { providerId: unknown }).providerId).toBe('string'); expect(providerId.length).toBeGreaterThan(0); created = true; return reply.promise; }
       expect(path).toBe('/api/config/catalog/providers');
       return { schemaVersion: 1, providers: created ? [{ id: sameIdentity ? providerId : 'different-server-id', name: 'Provider Name', models: {} }] : [] };
