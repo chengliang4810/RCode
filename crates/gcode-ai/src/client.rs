@@ -5,15 +5,58 @@ use reqwest::{
     RequestBuilder, Response, Url,
 };
 use std::{
+    collections::HashSet,
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 type Sleep = Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 const RETRY_DELAYS: [u64; 3] = [2, 4, 8];
+const MAX_MODEL_PAGES: usize = 100;
+
+#[derive(serde::Deserialize)]
+struct CatalogPage {
+    data: Vec<Option<Model>>,
+    #[serde(default)]
+    has_more: bool,
+    last_id: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct Model {
+    id: Option<String>,
+}
+
+fn pagination_base(target: &Url, cursor: &str) -> (Url, HashSet<String>) {
+    let mut base = target.clone();
+    let mut seen = HashSet::new();
+    if let Some(query) = target.query() {
+        // Remove decoded cursor names without rewriting signed or repeated query parameters.
+        let mut pairs = target.query_pairs();
+        let kept = query
+            .split('&')
+            .filter(|part| {
+                if part.is_empty() {
+                    return true;
+                }
+                let Some((key, value)) = pairs.next() else {
+                    return true;
+                };
+                if key != cursor {
+                    return true;
+                }
+                seen.insert(value.into_owned());
+                false
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+        base.set_query((!kept.is_empty()).then_some(&kept));
+    }
+    (base, seen)
+}
 
 fn retry_delay(response: &Response, fallback: Duration) -> Option<Duration> {
     let headers = response.headers();
@@ -212,41 +255,67 @@ impl Client {
         }
         request.send().await.map_err(network)
     }
-    pub async fn models(&self) -> Result<Vec<String>, Error> {
-        #[derive(serde::Deserialize)]
-        struct Catalog {
-            data: Vec<Option<Model>>,
-        }
-        #[derive(serde::Deserialize)]
-        struct Model {
-            id: Option<String>,
-        }
-        let target = self.catalog.as_ref().ok_or(Error::ModelsDisabled)?;
-        let mut res = self
-            .send(self.http.get(target).timeout(Duration::from_secs(30)))
-            .await?;
+    async fn model_page(
+        &self,
+        target: Url,
+        deadline: Instant,
+        remaining: &mut usize,
+    ) -> Result<CatalogPage, Error> {
+        let timeout = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(Error::Timeout)?;
+        let mut res = self.send(self.http.get(target).timeout(timeout)).await?;
         if !res.status().is_success() {
             return Err(Error::Status(res.status().as_u16()));
         }
         let mut bytes = Vec::new();
         while let Some(chunk) = res.chunk().await.map_err(network)? {
-            if bytes.len() + chunk.len() > 16 * 1024 * 1024 {
-                return Err(Error::TooLarge);
-            }
+            *remaining = remaining.checked_sub(chunk.len()).ok_or(Error::TooLarge)?;
             bytes.extend_from_slice(&chunk);
         }
-        let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| Error::Malformed)?;
-        let mut ids: Vec<_> = catalog
-            .data
-            .into_iter()
-            .flatten()
-            .filter_map(|item| item.id)
-            .map(|id| id.trim().to_owned())
-            .filter(|id| !id.is_empty())
-            .collect();
-        ids.sort();
-        ids.dedup();
-        Ok(ids)
+        serde_json::from_slice(&bytes).map_err(|_| Error::Malformed)
+    }
+
+    pub async fn models(&self) -> Result<Vec<String>, Error> {
+        let target = self.catalog.as_ref().ok_or(Error::ModelsDisabled)?;
+        let mut next = Url::parse(target).map_err(|_| Error::Address)?;
+        let cursor = if self.protocol == Protocol::Anthropic {
+            "after_id"
+        } else {
+            "after"
+        };
+        let (base, mut seen) = pagination_base(&next, cursor);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut remaining = 16 * 1024 * 1024;
+        let mut ids = Vec::new();
+        for _ in 0..MAX_MODEL_PAGES {
+            let page = self.model_page(next, deadline, &mut remaining).await?;
+            let previous = ids.len();
+            ids.extend(
+                page.data
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|item| item.id)
+                    .map(|id| id.trim().to_owned())
+                    .filter(|id| !id.is_empty()),
+            );
+            if !page.has_more {
+                ids.sort();
+                ids.dedup();
+                return Ok(ids);
+            }
+            let id = page
+                .last_id
+                .filter(|s| !s.trim().is_empty())
+                .ok_or(Error::Malformed)?;
+            if ids.len() == previous || seen.contains(&id) {
+                return Err(Error::Malformed);
+            }
+            next = base.clone();
+            next.query_pairs_mut().append_pair(cursor, &id);
+            seen.insert(id);
+        }
+        Err(Error::TooLarge)
     }
     pub async fn stream(
         &self,
