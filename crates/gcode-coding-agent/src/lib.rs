@@ -39,6 +39,7 @@ pub struct Pending {
     pub id: String,
     pub payload: serde_json::Value,
     pub input: Option<Message>,
+    pub source: Option<gcode_sessions::history::PromptSource>,
 }
 
 pub struct Queue {
@@ -54,9 +55,11 @@ pub struct Queue {
 pub const GOAL_INSTRUCTIONS: &str = "Continue working until this objective is verified. Do not declare success based on partial progress.";
 
 pub struct Control {
+    pub hook_failure: Option<Arc<dyn Fn(gcode_context::hooks::HookFailure) + Send + Sync>>,
     pub plan_instructions: String,
     pub goal_instructions: String,
     pub response_style: Option<String>,
+    pub prompt_source: Option<gcode_sessions::history::PromptSource>,
     pub contact_parts: Option<serde_json::Value>,
     pub initial_goal: Option<goal::Goal>,
     pub allow_goal_creation: bool,
@@ -77,6 +80,7 @@ impl Control {
     pub fn new(inbox: Inbox<Pending>) -> Self {
         Self {
             initial_id: None,
+            hook_failure: None,
             agent: String::new(),
             role_prompt: String::new(),
             role_tools: None,
@@ -85,6 +89,7 @@ impl Control {
             goal_instructions: GOAL_INSTRUCTIONS.into(),
             response_style: None,
             contact_parts: None,
+            prompt_source: None,
             initial_goal: None,
             allow_goal_creation: false,
             goal_edits: Mutex::new(None),

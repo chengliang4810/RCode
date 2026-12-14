@@ -193,6 +193,12 @@ fn file_path(root: &Path, relative: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+pub(super) struct ExpandedPrompt {
+    pub text: String,
+    pub model: Option<String>,
+    pub source: Option<gcode_sessions::history::PromptSource>,
+}
+
 impl Application {
     pub fn expand_resources(&self, cwd: &Path, body: &Value, text: &str) -> Result<String> {
         self.expand_resources_with_selection(cwd, body, text)
@@ -205,7 +211,18 @@ impl Application {
         body: &Value,
         text: &str,
     ) -> Result<(String, Option<String>)> {
+        self.expand_prompt(cwd, body, text)
+            .map(|p| (p.text, p.model))
+    }
+
+    pub(super) fn expand_prompt(
+        &self,
+        cwd: &Path,
+        body: &Value,
+        text: &str,
+    ) -> Result<ExpandedPrompt> {
         let _guard = lock(&CHANGES)?;
+        let mut skills = Vec::new();
         let catalog = Catalog::resources(&self.home, Some(cwd));
         let mut expanded = text.to_owned();
         let mut selected = None;
@@ -219,6 +236,7 @@ impl Application {
         } else if let Some(raw) = text.strip_prefix('/') {
             let (name, args) = raw.split_once(char::is_whitespace).unwrap_or((raw, ""));
             if let Some(skill) = name.strip_prefix("skill:") {
+                skills.push(skill.to_owned());
                 expanded = catalog
                     .skills
                     .get(skill)
@@ -241,6 +259,7 @@ impl Application {
                     continue;
                 }
                 let skill = catalog.skills.get(id).ok_or_else(missing)?;
+                skills.push(id.to_owned());
                 instructions.push_str(&skill.invoke("")?);
                 instructions.push_str("\n\n");
                 if instructions.len() > 8 * 1024 * 1024 {
@@ -248,12 +267,24 @@ impl Application {
                 }
             }
         }
-        if let Some((template, args)) = selected {
+        let source = (selected.is_some() || !skills.is_empty()).then_some(
+            gcode_sessions::history::PromptSource {
+                text: text.to_owned(),
+                skills,
+            },
+        );
+        let model = if let Some((template, args)) = selected {
             instructions.push_str(&template.expand(args));
-            return Ok((instructions, template.model.clone()));
-        }
-        instructions.push_str(&expanded);
-        Ok((instructions, None))
+            template.model.clone()
+        } else {
+            instructions.push_str(&expanded);
+            None
+        };
+        Ok(ExpandedPrompt {
+            text: instructions,
+            model,
+            source,
+        })
     }
 
     pub fn skill_request(&self, method: &str, path: &str, body: &Value) -> Option<Result<Value>> {

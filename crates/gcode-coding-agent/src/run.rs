@@ -170,6 +170,7 @@ impl<'a> Run<'a> {
             self.control.initial_id.as_deref(),
             self.control.contact_parts.as_ref(),
             self.control.response_style.as_deref(),
+            self.control.prompt_source.as_ref(),
         )?;
         if let Some(id) = &self.control.initial_id {
             if objective.is_some() {
@@ -288,6 +289,11 @@ impl<'a> Run<'a> {
                 )
                 .await;
             events.clear();
+            if let Some(report) = &self.control.hook_failure {
+                for failure in hooks.failures {
+                    report(failure);
+                }
+            }
             for error in hooks.errors {
                 emit(Event::HookError(error));
             }
@@ -603,6 +609,7 @@ impl<'a> Run<'a> {
                                     &item.id,
                                     item.payload.get("contactParts"),
                                     owner,
+                                    item.source.as_ref(),
                                 )
                             })
                             .transpose()

@@ -529,6 +529,7 @@ pub async fn execute(
         }
         for id in &ids {
             let mut control = Control::new(Inbox::new(Delivery::Steer));
+            control.hook_failure.clone_from(&parent.control.hook_failure);
             control.parent_turn = Some(parent.turn.to_owned());
             if let Some((name, role)) = roles.remove(id) {
                 control.agent = name;

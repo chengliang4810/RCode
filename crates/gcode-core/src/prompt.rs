@@ -24,6 +24,7 @@ pub(super) struct Admission {
     pub id: String,
     pub goal: Option<Goal>,
     pub parts: Option<Value>,
+    pub source: Option<gcode_sessions::history::PromptSource>,
 }
 
 pub(super) fn receipt(sid: &str, id: &str, mode: Delivery, payload: &Value) -> Value {
@@ -458,7 +459,7 @@ impl Application {
             || body["text"].as_str().is_some_and(|s| {
                 s.starts_with("[command:") || (s.starts_with('/') && !s.starts_with("/plan"))
             });
-        let (message, selected) = if resource
+        let (message, selected, source) = if resource
             || body
                 .get("files")
                 .and_then(Value::as_array)
@@ -473,19 +474,19 @@ impl Application {
             };
             tokio::task::spawn_blocking(move || {
                 if let Some(dir) = cwd {
-                    let (text, model) = app.expand_resources_with_selection(
+                    let expanded = app.expand_prompt(
                         &dir,
                         &owned,
                         owned["text"].as_str().unwrap_or_default(),
                     )?;
-                    owned["text"] = json!(text);
-                    return input(&owned).map(|message| (message, model));
+                    owned["text"] = Value::String(expanded.text);
+                    return input(&owned).map(|message| (message, expanded.model, expanded.source));
                 }
-                input(&owned).map(|message| (message, None))
+                input(&owned).map(|message| (message, None, None))
             })
             .await??
         } else {
-            (input(body)?, None)
+            (input(body)?, None, None)
         };
         let mut payload = body.clone();
         if let Some(obj) = payload.as_object_mut() {
@@ -531,6 +532,7 @@ impl Application {
                         id: id.into(),
                         payload,
                         input: Some(message),
+                        source,
                     },
                     Some(mode),
                 );
@@ -604,6 +606,7 @@ impl Application {
                         id,
                         goal,
                         parts: payload.get("contactParts").cloned(),
+                        source,
                     }),
                     |event| {
                         if matches!(event, Event::Delivered(_)) {

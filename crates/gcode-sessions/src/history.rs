@@ -3,6 +3,11 @@ use gcode_ai::{Image, Message, Reply, ToolCall};
 use serde_json::{json, Value};
 use std::io::Result;
 
+pub struct PromptSource {
+    pub text: String,
+    pub skills: Vec<String>,
+}
+
 pub fn record(session: &mut Session, message: &Message) -> Result<String> {
     record_with_id(session, message, &crate::new_message_id()?)
 }
@@ -36,7 +41,7 @@ pub fn record_with_parts(
     id: &str,
     parts: Option<&Value>,
 ) -> Result<String> {
-    record_with_style(session, message, id, parts, None, None)
+    record_with_style(session, message, id, parts, None, None, None)
 }
 
 pub fn record_delivery(
@@ -45,8 +50,9 @@ pub fn record_delivery(
     id: &str,
     parts: Option<&Value>,
     turn: &str,
+    source: Option<&PromptSource>,
 ) -> Result<String> {
-    record_with_style(session, input, id, parts, None, Some(turn))
+    record_with_style(session, input, id, parts, None, Some(turn), source)
 }
 
 fn apply_style(text: &mut String, style: &str) {
@@ -62,6 +68,7 @@ pub fn record_submission(
     id: Option<&str>,
     parts: Option<&Value>,
     style: Option<&str>,
+    source: Option<&PromptSource>,
 ) -> Result<String> {
     let generated;
     let id = if let Some(id) = id {
@@ -70,7 +77,7 @@ pub fn record_submission(
         generated = crate::new_message_id()?;
         &generated
     };
-    let turn = record_with_style(session, input, id, parts, style, Some(id))?;
+    let turn = record_with_style(session, input, id, parts, style, Some(id), source)?;
     if let (Some(style), Message::User { text, .. }) = (style, input) {
         apply_style(text, style);
     }
@@ -84,6 +91,7 @@ fn record_with_style(
     parts: Option<&Value>,
     style: Option<&str>,
     turn: Option<&str>,
+    source: Option<&PromptSource>,
 ) -> Result<String> {
     if id.len() > 256
         || !id
@@ -102,7 +110,15 @@ fn record_with_style(
         };
     let mut value = match message {
         Message::User { text, images } => {
-            json!({"role":"user","content":blocks(text,images)})
+            let visible = source.map_or(text.as_str(), |s| s.text.as_str());
+            let mut user = json!({"role":"user","content":blocks(visible,images)});
+            if let Some(source) = source {
+                user["gcodeModelText"] = text.as_str().into();
+                if !source.skills.is_empty() {
+                    user["gcodeSkills"] = json!(source.skills);
+                }
+            }
+            user
         }
         Message::Assistant(reply) => {
             let mut content = Vec::new();
@@ -153,6 +169,19 @@ fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
     value[key]
         .as_str()
         .ok_or_else(|| invalid(format!("invalid message field {key}")))
+}
+
+pub(crate) fn decode_model(value: &Value) -> Result<Message> {
+    let mut message = decode(value)?;
+    if let (Message::User { text, .. }, Some(expanded)) =
+        (&mut message, value.get("gcodeModelText"))
+    {
+        *text = expanded
+            .as_str()
+            .ok_or_else(|| invalid("invalid model text"))?
+            .to_owned();
+    }
+    Ok(message)
 }
 
 pub(crate) fn decode(value: &Value) -> Result<Message> {
@@ -247,7 +276,7 @@ pub fn history(session: &Session) -> Result<Vec<Message>> {
         let Body::Message { message } = &entry.body else {
             continue;
         };
-        let item = decode(message)?;
+        let item = decode_model(message)?;
         if let Message::ToolResult { id, .. } = &item {
             let (_, result) = pending
                 .iter_mut()

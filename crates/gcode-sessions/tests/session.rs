@@ -102,7 +102,14 @@ fn copies_isolate_session_ownership_style_and_undo_across_reverts() -> Result<()
         text: "检查原文".into(),
         images: vec![],
     };
-    let turn = record_submission(&mut source, &mut input, None, None, Some("仅针对旧分支"))?;
+    let turn = record_submission(
+        &mut source,
+        &mut input,
+        None,
+        None,
+        Some("仅针对旧分支"),
+        None,
+    )?;
     let file = scratch.0.join("sample.txt");
     fs::write(&file, "before")?;
     let changes = TurnChanges::open(&repo.data_dir().join("snapshots").join(&sid), &turn)?;

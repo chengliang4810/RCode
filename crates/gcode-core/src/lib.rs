@@ -274,6 +274,10 @@ impl Application {
             client.with_image_input(model.metadata.input_types.iter().any(|t| t == "image"));
         gcode_coding_agent::validate_images(&s.input, client.supports_images())?;
         let mut control = Control::new(Inbox::new(s.delivery));
+        let log_root = self.sessions.data_dir();
+        control.hook_failure = Some(Arc::new(move |failure| {
+            record_event(&log_root, runtime_log::Event::HookFailed(failure));
+        }));
         for connection in settings.connections() {
             let same = connection.id == s.connection;
             let other = if same {
@@ -331,6 +335,7 @@ impl Application {
             control.allow_goal_creation = input.parts.is_none() && dispatch.is_none();
             control.initial_goal = input.goal;
             control.contact_parts = input.parts;
+            control.prompt_source = input.source;
         }
         match self.child_roles(&s.session.header().cwd) {
             Ok(roles) => control.set_child_roles(roles, roles::child),

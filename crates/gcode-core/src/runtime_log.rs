@@ -21,6 +21,7 @@ pub enum Event {
     ManualFailed,
     ScheduledFailed,
     Interrupted,
+    HookFailed(gcode_context::hooks::HookFailure),
 }
 
 fn invalid() -> io::Error {
@@ -154,8 +155,12 @@ pub fn record(root: &Path, event: Event) -> io::Result<()> {
     let _guard = ACCESS.lock().unwrap_or_else(|e| e.into_inner());
     let logs = Logs::load(root, true)?.ok_or_else(invalid)?;
     let now = SystemTime::now();
+    let name = match event {
+        Event::HookFailed(failure) => format!("HookFailed.{:?}.{:?}", failure.event, failure.kind),
+        _ => format!("{event:?}"),
+    };
     let line = format!(
-        "{RECORD_PREFIX}{} {event:?}\n",
+        "{RECORD_PREFIX}{} {name}\n",
         now.duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?
             .as_millis()

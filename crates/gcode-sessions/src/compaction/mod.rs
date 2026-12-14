@@ -1,6 +1,6 @@
 mod prompts;
 
-use crate::{history::decode, invalid, Body, Session};
+use crate::{history::decode_model, invalid, Body, Session};
 use gcode_ai::{Client, Message, Reply, Request, Usage};
 use prompts::*;
 use serde_json::json;
@@ -202,7 +202,7 @@ pub fn prepare(
         let Body::Message { message } = &entry.body else {
             continue;
         };
-        let item = decode(message)?;
+        let item = decode_model(message)?;
         let measured = match &item {
             Message::Assistant(reply) if last.is_none_or(|i| index > i) => observed(&reply.usage),
             _ => 0,
