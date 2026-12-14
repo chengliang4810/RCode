@@ -1,0 +1,480 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import ts from 'typescript';
+import { describe, expect, it, vi } from 'vitest';
+import { createTestNshRuntime } from './kit/test-signals';
+
+const testNsh = vi.hoisted(() => ({ rt: null as ReturnType<typeof createTestNshRuntime> | null }));
+const getRt = () => (testNsh.rt ??= createTestNshRuntime());
+
+vi.mock('nsh', () => ({
+  signal: (...args: unknown[]) => (getRt().signal as (...a: unknown[]) => unknown)(...args),
+  computed: (...args: unknown[]) => (getRt().computed as (...a: unknown[]) => unknown)(...args),
+  effect: (...args: unknown[]) => (getRt().effect as (...a: unknown[]) => unknown)(...args),
+  batch: (...args: unknown[]) => (getRt().batch as (...a: unknown[]) => unknown)(...args),
+  untracked: (...args: unknown[]) => (getRt().untracked as (...a: unknown[]) => unknown)(...args),
+  cleanup: (...args: unknown[]) => (getRt().cleanup as (...a: unknown[]) => unknown)(...args),
+  lifecycle: () => getRt().lifecycle(),
+  host: { on: (...args: unknown[]) => (getRt().host.on as (...a: unknown[]) => unknown)(...args) },
+  Storage: {
+    getItem: (key: string) => getRt().Storage.getItem(key),
+    setItem: (key: string, value: string) => getRt().Storage.setItem(key, value),
+    removeItem: (key: string) => getRt().Storage.removeItem(key),
+  },
+}));
+vi.mock('./state', () => ({ app: { connection: () => null, runtimeScope: () => null }, epoch: () => 0, captureHostOperation: () => ({ scope: null, generation: 0, current: () => false, request: async () => ({}) }) }));
+vi.mock('./confirm-dialog', () => ({ showNativeConfirm: async () => ({ action: 'cancel' }) }));
+vi.mock('./runtime', () => ({ observeRemoteEvents: () => () => {} }));
+
+import type { UsageAnalyticsResponse } from './shared/types/usageAnalytics';
+import {
+  buildUsageAnalyticsRequestPath,
+  createUsageInsightsController,
+  formatInsightsCompact,
+  formatInsightsCompactOrbCurrency,
+  formatInsightsCurrency,
+  publishUsageHeroSummary,
+  readCachedUsageHeroSummary,
+  resolveHeatmapGridCell,
+  resolveHeatmapWeekDay,
+  resolveScrubSlotIndex,
+  resolveUsageDisplayCurrency,
+  resolveUsageOrbTone,
+  summarizeSeriesShares,
+  summarizeUsageHero,
+} from './usage-insights-core';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+
+function makeAnalytics(costUsd = 14.25): UsageAnalyticsResponse {
+  const now = Date.UTC(2026, 4, 10, 12, 0, 0);
+  return {
+    summary: {
+      costUsd,
+      totalTokens: 2_400_000,
+      inputTokens: 600_000,
+      outputTokens: 200_000,
+      reasoningTokens: 50_000,
+      cacheReadTokens: 1_500_000,
+      cacheWriteTokens: 50_000,
+      cacheHitRate: 0.71,
+      sessions: 10,
+      turns: 55,
+      errors: 0,
+      avgTokensPerTurn: 43636,
+      avgCostPerSession: 1.425,
+      activeDays: 18,
+      currentStreakDays: 4,
+      longestStreakDays: 8,
+    },
+    previousPeriod: {
+      costUsd: 10,
+      totalTokens: 1_800_000,
+      sessions: 8,
+      turns: 40,
+      costDeltaPct: 42.5,
+      tokensDeltaPct: 33.3,
+      sessionsDeltaPct: 25,
+      turnsDeltaPct: 37.5,
+    },
+    buckets: [
+      {
+        ts: now,
+        label: '5/10',
+        totalCostUsd: costUsd,
+        totalTokens: 2_400_000,
+        inputTokens: 600_000,
+        outputTokens: 200_000,
+        reasoningTokens: 50_000,
+        cacheReadTokens: 1_500_000,
+        cacheWriteTokens: 50_000,
+        sessions: 10,
+        turns: 55,
+        breakdown: { claude: { costUsd, tokens: 2_400_000, sessions: 10, turns: 55 } },
+      },
+    ],
+    series: [{ key: 'claude', label: 'Claude' }],
+    providers: [],
+    models: [],
+    projects: [],
+    heatmap: [],
+    availableFilters: { providers: [], models: [], projects: [] },
+    meta: {
+      range: '7d',
+      groupBy: 'provider',
+      bucketGranularity: 'day',
+      startTs: now - 6 * 86400_000,
+      endTs: now + 3600_000,
+      sourcesCount: 1,
+      lastSyncedAt: now,
+      backfilling: false,
+      backfillEarliestTs: now - 30 * 86400_000,
+      emptyReason: null,
+      generatedAt: now,
+    },
+  };
+}
+
+describe('NSH usage-insights core & Settings entry', () => {
+  it('fetches analytics with filters and preserves prior data when a refresh fails', async () => {
+    let failAnalytics = false;
+    const requestedPaths: string[] = [];
+    const send = vi.fn(async (reqPath: string) => {
+      requestedPaths.push(reqPath);
+      if (reqPath.startsWith('/api/usage/analytics')) {
+        if (failAnalytics) throw new Error('network error');
+        return makeAnalytics(reqPath.includes('range=30d') ? 45.0 : 14.25);
+      }
+      if (reqPath.startsWith('/api/config/settings')) return {};
+      return {};
+    });
+
+    const controller = createUsageInsightsController({
+      send,
+      current: () => true,
+      tzOffsetMinutes: -480,
+      defaultCurrency: 'CNY',
+    });
+
+    expect(controller.state().currency).toBe('CNY');
+    controller.setCurrency('USD');
+    expect(controller.state().currency).toBe('USD');
+
+    controller.setActive(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(controller.state().analytics?.summary.costUsd).toBe(14.25);
+    expect(controller.state().analyticsError).toBe(false);
+
+    // Changing range triggers a new filtered request
+    controller.setRange('30d');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(controller.state().analytics?.summary.costUsd).toBe(45.0);
+    expect(requestedPaths.some((p) => p.includes('range=30d') && p.includes('tzOffsetMinutes=-480'))).toBe(true);
+
+    // Failed refresh sets analyticsError=true while preserving the last successful snapshot
+    failAnalytics = true;
+    await controller.fetchAnalytics(true);
+    expect(controller.state().analyticsError).toBe(true);
+    expect(controller.state().analytics?.summary.costUsd).toBe(45.0);
+
+    // Formatting helpers
+    expect(formatInsightsCurrency(10, 'USD')).toBe('$10.00');
+    expect(formatInsightsCurrency(10, 'USD', 1)).toBe('\u2265$10.00');
+    expect(formatInsightsCurrency(0, 'USD', 1)).toBe('\u2014');
+    expect(formatInsightsCurrency(10, 'CNY')).toBe('¥72.50');
+    expect(formatInsightsCompact(2_400_000)).toBe('2.4M');
+    expect(buildUsageAnalyticsRequestPath({
+      range: '7d',
+      groupBy: 'model',
+      provider: 'claude',
+      model: null,
+      project: '/repo/app',
+      tzOffsetMinutes: 0,
+    })).toContain('provider=claude');
+
+    controller.dispose();
+  });
+
+  it('paints the remembered analytics first, then revalidates without a loading state', async () => {
+    const analytics = new Map<string, UsageAnalyticsResponse>();
+    const cache = {
+      readAnalytics: (key: string) => analytics.get(key) ?? null,
+      writeAnalytics: (key: string, value: UsageAnalyticsResponse) => { analytics.set(key, value); },
+    };
+    const key = (range: '7d' | '30d') => buildUsageAnalyticsRequestPath({ range, groupBy: 'provider', provider: null, model: null, project: null, tzOffsetMinutes: 0 });
+    analytics.set(key('7d'), makeAnalytics(3));
+    analytics.set(key('30d'), makeAnalytics(30));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const send = vi.fn(async (reqPath: string) => {
+      if (reqPath.startsWith('/api/usage/analytics')) {
+        await gate;
+        return makeAnalytics(reqPath.includes('range=30d') ? 31 : 4);
+      }
+      throw new Error(reqPath);
+    });
+
+    const controller = createUsageInsightsController({ send, current: () => true, tzOffsetMinutes: 0, cache });
+    expect(controller.state().analytics?.summary.costUsd).toBe(3);
+
+    controller.setActive(true);
+    expect(controller.state().analyticsLoading).toBe(false);
+    expect(controller.state().analyticsRefreshing).toBe(true);
+
+    controller.setRange('30d');
+    expect(controller.state().analytics?.summary.costUsd).toBe(30);
+    expect(controller.state().analyticsLoading).toBe(false);
+
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(controller.state().analytics?.summary.costUsd).toBe(31);
+    expect(analytics.get(key('30d'))?.summary.costUsd).toBe(31);
+    controller.dispose();
+  });
+
+  it('fills an empty page once the durable cache arrives, but never over a Host answer', () => {
+    let cached: UsageAnalyticsResponse | null = null;
+    const cache = { readAnalytics: () => cached, writeAnalytics: () => {} };
+    const controller = createUsageInsightsController({ send: async () => new Promise(() => {}), current: () => true, cache });
+    expect(controller.state().analytics).toBeNull();
+    cached = makeAnalytics(9);
+    controller.seedFromCache();
+    expect(controller.state().analytics?.summary.costUsd).toBe(9);
+    cached = makeAnalytics(1);
+    controller.seedFromCache();
+    expect(controller.state().analytics?.summary.costUsd).toBe(9);
+    controller.dispose();
+  });
+
+  it('opens mobile Today from the dock, shares live totals and discards yesterday at midnight', async () => {
+    vi.useFakeTimers();
+    const midnight = new Date(2026, 11, 12).getTime(), id = 'today-page';
+    vi.setSystemTime(midnight - 1000);
+    const response = (cost: number) => {
+      const data = makeAnalytics(cost);
+      data.meta = { ...data.meta, range: 'today', startTs: new Date().setHours(0, 0, 0, 0), generatedAt: Date.now(), bucketGranularity: 'hour' };
+      return data;
+    };
+    let cached = response(12);
+    publishUsageHeroSummary(summarizeUsageHero(id, cached)!);
+    const reads: string[] = [];
+    const controller = createUsageInsightsController({
+      identityKey: id, initialRange: 'today', current: () => true,
+      send: async path => {
+        if (!path.startsWith('/api/usage/analytics')) return {};
+        reads.push(path);
+        return response(Date.now() < midnight ? 18 : 0);
+      },
+      cache: { readAnalytics: key => key.includes('range=today') ? cached : null, writeAnalytics: (_, data) => { cached = data; } },
+    });
+    try {
+      controller.setActive(true);
+      expect(controller.state().range).toBe('today');
+      expect(controller.state().analytics?.summary.costUsd).toBe(12);
+      expect(reads).toHaveLength(0);
+      cached = response(15);
+      publishUsageHeroSummary(summarizeUsageHero(id, cached)!);
+      expect(controller.state().analytics?.summary.costUsd).toBe(15);
+      await controller.fetchAnalytics(true);
+      expect(readCachedUsageHeroSummary(id)?.costUsd).toBe(18);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(reads).toHaveLength(2);
+      expect(reads.every(path => path.includes('range=today'))).toBe(true);
+      expect(controller.state().analytics?.summary.costUsd).toBe(0);
+      expect(readCachedUsageHeroSummary(id)?.costUsd).toBe(0);
+    } finally { controller.dispose(); vi.useRealTimers(); }
+  });
+
+  it('keeps the local-day orb amount when refreshing rolling 24h details', async () => {
+    const identityKey = 'rolling-test', today = makeAnalytics(12), rolling = makeAnalytics(240);
+    today.meta.range = 'today';
+    today.meta.startTs = new Date().setHours(0, 0, 0, 0);
+    rolling.meta.range = '24h';
+    publishUsageHeroSummary(summarizeUsageHero(identityKey, today)!);
+    const controller = createUsageInsightsController({ identityKey, current: () => true, send: async () => rolling });
+    controller.setRange('24h');
+    await controller.fetchAnalytics(true);
+    expect(controller.state().analytics?.summary.costUsd).toBe(240);
+    expect(readCachedUsageHeroSummary(identityKey)?.costUsd).toBe(12);
+    controller.dispose();
+  });
+
+  it('updates the orb from midnight through the current hour only on unfiltered live detail reads', async () => {
+    vi.useFakeTimers();
+    const id = 'detail-day', midnight = new Date(2026, 11, 12).getTime(), hour = 3_600_000;
+    vi.setSystemTime(midnight + 3 * hour + 19 * 60_000);
+    const data = makeAnalytics(422);
+    data.meta = { ...data.meta, range: '24h', bucketGranularity: 'hour', startTs: midnight - 20 * hour, endTs: midnight + 4 * hour, generatedAt: Date.now() };
+    data.buckets = Array.from({ length: 24 }, (_, i) => ({ ...data.buckets[0], ts: data.meta.startTs + i * hour, totalCostUsd: i < 20 ? 18.65 : [9, 12, 24, 4][i - 20], totalTokens: 100 }));
+    const controller = createUsageInsightsController({ identityKey: id, current: () => true, send: async () => data });
+    try {
+      controller.setRange('24h');
+      await controller.fetchAnalytics(true);
+      expect(readCachedUsageHeroSummary(id)).toMatchObject({ costUsd: 49, totalTokens: 400 });
+      controller.setProvider('filtered');
+      data.buckets[23].totalCostUsd = 0;
+      await controller.fetchAnalytics(true);
+      expect(readCachedUsageHeroSummary(id)?.costUsd).toBe(49);
+    } finally { controller.dispose(); vi.useRealTimers(); }
+  });
+
+  it('rejects yesterday’s persisted today response and retires a fresh summary at midnight', () => {
+    vi.useFakeTimers();
+    try {
+      const midnight = new Date(2026, 11, 12).getTime(), yesterday = makeAnalytics(240);
+      vi.setSystemTime(midnight - 1000);
+      yesterday.meta.range = 'today';
+      yesterday.meta.startTs = new Date().setHours(0, 0, 0, 0);
+      publishUsageHeroSummary(summarizeUsageHero('overnight', yesterday)!);
+      vi.setSystemTime(midnight);
+      expect(readCachedUsageHeroSummary('overnight')).toBeNull();
+      expect(summarizeUsageHero('overnight', yesterday, 0)).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('reloads the visible orb at midnight even with an outstanding request from yesterday', async () => {
+    const core = await import('./usage-insights-core'), kit = await import('./kit');
+    const midnight = new Date(2026, 11, 12).getTime(), id = 'midnight-flight';
+    const yesterday = makeAnalytics(240), today = makeAnalytics(0);
+    yesterday.meta.range = today.meta.range = 'today';
+    yesterday.meta.startTs = new Date(2026, 11, 11).getTime();
+    today.meta.startTs = midnight;
+    let finish!: (value: UsageAnalyticsResponse) => void;
+    const pending = new Promise<UsageAnalyticsResponse>(resolve => { finish = resolve; });
+    const request = vi.fn().mockReturnValueOnce(pending).mockResolvedValue(today), write = vi.fn();
+    const cleanups: Array<() => void> = [];
+    const modules: Record<string, unknown> = {
+      nsh: { nativeComponent: () => 'Glass', platform: { os: 'ios', version: '26' }, reduceMotion: () => true, colorScheme: () => 'dark',
+        cleanup: (fn: () => void) => cleanups.push(fn), computed: (fn: unknown) => fn, effect: (fn: () => void) => fn(), untracked: (fn: () => unknown) => fn(), token: () => '' },
+      './kit': { ...kit, createActive: (fn: unknown) => fn }, './usage-insights-core': core,
+      './state': { app: { connection: () => id, online: () => true, runtimeScope: () => 1 }, epoch: () => 1, captureHostOperation: () => ({ current: () => true, request }) },
+      './usage-insights-cache': { usageHostCacheKey: () => id, loadUsageInsightsCache: async () => {}, readCachedUsageAnalytics: () => yesterday, writeCachedUsageAnalytics: write },
+      './usage-currency': { loadUsageCurrencyPreference: () => {}, usageDisplayCurrency: () => 'USD' }, './i18n': { t: () => '' },
+    };
+    const exports = {} as typeof import('./usage-dock-bar');
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(midnight - 1000);
+      vm.runInNewContext(ts.transpileModule(readFileSync(path.join(root, 'usage-dock-bar.tsx'), 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023, jsx: ts.JsxEmit.React, jsxFactory: 'jsx' },
+      }).outputText, { exports, Date, jsx: () => null, If: 'If', Each: 'Each', require: (key: string) => modules[key] ?? {} });
+      exports.UsageDockBar({ active: true, selected: false, onSelect: () => {} });
+      await vi.advanceTimersByTimeAsync(999);
+      expect(readCachedUsageHeroSummary(id)?.costUsd).toBe(240);
+      expect(request).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(301);
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(request.mock.calls[1][0]).toContain('range=today');
+      finish(yesterday);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(readCachedUsageHeroSummary(id)?.costUsd).toBe(0);
+      expect(write).toHaveBeenCalledTimes(1);
+      const later = makeAnalytics(9);
+      later.meta = { ...today.meta, generatedAt: Date.now() + 60_000 };
+      request.mockResolvedValue(later);
+      await vi.advanceTimersByTimeAsync(60_300);
+      expect(request).toHaveBeenCalledTimes(3);
+      expect(readCachedUsageHeroSummary(id)?.costUsd).toBe(9);
+      publishUsageHeroSummary(summarizeUsageHero(id, today)!);
+      expect(readCachedUsageHeroSummary(id)?.costUsd).toBe(9);
+    } finally { cleanups.forEach(fn => fn()); vi.useRealTimers(); }
+  });
+
+  it('summarizes today’s spend for the circular Usage Tab orb and isolates cache by Host identity', () => {
+    const analytics = makeAnalytics(440);
+    analytics.meta.range = 'today';
+    analytics.meta.startTs = new Date().setHours(0, 0, 0, 0);
+    const summary = summarizeUsageHero('host-a', analytics, 1_000);
+    expect(summary).toEqual({
+      identityKey: 'host-a',
+      startTs: analytics.meta.startTs,
+      generatedAt: analytics.meta.generatedAt,
+      fetchedAt: 1_000,
+      hasAnalytics: true,
+      costUsd: 440,
+      totalTokens: 2_400_000,
+    });
+
+    publishUsageHeroSummary(summary!);
+    expect(readCachedUsageHeroSummary('host-a')?.costUsd).toBe(440);
+    expect(readCachedUsageHeroSummary('host-other')).toBeNull();
+
+    // High daily spend abbreviation across all tiers (always <= 5 chars)
+    expect(formatInsightsCompactOrbCurrency(0, 'CNY')).toBe('¥0');
+    expect(formatInsightsCompactOrbCurrency(0.5, 'USD')).toBe('$0.5');
+    expect(formatInsightsCompactOrbCurrency(26.84, 'CNY')).toBe('¥195');
+    expect(formatInsightsCompactOrbCurrency(440, 'CNY')).toBe('¥3.2K');
+    expect(formatInsightsCompactOrbCurrency(1_800, 'CNY')).toBe('¥13K');
+    expect(formatInsightsCompactOrbCurrency(440, 'USD')).toBe('$440');
+    expect(formatInsightsCompactOrbCurrency(1_800, 'USD')).toBe('$1.8K');
+    expect(formatInsightsCompactOrbCurrency(210_000, 'CNY')).toBe('¥1.5M');
+
+    const bucket = (ts: number, breakdown: Record<string, number>) => ({
+      ts, label: String(ts), totalCostUsd: 0, totalTokens: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0,
+      cacheReadTokens: 0, cacheWriteTokens: 0, sessions: 0, turns: 0,
+      breakdown: Object.fromEntries(Object.entries(breakdown).map(([key, costUsd]) => [key, { costUsd, tokens: 0, sessions: 0, turns: 0 }])),
+    });
+    const shares = summarizeSeriesShares(
+      [bucket(1, { anthropic: 3, openai: 1 }), bucket(2, { anthropic: 3 })],
+      [{ key: 'anthropic', label: 'Anthropic' }, { key: 'openai', label: 'OpenAI' }],
+    );
+    expect(shares.map((item) => [item.key, item.costUsd, item.share])).toEqual([['anthropic', 6, 6 / 7], ['openai', 1, 1 / 7]]);
+    expect(summarizeSeriesShares([bucket(1, { total: 5 })], [{ key: 'total', label: 'Total' }])).toEqual([]);
+
+    // The in-page currency choice overrides the language default for the orb too.
+    expect(resolveUsageDisplayCurrency('en-US', null)).toBe('USD');
+    expect(resolveUsageDisplayCurrency('zh-CN', null)).toBe('CNY');
+    expect(resolveUsageDisplayCurrency('en-US', 'CNY')).toBe('CNY');
+    expect(resolveUsageDisplayCurrency('zh-TW', 'USD')).toBe('USD');
+
+    expect(resolveUsageOrbTone(null, false)).toBe('idle');
+    expect(resolveUsageOrbTone(0, true)).toBe('calm');
+    expect(resolveUsageOrbTone(49.9, true)).toBe('calm');
+    expect(resolveUsageOrbTone(50, true)).toBe('active');
+    expect(resolveUsageOrbTone(249.9, true)).toBe('active');
+    expect(resolveUsageOrbTone(440, true)).toBe('warm');
+    expect(resolveUsageOrbTone(650, true)).toBe('peak');
+    expect(resolveUsageOrbTone(1_800, true)).toBe('peak');
+  });
+
+  it('resolves horizontal bar and heatmap scrub coordinates across gaps, edges, and week padding', () => {
+    // 4 bars across 106pt with 2pt gaps -> each slot is 25pt wide, step is 27pt
+    expect(resolveScrubSlotIndex(-20, 106, 4, 2)).toBe(0);
+    expect(resolveScrubSlotIndex(0, 106, 4, 2)).toBe(0);
+    expect(resolveScrubSlotIndex(25.5, 106, 4, 2)).toBe(0);
+    expect(resolveScrubSlotIndex(26.5, 106, 4, 2)).toBe(1);
+    expect(resolveScrubSlotIndex(53.5, 106, 4, 2)).toBe(2);
+    expect(resolveScrubSlotIndex(106, 106, 4, 2)).toBe(3);
+    expect(resolveScrubSlotIndex(150, 106, 4, 2)).toBe(3);
+    expect(resolveScrubSlotIndex(10, 0, 4, 2)).toBeNull();
+    expect(resolveScrubSlotIndex(10, 100, 0, 2)).toBeNull();
+
+    // Heatmap cell resolution: 10pt cells + 2pt gaps -> 12pt step
+    expect(resolveHeatmapGridCell(10.5, 22.5, 10, 2, 5, 7, false)).toEqual({ column: 0, row: 1 });
+    expect(resolveHeatmapGridCell(11.5, 23.5, 10, 2, 5, 7, false)).toEqual({ column: 1, row: 2 });
+    expect(resolveHeatmapGridCell(-10, 100, 10, 2, 5, 7, false)).toBeNull();
+    expect(resolveHeatmapGridCell(-10, 100, 10, 2, 5, 7, true)).toEqual({ column: 0, row: 6 });
+    expect(resolveHeatmapGridCell(999, -5, 10, 2, 5, 7, true)).toEqual({ column: 4, row: 0 });
+
+    // Week padding fallback during scrubbing vs strict tap
+    const weeks = [
+      [null, null, '2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04', '2026-01-05'],
+      ['2026-01-06', '2026-01-07', null, null, null, null, null],
+    ];
+    expect(resolveHeatmapWeekDay(weeks, 0, 0, false)).toBeNull();
+    expect(resolveHeatmapWeekDay(weeks, 0, 0, true)).toBe('2026-01-01');
+    expect(resolveHeatmapWeekDay(weeks, 1, 6, false)).toBeNull();
+    expect(resolveHeatmapWeekDay(weeks, 1, 6, true)).toBe('2026-01-07');
+    expect(resolveHeatmapWeekDay(weeks, 0, 4, false)).toBe('2026-01-03');
+  });
+
+  it('keeps hero spend untruncated and wires drag-to-scrub on NSH spend bar and heatmap charts', () => {
+    const source = readFileSync(path.join(root, 'usage-insights.tsx'), 'utf8');
+    const heroSpendBlock = source.match(/testID="usage-insights-hero-spend"[\s\S]*?>/)?.[0] ?? '';
+    expect(heroSpendBlock).toContain('flex: 1');
+    expect(heroSpendBlock).toContain('minWidth: 0');
+    expect(heroSpendBlock).not.toContain('numberOfLines: 1');
+    expect(heroSpendBlock).toContain('letterSpacing: androidUsage ? 0 : -1.2');
+    expect(source).toContain('testID="usage-insights-spend-plot"');
+    expect(source).toContain('...pan.panHandlers');
+    expect(source).toContain('...yearPan.panHandlers');
+    expect(source).toContain('panActivation={visibleBuckets().length > 0 ? { activeOffsetX: 6, failOffsetY: 10 } : undefined}');
+    expect(source).toContain('panActivation={{ activeOffsetX: 6, failOffsetY: 10 }}');
+  });
+
+  it('uses shared semantic brand/fallback series colors across mobile and desktop NSH usage panels', () => {
+    const mobile = readFileSync(path.join(root, 'usage-insights.tsx'), 'utf8');
+    const desktop = readFileSync(path.join(root, 'desktop-usage.tsx'), 'utf8');
+
+    expect(mobile).toContain('resolveUsageSeriesSwatch');
+    expect(mobile).toContain('buildModelProviderIndex');
+    expect(mobile).not.toContain('u().gradients[index % 5]');
+
+    expect(desktop).toContain('resolveUsageSeriesSwatch');
+    expect(desktop).toContain('buildModelProviderIndex');
+    expect(desktop).not.toContain('seriesGradient(idx + 2)');
+    expect(desktop).not.toContain('seriesGradient(idx)');
+  });
+});

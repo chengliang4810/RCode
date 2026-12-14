@@ -1,0 +1,42 @@
+{
+  "name": "gcode-monorepo",
+  "version": "0.4.3-beta.1",
+  "description": "GCode native desktop and mobile clients with an embedded Rust coding agent",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.3.14",
+  "workspaces": [
+    "packages/nsh",
+    "packages/relay-native"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [
+    "ai",
+    "coding",
+    "gcode"
+  ],
+  "author": "jimuqu",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "cargo build --workspace --release && bun run --cwd packages/nsh desktop:build",
+    "build:relay": "bun run --cwd packages/relay-native build",
+    "type-check": "cargo check --workspace && bun run --cwd packages/nsh nsh:check",
+    "lint": "bun run check:brand && cargo clippy --workspace --all-targets -- -D warnings && bun run --cwd packages/nsh nsh:check && bun run --cwd packages/relay-native lint",
+    "check:brand": "node scripts/audit-brand.mjs",
+    "test": "cargo test --workspace && bun run --cwd packages/nsh test && bun run --cwd packages/relay-native test",
+    "test:native": "bun run --cwd packages/nsh test:native",
+    "dev:desktop": "bun run --cwd packages/nsh desktop:dev",
+    "docs:validate": "node scripts/docs/validate-docs.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.3.1",
+    "lucide-static": "^1.24.0",
+    "sharp": "^0.35.0",
+    "tsx": "^4.20.6",
+    "typescript": "~5.9.0",
+    "vite": "^8.2.0",
+    "vitest": "^4.1.11"
+  }
+}

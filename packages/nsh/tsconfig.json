@@ -1,0 +1,15 @@
+{
+  "extends": "./.nsh/tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "skipLibCheck": true,
+    "paths": {
+      "nsh": ["./.nsh/types/nsh/index.d.ts"],
+      "nsh/*": ["./.nsh/types/nsh/*.d.ts"],
+      "*": ["./.nsh/types/*.d.ts"],
+      "@/*": ["./shared/*"]
+    }
+  },
+  "include": ["*.ts", "*.tsx", "kit/*.ts", "kit/*.tsx"],
+  "exclude": ["*.test.ts", "*.test.tsx", "kit/*.test.ts", "kit/test-signals.ts", "vitest.config.ts", "vitest.radashi-setup.ts", "tests"]
+}

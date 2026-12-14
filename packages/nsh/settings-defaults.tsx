@@ -1,0 +1,118 @@
+import { platform, Text, View, type ViewRef } from 'nsh';
+import { parseModelIdentifier } from './shared/lib/modelIdentifier';
+import { t } from './i18n';
+import { record, text, type Row } from './model';
+import type { SettingsRoute } from './settings';
+import { type ModelRef, type PickerModel } from './chat-models-helpers';
+import { ModelPicker } from './model-picker';
+import { rankSettingsAgentSelectItems, settingsCatalogModels, settingsDefaultModelPatch, settingsSummaryDefaults, settingsSummaryPrompts, settingsVisibleAgents } from './settings-defaults-core';
+import { createStore, SettingsActionButton, SettingsCodeEditor, SettingsConfirmButton, SettingsFeedback, SettingsGroup, SettingsRow, SettingsSelect, settingsPageLifetime, settingsPalette, settingsType, type SettingsOperation } from './settings-controls';
+import { readSettingsCollection, settingsObject } from './settings-protocol';
+import { SettingsTarget } from './settings-target';
+
+const isDesktop = () => platform?.desktop === true;
+
+const PROMPT_FIELDS = [
+  { key: 'summaryCommitPrompt', id: 'summary-ai.commit-prompt', label: 'settings.gcode.defaults.summary.commitPrompt' },
+  { key: 'summarySessionTitlePrompt', id: 'summary-ai.title-prompt', label: 'settings.gcode.defaults.summary.sessionTitlePrompt' },
+] as const;
+
+/** Defaults are Host-wide; summary-ai now surfaces both global defaults and summary AI in one place. */
+export function SettingsDefaults(props: SettingsRoute & { directory?: string; onReveal?: (node: ViewRef) => void }) {
+  const showSummary = props.page === 'summary-ai';
+  const showGlobalDefaults = props.page === 'summary-ai' || props.page === 'sessions';
+  const state = settingsPageLifetime(), directory = props.directory;
+  const [s, setS] = createStore({ settings: {} as Row, providers: [] as Row[], models: [] as PickerModel[], agents: [] as Row[], catalogBusy: false, catalogReady: false, agentsReady: false, prompts: { ...settingsSummaryDefaults }, savedPrompts: { ...settingsSummaryDefaults } });
+  const defaultModelValue = () => text(s.settings().defaultModel);
+  const summaryModelRef = (): ModelRef => ({ providerID: text(s.settings().summaryProviderID), modelID: text(s.settings().summaryModelID) });
+  const defaultModelRef = (): ModelRef => {
+    const parsed = parseModelIdentifier(defaultModelValue());
+    const variant = text(s.settings().defaultVariant) || parsed?.variant || '';
+    return { providerID: parsed?.providerId || '', modelID: parsed?.modelId || '', ...(variant ? { variant } : {}) };
+  };
+  const promptsDirty = () => Object.keys(settingsSummaryDefaults).some(k => s.prompts()[k as keyof typeof settingsSummaryDefaults] !== s.savedPrompts()[k as keyof typeof settingsSummaryDefaults]);
+
+  async function loadCatalog(op: SettingsOperation | null = state.operation()) {
+    if (!op?.current() || s.catalogBusy()) return;
+    setS('catalogBusy', true);
+    const [mRes, aRes] = await Promise.allSettled([
+      Promise.all([
+        op.request('/api/config/settings').then(settingsObject),
+        readSettingsCollection(op.request, 'providers', directory),
+      ]).then(([prefs, providers]) => ({ providers, models: settingsCatalogModels(providers, prefs) })),
+      showGlobalDefaults ? op.request(`/api/agent${directory ? `?location%5Bdirectory%5D=${encodeURIComponent(directory)}` : ''}`).then(settingsVisibleAgents) : Promise.resolve([]),
+    ]);
+    if (!op.current()) return;
+    // A failed catalog keeps its picker disabled; the page does not print a bare "unavailable" line.
+    setS({ ...(mRes.status === 'fulfilled' ? { providers: mRes.value.providers, models: mRes.value.models, catalogReady: true } : {}), ...(aRes.status === 'fulfilled' ? { agents: aRes.value, agentsReady: true } : {}), catalogBusy: false });
+  }
+  async function load(op: SettingsOperation | null = state.operation()) {
+    if (!op?.current()) return;
+    await state.perform(async lane => {
+      const value = settingsObject(await lane.request('/api/config/settings'));
+      if (!lane.current()) return;
+      const initial = promptsDirty() ? null : settingsSummaryPrompts(value);
+      setS({ settings: value, ...(initial ? { prompts: initial, savedPrompts: initial } : {}) });
+      state.ready.set(true);
+    }, op);
+    if (state.ready()) await loadCatalog(op);
+  }
+  void load();
+  state.observeOperation(op => { setS('catalogBusy', false); if (op) void load(op); });
+
+  const savePatch = (patch: Row, op: SettingsOperation | null = state.operation()) => !op?.current() ? Promise.resolve() : state.perform(async lane => {
+    await lane.transaction('/api/config/settings', 'PUT', patch);
+    if (lane.current()) { setS('settings', { ...s.settings(), ...patch }); state.notice.set(t('filesView.editor.saved')); }
+  }, op);
+  const busy = () => state.busy() || !state.ready();
+  const renderModelPicker = (isSummary: boolean) => (
+    <ModelPicker
+      testID={isSummary ? 'settings-summary-model' : 'settings-defaults-model'}
+      value={isSummary ? summaryModelRef() : defaultModelRef()}
+      directory={isSummary ? undefined : directory}
+      providers={s.providers()}
+      providersReady={s.catalogReady()}
+      loading={s.catalogBusy()}
+      reload={() => loadCatalog()}
+      current={state.current}
+      request={(...args) => { const lane = state.operation(); return lane?.current() ? lane.request(...args) : Promise.reject(new Error('Runtime changed')); }}
+      disabled={busy() || !s.catalogReady() || s.catalogBusy()}
+      showVariants={!isSummary}
+      allowClear
+      emptyLabel={t(isSummary ? 'settings.gcode.defaults.summary.providerModelDefault' : 'settings.agents.modelSelector.notSelected')}
+      accessibilityLabel={t(isSummary ? 'settings.gcode.defaults.summary.providerModel' : 'settings.gcode.defaults.field.defaultModel')}
+      onChange={next => {
+        const value = next.providerID && next.modelID ? `${next.providerID}/${next.modelID}` : '';
+        void savePatch(settingsDefaultModelPatch(value, s.models(), isSummary, next.variant));
+      }}
+    />
+  );
+  const testConnection = () => { void state.perform(async op => { const r = record(await op.request('/api/small-model/test', 'POST', { mode: 'provider', providerID: text(s.settings().summaryProviderID), modelID: text(s.settings().summaryModelID) })); if (r.ok !== true) throw new Error(t('settings.gcode.defaults.summary.testError.provider', { code: text(r.code) || 'generation_failed' })); if (op.current()) state.notice.set(t('settings.gcode.defaults.summary.testConnectionOk')); }); };
+
+  return <View class="gap-5">
+    <SettingsFeedback state={state} />
+    <If when={state.ready() && showGlobalDefaults}><SettingsGroup label={t('settings.gcode.defaults.title')}>
+      <SettingsTarget id="sessions.default-model" target={props.target === 'sessions.default-thinking' ? 'sessions.default-model' : props.target} onReveal={props.onReveal}><SettingsRow label={t('settings.gcode.defaults.field.defaultModel')}>{renderModelPicker(false)}</SettingsRow></SettingsTarget>
+      <SettingsTarget id="sessions.default-agent" target={props.target} onReveal={props.onReveal}><SettingsRow separated label={t('settings.gcode.defaults.field.defaultAgent')}>
+        <SettingsSelect testID="settings-defaults-agent" label={t('settings.gcode.defaults.field.defaultAgent')} value={s.agents().some(a => a.name === s.settings().defaultAgent) ? text(s.settings().defaultAgent) : ''} items={[{ value: '', title: t('chat.modelControls.default') }, ...s.agents().map(a => ({ value: text(a.name), title: text(a.name) }))]} searchable searchResults={(q, items) => rankSettingsAgentSelectItems(q, items, s.agents())} disabled={busy() || !s.agentsReady() || s.catalogBusy()} onChange={v => { if (!v || s.agents().some(a => a.name === v)) void savePatch({ defaultAgent: v }); }} />
+      </SettingsRow></SettingsTarget>
+    </SettingsGroup></If>
+    <If when={state.ready() && showSummary}>
+      <SettingsGroup label={t('settings.page.summaryAI.title')}><SettingsTarget id="summary-ai.configuration" target={props.target} onReveal={props.onReveal}><SettingsRow label={t('settings.gcode.defaults.summary.providerModel')} layout={isDesktop() ? 'inline' : 'stacked'}><View class="flex-row flex-wrap items-center justify-end gap-2">
+        {renderModelPicker(true)}
+        <SettingsTarget id="summary-ai.test-connection" target={props.target} onReveal={props.onReveal}><SettingsActionButton compact disabled={busy()} label={t(state.busy() ? 'settings.gcode.defaults.summary.testingConnection' : 'settings.gcode.defaults.summary.testConnection')} onPress={testConnection} /></SettingsTarget>
+      </View></SettingsRow></SettingsTarget></SettingsGroup>
+      <SettingsGroup label={t('settings.gcode.defaults.summary.promptTitle')} actions={<SettingsConfirmButton testID="settings-summary-save-prompts" label={t('settings.gcode.defaults.summary.save')} disabled={busy() || !promptsDirty()} onPress={() => { void state.perform(async op => { const patch = { ...s.prompts() }; await op.transaction('/api/config/settings', 'PUT', patch); if (op.current()) { setS('savedPrompts', patch); state.notice.set(t('filesView.editor.saved')); } }); }} />}>
+        <Each of={PROMPT_FIELDS}>{(f, i) => <SettingsTarget id={f().id} target={props.target} onReveal={props.onReveal}><SettingsRow separated={i() > 0} layout="stacked">
+          <View class="flex-col w-full" style={{ gap: 10, paddingVertical: 4 }}>
+            <View class="flex-row items-center justify-between gap-3 w-full">
+              <Text style={{ ...settingsType('label'), color: settingsPalette().label }}>{t(f().label)}</Text>
+              <SettingsActionButton compact disabled={busy()} label={t('settings.common.actions.reset')} onPress={() => setS('prompts', { ...s.prompts(), [f().key]: settingsSummaryDefaults[f().key] })} />
+            </View>
+            <SettingsCodeEditor testID={`settings-basics-${f().key}`} accessibilityLabel={t(f().label)} language="markdown" variant="inset" minRows={4} maxRows={10} maxHeight={220} disabled={busy()} value={s.prompts()[f().key]} onChange={v => setS('prompts', { ...s.prompts(), [f().key]: v })} />
+          </View>
+        </SettingsRow></SettingsTarget>}</Each>
+      </SettingsGroup>
+    </If>
+  </View>;
+}

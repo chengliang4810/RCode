@@ -1,0 +1,357 @@
+use super::{encode, stream::Stream, Delta, Error, Protocol, Reply, Request, Usage};
+use reqwest::{
+    header::{HeaderValue, ACCEPT},
+    redirect::Policy,
+    RequestBuilder, Response, Url,
+};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+type Sleep = Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
+const RETRY_DELAYS: [u64; 3] = [2, 4, 8];
+
+fn retry_delay(response: &Response, fallback: Duration) -> Option<Duration> {
+    let headers = response.headers();
+    let retry = match headers.get("x-should-retry").and_then(|v| v.to_str().ok()) {
+        Some("false") => false,
+        Some("true") => true,
+        _ => matches!(response.status().as_u16(), 408 | 409 | 429 | 500..=599),
+    };
+    if !retry {
+        return None;
+    }
+    for (name, scale) in [("retry-after-ms", 0.001), ("retry-after", 1.0)] {
+        let Some(delay) = headers
+            .get(name)
+            .and_then(|v| v.to_str().ok()?.parse::<f64>().ok())
+        else {
+            continue;
+        };
+        let seconds = delay * scale;
+        if seconds.is_finite() && seconds >= 0.0 {
+            return (seconds <= 60.0).then(|| Duration::from_secs_f64(seconds));
+        }
+    }
+    Some(fallback)
+}
+
+fn suffix(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::Chat => "/chat/completions",
+        Protocol::Responses => "/responses",
+        Protocol::Anthropic => "/messages",
+    }
+}
+
+fn version_suffix(base: &str) -> &'static str {
+    match base.split_once("://") {
+        Some((_, resource)) if resource.ends_with("/v1") => "",
+        _ => "/v1",
+    }
+}
+
+pub(crate) fn normalize(protocol: Protocol, base_url: &str) -> Result<String, Error> {
+    let exact = base_url.ends_with('#');
+    let raw = base_url.strip_suffix('#').unwrap_or(base_url);
+    let url = Url::parse(raw).map_err(|_| Error::Address)?;
+    let (scheme, authority) = raw.split_once("://").ok_or(Error::Address)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !scheme.eq_ignore_ascii_case(url.scheme())
+        || authority.starts_with(['/', '?'])
+        || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || raw.contains('#')
+        || raw.contains(char::is_whitespace)
+        || raw.contains(char::is_control)
+        || raw.contains('\\')
+    {
+        return Err(Error::Address);
+    }
+    if exact {
+        return Ok(base_url.to_owned());
+    }
+    let (path, query) = raw.split_at(raw.find('?').unwrap_or(raw.len()));
+    let path = path.trim_end_matches('/');
+    let resource = &path[scheme.len() + 3..];
+    for endpoint in ["/models", "/chat/completions", "/responses", "/messages"] {
+        if resource.ends_with(endpoint) {
+            if endpoint != "/models" && endpoint != suffix(protocol) {
+                return Err(Error::Address);
+            }
+            let base = path[..path.len() - endpoint.len()].trim_end_matches('/');
+            let version = version_suffix(base);
+            return Ok(format!("{base}{version}{query}"));
+        }
+    }
+    Ok(format!("{path}{query}"))
+}
+
+pub fn endpoints(protocol: Protocol, base_url: &str) -> Result<(String, Option<String>), Error> {
+    let base = normalize(protocol, base_url)?;
+    if let Some(raw) = base.strip_suffix('#') {
+        return Ok((raw.to_owned(), None));
+    }
+    let (path, query) = base.split_at(base.find('?').unwrap_or(base.len()));
+    let version = version_suffix(path);
+    let suffix = suffix(protocol);
+    Ok((
+        format!("{path}{version}{suffix}{query}"),
+        Some(format!("{path}{version}/models{query}")),
+    ))
+}
+
+#[derive(Clone)]
+pub struct Client {
+    pub(crate) connection_id: Option<String>,
+    http: reqwest::Client,
+    protocol: Protocol,
+    inference: String,
+    catalog: Option<String>,
+    credential: Option<HeaderValue>,
+    image_input: bool,
+    tool_call: bool,
+    sleep: Option<Sleep>,
+    interrupted: Option<Arc<Mutex<Vec<Usage>>>>,
+}
+fn network(e: reqwest::Error) -> Error {
+    if e.is_timeout() {
+        Error::Timeout
+    } else {
+        Error::Transport
+    }
+}
+impl Client {
+    pub fn track_interrupted_usage(mut self) -> Self {
+        self.interrupted = Some(Arc::default());
+        self
+    }
+
+    pub fn take_interrupted_usage(&self) -> Vec<Usage> {
+        self.interrupted
+            .as_ref()
+            .map(|sink| std::mem::take(&mut *sink.lock().unwrap_or_else(|e| e.into_inner())))
+            .unwrap_or_default()
+    }
+
+    pub fn with_retry<F: Future<Output = ()> + Send + 'static>(
+        mut self,
+        sleep: fn(Duration) -> F,
+    ) -> Self {
+        self.sleep = Some(Arc::new(move |delay| Box::pin(sleep(delay))));
+        self
+    }
+    pub fn connection_id(&self) -> Option<&str> {
+        self.connection_id.as_deref()
+    }
+
+    pub fn with_image_input(mut self, enabled: bool) -> Self {
+        self.image_input = enabled;
+        self
+    }
+    pub fn supports_images(&self) -> bool {
+        self.image_input
+    }
+    pub fn with_tool_call(mut self, enabled: bool) -> Self {
+        self.tool_call = enabled;
+        self
+    }
+    pub fn supports_tools(&self) -> bool {
+        self.tool_call
+    }
+    pub fn protocol(&self) -> Protocol {
+        self.protocol
+    }
+    pub fn new(protocol: Protocol, base_url: &str, key: &str) -> Result<Self, Error> {
+        let (inference, catalog) = endpoints(protocol, base_url)?;
+        let credential = if key.is_empty() {
+            None
+        } else {
+            let raw = if protocol == Protocol::Anthropic {
+                key.to_string()
+            } else {
+                format!("Bearer {key}")
+            };
+            let mut value = HeaderValue::from_str(&raw).map_err(|_| Error::InvalidRequest)?;
+            value.set_sensitive(true);
+            Some(value)
+        };
+        let http = gcode_network::client()
+            .redirect(Policy::none())
+            .connect_timeout(Duration::from_secs(20))
+            .read_timeout(Duration::from_secs(120))
+            .build()
+            .map_err(network)?;
+        Ok(Self {
+            http,
+            protocol,
+            inference,
+            catalog,
+            credential,
+            image_input: true,
+            tool_call: true,
+            sleep: None,
+            interrupted: None,
+            connection_id: None,
+        })
+    }
+    async fn send(&self, mut request: RequestBuilder) -> Result<Response, Error> {
+        let header = if self.protocol == Protocol::Anthropic {
+            request = request.header("anthropic-version", "2023-06-01");
+            "x-api-key"
+        } else {
+            "authorization"
+        };
+        if let Some(value) = &self.credential {
+            request = request.header(header, value)
+        }
+        request.send().await.map_err(network)
+    }
+    pub async fn models(&self) -> Result<Vec<String>, Error> {
+        #[derive(serde::Deserialize)]
+        struct Catalog {
+            data: Vec<Option<Model>>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Model {
+            id: Option<String>,
+        }
+        let target = self.catalog.as_ref().ok_or(Error::ModelsDisabled)?;
+        let mut res = self
+            .send(self.http.get(target).timeout(Duration::from_secs(30)))
+            .await?;
+        if !res.status().is_success() {
+            return Err(Error::Status(res.status().as_u16()));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = res.chunk().await.map_err(network)? {
+            if bytes.len() + chunk.len() > 16 * 1024 * 1024 {
+                return Err(Error::TooLarge);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| Error::Malformed)?;
+        let mut ids: Vec<_> = catalog
+            .data
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.id)
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        Ok(ids)
+    }
+    pub async fn stream(
+        &self,
+        input: &Request,
+        mut emit: impl FnMut(Delta),
+    ) -> Result<Reply, Error> {
+        let body = encode::body(self.protocol, input, self.image_input, self.tool_call)?;
+        let mut backoff = RETRY_DELAYS.into_iter().map(Duration::from_secs);
+        loop {
+            let mut emitted = false;
+            let mut delay = backoff.next();
+            let response = self
+                .send(
+                    self.http
+                        .post(&self.inference)
+                        .header(ACCEPT, "text/event-stream")
+                        .json(&body),
+                )
+                .await;
+            let result = match response {
+                Ok(response) if !response.status().is_success() => {
+                    delay = delay.and_then(|d| retry_delay(&response, d));
+                    Err(Error::Status(response.status().as_u16()))
+                }
+                Ok(response) => {
+                    self.read_stream(response, |delta| {
+                        emitted = true;
+                        emit(delta);
+                    })
+                    .await
+                }
+                Err(error) => Err(error),
+            };
+            match (result, delay, &self.sleep) {
+                (
+                    Err(Error::Transport | Error::Timeout | Error::Interrupted | Error::Status(_)),
+                    Some(wait),
+                    Some(sleep),
+                ) if !emitted => {
+                    sleep(wait).await;
+                }
+                (result, _, _) => return result,
+            }
+        }
+    }
+
+    async fn read_stream(
+        &self,
+        mut response: Response,
+        mut emit: impl FnMut(Delta),
+    ) -> Result<Reply, Error> {
+        let mut stream = Stream::new(self.protocol, self.interrupted.clone());
+        let mut line = Vec::new();
+        let mut data = String::new();
+        let mut size = 0;
+        let mut previous_cr = false;
+        let mut first_line = true;
+        let mut error_event = false;
+        while let Some(chunk) = response.chunk().await.map_err(network)? {
+            size += chunk.len();
+            if size > 64 * 1024 * 1024 {
+                return Err(Error::TooLarge);
+            }
+            for b in chunk {
+                if b == b'\n' && previous_cr {
+                    previous_cr = false;
+                    continue;
+                }
+                previous_cr = b == b'\r';
+                if b != b'\n' && !previous_cr {
+                    line.push(b);
+                    continue;
+                }
+                if first_line {
+                    first_line = false;
+                    if line.starts_with(b"\xef\xbb\xbf") {
+                        line.drain(..3);
+                    }
+                }
+                if line.is_empty() {
+                    if !data.is_empty() && stream.event(&data, error_event, &mut emit)? {
+                        return stream.finish();
+                    }
+                    error_event = false;
+                    data.clear();
+                } else if let Some(field) = line.strip_prefix(b"event:") {
+                    error_event = matches!(
+                        field.trim_ascii(),
+                        b"error" | b"response.failed" | b"response.cancelled"
+                    );
+                } else if let Some(field) = line.strip_prefix(b"data:") {
+                    if !data.is_empty() {
+                        data.push('\n')
+                    }
+                    data.push_str(
+                        std::str::from_utf8(field.strip_prefix(b" ").unwrap_or(field))
+                            .map_err(|_| Error::Malformed)?,
+                    );
+                }
+                line.clear();
+            }
+        }
+        if line.is_empty() && !data.is_empty() && stream.event(&data, error_event, &mut emit)? {
+            return stream.finish();
+        }
+        Err(Error::Interrupted)
+    }
+}

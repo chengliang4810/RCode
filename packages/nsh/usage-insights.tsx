@@ -1,0 +1,424 @@
+import { Canvas, cleanup, computed, effect, locale, PanResponder, platform, reduceMotion, Scroll, Text, untracked, View, windowSize, type JSX, type ScrollRef, type TextStyle, type ViewStyle } from 'nsh';
+import { colorScheme } from './appearance-colors';
+import { Button } from 'nsh/base';
+import { language, t } from './i18n';
+import { chatPressFeedback } from './chat-haptics';
+import { Icon } from './Icon';
+import { createActive, createPullToRefresh, createScopeLane, createStore, createTimeout } from './kit';
+import { UsageBrandTile } from './usage-brand-mark';
+import { loadUsageCurrencyPreference, setUsageDisplayCurrency, usageDisplayCurrency } from './usage-currency';
+import { loadUsageInsightsCache, readCachedUsageAnalytics, usageHostCacheKeyFromLane, writeCachedUsageAnalytics } from './usage-insights-cache';
+import { NativeSheet } from './native-sheet';
+import { navigationIconActionClass } from './navigation-actions';
+import { createOuterHeaderCollapse, OuterHeader, OuterHeaderAction } from './outer-header';
+import { outerHeaderContentTop } from './outer-header-core';
+import { buildModelProviderIndex, resolveUsageSeriesSwatch, type UsageSeriesColorInput } from './shared/lib/usage/seriesColors';
+import type { UsageAnalyticsBucket, UsageAnalyticsCurrency, UsageAnalyticsHeatmapCell, UsageAnalyticsRange } from './shared/types/usageAnalytics';
+import type { SettingsCallbacks, SettingsRoute } from './settings';
+import { SettingsPageActions, SettingsSheetLoading, settingsPageContent } from './settings-controls';
+import {
+  createUsageInsightsController, formatInsightsCompact, formatInsightsCompactOrbCurrency,
+  formatInsightsCurrency, formatInsightsDelta, formatInsightsShare,
+  resolveScrubSlotIndex, resolveHeatmapGridCell, resolveHeatmapWeekDay, summarizeSeriesShares,
+  type UsageSeriesShare,
+} from './usage-insights-core';
+
+const intlLocale = () => (language() === 'system' ? locale() : language()), androidUsage = platform.os === 'android';
+const usageFontSize = (size: number) => (androidUsage ? Math.max(10, Math.round(size * 0.9 * 2) / 2) : size);
+const iosShadow = (boxShadow: string | undefined): ViewStyle => (platform.os === 'android' || !boxShadow ? {} : { boxShadow });
+const linear = (pair: readonly [string, string], angle = '180deg') => `linear-gradient(${angle}, ${pair[0]}, ${pair[1]})`;
+const txt = (size: number, color: string, extra?: TextStyle): TextStyle => ({ fontSize: usageFontSize(size), color, ...extra });
+const TABULAR: TextStyle = { fontVariant: ['tabular-nums'] }, ONE_LINE: TextStyle = { numberOfLines: 1 };
+
+/** Dedicated Usage palette ported 1:1 from docs/mockups/usage-insights.eficy and .gcode-usage.is-ios. */
+const INSIGHTS_LIGHT = {
+  bg: '#f2f2f7', card: '#ffffff', cardBd: 'rgba(15, 23, 42, 0.09)', cardUrgentBd: 'rgba(171, 111, 5, 0.44)', cardShadow: '0 10px 30px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.7)',
+  l1: '#16181f', l2: 'rgba(22, 24, 31, 0.6)', l3: 'rgba(22, 24, 31, 0.38)', sep: 'rgba(15, 23, 42, 0.08)', fill: 'rgba(15, 23, 42, 0.045)', fill2: 'rgba(15, 23, 42, 0.075)', segBg: 'rgba(15, 23, 42, 0.06)',
+  segThumb: '#ffffff', segThumbBd: 'rgba(15, 23, 42, 0.06)', segThumbShadow: '0 1px 4px rgba(0, 0, 0, 0.14)', chipThumbShadow: '0 1px 2px rgba(0, 0, 0, 0.12)',
+  accent: '#1677e5', accent2: '#3b9eff', accentText: '#0f63c4', accentBg: 'rgba(22, 119, 229, 0.1)', good: '#16a34a', goodBg: 'rgba(22, 163, 74, 0.11)', warn: '#c27c00', warnBg: 'rgba(255, 199, 61, 0.18)', crit: '#e0384b', critBg: 'rgba(224, 56, 75, 0.1)',
+  hm: ['#ebedf0', '#c6dcf7', '#86b7ef', '#2f86e6', '#0b5cc0'] as readonly [string, string, string, string, string],
+  gradients: [['#5aa9ff', '#1f6fe5'], ['#ffb067', '#f06a1f'], ['#5be08a', '#16a34a'], ['#c08bff', '#8b45f0'], ['#ffd45c', '#d69a00'], ['#a5afc0', '#64748b']] as readonly (readonly [string, string])[],
+  heroWash: 'linear-gradient(155deg, rgba(90, 169, 255, 0.18) 0%, rgba(255, 255, 255, 0) 46%, rgba(255, 176, 103, 0.14) 100%)', heatWash: 'linear-gradient(160deg, rgba(22, 119, 229, 0.09) 0%, rgba(255, 255, 255, 0) 55%)', urgentWash: 'linear-gradient(200deg, rgba(224, 56, 75, 0.1) 0%, rgba(255, 255, 255, 0) 50%)',
+};
+type InsightsPalette = typeof INSIGHTS_LIGHT;
+const INSIGHTS_DARK: InsightsPalette = {
+  bg: '#000000', card: '#1c1c1e', cardBd: 'rgba(255, 255, 255, 0.08)', cardUrgentBd: 'rgba(255, 206, 83, 0.43)', cardShadow: '0 16px 40px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+  l1: '#eef0f6', l2: 'rgba(238, 240, 246, 0.58)', l3: 'rgba(238, 240, 246, 0.34)', sep: 'rgba(255, 255, 255, 0.08)', fill: 'rgba(255, 255, 255, 0.05)', fill2: 'rgba(255, 255, 255, 0.08)', segBg: 'rgba(255, 255, 255, 0.05)',
+  segThumb: 'rgba(255, 255, 255, 0.11)', segThumbBd: 'rgba(255, 255, 255, 0.06)', segThumbShadow: '0 1px 4px rgba(0, 0, 0, 0.2)', chipThumbShadow: '0 1px 2px rgba(0, 0, 0, 0.14)',
+  accent: '#3b9eff', accent2: '#68b5ff', accentText: '#68b5ff', accentBg: 'rgba(59, 158, 255, 0.14)', good: '#45de6b', goodBg: 'rgba(69, 222, 107, 0.13)', warn: '#ffc73d', warnBg: 'rgba(255, 199, 61, 0.14)', crit: '#ff6b7a', critBg: 'rgba(255, 107, 122, 0.14)',
+  hm: ['#2b2d31', '#0b3765', '#07539c', '#1685e9', '#68b5ff'],
+  gradients: [['#7cc0ff', '#2f8bff'], ['#ffc08a', '#ff8a3d'], ['#7af0a2', '#2fc766'], ['#d3a8ff', '#a863ff'], ['#ffe07a', '#f2b300'], ['#b8c2d6', '#7c879c']],
+  heroWash: 'linear-gradient(155deg, rgba(47, 139, 255, 0.28) 0%, rgba(28, 28, 30, 0) 50%, rgba(168, 99, 255, 0.2) 100%)', heatWash: 'linear-gradient(160deg, rgba(59, 158, 255, 0.16) 0%, rgba(28, 28, 30, 0) 55%)', urgentWash: 'linear-gradient(200deg, rgba(255, 107, 122, 0.18) 0%, rgba(28, 28, 30, 0) 50%)',
+};
+
+const isDark = () => colorScheme() === 'dark', u = (): InsightsPalette => (isDark() ? INSIGHTS_DARK : INSIGHTS_LIGHT);
+const isDesktop = () => platform?.desktop === true;
+const cardSurface = (radius: number, urgent = false): ViewStyle => ({
+  backgroundColor: u().card, borderWidth: urgent ? 1 : 0.5, borderColor: urgent ? u().cardUrgentBd : u().cardBd, borderRadius: isDesktop() && radius >= 20 ? 12 : radius,
+  ...(platform.os === 'android' || isDesktop() ? {} : { borderCurve: 'continuous' as const, boxShadow: u().cardShadow }),
+});
+const seriesGradient = (input: UsageSeriesColorInput): readonly [string, string] => resolveUsageSeriesSwatch(input, isDark()).gradient;
+const pillTag = (bg: string, children: JSX.Element, extra?: ViewStyle) => <View class="flex-row items-center" style={{ borderRadius: 999, backgroundColor: bg, ...extra }}>{children}</View>;
+const NoticeBox = (props: { kind: 'dashed' | 'error'; text: string; height?: number }) => {
+  const err = () => props.kind === 'error';
+  return <View class={props.height ? 'items-center justify-center' : undefined} style={err() ? { paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10, backgroundColor: u().critBg } : { ...(props.height ? { height: props.height, borderRadius: 14 } : { paddingVertical: 14, paddingHorizontal: 12, borderRadius: 10 }), borderWidth: 0.5, borderStyle: 'dashed', borderColor: u().sep }}><Text style={txt(12, err() ? u().crit : u().l3, err() ? undefined : { textAlign: 'center' })}>{props.text}</Text></View>;
+};
+const RANGES = ['today', '7d', '30d', '90d'] as const, BREAKDOWN_KEYS = ['provider', 'model', 'project'] as const;
+function buildHeatmapWeeks(cells: UsageAnalyticsHeatmapCell[]): Array<Array<UsageAnalyticsHeatmapCell | null>> {
+  if (!cells.length) return [];
+  const slots: Array<UsageAnalyticsHeatmapCell | null> = [...Array<null>(new Date(`${cells[0].date}T00:00:00Z`).getUTCDay()).fill(null), ...cells];
+  while (slots.length % 7) slots.push(null);
+  return Array.from({ length: slots.length / 7 }, (_, i) => slots.slice(i * 7, i * 7 + 7));
+}
+const applySelection = <T,>(cur: T | null, next: T, toggle: boolean, commit: (v: T | null) => void) => {
+  if (toggle && cur === next) { commit(null); chatPressFeedback(); } else if (cur !== next) { commit(next); chatPressFeedback(); }
+};
+
+/** Shared horizontal drag-to-scrub PanResponder + tap guard for SpendBarPlot and YearHeatmap. */
+function createChartScrubPan(opts: { enabled?: () => boolean; onPoint: (x: number, y: number, toggle: boolean) => void }) {
+  let ox = 0, oy = 0, px = 0, py = 0, started = false, scrubbed = false, suppressUntil = 0;
+  const start = (e: { locationX: number; locationY: number; pageX: number; pageY: number }) => { ox = e.locationX; oy = e.locationY; px = e.pageX; py = e.pageY; started = true; scrubbed = false; };
+  const point = (e: { locationX: number; locationY: number; pageX: number; pageY: number }) => opts.onPoint(started ? ox + (e.pageX - px) : e.locationX, started ? oy + (e.pageY - py) : e.locationY, false);
+  const end = () => { started = false; suppressUntil = performance.now() + 80; };
+  const responder = PanResponder.create({
+    onStartShouldSetPanResponder: (e) => { start(e); return false; },
+    onMoveShouldSetPanResponder: (_, g) => (opts.enabled?.() ?? true) && g.numberActiveTouches === 1 && Math.abs(g.dx) > 4 && Math.abs(g.dx) > Math.abs(g.dy),
+    onPanResponderGrant: (e) => { scrubbed = true; point(e); }, onPanResponderMove: (e, g) => { if (g.numberActiveTouches === 1) point(e); },
+    onPanResponderRelease: end, onPanResponderTerminate: end, onPanResponderTerminationRequest: () => false, onShouldBlockNativeResponder: () => true,
+  });
+  return { panHandlers: responder.panHandlers, onTouchStart: start, onPress: (e: { position: { x: number; y: number } }) => { if (scrubbed || performance.now() < suppressUntil) { scrubbed = false; return; } opts.onPoint(e.position.x, e.position.y, true); } };
+}
+
+type ChartSeries = UsageSeriesShare & { gradient: readonly [string, string] };
+type CanvasContext = Parameters<Parameters<typeof Canvas>[0]['draw']>[0];
+type BreakdownRow = { key: string; seriesKey: string; label: string; unpricedCalls?: number; costUsd: number; tokens: number; share: number; providerId: string | null; selected: boolean; disabled: boolean; onPress: () => void };
+
+function PillGroup<T extends string>(props: {
+  items: readonly T[]; value: () => T; label: (item: T) => string; onChange: (item: T) => void; testID?: (item: T) => string; containerTestID?: string;
+  stretch?: boolean; compact?: boolean; height?: number; px?: number; radius?: number; trackBg?: 'fill' | 'fill2'; fontSize?: number; inactiveWeight?: '400' | '500'; badge?: (item: T) => { count: number; warn?: boolean } | null;
+}) {
+  return <View testID={props.containerTestID} class={props.stretch ? 'flex-row' : 'flex-row items-center'} style={{ padding: props.stretch ? 3 : props.compact ? 2 : 2.5, borderRadius: props.stretch ? 12 : props.compact ? 8 : 11, backgroundColor: props.trackBg === 'fill' ? u().fill : u().fill2, gap: props.stretch ? 2 : 1, flexShrink: props.stretch ? undefined : 0 }}>
+    <Each of={props.items} key={item => item}>{(item) => {
+      const selected = computed(() => props.value() === item()), badge = () => props.badge?.(item()) ?? null;
+      return <Button testID={props.testID?.(item())} class={props.stretch ? 'flex-1 items-center justify-center' : 'flex-row items-center justify-center'} style={{ height: props.height ?? (props.stretch ? 34 : 26), paddingHorizontal: props.stretch ? undefined : (props.px ?? 9), borderRadius: props.radius ?? (props.stretch ? 9 : props.compact ? 6 : 8.5), gap: badge() ? 4 : undefined, backgroundColor: selected() ? u().segThumb : 'transparent', ...iosShadow(selected() ? u().chipThumbShadow : undefined) }} accessibilityState={{ selected: selected() }} onPress={() => props.onChange(item())}>
+        <Text style={txt(props.fontSize ?? (props.stretch ? 14 : 12), selected() ? u().l1 : u().l2, { fontWeight: selected() ? '600' : (props.inactiveWeight ?? '500') })}>{props.label(item())}</Text>
+        <If when={!!badge() && badge()!.count > 0}>{() => pillTag(badge()?.warn ? u().warnBg : u().fill2, <Text style={txt(10, badge()?.warn ? u().warn : u().l2, { fontWeight: '600', ...TABULAR })}>{badge()?.count}</Text>, { minWidth: 15, height: 15, paddingHorizontal: 4, justifyContent: 'center' })}</If>
+      </Button>;
+    }}</Each>
+  </View>;
+}
+
+const SPEND_PLOT_HEIGHT = 128, SPEND_AXIS_WIDTH = 44;
+function SpendBarPlot(props: { buckets: () => UsageAnalyticsBucket[]; series: () => ChartSeries[]; selectedTs: () => number | null; onSelect: (ts: number | null) => void; formatAxis: (usd: number) => string; reveal: () => number }) {
+  const visibleBuckets = computed(() => { const all = props.buckets(); return all.length > 30 ? all.slice(all.length - 30) : all; });
+  const [plot, setPlot] = createStore({ width: 0 }), maxVal = computed(() => visibleBuckets().reduce((m, b) => Math.max(m, b.totalCostUsd), 0));
+  const barGap = computed(() => (visibleBuckets().length > 16 ? 3 : visibleBuckets().length > 10 ? 5 : 10)), barWidth = computed(() => (visibleBuckets().length <= 8 ? 22 : 12));
+  const ticks = computed(() => {
+    const buckets = visibleBuckets(), width = plot.width(), gap = barGap();
+    if (!width || !buckets.length) return [];
+    const step = (width + gap) / buckets.length, last = buckets.length - 1;
+    const every = buckets.length <= 8 ? 1 : buckets.length <= 24 ? 4 : 6;
+    const marks: Array<{ ts: number; label: string; center: number }> = [];
+    for (let i = 0; i <= last; i++) {
+      if (i !== last && i % every !== 0) continue;
+      const center = Math.max(16, (i + 0.5) * step - gap / 2);
+      if (marks.length && center - marks[marks.length - 1].center < 36) {
+        if (i !== last || marks[marks.length - 1].label === '00:00') continue;
+        marks.pop();
+      }
+      marks.push({ ts: buckets[i].ts, label: buckets[i].label, center });
+    }
+    return marks;
+  });
+  const pan = createChartScrubPan({ enabled: () => visibleBuckets().length > 0, onPoint: (x, _y, toggle) => { const b = visibleBuckets(), i = resolveScrubSlotIndex(x, plot.width(), b.length, barGap()); if (i !== null && b[i]) applySelection(props.selectedTs(), b[i].ts, toggle, props.onSelect); } });
+
+  return <If when={visibleBuckets().length > 0 && maxVal() > 0} else={<NoticeBox kind="dashed" height={SPEND_PLOT_HEIGHT} text={t('usageInsights.empty.noRangeData')} />}>
+    <View>
+      <View class="flex-row">
+        <View testID="usage-insights-spend-plot" accessibilityLabel={t('usageInsights.cards.spendAndTokens')} panActivation={visibleBuckets().length > 0 ? { activeOffsetX: 6, failOffsetY: 10 } : undefined} onTouchStart={pan.onTouchStart} {...pan.panHandlers} onLayout={(e) => setPlot('width', e.bounds.size.width)} onPress={pan.onPress} style={{ flex: 1, height: SPEND_PLOT_HEIGHT, position: 'relative' }}>
+          <Each of={[0, 0.5, 1] as const} key={f => f}>{(f) => <View accessible={false} style={{ position: 'absolute', left: 0, right: 0, top: Math.min(SPEND_PLOT_HEIGHT - 0.5, SPEND_PLOT_HEIGHT * f()), borderTopWidth: 0.5, borderStyle: 'dashed', borderColor: u().sep, pointerEvents: 'none' }} />}</Each>
+          <View class="flex-row items-end" style={{ height: SPEND_PLOT_HEIGHT, gap: barGap(), pointerEvents: 'none' }}>
+            <Each of={visibleBuckets()} key={b => b.ts}>{(bucket) => {
+              const selected = computed(() => props.selectedTs() === bucket().ts), height = computed(() => (maxVal() <= 0 || bucket().totalCostUsd <= 0 ? 0 : Math.max(4, Math.round((bucket().totalCostUsd / maxVal()) * SPEND_PLOT_HEIGHT * props.reveal()))));
+              const segments = computed(() => {
+                const total = bucket().totalCostUsd, series = props.series();
+                if (total <= 0 || !series.length) return [{ key: 'total', gradient: u().gradients[0], height: height() }];
+                return series.map((s) => ({ key: s.key, gradient: s.gradient, value: bucket().breakdown?.[s.key]?.costUsd ?? 0 })).filter((s) => s.value > 0).map((s) => ({ key: s.key, gradient: s.gradient, height: Math.max(2.5, (s.value / total) * height()) })).reverse();
+              });
+              return <View class="flex-1 h-full justify-end items-center" style={{ opacity: props.selectedTs() !== null && !selected() ? 0.3 : 1, backgroundColor: selected() ? u().fill : 'transparent', borderRadius: 6 }}>
+                <If when={height() > 0}><View style={{ width: '72%', maxWidth: barWidth(), height: height(), borderRadius: 99, overflow: 'hidden', justifyContent: 'flex-end', gap: 1.5, transform: [{ scaleX: selected() ? 1.16 : 1 }] }}><Each of={segments()} key={s => s.key}>{(seg) => <View style={{ width: '100%', height: seg().height, borderRadius: 2, backgroundImage: linear(seg().gradient) }} />}</Each></View></If>
+              </View>;
+            }}</Each>
+          </View>
+        </View>
+        <View class="justify-between items-end" style={{ width: SPEND_AXIS_WIDTH, height: SPEND_PLOT_HEIGHT + 12, marginTop: -6 }}>
+          <Each of={[props.formatAxis(maxVal()), props.formatAxis(maxVal() / 2), '0']} key={(_, i) => i}>{(lbl) => <Text style={txt(10.5, u().l3, { ...TABULAR, ...ONE_LINE })}>{lbl()}</Text>}</Each>
+        </View>
+      </View>
+      <View style={{ marginTop: 6, height: 15, position: 'relative' }}><Each of={ticks()} key={b => b.ts}>{(b) => <Text style={txt(11, u().l3, { ...TABULAR, ...ONE_LINE, position: 'absolute', left: b().center - 18, width: 36, textAlign: 'center' })}>{b().label}</Text>}</Each></View>
+    </View>
+  </If>;
+}
+
+const YEAR_GAP = 2.5, YEAR_CELL = 11, ZOOM_CELL = 11, ZOOM_GAP = 3.5;
+/** Full-year blue-dot activity grid drawn on one Canvas; a tap resolves to the day under the pointer. */
+function YearHeatmap(props: { cells: () => UsageAnalyticsHeatmapCell[]; activeDays: () => number; streak: () => number; formatCost: (usd: number) => string }) {
+  const [hm, setHm] = createStore({ mode: 'year' as 'year' | 'zoom', selectedDate: null as string | null, width: 0 });
+  let zoomScroll: ScrollRef | undefined;
+  const weeks = computed(() => buildHeatmapWeeks(props.cells())), columns = computed(() => Math.max(1, weeks().length));
+  const yearWindow = computed(() => { const count = Math.min(columns(), Math.max(1, Math.floor((hm.width() + YEAR_GAP) / (YEAR_CELL + YEAR_GAP)))); return { start: columns() - count, count }; });
+  const yearCell = computed(() => Math.min(YEAR_CELL * 1.3, Math.max(2, (hm.width() - YEAR_GAP * (yearWindow().count - 1)) / yearWindow().count)));
+  const zoomWidth = computed(() => columns() * (ZOOM_CELL + ZOOM_GAP) - ZOOM_GAP), peak = computed(() => props.cells().reduce((m, c) => Math.max(m, c.costUsd), 0));
+  const selected = computed(() => (hm.selectedDate() ? props.cells().find((c) => c.date === hm.selectedDate()) ?? null : null));
+  const monthFmt = computed(() => new Intl.DateTimeFormat(intlLocale(), { month: 'short', timeZone: 'UTC' })), dayFmt = computed(() => new Intl.DateTimeFormat(intlLocale(), { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }));
+  const monthMarks = (step: number, limit: number, spacing: number, start = 0, count = Infinity) => {
+    const marks: Array<{ key: string; x: number; label: string }> = []; let lastX = -Infinity;
+    weeks().slice(start, start + count).forEach((week, i) => { const first = week.find((c) => c?.date.endsWith('-01')), x = i * step; if (first && x - lastX >= spacing && x <= limit) { lastX = x; marks.push({ key: first.date, x, label: monthFmt().format(new Date(`${first.date}T00:00:00Z`)) }); } });
+    return marks;
+  };
+  const paint = (cx: CanvasContext, cell: number, gap: number, start = 0, count = Infinity) => {
+    const pal = u(), chosen = hm.selectedDate(), r = Math.max(1, cell * 0.28);
+    weeks().slice(start, start + count).forEach((week, col) => week.forEach((day, row) => {
+      if (!day) return;
+      cx.beginPath(); cx.roundRect(col * (cell + gap), row * (cell + gap), cell, cell, r); cx.fillStyle = pal.hm[day.level]; cx.fill();
+      if (day.date === chosen) { cx.lineWidth = 1.5; cx.strokeStyle = pal.l1; cx.stroke(); }
+    }));
+  };
+  const selectCell = (x: number, y: number, cell: number, gap: number, start: number, count: number, toggle: boolean) => {
+    const pos = resolveHeatmapGridCell(x, y, cell, gap, count, 7, !toggle), day = pos ? resolveHeatmapWeekDay(weeks(), start + pos.column, pos.row, !toggle) : null;
+    if (day) applySelection(hm.selectedDate(), day.date, toggle, (v) => setHm('selectedDate', v));
+  };
+  const yearPan = createChartScrubPan({ onPoint: (x, y, toggle) => { const { start, count } = yearWindow(); selectCell(x, y, yearCell(), YEAR_GAP, start, count, toggle); } });
+  const renderMarks = (marks: () => Array<{ key: string; x: number; label: string }>, marginTop?: number) => <View style={{ height: 15, marginTop, position: 'relative' }}><Each of={marks()} key={m => m.key}>{(m) => <Text style={txt(10, u().l3, { position: 'absolute', left: m().x, top: 0, ...ONE_LINE })}>{m().label}</Text>}</Each></View>;
+
+  return <View style={{ gap: 12 }}>
+    <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
+      <View class="flex-row items-center flex-1 min-w-0" style={{ gap: 10 }}>
+        <View class="items-center justify-center" style={{ width: 32, height: 32, borderRadius: 10, backgroundImage: linear(u().gradients[0], '145deg') }}><Icon name="fire" size={16} color="#ffffff" /></View>
+        <View class="flex-1 min-w-0">
+          <Text style={txt(16, u().l1, { fontWeight: '700', ...ONE_LINE })}>{t('usageInsights.heatmap.title')}</Text>
+          <Text style={txt(11.5, u().l2, { ...TABULAR, ...ONE_LINE })}>{t('usageInsights.heatmap.activeDays')} <Text style={{ color: u().l1, fontWeight: '600' }}>{props.activeDays()}</Text>{' · '}{t('usageInsights.heatmap.currentStreak')} <Text style={{ color: u().warn, fontWeight: '600' }}>{props.streak()}</Text></Text>
+        </View>
+      </View>
+      <PillGroup items={['year', 'zoom'] as const} value={hm.mode} label={(i) => t(i === 'year' ? 'usageInsights.heatmap.yearView' : 'usageInsights.heatmap.zoomView')} testID={(i) => `usage-insights-heatmap-${i}`} onChange={(i) => setHm('mode', i)} />
+    </View>
+    <View onLayout={(e) => setHm('width', e.bounds.size.width)}>
+      <If when={hm.width() > 0}><If when={hm.mode() === 'year'} else={
+        <Scroll horizontal scrollbar={false} scrollsToTop={false} ref={(n) => { zoomScroll = n; }} onLayout={() => zoomScroll?.scrollTo({ x: Math.max(0, zoomWidth() - hm.width()), animated: false })}>
+          <View style={{ width: zoomWidth() }}>
+            {renderMarks(() => monthMarks(ZOOM_CELL + ZOOM_GAP, zoomWidth() - 20, 30))}
+            <Canvas testID="usage-insights-heatmap-zoom-grid" accessibilityLabel={t('usageInsights.heatmap.title')} style={{ width: zoomWidth(), height: ZOOM_CELL * 7 + ZOOM_GAP * 6 }} draw={(cx) => paint(cx, ZOOM_CELL, ZOOM_GAP)} onPress={(e) => selectCell(e.position.x, e.position.y, ZOOM_CELL, ZOOM_GAP, 0, columns(), true)} />
+          </View>
+        </Scroll>
+      }>
+        <Canvas testID="usage-insights-heatmap-year-grid" accessibilityLabel={t('usageInsights.heatmap.title')} panActivation={{ activeOffsetX: 6, failOffsetY: 10 }} onTouchStart={yearPan.onTouchStart} {...yearPan.panHandlers} style={{ width: '100%', height: yearCell() * 7 + YEAR_GAP * 6 }} draw={(cx) => paint(cx, yearCell(), YEAR_GAP, yearWindow().start, yearWindow().count)} onPress={yearPan.onPress} />
+        {renderMarks(() => { const step = yearCell() + YEAR_GAP, { start, count } = yearWindow(); return monthMarks(step, hm.width() - 24, step * 4, start, count); }, 5)}
+      </If></If>
+    </View>
+    <View class="flex-row items-center justify-between" style={{ borderTopWidth: 0.5, borderTopColor: u().sep, paddingTop: 10, gap: 8 }}>
+      <If when={selected()} else={<>
+        <Text style={txt(11.5, u().l2, { flex: 1, minWidth: 0, ...TABULAR })}>{t('usageInsights.heatmap.peak')} {props.formatCost(peak())}</Text>
+        <View class="flex-row items-center" style={{ gap: 4, flexShrink: 0 }}><Text style={txt(11, u().l3)}>{t('usageInsights.heatmap.less')}</Text><Each of={[0, 1, 2, 3, 4] as const} key={l => l}>{(l) => <View style={{ width: 9, height: 9, borderRadius: 2.5, backgroundColor: u().hm[l()] }} />}</Each><Text style={txt(11, u().l3)}>{t('usageInsights.heatmap.more')}</Text></View>
+      </>}>
+        {(cell) => <Text testID="usage-insights-heatmap-day" style={txt(11.5, u().l2, { flex: 1, minWidth: 0, ...TABULAR, ...ONE_LINE })}><Text style={{ color: u().l1, fontWeight: '600' }}>{dayFmt().format(new Date(`${cell().date}T00:00:00Z`))}</Text>{' · '}{props.formatCost(cell().costUsd)}{' · '}{cell().sessions} {t('usageInsights.units.sessions')}</Text>}
+      </If>
+    </View>
+  </View>;
+}
+
+/** Currency and scope live in one sheet so the page keeps a single range control in view. */
+function UsageFilterSheet(props: {
+  open: () => boolean; onClose: () => void; currency: () => UsageAnalyticsCurrency; onCurrency: (c: UsageAnalyticsCurrency) => void;
+  providers: () => Array<{ id: string; label: string }>; provider: () => string | null; onProvider: (p: string | null) => void;
+  projects: () => Array<{ dir: string; label: string }>; project: () => string | null; onProject: (p: string | null) => void;
+}) {
+  const iconBox = (name: 'stack' | 'folder-3') => <View class="items-center justify-center" style={{ width: 26, height: 26, borderRadius: 8, backgroundColor: u().fill2 }}><Icon name={name} size={14} color={u().l2} /></View>;
+  const optionRow = (label: string, selected: boolean, first: boolean, leading: JSX.Element, onPress: () => void) => (
+    <Button class="flex-row items-center" accessibilityState={{ selected }} style={{ minHeight: 46, paddingHorizontal: 14, gap: 11, borderTopWidth: first ? 0 : 0.5, borderTopColor: u().sep }} onPress={onPress}>{leading}<Text style={txt(15, u().l1, { flex: 1, ...ONE_LINE })}>{label}</Text><If when={selected}><Icon name="check" size={17} color={u().accent} /></If></Button>
+  );
+  const section = <T extends { label: string }>(title: string, allLabel: string, items: () => T[], keyOf: (x: T) => string, current: () => string | null, onSelect: (v: string | null) => void, leadingOf: (x: T) => JSX.Element) => (
+    <View style={{ gap: 8 }}>
+      <Text style={txt(13, u().l2, { paddingHorizontal: 4, fontWeight: '600' })}>{title}</Text>
+      <View style={{ borderRadius: 14, backgroundColor: u().card, overflow: 'hidden' }}>
+        {optionRow(allLabel, !current(), true, iconBox('stack'), () => onSelect(null))}
+        <Each of={items()} key={keyOf}>{(item) => optionRow(item().label, current() === keyOf(item()), false, leadingOf(item()), () => onSelect(keyOf(item())))}</Each>
+      </View>
+    </View>
+  );
+  return <NativeSheet open={props.open()} accessibilityLabel={t('usageInsights.filters.title')} closeOnSwipe detents={[0.6, 1]} popupClass="bg-background" onOpenChange={(e) => { if (!e.open) props.onClose(); }}>
+    <Scroll testID="usage-insights-filter-sheet" class="flex-1" contentStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 36, gap: 20 }}>
+      <Text style={txt(18, u().l1, { fontWeight: '700' })}>{t('usageInsights.filters.title')}</Text>
+      <View style={{ gap: 8 }}><Text style={txt(13, u().l2, { paddingHorizontal: 4, fontWeight: '600' })}>{t('usageInsights.filters.currency')}</Text><PillGroup items={['USD', 'CNY'] as const} value={props.currency} label={(c) => (c === 'USD' ? 'USD $' : 'CNY ¥')} testID={(c) => `usage-insights-currency-${c}`} onChange={props.onCurrency} stretch /></View>
+      {section(t('usageInsights.groupBy.provider'), t('usageInsights.filters.allProviders'), props.providers, (x) => x.id, props.provider, props.onProvider, (x) => <UsageBrandTile providerID={x.id} size={26} dark={isDark()} ink={u().l1} border={u().cardBd} />)}
+      <If when={props.projects().length > 0}>{section(t('usageInsights.groupBy.project'), t('usageInsights.filters.allProjects'), props.projects, (x) => x.dir, props.project, props.onProject, () => iconBox('folder-3'))}</If>
+    </Scroll>
+  </NativeSheet>;
+}
+
+const RANGE_KEYS = { today: 'usageInsights.range.today', '7d': 'usageInsights.range.7d', '30d': 'usageInsights.range.30d', '90d': 'usageInsights.range.90d' } as const;
+const GROUP_KEYS = { total: 'usageInsights.groupBy.total', provider: 'usageInsights.groupBy.provider', model: 'usageInsights.groupBy.model', project: 'usageInsights.groupBy.project' } as const;
+const rangeLabel = (r: UsageAnalyticsRange) => t(RANGE_KEYS[r as keyof typeof RANGE_KEYS] ?? 'usageInsights.range.90d');
+
+export function UsageInsightsPage(props: SettingsCallbacks & SettingsRoute & { directory?: string; active?: boolean; showTitle?: boolean; topInset?: number; bottomInset?: number }) {
+  // Keep lane alive across tab switches so cached answers stay painted; pageActive gates active fetching & animations.
+  const lane = createScopeLane({ requireLifecycleActive: false }), pageActive = createActive(() => props.active !== false);
+  const initialOp = lane.lane(), hostKey = usageHostCacheKeyFromLane(lane.identityKey), isRootTab = () => props.showTitle === true, headerCollapse = createOuterHeaderCollapse();
+  void loadUsageCurrencyPreference();
+  const owner = createUsageInsightsController({
+    send: initialOp?.request ?? (async () => { throw new Error('Runtime changed'); }), current: initialOp?.current ?? (() => false),
+    directory: props.directory, identityKey: hostKey ?? undefined, defaultCurrency: untracked(usageDisplayCurrency), initialRange: 'today',
+    cache: { readAnalytics: (k) => readCachedUsageAnalytics(hostKey, k), writeAnalytics: (k, d) => writeCachedUsageAnalytics(hostKey, k, d) },
+  });
+  const s = owner.store;
+  void loadUsageInsightsCache(hostKey).then(() => owner.seedFromCache());
+  effect(() => { const next = usageDisplayCurrency(); untracked(() => owner.setCurrency(next)); });
+
+  const initialWindowWidth = typeof windowSize === 'function' ? windowSize().width : 0;
+  const [ui, setUi] = createStore({ panelWidth: initialWindowWidth, entranceProgress: reduceMotion() ? 1 : 0.15, selectedBucketTs: null as number | null, tokenDetailsOpen: false, filtersOpen: false });
+  const revealTimer = createTimeout();
+
+  const triggerEntrance = () => { revealTimer.clear(); if (reduceMotion()) { setUi('entranceProgress', 1); return; } setUi('entranceProgress', 0.2); revealTimer.schedule(() => setUi('entranceProgress', 1), 36); };
+  const unsubLane = lane.onLane((next) => owner.replaceLane(next));
+  effect(() => { const visible = pageActive() && lane.current(); untracked(() => owner.setActive(visible)); if (visible) triggerEntrance(); });
+  cleanup(() => { unsubLane(); owner.dispose(); });
+  // A tapped bar belongs to one analytics snapshot; a new range or filter result clears it.
+  effect(() => { s.analytics(); untracked(() => setUi('selectedBucketTs', null)); });
+
+  const pullRefresh = createPullToRefresh(() => { triggerEntrance(); return owner.refreshAll(); }), wide = computed(() => Math.max(0, ui.panelWidth() - 28) >= 840);
+  const topChromeHeight = () => isRootTab() ? outerHeaderContentTop(props.topInset) : Math.max(8, settingsPageContent().paddingTop);
+  const scrollPadding = () => ({ paddingTop: topChromeHeight(), paddingHorizontal: wide() ? 26 : 14, gap: wide() ? 16 : 12, paddingBottom: isRootTab() ? Math.max(32, (props.bottomInset ?? 0) + 40) : Math.max(32, settingsPageContent().paddingBottom) });
+  const entranceStyle = (): ViewStyle => ({ opacity: ui.entranceProgress() >= 1 ? 1 : 0.45, transform: [{ translateY: ui.entranceProgress() >= 1 ? 0 : 14 }], ...(reduceMotion() ? {} : { transitionProperty: 'opacity, transform', transitionTimingFunction: 'spring(320, 26)' }) });
+
+  const formatCost = (usd: number, unpricedCalls?: number) => formatInsightsCurrency(usd, s.currency(), unpricedCalls), formatAxis = (usd: number) => formatInsightsCompactOrbCurrency(usd, s.currency());
+  const breakdownDimension = computed<(typeof BREAKDOWN_KEYS)[number]>(() => (s.groupBy() === 'model' || s.groupBy() === 'project' ? s.groupBy() as 'model' | 'project' : 'provider'));
+  const modelProviders = computed(() => buildModelProviderIndex(s.analytics()?.models));
+  const chartSeries = computed<ChartSeries[]>(() => {
+    const d = s.analytics(); if (!d) return [];
+    const dim = d.meta.groupBy, providers = modelProviders();
+    return summarizeSeriesShares(d.buckets, d.series).map((item) => ({
+      ...item,
+      gradient: seriesGradient({ key: item.key, label: item.label, providerId: dim === 'model' ? providers.get(item.key) : undefined, dimension: dim }),
+    }));
+  });
+  const ribbon = computed(() => chartSeries().filter((item) => item.share > 0));
+  const gradientForRow = (row: BreakdownRow) => seriesGradient({ key: row.seriesKey, label: row.label, providerId: row.providerId, dimension: breakdownDimension() });
+  const selectedBucket = computed(() => (ui.selectedBucketTs() === null ? null : s.analytics()?.buckets.find((b) => b.ts === ui.selectedBucketTs()) ?? null));
+  const tokenStats = computed(() => {
+    const b = selectedBucket(), sum = s.analytics()?.summary, base = b ? b.inputTokens + b.cacheReadTokens + (b.cacheWriteTokens ?? 0) : 0;
+    return { unpricedCalls: b ? b.unpricedCalls : sum?.unpricedCalls, costUsd: b?.totalCostUsd ?? sum?.costUsd ?? 0, totalTokens: b?.totalTokens ?? sum?.totalTokens ?? 0, inputTokens: b?.inputTokens ?? sum?.inputTokens ?? 0, outputTokens: b?.outputTokens ?? sum?.outputTokens ?? 0, reasoningTokens: b?.reasoningTokens ?? sum?.reasoningTokens ?? 0, cacheHitRate: b ? (base > 0 ? b.cacheReadTokens / base : 0) : (sum?.cacheHitRate ?? 0) };
+  });
+  const breakdownRows = computed<BreakdownRow[]>(() => {
+    const d = s.analytics(), dim = breakdownDimension(); if (!d) return [];
+    const mapRow = (x: { unpricedCalls?: number; label: string; costUsd: number; totalTokens: number; share: number }, extra: Omit<BreakdownRow, 'label' | 'costUsd' | 'tokens' | 'share'>): BreakdownRow => ({ label: x.label, unpricedCalls: x.unpricedCalls, costUsd: x.costUsd, tokens: x.totalTokens, share: x.share, ...extra });
+    return dim === 'model' ? d.models.slice(0, 8).map((x) => mapRow(x, { key: `${x.providerId}:${x.id}`, seriesKey: x.id, providerId: x.providerId, selected: s.model() === x.id, disabled: false, onPress: () => owner.setModel(s.model() === x.id ? null : x.id) }))
+      : dim === 'project' ? d.projects.slice(0, 8).map((x) => mapRow({ ...x, label: x.label || t('usageInsights.leaderboards.unknownProject') }, { key: x.dir || '__unknown__', seriesKey: x.dir || '__unknown__', providerId: null, selected: Boolean(x.dir) && s.project() === x.dir, disabled: !x.dir, onPress: () => { if (x.dir) owner.setProject(s.project() === x.dir ? null : x.dir); } }))
+        : d.providers.slice(0, 8).map((x) => mapRow(x, { key: x.id, seriesKey: x.id, providerId: x.id, selected: s.provider() === x.id, disabled: false, onPress: () => owner.setProvider(s.provider() === x.id ? null : x.id) }));
+  });
+  const activeFilters = computed(() => {
+    const f = s.analytics()?.availableFilters;
+    return [
+      s.provider() && { key: 'provider', label: f?.providers.find((x) => x.id === s.provider())?.label ?? s.provider()!, clear: () => owner.setProvider(null) },
+      s.model() && { key: 'model', label: f?.models.find((x) => x.id === s.model())?.label ?? s.model()!, clear: () => owner.setModel(null) },
+      s.project() && { key: 'project', label: f?.projects.find((x) => x.dir === s.project())?.label ?? s.project()!, clear: () => owner.setProject(null) },
+    ].filter((x): x is { key: string; label: string; clear: () => void } => Boolean(x));
+  });
+
+  const navActionClass = () => isDesktop() ? 'size-7 rounded-md items-center justify-center hover:bg-accent active:bg-accent' : navigationIconActionClass(props.registerHeader ? 'navigation' : 'sheet');
+  const headerAction = (root: boolean, opts: { testID: string; label: string; disabled?: boolean; onPress: () => void; icon: JSX.Element }) =>
+    root ? <OuterHeaderAction testID={opts.testID} accessibilityLabel={opts.label} disabled={opts.disabled} onPress={opts.onPress}>{opts.icon}</OuterHeaderAction>
+      : <Button testID={opts.testID} accessibilityLabel={opts.label} class={opts.disabled !== undefined ? `${navActionClass()} disabled:opacity-40` : navActionClass()} disabled={opts.disabled} onPress={opts.onPress}>{opts.icon}</Button>;
+  const renderActions = (root: boolean) => <>
+    {headerAction(root, { testID: 'usage-insights-filters', label: t('usageInsights.filters.title'), onPress: () => setUi('filtersOpen', true), icon: <View><Icon name="equalizer-2" size={18} /><If when={Boolean(s.provider() || s.model() || s.project())}><View accessible={false} style={{ position: 'absolute', top: -2, right: -3, width: 7, height: 7, borderRadius: 3.5, backgroundColor: u().accent }} /></If></View> })}
+  </>;
+
+  return <View class="flex-1" style={{ backgroundColor: u().bg }}>
+    <If when={isRootTab()} else={<SettingsPageActions register={props.registerHeader}><View class="flex-row items-center gap-2">{renderActions(false)}</View></SettingsPageActions>}>
+      <OuterHeader title={t('usageInsights.title')} titleSize={androidUsage ? 28 : undefined} collapse={headerCollapse} topInset={props.topInset} fadeColor={u().bg} solidSafeTop={androidUsage}>{renderActions(true)}</OuterHeader>
+    </If>
+
+    <UsageFilterSheet open={ui.filtersOpen} onClose={() => setUi('filtersOpen', false)} currency={s.currency} onCurrency={setUsageDisplayCurrency} providers={() => s.analytics()?.availableFilters.providers ?? []} provider={s.provider} onProvider={(p) => owner.setProvider(p)} projects={() => s.analytics()?.availableFilters.projects ?? []} project={s.project} onProject={(p) => owner.setProject(p)} />
+    <Scroll testID="usage-insights-scroll" scrollbar={androidUsage ? false : undefined} scrollbarInset={{ top: topChromeHeight(), bottom: isRootTab() ? (props.bottomInset ?? 0) : 0 }} scrollsToTop={props.active !== false} class="flex-1" onLayout={e => setUi("panelWidth", e.bounds.size.width)} onScroll={headerCollapse.onScroll} scrollEventThrottle={16} contentStyle={scrollPadding()} onScrollDragEnd={isDesktop() ? undefined : pullRefresh.onScrollDragEnd}>
+      <View style={{ width: "100%", maxWidth: 1180, alignSelf: "center", gap: wide() ? 16 : 12, ...entranceStyle() }}>
+          <If when={activeFilters().length > 0}>
+            <Scroll horizontal bounces={false} scrollbar={false} scrollsToTop={false}><View class="flex-row items-center" style={{ gap: 6, paddingHorizontal: 2 }}>
+              <Each of={activeFilters()} key={c => c.key}>{(chip) => <Button testID={`usage-insights-active-filter-${chip().key}`} class="flex-row items-center" style={{ height: 28, paddingLeft: 11, paddingRight: 8, borderRadius: 999, backgroundColor: u().accentBg, gap: 4 }} onPress={() => chip().clear()}><Text style={txt(12.5, u().accentText, { fontWeight: '600', maxWidth: 180, ...ONE_LINE })}>{chip().label}</Text><Icon name="close" size={13} color={u().accentText} /></Button>}</Each>
+            </View></Scroll>
+          </If>
+          <If when={s.analyticsError()}>
+            <View class="flex-row items-center justify-between" style={{ paddingVertical: 10, paddingHorizontal: 14, borderRadius: 12, backgroundColor: u().critBg, gap: 12 }}>
+              <Text style={txt(12, u().crit, { flex: 1 })}>{t('usageInsights.error.analyticsFailed')}</Text>
+              <Button class={isDesktop() ? 'items-center justify-center hover:bg-accent' : 'items-center justify-center'} style={{ height: 26, paddingHorizontal: 10, borderRadius: 7, backgroundColor: u().fill2 }} onPress={() => { void owner.fetchAnalytics(true); }}><Text style={txt(12, u().l1, { fontWeight: '600' })}>{t('usageInsights.actions.retry')}</Text></Button>
+            </View>
+          </If>
+          <If when={s.analyticsLoading() && !s.analytics()}><SettingsSheetLoading active={pageActive()} /></If>
+
+          <If when={!!s.analytics()}>
+            <View testID="usage-insights-hero" style={{ ...cardSurface(28), backgroundImage: u().heroWash, paddingTop: 18, paddingHorizontal: 18, paddingBottom: 14, gap: 14 }}>
+              <View class="flex-row items-center justify-between" style={{ gap: 8 }}>
+                <Text style={txt(13.5, u().l2, { flexShrink: 1, fontWeight: '600', ...ONE_LINE })}>{selectedBucket() ? selectedBucket()!.label : t('usageInsights.cards.spendAndTokens')}</Text>
+                <PillGroup items={RANGES} value={() => s.range() as (typeof RANGES)[number]} label={rangeLabel} testID={(r) => `usage-insights-range-${r}`} onChange={(r) => { owner.setRange(r); triggerEntrance(); }} />
+              </View>
+              <View style={{ gap: 7 }}>
+                <View class="flex-row items-end justify-between" style={{ gap: 8 }}>
+                  <Text testID="usage-insights-hero-spend" style={{ flex: 1, minWidth: 0, fontSize: usageFontSize(wide() ? 46 : 40), fontWeight: '700', letterSpacing: androidUsage ? 0 : -1.2, lineHeight: usageFontSize(wide() ? 50 : 44), color: u().l1, fontVariant: ['tabular-nums'] }}>{formatCost(tokenStats().costUsd, tokenStats().unpricedCalls)}</Text>
+                  <If when={!!selectedBucket()}><Button style={{ paddingBottom: 7, flexShrink: 0 }} onPress={() => setUi('selectedBucketTs', null)}><Text style={txt(12.5, u().accentText, { fontWeight: '600' })}>{t('usageInsights.actions.showTotal')}</Text></Button></If>
+                </View>
+                <View class="flex-row flex-wrap items-center" style={{ gap: 8 }}>
+                  <Text style={txt(13.5, u().l2, { fontWeight: '500', ...TABULAR })}>{formatInsightsCompact(tokenStats().totalTokens)} {t('usageInsights.units.tokens')}</Text>
+                  <If when={!selectedBucket() && formatInsightsDelta(s.analytics()?.previousPeriod?.costDeltaPct)}>{(delta) => {
+                    // More spend than the previous period reads as a caution, less as good news.
+                    const rising = () => (s.analytics()?.previousPeriod?.costDeltaPct ?? 0) > 0, fg = () => (rising() ? u().warn : u().good);
+                    return pillTag(rising() ? u().warnBg : u().goodBg, <><Icon name={rising() ? 'arrow-right-up' : 'arrow-right-down'} size={12} color={fg()} /><Text style={txt(12, fg(), { fontWeight: '600', ...TABULAR })}>{delta()} {t('usageInsights.delta.vsPreviousShort')}</Text></>, { height: 22, paddingHorizontal: 8, gap: 3 });
+                  }}</If>
+                </View>
+              </View>
+              <If when={ribbon().length > 0}><View class="flex-row" style={{ height: 7, gap: 2.5 }}><Each of={ribbon()} key={i => i.key}>{(item) => <View style={{ flexGrow: Math.max(2, Math.round(item().share * 100)), flexBasis: 0, height: 7, borderRadius: 99, backgroundImage: linear(item().gradient, '90deg') }} />}</Each></View></If>
+              <SpendBarPlot buckets={() => s.analytics()?.buckets ?? []} series={chartSeries} selectedTs={ui.selectedBucketTs} onSelect={(ts) => setUi('selectedBucketTs', ts)} formatAxis={formatAxis} reveal={ui.entranceProgress} />
+              <View class="flex-row items-center justify-between" style={{ borderTopWidth: 0.5, borderTopColor: u().sep, paddingTop: 12, gap: 8 }}>
+                <View class="flex-row items-center flex-1 min-w-0" style={{ gap: 12 }}>
+                  <Each of={ribbon().slice(0, 3)} key={i => i.key}>{(item) => <View class="flex-row items-center" style={{ gap: 5, flexShrink: 1, minWidth: 0 }}><View style={{ width: 8, height: 8, borderRadius: 4, backgroundImage: linear(item().gradient, '135deg') }} /><Text style={txt(12, u().l2, { fontWeight: '500', maxWidth: 96, ...ONE_LINE })}>{item().label}</Text></View>}</Each>
+                </View>
+                <Button testID="usage-insights-token-details" class="flex-row items-center" style={{ gap: 2, flexShrink: 0 }} accessibilityState={{ expanded: ui.tokenDetailsOpen() }} onPress={() => setUi('tokenDetailsOpen', !ui.tokenDetailsOpen())}>
+                  <Text style={txt(12.5, u().accentText, { fontWeight: '600' })}>{t(ui.tokenDetailsOpen() ? 'usageInsights.tokens.hideDetails' : 'usageInsights.tokens.details')}</Text>
+                  <Icon name={ui.tokenDetailsOpen() ? 'arrow-up-s' : 'arrow-down-s'} size={14} color={u().accentText} />
+                </Button>
+              </View>
+              <If when={ui.tokenDetailsOpen()}>
+                <View class="flex-row" style={{ padding: 12, borderRadius: 16, backgroundColor: u().fill, gap: 8 }}>
+                  <Each of={[['input', t('usageInsights.tokens.input'), formatInsightsCompact(tokenStats().inputTokens), false], ['output', t('usageInsights.tokens.output'), formatInsightsCompact(tokenStats().outputTokens), false], ['reasoning', t('usageInsights.tokens.reasoning'), formatInsightsCompact(tokenStats().reasoningTokens), false], ['cache', t('usageInsights.tokens.cacheHit'), `${(tokenStats().cacheHitRate * 100).toFixed(1)}%`, true]] as const} key={i => i[0]}>{(item) =>
+                    <View class="flex-1 min-w-0" style={{ gap: 2 }}><Text style={txt(11, u().l2, ONE_LINE)}>{item()[1]}</Text><Text style={txt(14.5, item()[3] ? u().good : u().l1, { fontWeight: '700', ...TABULAR, ...ONE_LINE })}>{item()[2]}</Text></View>
+                  }</Each>
+                </View>
+              </If>
+            </View>
+
+            <View testID="usage-insights-heatmap" style={{ ...cardSurface(28), backgroundImage: u().heatWash, paddingTop: 16, paddingHorizontal: 16, paddingBottom: 14 }}>
+              <YearHeatmap cells={() => s.analytics()?.heatmap ?? []} activeDays={() => s.analytics()?.summary.activeDays ?? 0} streak={() => s.analytics()?.summary.currentStreakDays ?? 0} formatCost={formatCost} />
+            </View>
+
+            <View testID="usage-insights-breakdown" style={{ ...cardSurface(28), paddingTop: 16, paddingHorizontal: 16, paddingBottom: 6, gap: 6 }}>
+              <View class="flex-row items-center justify-between" style={{ gap: 8, marginBottom: 2 }}>
+                <Text style={txt(16, u().l1, { flexShrink: 1, fontWeight: '700', ...ONE_LINE })}>{t('usageInsights.cards.breakdown')}</Text>
+                <PillGroup items={BREAKDOWN_KEYS} value={breakdownDimension} label={(k) => t(GROUP_KEYS[k])} testID={(k) => `usage-insights-breakdown-${k}`} onChange={(k) => owner.setGroupBy(k)} />
+              </View>
+              <If when={breakdownRows().length > 0} else={<Text style={txt(12, u().l3, { paddingVertical: 28, textAlign: 'center' })}>{t('usageInsights.empty.noRangeData')}</Text>}>
+                <View>
+                  <Each of={breakdownRows()} key={r => r.key}>{(row, index) => {
+                    const grad = () => gradientForRow(row());
+                    return <Button class="flex-row items-center" disabled={row().disabled} accessibilityState={{ selected: row().selected }} style={{ paddingVertical: 11, gap: 12, borderTopWidth: index() === 0 ? 0 : 0.5, borderTopColor: u().sep, opacity: breakdownRows().some((r) => r.selected) && !row().selected ? 0.4 : 1 }} onPress={() => row().onPress()}>
+                      <If when={row().providerId} else={<View class="items-center justify-center" style={{ width: 36, height: 36, borderRadius: 11, flexShrink: 0, backgroundImage: linear(grad(), '145deg') }}><Icon name="folder-3" size={16} color="#ffffff" /></View>}>{(pid) => <UsageBrandTile providerID={pid()} size={36} dark={isDark()} ink={u().l1} border={u().cardBd} />}</If>
+                      <View class="flex-1 min-w-0" style={{ gap: 6 }}>
+                        <View class="flex-row items-center justify-between" style={{ gap: 8 }}><Text style={txt(15, u().l1, { flexShrink: 1, fontWeight: '600', ...ONE_LINE })}>{row().label}</Text><Text style={txt(15, u().l1, { flexShrink: 0, fontWeight: '700', ...TABULAR })}>{formatCost(row().costUsd, row().unpricedCalls)}</Text></View>
+                        <View class="flex-row items-center" style={{ gap: 10 }}><View style={{ flex: 1, height: 5, borderRadius: 99, backgroundColor: u().fill2, overflow: 'hidden' }}><View style={{ height: '100%', width: `${Math.max(4, Math.round(row().share * 100 * ui.entranceProgress()))}%`, borderRadius: 99, backgroundImage: linear(grad(), '90deg') }} /></View><Text style={txt(11.5, u().l2, { flexShrink: 0, ...TABULAR })}>{formatInsightsShare(row().share)} · {formatInsightsCompact(row().tokens)}</Text></View>
+                      </View>
+                      <Icon name={row().selected ? 'close-circle' : 'arrow-right-s'} size={16} color={row().selected ? u().accentText : u().l3} />
+                    </Button>;
+                  }}</Each>
+                </View>
+              </If>
+            </View>
+          </If>
+      </View>
+    </Scroll>
+  </View>;
+}

@@ -1,0 +1,83 @@
+import { isLikelyFileReferencePath, parseFileReference } from './shared/components/chat/fileReferenceParser';
+import { isMediaSource } from './shared/components/chat/video';
+import { contactDescriptorFrom, localAttachmentURI } from './attachments';
+import { record, text, type Attachment, type ChatTarget, type Row } from './model';
+import { resourceAbsolute, resourceKind, resourcePath } from './resources-model';
+
+export type NativeMediaSource = { kind: 'inlineMedia'; name: string; mime: string; data: string } | { kind: 'publicMedia'; name: string; mime: string; url: string };
+export type NativeAttachmentSource = { kind: 'contact'; file: Extract<Attachment, { kind: 'contact' }> } | { kind: 'file'; path: string } | { kind: 'local'; uri: string } | { kind: 'direct'; src: string } | NativeMediaSource | { kind: 'unavailable' };
+
+const servePrefix = '/api/fs/serve', inlineMediaLimit = Math.ceil(4 * 1024 * 1024 / 3) * 4, UNAVAILABLE: NativeAttachmentSource = { kind: 'unavailable' };
+const rasterMime = /^image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|heic|heif)$/i, rasterDataURL = /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|heic|heif);base64,[A-Za-z0-9+/]+={0,2}$/i;
+const mediaMime = /^(?:video|audio)\/[a-z\d][a-z\d.+-]*$/i, b64Re = /^[A-Za-z0-9+/]+={0,2}$/;
+const decodePath = (p: string) => { try { return decodeURIComponent(p); } catch { return p; } }, stripQuery = (s: string) => decodePath(s.split(/[?#]/, 1)[0]!);
+const isAudioVideo = (path: string, mime: string) => { const k = resourceKind(path, mime); return k === 'audio' || k === 'video'; };
+const hostUrlPath = (pathname: string) => resourcePath(decodePath(pathname).replace(/^\/(?=[a-z]:\/)/i, ''));
+const hostFsPath = (pathname: string, query: URLSearchParams, mime: string): string | undefined => {
+  if (pathname.startsWith(`${servePrefix}/`)) return hostUrlPath(pathname.slice(servePrefix.length));
+  if (pathname !== '/api/fs/raw') return;
+  const [path, ...dups] = query.getAll('path');
+  if (path && resourceAbsolute(path) && !dups.length && isMediaSource(path, mime)) return resourcePath(path);
+};
+const mediaName = (name: string, mime: string) => {
+  const base = name.split(/[/\\]/).pop()?.trim() ?? '';
+  if (base && base !== '.' && base !== '..' && !/[\u0000-\u001f\u007f]/.test(base)) return base.slice(0, 120);
+  const sub = mime.split('/')[1]?.replace(/^x-/, ''); return sub ? `media.${sub === 'mpeg' && mime.startsWith('audio/') ? 'mp3' : sub}` : 'media';
+};
+const inlineMedia = (name: string, mime: string, data: string): NativeMediaSource | undefined => {
+  if (!data || data.length > inlineMediaLimit || !mediaMime.test(mime) || !b64Re.test(data)) return;
+  const filename = mediaName(name, mime); if (isAudioVideo(filename, mime)) return { kind: 'inlineMedia', name: filename, mime, data };
+};
+
+/** Display admission does not convert an opaque contact ID into a filesystem path. */
+export function nativeAttachmentSource(file: Row, target: ChatTarget, hostID: string, origin = '', draft = false): NativeAttachmentSource {
+  if (target.kind === 'assistant' && typeof file.attachmentID === 'string') {
+    if (file.kind === 'contact' && (file.hostID !== hostID || file.assistantID !== target.id)) return UNAVAILABLE;
+    try { const d = contactDescriptorFrom({ type: 'file', attachmentID: file.attachmentID, sha256: file.sha256, size: file.size, mime: file.mime, ...(file.filename === undefined ? {} : { filename: file.filename }), ...(file.generation === undefined ? {} : { generation: file.generation }) }); return { kind: 'contact', file: { ...d, kind: 'contact', hostID, assistantID: target.id, name: d.filename ?? d.attachmentID } }; } catch { return UNAVAILABLE; }
+  }
+  const bytes = text(file.data), bytesMime = text(file.mime).toLowerCase(), normMime = bytesMime.split(';', 1)[0]!.trim(), mime = mediaMime.test(normMime) ? normMime : '', name = nativeAttachmentName(file);
+  const embedded = inlineMedia(name, mime, bytes); if (embedded) return embedded;
+  if (bytes && bytes.length <= 35 * 1024 * 1024 && rasterMime.test(bytesMime) && b64Re.test(bytes)) return { kind: 'direct', src: `data:${bytesMime};base64,${bytes}` };
+  const source = (text(file.uri) || text(file.url) || text(record(file.source).uri)).trim();
+  if (/^data:(?:video|audio)\//i.test(source)) { const m = source.length <= inlineMediaLimit + 128 ? /^data:([^;,]+);base64,([\s\S]+)$/i.exec(source) : null; return (m && inlineMedia(name, m[1]!.toLowerCase(), m[2]!)) || UNAVAILABLE; }
+  if (draft && localAttachmentURI(source)) return { kind: 'local', uri: source };
+  if (source.length <= 35 * 1024 * 1024 && rasterDataURL.test(source)) return { kind: 'direct', src: source };
+  try {
+    if (source.startsWith('file:')) { const url = new URL(source); return (url.hostname && url.hostname !== 'localhost') || url.search || url.hash ? UNAVAILABLE : { kind: 'file', path: hostUrlPath(url.pathname) }; }
+    if (source.startsWith(`${servePrefix}/`) || /^\/api\/fs\/raw(?:[?#]|$)/.test(source)) { const r = new URL(source, 'https://resource.invalid'), p = hostFsPath(r.pathname, r.searchParams, bytesMime); return p ? { kind: 'file', path: p } : UNAVAILABLE; }
+    if (resourceAbsolute(source) && !source.startsWith('//')) return { kind: 'file', path: resourcePath(stripQuery(source)) };
+    if (/^https?:/i.test(source)) {
+      const url = new URL(source); if (url.username || url.password) return UNAVAILABLE;
+      if (origin && url.origin === new URL(origin).origin) { const p = hostFsPath(url.pathname, url.searchParams, bytesMime); return p ? { kind: 'file', path: p } : UNAVAILABLE; }
+      if ([...url.searchParams.keys()].some(k => ['token', 'oc_client_token', 'gcode_url_token'].includes(k.toLowerCase()))) return UNAVAILABLE;
+      const urlPath = decodePath(url.pathname);
+      return isAudioVideo(urlPath, mime) ? { kind: 'publicMedia', name: mediaName(name || urlPath, mime), mime, url: url.href } : { kind: 'direct', src: source };
+    }
+    if (source && resourceAbsolute(target.directory) && !/^[a-z][a-z\d+.-]*:|^\/\/|^#/i.test(source)) return { kind: 'file', path: resourcePath(`${target.directory}/${stripQuery(source)}`) };
+  } catch { return UNAVAILABLE; }
+  return UNAVAILABLE;
+}
+export const nativeAttachmentName = (file: Row): string => text(file.name) || text(file.filename) || text(record(file.source).path).split('/').pop() || '';
+export const nativeAttachmentImage = (file: Row): boolean => text(file.mime).startsWith('image/') || /\.(?:png|jpe?g|gif|webp|svg|avif|bmp|heic|heif|tiff?)$/i.test(nativeAttachmentName(file));
+export const nativeAttachmentVideo = (file: Row): boolean => {
+  const mime = text(file.mime).toLowerCase();
+  if (mime.startsWith('video/')) return true;
+  const nameOrUrl = nativeAttachmentName(file) || text(file.url) || text(file.uri) || text(record(file.source).uri);
+  return resourceKind(stripQuery(nameOrUrl), mime) === 'video';
+};
+export const nativeAttachmentAudio = (file: Row): boolean => {
+  const mime = text(file.mime).toLowerCase();
+  if (mime.startsWith('audio/')) return true;
+  const nameOrUrl = nativeAttachmentName(file) || text(file.url) || text(file.uri) || text(record(file.source).uri);
+  return resourceKind(stripQuery(nameOrUrl), mime) === 'audio';
+};
+export function nativeMarkdownLink(value: string, target: ChatTarget, hostID: string, origin?: string): { kind: 'file'; path: string; line?: number } | { kind: 'image'; src: string } | { kind: 'external'; href: string } | NativeMediaSource | null {
+  const href = value.trim(); if (!href || /^[#?]/.test(href)) return null;
+  if (/^mailto:/i.test(href)) return { kind: 'external', href };
+  const http = /^https?:/i.test(href), fileURL = /^file:/i.test(href), ref = http ? null : parseFileReference(href), line = ref?.line;
+  const localLoc = !http && !fileURL && line !== undefined && ref && (resourceAbsolute(ref.path) || isLikelyFileReferencePath(ref.path));
+  const source = nativeAttachmentSource({ url: localLoc ? ref.path : fileURL && line !== undefined ? href.replace(/#.*$|:\d+(?:-\d+|:\d+)?$/, '') : href }, target, hostID, origin);
+  if (source.kind === 'file') return { kind: 'file', path: source.path, ...(line !== undefined && line > 0 ? { line } : {}) };
+  if (source.kind === 'publicMedia' || source.kind === 'inlineMedia') return source;
+  return source.kind !== 'direct' ? null : !http || nativeAttachmentImage({ filename: new URL(source.src).pathname }) ? { kind: 'image', src: source.src } : { kind: 'external', href: source.src };
+}

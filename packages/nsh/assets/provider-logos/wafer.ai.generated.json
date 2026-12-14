@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "generator": "packages/nsh/scripts/generate-provider-raster.mjs",
+  "source": "packages/nsh/shared/assets/provider-logos/wafer.ai.svg",
+  "sourceSha256": "7ac642397a1bd3b9ac69eb7d0cd8be87b7c0637be606140ba1e11bf1dfd68943",
+  "output": "packages/nsh/assets/provider-logos/wafer.ai.png",
+  "outputSha256": "0ea3f1cc96d0771be732e822a5844a0972c3f29eb68db96e54ee5d2238659050",
+  "bytes": 2004,
+  "pixelWidth": 93,
+  "pixelHeight": 92,
+  "svgViewport": [
+    24,
+    24
+  ]
+}

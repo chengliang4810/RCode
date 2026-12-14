@@ -1,0 +1,76 @@
+import { signal } from 'nsh';
+import type { VoiceTestAsrSession } from './settings-voice-test-core';
+
+type Intent = 'send' | 'cancel' | 'edit';
+type Completion = Exclude<Intent, 'cancel'> | 'dictate';
+type Point = { identifier: number; pageX: number; pageY: number };
+type Targets = { middle: number; top: number; bottom: number };
+type Capture = { cleanup?: () => Promise<void>; session?: VoiceTestAsrSession; release?: Completion };
+
+export function createChatHoldToTalk(input: {
+  canStart: (hold: boolean) => boolean;
+  start: (request: { current: () => boolean; onCancel: (cleanup: () => Promise<void>) => void; partial: (text: string) => void; level: (value: number) => void; invalidated: () => void }) => Promise<VoiceTestAsrSession>;
+  active: (active: boolean, held: boolean) => void; haptic: (style: 'light' | 'medium') => void; focus: () => void; complete: (intent: Completion, text: string) => void; failed: () => void;
+}) {
+  const phase = signal<'idle' | 'starting' | 'recording' | 'processing'>('idle'), held = signal(false), intent = signal<Intent>('send'), caption = signal(''), level = signal(0);
+  let gesture: (Point & { lastX: number; lastY: number }) | undefined, timer: ReturnType<typeof setTimeout> | undefined, capture: Capture | undefined, targets: Targets | undefined, retiring: Promise<void> | undefined;
+
+  const clearGesture = () => { clearTimeout(timer); timer = undefined; gesture = undefined; held.set(false); targets = undefined; };
+  const reset = () => { clearGesture(); capture = undefined; caption.set(''); level.set(0); intent.set('send'); phase.set('idle'); input.active(false, false); };
+  const retire = (fn: () => Promise<void>) => { const p = Promise.resolve().then(fn).catch(() => {}); retiring = p; void p.then(() => { if (retiring === p) retiring = undefined; }); return p; };
+  const cancel = () => { const prev = capture; if (!prev) { clearGesture(); return; } reset(); if (prev.cleanup) void retire(prev.cleanup); };
+  const fail = (v: Capture) => { if (capture === v) { cancel(); input.failed(); } };
+
+  async function finish(value: Capture) {
+    const { session, release: selection } = value;
+    if (!session || !selection || capture !== value) return;
+    try {
+      const result = await session.finish();
+      if (capture !== value) return;
+      if (value.cleanup) await retire(value.cleanup);
+      if (capture !== value) return;
+      reset();
+      const text = result.text.trim(); if (text) input.complete(selection, text);
+    } catch { fail(value); }
+  }
+  function begin(hold: boolean) {
+    if (capture || retiring || !input.canStart(hold)) return false;
+    const value: Capture = {}; capture = value; held.set(hold); phase.set('starting'); input.active(true, hold);
+    const current = () => capture === value;
+    void input.start({
+      current, onCancel: fn => { value.cleanup = fn; },
+      partial: t => { if (current() && !value.release && caption() !== t) caption.set(t); },
+      level: n => { if (hold && current() && !value.release && level() !== n) level.set(n); },
+      invalidated: () => fail(value),
+    }).then(session => { if (!current()) return; value.session = session; if (value.release) void finish(value); else phase.set('recording'); }, () => fail(value));
+    return true;
+  }
+  const release = (selection: Completion | 'cancel') => {
+    const value = capture; if (!value || value.release) return;
+    if (selection === 'cancel') { cancel(); return; }
+    value.release = selection; clearGesture(); level.set(0); phase.set('processing'); void finish(value);
+  };
+  return {
+    phase, held, intent, caption, level, cancel, setTargets: (v: Targets) => { targets = v; },
+    down(point: Point) {
+      if (gesture || capture || retiring || !input.canStart(true)) return;
+      gesture = { ...point, lastX: point.pageX, lastY: point.pageY };
+      timer = setTimeout(() => { timer = undefined; if (gesture && !begin(true)) clearGesture(); }, 300);
+    },
+    move(point: Point) {
+      if (!gesture || gesture.identifier !== point.identifier || (point.pageX === gesture.lastX && point.pageY === gesture.lastY)) return;
+      gesture.lastX = point.pageX; gesture.lastY = point.pageY;
+      const dx = point.pageX - gesture.pageX;
+      if (!held()) { if (Math.hypot(dx, point.pageY - gesture.pageY) > 12) clearGesture(); return; }
+      const next = targets && point.pageY >= targets.top && point.pageY <= targets.bottom ? (point.pageX < targets.middle ? 'cancel' : 'edit') : dx <= -64 ? 'cancel' : dx >= 64 ? 'edit' : 'send';
+      if (intent() !== next) { intent.set(next); input.haptic(next === 'send' ? 'light' : 'medium'); }
+    },
+    up(point: Point) {
+      if (!gesture || gesture.identifier !== point.identifier) return;
+      if (held()) { release(intent()); return; }
+      clearGesture(); if (input.canStart(true)) input.focus();
+    },
+    interrupt: (point: Point) => { if (gesture?.identifier === point.identifier) cancel(); },
+    toggle: () => { if (!gesture && phase() !== 'processing') { if (capture) release('dictate'); else if (begin(false)) input.haptic('light'); } },
+  };
+}

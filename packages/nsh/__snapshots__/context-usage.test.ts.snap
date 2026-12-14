@@ -1,0 +1,521 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`incremental owner operation budget and failure isolation > incremental patches match a fresh projection, including a changed earlier step in the same turn 1`] = `
+{
+  "assistantMessagesCount": 2,
+  "breakdown": {
+    "assistant": 21,
+    "other": 17964,
+    "tool": 2,
+    "user": 13,
+  },
+  "breakdownTotal": 18000,
+  "cacheHitRate": {
+    "hasInput": true,
+    "percent": 28.673835125448026,
+  },
+  "contextLimit": 400000,
+  "createdAt": 1700000000000,
+  "lastActivityAt": 1700000003000,
+  "lastAssistantTpsLabel": "566.7 tok/s",
+  "messagesCount": 3,
+  "providerModel": {
+    "contextLimit": 400000,
+    "modelName": "Actual model",
+    "providerName": "Actual provider",
+  },
+  "sessionTitle": "Context overview production fixture",
+  "sessionTpsLabel": "566.7 tok/s",
+  "tokenBreakdown": {
+    "cacheRead": 8000,
+    "cacheWrite": 1900,
+    "input": 18000,
+    "output": 900,
+    "reasoning": 100,
+    "total": 28900,
+  },
+  "totalAssistantCost": 0.005,
+  "usagePercent": 7.225,
+  "userMessagesCount": 1,
+}
+`;
+
+exports[`native context overview > matches counts, cost, limits, cache and settled TPS and retains native per-message TPS 1`] = `
+{
+  "assistantMessagesCount": 2,
+  "breakdown": {
+    "assistant": 21,
+    "other": 17964,
+    "tool": 2,
+    "user": 13,
+  },
+  "breakdownTotal": 18000,
+  "cacheHitRate": {
+    "hasInput": true,
+    "percent": 28.673835125448026,
+  },
+  "contextLimit": 400000,
+  "createdAt": 1700000000000,
+  "lastActivityAt": 1700000003000,
+  "lastAssistantTpsLabel": "500.0 tok/s",
+  "messagesCount": 3,
+  "providerModel": {
+    "contextLimit": 400000,
+    "modelName": "Actual model",
+    "providerName": "Actual provider",
+  },
+  "sessionTitle": "Context overview production fixture",
+  "sessionTpsLabel": "500.0 tok/s",
+  "tokenBreakdown": {
+    "cacheRead": 8000,
+    "cacheWrite": 1900,
+    "input": 18000,
+    "output": 900,
+    "reasoning": 100,
+    "total": 28900,
+  },
+  "totalAssistantCost": 0.005,
+  "usagePercent": 7.225,
+  "userMessagesCount": 1,
+}
+`;
+
+exports[`native context overview > matches empty success, unknown model, numeric/part token fallback and authoritative missing time 1`] = `
+{
+  "assistantMessagesCount": 0,
+  "breakdown": {
+    "assistant": 0,
+    "other": 0,
+    "tool": 0,
+    "user": 0,
+  },
+  "breakdownTotal": 0,
+  "cacheHitRate": {
+    "hasInput": false,
+    "percent": 0,
+  },
+  "contextLimit": null,
+  "createdAt": 1700000000000,
+  "lastActivityAt": 1700000000000,
+  "lastAssistantTpsLabel": null,
+  "messagesCount": 0,
+  "providerModel": {
+    "contextLimit": null,
+    "modelName": "-",
+    "providerName": "-",
+  },
+  "sessionTitle": "Context overview production fixture",
+  "sessionTpsLabel": null,
+  "tokenBreakdown": {
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "input": 0,
+    "output": 0,
+    "reasoning": 0,
+    "total": 0,
+  },
+  "totalAssistantCost": 0,
+  "usagePercent": 0,
+  "userMessagesCount": 0,
+}
+`;
+
+exports[`native context overview > matches empty success, unknown model, numeric/part token fallback and authoritative missing time 2`] = `
+{
+  "assistantMessagesCount": 2,
+  "breakdown": {
+    "assistant": 21,
+    "other": 17964,
+    "tool": 2,
+    "user": 13,
+  },
+  "breakdownTotal": 18000,
+  "cacheHitRate": {
+    "hasInput": true,
+    "percent": 28.673835125448026,
+  },
+  "contextLimit": null,
+  "createdAt": 1700000000000,
+  "lastActivityAt": 1700000003000,
+  "lastAssistantTpsLabel": "500.0 tok/s",
+  "messagesCount": 3,
+  "providerModel": {
+    "contextLimit": null,
+    "modelName": "model",
+    "providerName": "actual",
+  },
+  "sessionTitle": "Context overview production fixture",
+  "sessionTpsLabel": "500.0 tok/s",
+  "tokenBreakdown": {
+    "cacheRead": 8000,
+    "cacheWrite": 1900,
+    "input": 18000,
+    "output": 900,
+    "reasoning": 100,
+    "total": 28900,
+  },
+  "totalAssistantCost": 0.005,
+  "usagePercent": 0,
+  "userMessagesCount": 1,
+}
+`;
+
+exports[`native context overview > matches empty success, unknown model, numeric/part token fallback and authoritative missing time 3`] = `
+{
+  "assistantMessagesCount": 2,
+  "breakdown": {
+    "assistant": 21,
+    "other": 0,
+    "tool": 2,
+    "user": 13,
+  },
+  "breakdownTotal": 36,
+  "cacheHitRate": {
+    "hasInput": false,
+    "percent": 0,
+  },
+  "contextLimit": 400000,
+  "createdAt": 1700000000000,
+  "lastActivityAt": 1700000000000,
+  "lastAssistantTpsLabel": null,
+  "messagesCount": 3,
+  "providerModel": {
+    "contextLimit": 400000,
+    "modelName": "Actual model",
+    "providerName": "Actual provider",
+  },
+  "sessionTitle": "Context overview production fixture",
+  "sessionTpsLabel": null,
+  "tokenBreakdown": {
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "input": 0,
+    "output": 0,
+    "reasoning": 0,
+    "total": 1000,
+  },
+  "totalAssistantCost": 0.002,
+  "usagePercent": 0.25,
+  "userMessagesCount": 1,
+}
+`;
+
+exports[`native context overview > matches empty success, unknown model, numeric/part token fallback and authoritative missing time 4`] = `
+{
+  "assistantMessagesCount": 2,
+  "breakdown": {
+    "assistant": 21,
+    "other": 0,
+    "tool": 2,
+    "user": 13,
+  },
+  "breakdownTotal": 36,
+  "cacheHitRate": {
+    "hasInput": true,
+    "percent": 100,
+  },
+  "contextLimit": 400000,
+  "createdAt": 1700000000000,
+  "lastActivityAt": 1700000000000,
+  "lastAssistantTpsLabel": null,
+  "messagesCount": 3,
+  "providerModel": {
+    "contextLimit": 400000,
+    "modelName": "Actual model",
+    "providerName": "Actual provider",
+  },
+  "sessionTitle": "Context overview production fixture",
+  "sessionTpsLabel": null,
+  "tokenBreakdown": {
+    "cacheRead": 10,
+    "cacheWrite": 0,
+    "input": 0,
+    "output": 20,
+    "reasoning": 0,
+    "total": 30,
+  },
+  "totalAssistantCost": 0.002,
+  "usagePercent": 0.0075,
+  "userMessagesCount": 1,
+}
+`;
+
+exports[`native context overview > matches empty success, unknown model, numeric/part token fallback and authoritative missing time 5`] = `
+{
+  "assistantMessagesCount": 2,
+  "breakdown": {
+    "assistant": 21,
+    "other": 87,
+    "tool": 2,
+    "user": 13,
+  },
+  "breakdownTotal": 123,
+  "cacheHitRate": {
+    "hasInput": true,
+    "percent": 0,
+  },
+  "contextLimit": 400000,
+  "createdAt": 1700000000000,
+  "lastActivityAt": 1700000000000,
+  "lastAssistantTpsLabel": null,
+  "messagesCount": 3,
+  "providerModel": {
+    "contextLimit": 400000,
+    "modelName": "Actual model",
+    "providerName": "Actual provider",
+  },
+  "sessionTitle": "Context overview production fixture",
+  "sessionTpsLabel": null,
+  "tokenBreakdown": {
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "input": 123,
+    "output": 4,
+    "reasoning": 0,
+    "total": 127,
+  },
+  "totalAssistantCost": 0.002,
+  "usagePercent": 0.03175,
+  "userMessagesCount": 1,
+}
+`;
+
+exports[`native context overview > matches failed/interrupted and still-active continuation TPS disposition 1`] = `
+{
+  "assistantMessagesCount": 2,
+  "breakdown": {
+    "assistant": 21,
+    "other": 17964,
+    "tool": 2,
+    "user": 13,
+  },
+  "breakdownTotal": 18000,
+  "cacheHitRate": {
+    "hasInput": true,
+    "percent": 28.673835125448026,
+  },
+  "contextLimit": 400000,
+  "createdAt": 1700000000000,
+  "lastActivityAt": 1700000003000,
+  "lastAssistantTpsLabel": "500.0 tok/s",
+  "messagesCount": 3,
+  "providerModel": {
+    "contextLimit": 400000,
+    "modelName": "Actual model",
+    "providerName": "Actual provider",
+  },
+  "sessionTitle": "Context overview production fixture",
+  "sessionTpsLabel": null,
+  "tokenBreakdown": {
+    "cacheRead": 8000,
+    "cacheWrite": 1900,
+    "input": 18000,
+    "output": 900,
+    "reasoning": 100,
+    "total": 28900,
+  },
+  "totalAssistantCost": 0.005,
+  "usagePercent": 7.225,
+  "userMessagesCount": 1,
+}
+`;
+
+exports[`native context overview > matches failed/interrupted and still-active continuation TPS disposition 2`] = `
+{
+  "assistantMessagesCount": 2,
+  "breakdown": {
+    "assistant": 21,
+    "other": 17964,
+    "tool": 2,
+    "user": 13,
+  },
+  "breakdownTotal": 18000,
+  "cacheHitRate": {
+    "hasInput": true,
+    "percent": 28.673835125448026,
+  },
+  "contextLimit": 400000,
+  "createdAt": 1700000000000,
+  "lastActivityAt": 1700000003000,
+  "lastAssistantTpsLabel": "500.0 tok/s",
+  "messagesCount": 3,
+  "providerModel": {
+    "contextLimit": 400000,
+    "modelName": "Actual model",
+    "providerName": "Actual provider",
+  },
+  "sessionTitle": "Context overview production fixture",
+  "sessionTpsLabel": "500.0 tok/s",
+  "tokenBreakdown": {
+    "cacheRead": 8000,
+    "cacheWrite": 1900,
+    "input": 18000,
+    "output": 900,
+    "reasoning": 100,
+    "total": 28900,
+  },
+  "totalAssistantCost": 0.005,
+  "usagePercent": 7.225,
+  "userMessagesCount": 1,
+}
+`;
+
+exports[`native context overview > matches failed/interrupted and still-active continuation TPS disposition 3`] = `
+{
+  "assistantMessagesCount": 2,
+  "breakdown": {
+    "assistant": 21,
+    "other": 17964,
+    "tool": 2,
+    "user": 13,
+  },
+  "breakdownTotal": 18000,
+  "cacheHitRate": {
+    "hasInput": true,
+    "percent": 28.673835125448026,
+  },
+  "contextLimit": 400000,
+  "createdAt": 1700000000000,
+  "lastActivityAt": 1700000003000,
+  "lastAssistantTpsLabel": "500.0 tok/s",
+  "messagesCount": 3,
+  "providerModel": {
+    "contextLimit": 400000,
+    "modelName": "Actual model",
+    "providerName": "Actual provider",
+  },
+  "sessionTitle": "Context overview production fixture",
+  "sessionTpsLabel": "500.0 tok/s",
+  "tokenBreakdown": {
+    "cacheRead": 8000,
+    "cacheWrite": 1900,
+    "input": 18000,
+    "output": 900,
+    "reasoning": 100,
+    "total": 28900,
+  },
+  "totalAssistantCost": 0.005,
+  "usagePercent": 7.225,
+  "userMessagesCount": 1,
+}
+`;
+
+exports[`native context overview > never substitutes completed/elapsed/client clocks for authoritative time.streamed in throughput 1`] = `
+{
+  "assistantMessagesCount": 2,
+  "breakdown": {
+    "assistant": 21,
+    "other": 17964,
+    "tool": 2,
+    "user": 13,
+  },
+  "breakdownTotal": 18000,
+  "cacheHitRate": {
+    "hasInput": true,
+    "percent": 28.673835125448026,
+  },
+  "contextLimit": 400000,
+  "createdAt": 1700000000000,
+  "lastActivityAt": 1700000003000,
+  "lastAssistantTpsLabel": null,
+  "messagesCount": 3,
+  "providerModel": {
+    "contextLimit": 400000,
+    "modelName": "Actual model",
+    "providerName": "Actual provider",
+  },
+  "sessionTitle": "Context overview production fixture",
+  "sessionTpsLabel": null,
+  "tokenBreakdown": {
+    "cacheRead": 8000,
+    "cacheWrite": 1900,
+    "input": 18000,
+    "output": 900,
+    "reasoning": 100,
+    "total": 28900,
+  },
+  "totalAssistantCost": 0.005,
+  "usagePercent": 7.225,
+  "userMessagesCount": 1,
+}
+`;
+
+exports[`native context overview > preserves the overview-specific role treatment of compaction, shell and synthetic rows 1`] = `
+{
+  "assistantMessagesCount": 2,
+  "breakdown": {
+    "assistant": 21,
+    "other": 17954,
+    "tool": 2,
+    "user": 23,
+  },
+  "breakdownTotal": 18000,
+  "cacheHitRate": {
+    "hasInput": true,
+    "percent": 28.673835125448026,
+  },
+  "contextLimit": 400000,
+  "createdAt": 1700000000000,
+  "lastActivityAt": 1700000000100,
+  "lastAssistantTpsLabel": "500.0 tok/s",
+  "messagesCount": 5,
+  "providerModel": {
+    "contextLimit": 400000,
+    "modelName": "Actual model",
+    "providerName": "Actual provider",
+  },
+  "sessionTitle": "Context overview production fixture",
+  "sessionTpsLabel": "500.0 tok/s",
+  "tokenBreakdown": {
+    "cacheRead": 8000,
+    "cacheWrite": 1900,
+    "input": 18000,
+    "output": 900,
+    "reasoning": 100,
+    "total": 28900,
+  },
+  "totalAssistantCost": 0.005,
+  "usagePercent": 7.225,
+  "userMessagesCount": 2,
+}
+`;
+
+exports[`native context overview > same field set with TPS disabled, and authoritative runtime preference toggles recalculate without changing raw records 1`] = `
+{
+  "assistantMessagesCount": 2,
+  "breakdown": {
+    "assistant": 21,
+    "other": 17964,
+    "tool": 2,
+    "user": 13,
+  },
+  "breakdownTotal": 18000,
+  "cacheHitRate": {
+    "hasInput": true,
+    "percent": 28.673835125448026,
+  },
+  "contextLimit": 400000,
+  "createdAt": 1700000000000,
+  "lastActivityAt": 1700000003000,
+  "lastAssistantTpsLabel": null,
+  "messagesCount": 3,
+  "providerModel": {
+    "contextLimit": 400000,
+    "modelName": "Actual model",
+    "providerName": "Actual provider",
+  },
+  "sessionTitle": "Context overview production fixture",
+  "sessionTpsLabel": null,
+  "tokenBreakdown": {
+    "cacheRead": 8000,
+    "cacheWrite": 1900,
+    "input": 18000,
+    "output": 900,
+    "reasoning": 100,
+    "total": 28900,
+  },
+  "totalAssistantCost": 0.005,
+  "usagePercent": 7.225,
+  "userMessagesCount": 1,
+}
+`;

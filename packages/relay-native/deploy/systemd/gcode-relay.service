@@ -1,0 +1,44 @@
+# GCode Native Layer 1 Private Relay systemd unit
+#
+# Preparation:
+#   sudo useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin gcode-relay
+#   sudo install -d -m 0755 /etc/gcode-relay
+#   sudo install -m 0640 -o root -g gcode-relay gcode-relay.env.example /etc/gcode-relay/gcode-relay.env
+#   sudo cp gcode-relay.service /etc/systemd/system/gcode-relay.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now gcode-relay
+
+[Unit]
+Description=GCode Native Private Relay (Layer 1)
+Documentation=https://github.com/example/gcode
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gcode-relay
+Group=gcode-relay
+EnvironmentFile=-/etc/gcode-relay/gcode-relay.env
+ExecStart=/usr/local/bin/gcode-relay
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=35
+LimitNOFILE=65536
+
+# Security hardening (Layer 1 holds no persistent state or APNs secrets)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

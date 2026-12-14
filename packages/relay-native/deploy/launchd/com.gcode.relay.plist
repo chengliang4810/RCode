@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  GCode Native Private Relay macOS launchd template.
+
+  System-wide LaunchDaemon:
+    sudo cp com.gcode.relay.plist /Library/LaunchDaemons/com.gcode.relay.plist
+    sudo chown root:wheel /Library/LaunchDaemons/com.gcode.relay.plist
+    sudo chmod 0644 /Library/LaunchDaemons/com.gcode.relay.plist
+    sudo launchctl bootstrap system /Library/LaunchDaemons/com.gcode.relay.plist
+
+  Per-user LaunchAgent:
+    cp com.gcode.relay.plist ~/Library/LaunchAgents/com.gcode.relay.plist
+    # Update StandardOutPath / StandardErrorPath to a user-writable log directory.
+    launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.gcode.relay.plist
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.gcode.relay</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/gcode-relay</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>GCODE_RELAY_SERVER_HOST</key>
+    <string>127.0.0.1</string>
+    <key>GCODE_RELAY_SERVER_PORT</key>
+    <string>8787</string>
+    <key>GCODE_RELAY_SERVER_PATH</key>
+    <string>/ws</string>
+    <key>GCODE_RELAY_SERVER_PUBLIC_URL</key>
+    <string>wss://relay.example.invalid/ws</string>
+    <key>GCODE_RELAY_SERVER_TRUST_PROXY</key>
+    <string>false</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+
+  <key>ProcessType</key>
+  <string>Background</string>
+
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+
+  <key>SoftResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>65536</integer>
+  </dict>
+
+  <key>HardResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>65536</integer>
+  </dict>
+
+  <key>StandardOutPath</key>
+  <string>/var/log/gcode-relay.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/var/log/gcode-relay.err.log</string>
+</dict>
+</plist>

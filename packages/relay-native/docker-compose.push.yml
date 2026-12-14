@@ -1,0 +1,53 @@
+services:
+  push-relay:
+    image: ${GCODE_RELAY_NATIVE_IMAGE:-gcode-relay-native:local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    entrypoint: ["/usr/local/bin/gcode-push-relay"]
+    # Loopback publishing supports an external TLS reverse proxy routing /v1/push/* here.
+    # Keep APNs secrets isolated to this Push container; Layer 1 never receives them.
+    ports:
+      - "127.0.0.1:${GCODE_PUSH_RELAY_PUBLISHED_PORT:-8788}:8788"
+    environment:
+      GCODE_PUSH_RELAY_HOST: "0.0.0.0"
+      GCODE_PUSH_RELAY_PORT: "8788"
+      GCODE_PUSH_RELAY_TRUST_PROXY: ${GCODE_PUSH_RELAY_TRUST_PROXY:-false}
+      GCODE_PUSH_RELAY_DATABASE_PATH: /data/push-relay.sqlite
+      GCODE_PUSH_RELAY_TIMESTAMP_SKEW_MS: ${GCODE_PUSH_RELAY_TIMESTAMP_SKEW_MS:-300000}
+      GCODE_PUSH_RELAY_REPLAY_MS: ${GCODE_PUSH_RELAY_REPLAY_MS:-600000}
+      GCODE_PUSH_RELAY_MAX_REPLAY_ENTRIES: ${GCODE_PUSH_RELAY_MAX_REPLAY_ENTRIES:-10000}
+      GCODE_PUSH_RELAY_REGISTER_LIMIT_PER_MINUTE: ${GCODE_PUSH_RELAY_REGISTER_LIMIT_PER_MINUTE:-60}
+      GCODE_PUSH_RELAY_SEND_LIMIT_PER_MINUTE: ${GCODE_PUSH_RELAY_SEND_LIMIT_PER_MINUTE:-60}
+      GCODE_PUSH_RELAY_SERVER_SEND_LIMIT_PER_MINUTE: ${GCODE_PUSH_RELAY_SERVER_SEND_LIMIT_PER_MINUTE:-120}
+      GCODE_PUSH_RELAY_MAX_TOKENS: ${GCODE_PUSH_RELAY_MAX_TOKENS:-100000}
+      GCODE_PUSH_RELAY_MAX_IN_FLIGHT: ${GCODE_PUSH_RELAY_MAX_IN_FLIGHT:-64}
+      GCODE_PUSH_RELAY_APNS_KEY_ID: ${GCODE_PUSH_RELAY_APNS_KEY_ID:?Set GCODE_PUSH_RELAY_APNS_KEY_ID}
+      GCODE_PUSH_RELAY_APNS_TEAM_ID: ${GCODE_PUSH_RELAY_APNS_TEAM_ID:?Set GCODE_PUSH_RELAY_APNS_TEAM_ID}
+      GCODE_PUSH_RELAY_APNS_BUNDLE_ID: ${GCODE_PUSH_RELAY_APNS_BUNDLE_ID:-com.jimuqu.gcode}
+      GCODE_PUSH_RELAY_APNS_P8: ${GCODE_PUSH_RELAY_APNS_P8:-}
+      GCODE_PUSH_RELAY_APNS_P8_PATH: ${GCODE_PUSH_RELAY_APNS_P8_PATH:-}
+      GCODE_PUSH_RELAY_APNS_APPS_JSON: ${GCODE_PUSH_RELAY_APNS_APPS_JSON:-}
+    volumes:
+      # Single Push instance per SQLite database file.
+      - push_sqlite:/data
+      # Optional: mount a read-only APNs .p8 file when using GCODE_PUSH_RELAY_APNS_P8_PATH=/run/secrets/apns_p8
+      # - /etc/gcode-relay/AuthKey.p8:/run/secrets/apns_p8:ro
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/gcode-push-relay", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+
+volumes:
+  push_sqlite:

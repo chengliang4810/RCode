@@ -1,0 +1,79 @@
+import type { VoiceTestAsrAdapter, VoiceTestAsrSession } from './settings-voice-test-core';
+import { runtimeScopeFrom, type RuntimeScope } from './runtime-scope';
+
+type Provider = VoiceTestAsrSession['provider'];
+type Input = {
+  expectedHost: RuntimeScope | null;
+  call: (name: string, input: Record<string, unknown>) => Promise<unknown>;
+  on: (name: string, callback: (value: unknown) => void) => () => void;
+  /** Actual page/Host-generation fence, not provider configuration or draft state. */
+  current: () => boolean;
+  /** Controller owner should close the tester when native cancels on interruption/limit. */
+  invalidated?: () => void; level?: (value: number) => void; streaming?: boolean;
+};
+type Capture = { owner: string; revision: number; provider: Provider; partial: (text: string) => void; cancelled: boolean; invalidated: boolean; finishing: Promise<{ text: string }> | null };
+const providers: readonly Provider[] = ['local', 'openai-compatible', 'volcengine'];
+const object = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+
+/** Explicit capability discovery: do not install this adapter from an optimistic
+ * provider guess. The controller still owns save + authoritative readback and its
+ * draftRevision fence. Only expected provider / owner / monotonic revision and
+ * the owner's captured opaque Host scope cross JS. */
+export async function createSettingsVoiceRecognitionAdapter(input: Input): Promise<VoiceTestAsrAdapter & { dispose: () => Promise<void> }> {
+  const expectedHost = runtimeScopeFrom(input.expectedHost);
+  const capabilities = object(await input.call('voiceRecognition.capabilities', {}));
+  const available = capabilities?.providers;
+  if (!Array.isArray(available) || available.some(v => !providers.includes(v as Provider)) || new Set(available).size !== available.length || capabilities?.maximumSeconds !== 60 || capabilities.maximumBytes !== 1_920_000) {
+    throw new Error('voice-recognition-invalid-capabilities');
+  }
+  let disposed = false, capture: Capture | null = null;
+  const current = (v: Capture) => !disposed && capture === v && !v.cancelled && !v.invalidated && input.current();
+  const cancel = async (v: Capture) => {
+    v.cancelled = true;
+    // Retry is allowed after transport/bridge cleanup failure. Do not clear the
+    // captured lease until native has confirmed cleanup.
+    await input.call('voiceRecognition.cancel', { owner: v.owner, revision: v.revision });
+    if (capture === v) capture = null;
+  };
+  const subscriptions = ['voiceRecognition.partial', 'voiceRecognition.invalidated', ...(input.level ? ['voiceRecognition.level'] : [])].map(name => input.on(name, raw => {
+    const v = object(raw), active = capture;
+    if (!v || !active || v.owner !== active.owner || v.revision !== active.revision) return;
+    if (name === 'voiceRecognition.invalidated') { active.invalidated = true; input.invalidated?.(); return; }
+    if (!current(active)) return;
+    if (name === 'voiceRecognition.level') { if (typeof v.level === 'number' && v.level >= 0 && v.level <= 1) input.level?.(v.level); }
+    else if (typeof v.text === 'string' && v.text.length <= 65536) active.partial(v.text);
+  }));
+  const adapter: VoiceTestAsrAdapter & { dispose: () => Promise<void> } = {
+    supports: provider => !disposed && !!expectedHost && available.includes(provider),
+    async cancelStart({ owner, revision }) { if (capture?.owner === owner && capture.revision === revision) await cancel(capture); },
+    async start({ owner, revision, provider, partial }) {
+      if (!expectedHost) throw new Error('scope_required');
+      if (disposed || !input.current() || !adapter.supports(provider) || capture || !owner || owner.length > 128 || !Number.isSafeInteger(revision) || revision <= 0) throw new Error('voice-recognition-invalid-start');
+      const active: Capture = { owner, revision, provider, partial, cancelled: false, invalidated: false, finishing: null };
+      capture = active;
+      try {
+        const res = object(await input.call('voiceRecognition.start', { owner, revision, provider, expectedHost, ...(input.streaming && capabilities.streaming === true ? { streaming: true } : {}) }));
+        if (!current(active) || res?.provider !== provider || res.owner !== owner || res.revision !== revision) throw new Error('voice-recognition-stale-start');
+      } catch (error) { await cancel(active); throw error; }
+      return {
+        provider, cancel: () => cancel(active),
+        finish() {
+          if (!current(active)) return Promise.reject(new Error('voice-recognition-stale-session'));
+          if (active.finishing) return active.finishing;
+          const pending = (async () => {
+            const res = object(await input.call('voiceRecognition.finish', { owner, revision }));
+            if (!current(active)) throw new Error('voice-recognition-stale-result');
+            if (typeof res?.text !== 'string' || res.text.length > 65536) throw new Error('voice-recognition-invalid-transcript');
+            return { text: res.text };
+          })();
+          active.finishing = pending;
+          // A retry calls native finish on the same audio lease. No hidden capture.
+          void pending.finally(() => { if (active.finishing === pending) active.finishing = null; }).catch(() => {});
+          return pending;
+        },
+      };
+    },
+    async dispose() { disposed = true; subscriptions.forEach(stop => stop()); if (capture) await cancel(capture); },
+  };
+  return adapter;
+}

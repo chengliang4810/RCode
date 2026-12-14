@@ -1,0 +1,13 @@
+mod plan;
+mod todo;
+
+pub use plan::{PlanMode, Step};
+use serde::{Deserialize, Serialize};
+pub use todo::{todo_definition, Todo};
+
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Progress {
+    todos: Vec<Todo>,
+    mode: PlanMode,
+    steps: Vec<Step>,
+}

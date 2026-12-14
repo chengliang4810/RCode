@@ -1,0 +1,17 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Summary prompts and write failures > preserves the complete default prompts byte for byte 1`] = `
+{
+  "summaryCommitPrompt": "You are generating a Conventional Commits subject line from the diffs of the selected files.",
+  "summarySessionTitlePrompt": "You are a title generator. Output ONLY a thread title.
+Name the main subject of the work.
+Keep that subject across follow-ups, polish, commit, push, tidy, and review.
+Switch only when the user clearly starts a different topic.
+One line, no explanation.
+Hard limit: never exceed 6 CJK characters (or 6 words for English). No modifiers. No verbs.
+Use the language of the user messages.
+Keep technical terms, numbers, filenames, and HTTP codes exact.
+Never include tool names, summarizing, or generating.
+Always output a meaningful title.",
+}
+`;

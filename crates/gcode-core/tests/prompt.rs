@@ -1,0 +1,1055 @@
+mod common;
+use common::{receive, respond, Project};
+use gcode_coding_agent::Event;
+use gcode_core::Application;
+use serde_json::{json, Value};
+use std::{io, sync::Arc, time::Duration};
+use tokio::{sync::mpsc, time::timeout};
+
+struct Client {
+    app: Arc<Application>,
+    id: String,
+    events: mpsc::UnboundedSender<Event>,
+}
+impl Client {
+    async fn call(&self, method: &str, action: &str, body: Value) -> io::Result<Value> {
+        let path = if action == "active" {
+            "/api/session/active".to_owned()
+        } else {
+            format!("/api/session/{}/{action}?directory=workspace", self.id)
+        };
+        let events = self.events.clone();
+        self.app
+            .prompt(method, &path, &body, move |_, event| {
+                let _ = events.send(event);
+            })
+            .await
+            .unwrap()
+    }
+}
+async fn finished(
+    rx: &mut mpsc::UnboundedReceiver<Event>,
+    cancel: bool,
+) -> io::Result<Vec<String>> {
+    timeout(Duration::from_secs(8), async {
+        let mut ids = Vec::new();
+        loop {
+            match rx.recv().await.unwrap() {
+                Event::Finished { error, cancelled } => {
+                    assert_eq!(cancel, cancelled);
+                    assert_eq!(error, None);
+                    return ids;
+                }
+                Event::Delivered(id) => ids.push(id),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .map_err(io::Error::other)
+}
+
+#[tokio::test]
+async fn ponytail_mode_survives_restart_and_applies_once_to_children_and_continuations(
+) -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let root = dir.0.join(".gcode");
+    let skill = root.join("ponytail/skills/ponytail");
+    std::fs::create_dir_all(&skill)?;
+    let guidance = if let Some(upstream) = std::env::var_os("GCODE_CONTEXT_UPSTREAM") {
+        let source = std::path::PathBuf::from(upstream)
+            .join(gcode_context::hooks::PONYTAIL_COMMIT)
+            .join("skills/ponytail/SKILL.md");
+        std::fs::copy(&source, skill.join("SKILL.md"))?;
+        gcode_context::read_definition(&source)?.1
+    } else {
+        std::fs::write(skill.join("SKILL.md"), "Ponytail integration guidance")?;
+        "Ponytail integration guidance".to_string()
+    };
+    std::fs::write(
+        root.join("hooks.json"),
+        r#"{"ponytail":{"enabled":true},"hooks":[{"name":"resume","events":["resume"],"command":"echo resumed-hook-context","timeout":"20s"}]}"#,
+    )?;
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let mut client = Client {
+        app: Arc::new(app),
+        id,
+        events,
+    };
+    assert_eq!(
+        client.call("GET", "ponytail", Value::Null).await?,
+        json!({"mode":""})
+    );
+    assert!(client
+        .call("PUT", "ponytail", json!({"mode":"wrong"}))
+        .await
+        .is_err());
+    let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        for (index, mode) in [
+            "", "full", "full", "full", "full", "lite", "ultra", "", "", "",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (stream, req) = receive(&listener)?;
+            let system = req["messages"][0]["content"].as_str().unwrap();
+            let count = usize::from(!mode.is_empty());
+            assert_eq!(
+                system.matches("<ponytail mode=").count(),
+                count,
+                "request {index}"
+            );
+            assert_eq!(system.matches(guidance.trim()).count(), count);
+            assert_eq!(
+                system.contains("resumed-hook-context"),
+                matches!(index, 1 | 4..=8)
+            );
+            if count != 0 {
+                assert!(system.contains(&format!("<ponytail mode=\"{mode}\">")));
+            }
+            if index == 1 {
+                let tasks = json!({"tasks":[{"prompt":"child prompt"}]});
+                respond(
+                    stream,
+                    json!({"tool_calls":[{"index":0,"id":"delegate","type":"function",
+                    "function":{"name":"subagent","arguments":tasks.to_string()}}]}),
+                )?;
+            } else {
+                if index == 2 {
+                    assert_eq!(req["messages"][1]["content"][0]["text"], "child prompt");
+                }
+                respond(stream, json!({"content":"done"}))?;
+            }
+        }
+        Ok(())
+    });
+    for (turn, mode) in ["", "full", "full", "lite", "ultra", "", "", "full"]
+        .into_iter()
+        .enumerate()
+    {
+        if turn == 7 {
+            std::fs::write(root.join("hooks.json"), r#"{"ponytail":{"enabled":false}}"#)?;
+        }
+        if turn == 2 || turn == 6 {
+            drop(client.app);
+            client.app = Arc::new(Application::open(&dir.0)?);
+        } else if turn > 0 {
+            assert_eq!(
+                client.call("PUT", "ponytail", json!({"mode":mode})).await?,
+                json!({"mode":mode})
+            );
+        }
+        assert_eq!(
+            client.call("GET", "ponytail", Value::Null).await?,
+            json!({"mode":mode})
+        );
+        client
+            .call(
+                "POST",
+                "prompt",
+                json!({"id":format!("msg_pony_{turn}"),"text":"review"}),
+            )
+            .await?;
+        finished(&mut rx, false).await?;
+    }
+    worker.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn agent_written_memories_survive_restart_without_crossing_project_boundaries(
+) -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let project = dir.0.join("项目甲");
+    let other = dir.0.join("项目乙");
+    std::fs::create_dir(&project)?;
+    std::fs::create_dir(&other)?;
+    let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        let (stream, req) = receive(&listener)?;
+        let system = req["messages"][0]["content"].as_str().unwrap();
+        let calls = [
+            ("Global index: ", "语言偏好中文"),
+            ("Project index: ", "项目甲使用离线构建"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (label, content))| {
+            let path = system
+                .lines()
+                .find_map(|line| line.strip_prefix(label))
+                .unwrap();
+            assert!(std::path::Path::new(path).is_absolute());
+            let args = json!({"path":path,"content":content});
+            json!({"index":index,"id":format!("memory{index}"),"type":"function","function":{
+                "name":"write","arguments":args.to_string()
+            }})
+        })
+        .collect::<Vec<_>>();
+        respond(stream, json!({"tool_calls":calls}))?;
+        let (stream, req) = receive(&listener)?;
+        let refreshed = req["messages"][0]["content"].as_str().unwrap();
+        assert!(refreshed.contains("项目甲使用离线构建"));
+        assert!(!refreshed.contains("index does not exist yet"));
+        assert_eq!(
+            req["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|msg| msg["role"] == "tool")
+                .count(),
+            2
+        );
+        let tasks = json!({"tasks":[{"prompt":"检查项目决策"}]});
+        respond(
+            stream,
+            json!({"tool_calls":[{"index":0,"id":"review","type":"function",
+            "function":{"name":"subagent","arguments":tasks.to_string()}}]}),
+        )?;
+        let (child, request) = receive(&listener)?;
+        assert_eq!(request["messages"].as_array().unwrap().len(), 2);
+        let system = request["messages"][0]["content"].as_str().unwrap();
+        assert!(system.contains("语言偏好中文"));
+        assert!(system.contains("项目甲使用离线构建"));
+        let path = system
+            .lines()
+            .find_map(|line| line.strip_prefix("Project index: "))
+            .unwrap();
+        let edit = json!({"path":path,"edits":[{"oldText":"项目甲使用离线构建","newText":"项目甲使用离线构建并校验"}]});
+        respond(
+            child,
+            json!({"tool_calls":[{"index":0,"id":"revise","type":"function",
+            "function":{"name":"edit","arguments":edit.to_string()}}]}),
+        )?;
+        let (child, revised) = receive(&listener)?;
+        assert!(revised["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("项目甲使用离线构建并校验"));
+        respond(child, json!({"content":"已核对"}))?;
+        let (stream, parent) = receive(&listener)?;
+        let updated = parent["messages"][0]["content"].as_str().unwrap();
+        assert!(updated.contains("项目甲使用离线构建并校验"));
+        assert_eq!(updated.matches("<memory>").count(), 1);
+        respond(stream, json!({"content":"保存完成"}))?;
+        for same in [true, false] {
+            let (stream, req) = receive(&listener)?;
+            let system = req["messages"][0]["content"].as_str().unwrap();
+            assert!(system.contains("语言偏好中文"));
+            assert_eq!(system.contains("项目甲使用离线构建"), same);
+            assert_eq!(system.contains("项目甲使用离线构建并校验"), same);
+            assert!(!req["messages"].to_string().contains("保存完成"));
+            respond(stream, json!({"content":"完成"}))?;
+        }
+        Ok(())
+    });
+    let mut app = Arc::new(app);
+    for (i, cwd) in [&project, &project, &other].into_iter().enumerate() {
+        if i == 1 {
+            drop(app);
+            app = Arc::new(Application::open(&dir.0)?);
+        }
+        let (events, mut rx) = mpsc::unbounded_channel();
+        let id = app.sessions.create(cwd)?.header().id.clone();
+        let client = Client {
+            app: app.clone(),
+            id,
+            events,
+        };
+        client
+            .call(
+                "POST",
+                "prompt",
+                json!({"id":format!("msg_{i}"),"text":"检查长期记忆"}),
+            )
+            .await?;
+        finished(&mut rx, false).await?;
+    }
+    worker.await??;
+    let files = app.log_locations()?;
+    assert_eq!(files.len(), 1);
+    let content = std::fs::read_to_string(&files[0])?;
+    assert_eq!(content.matches("Started").count(), 2);
+    assert_eq!(content.matches("ManualCompleted").count(), 3);
+    assert!(!content.contains("长期记忆"));
+    assert!(!content.contains("项目甲"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_prompts_use_stable_ids_and_prioritize_steering() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let client = Client {
+        app: Arc::new(app),
+        id,
+        events,
+    };
+    let first = json!({"id":"msg_a","text":"第一轮"});
+    let admitted = client.call("POST", "prompt", first.clone()).await?;
+    assert_eq!(admitted["delivery"], "steer");
+    assert_eq!(admitted["sessionID"], client.id);
+    assert_eq!(
+        client.call("GET", "active", Value::Null).await?[&client.id]["type"],
+        "running"
+    );
+    for id in ["msg_b", "msg_c", "msg_d", "msg_b"] {
+        client
+            .call(
+                "POST",
+                "prompt",
+                json!({"id":id,"text":id,"delivery":"queue"}),
+            )
+            .await?;
+    }
+    client
+        .call("PATCH", "inbox/msg_c", json!({"delivery":"steer"}))
+        .await?;
+    client.call("DELETE", "inbox/msg_d", Value::Null).await?;
+    let inbox = client.call("GET", "inbox", Value::Null).await?;
+    assert_eq!(inbox.as_array().unwrap().len(), 2);
+    assert_eq!(inbox[1]["payload"]["text"], "msg_c");
+    let retry = client
+        .call(
+            "POST",
+            "prompt",
+            json!({"id":"msg_c","text":"msg_c","delivery":"queue"}),
+        )
+        .await?;
+    assert_eq!(retry, inbox[1]);
+    let server = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        for expected in ["第一轮", "msg_c", "msg_b"] {
+            let (stream, req) = receive(&listener)?;
+            assert!(
+                req["messages"].as_array().unwrap().last().unwrap()["content"]
+                    .to_string()
+                    .contains(expected)
+            );
+            respond(stream, json!({"content":"结束"}))?;
+        }
+        Ok(())
+    });
+    assert_eq!(finished(&mut rx, false).await?, ["msg_a", "msg_c", "msg_b"]);
+    server.await??;
+    assert_eq!(client.call("GET", "active", Value::Null).await?, json!({}));
+    assert_eq!(client.call("POST", "prompt", first).await?, admitted);
+    let session = client.app.sessions.resume(&client.id)?;
+    assert_eq!(
+        session.entries().iter().filter(|e| e.id == "msg_a").count(),
+        1
+    );
+    Ok(())
+}
+#[tokio::test]
+async fn steering_shares_code_turn_across_pages_and_reopen_without_merging_conversation(
+) -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let client = Client {
+        app: Arc::new(app),
+        id: id.clone(),
+        events,
+    };
+    for (key, delivery) in [
+        ("root_z", "steer"),
+        ("queued_b", "queue"),
+        ("edit_k", "steer"),
+        ("edit_a", "steer"),
+    ] {
+        client
+            .call(
+                "POST",
+                "prompt",
+                json!({"id":key,"text":key,"delivery":delivery}),
+            )
+            .await?;
+    }
+    tokio::task::spawn_blocking(move || -> io::Result<()> {
+        for (step, (key, file)) in [
+            ("root_z", Some("first.txt")),
+            ("edit_k", Some("second.txt")),
+            ("edit_a", Some("third.txt")),
+            ("", None),
+            ("queued_b", Some("queued.txt")),
+            ("", None),
+        ].into_iter().enumerate() {
+            let (stream, request) = receive(&listener)?;
+            if !key.is_empty() {
+                let last = request["messages"].as_array().unwrap().last().unwrap();
+                assert_eq!(last["role"], "user");
+                assert!(last["content"].to_string().contains(key));
+            }
+            if let Some(path) = file {
+                let args = json!({"path":path,"content":key});
+                respond(stream, json!({"tool_calls":[{"index":0,"id":format!("write{step}"),"type":"function","function":{"name":"write","arguments":args.to_string()}}]}))?;
+            } else {
+                respond(stream, json!({"content":"finished"}))?;
+            }
+        }
+        Ok(())
+    }).await??;
+    assert_eq!(
+        finished(&mut rx, false).await?,
+        ["root_z", "edit_k", "edit_a", "queued_b"]
+    );
+    {
+        let mut session = client.app.sessions.resume(&id)?;
+        session.append(gcode_sessions::Body::Custom {
+            custom_type: "test.page".into(),
+            data: Value::String("x".repeat(270_000)),
+        })?;
+    }
+    drop(client);
+    let app = Application::open(&dir.0)?;
+    let get = |action: &str| {
+        app.sessions
+            .route("GET", &format!("/api/session/{id}/{action}"), &Value::Null)
+            .unwrap()
+    };
+    let page = get("message?type=assistant&limit=3")?;
+    assert_eq!(page["data"][0]["turnID"], "queued_b");
+    assert_eq!(page["data"][0]["snapshot"]["files"], json!(["queued.txt"]));
+    let last = &page["data"][2];
+    assert_eq!(last["parentID"], "edit_a");
+    assert_eq!(last["turnID"], "root_z");
+    assert_eq!(last["info"]["turnID"], "root_z");
+    assert_eq!(last["snapshot"]["start"], "root_z-before");
+    assert_eq!(last["snapshot"]["files"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        get(&format!("message/{}", last["id"].as_str().unwrap()))?,
+        *last
+    );
+    assert_eq!(get("diff?from=edit_a")?, get("diff?from=root_z")?);
+    assert_eq!(get("diff?from=edit_k")?.as_array().unwrap().len(), 3);
+    let undo = |message: &str| {
+        app.undo_changes(
+            &dir.0,
+            "POST",
+            &format!("/api/session/{id}/changes/undo"),
+            &json!({"messageID":message}),
+        )
+        .unwrap()
+    };
+    let latest = {
+        let mut session = app.sessions.resume(&id)?;
+        let latest = session.leaf().unwrap().id.clone();
+        let fork = session.fork_at(last["id"].as_str().unwrap())?;
+        assert_eq!(fork.code_turn("edit_a")?, "root_z");
+        assert!(fork.code_turn("queued_b").is_err());
+        assert!(gcode_sessions::projection::messages(&fork)?
+            .iter()
+            .all(|row| row.get("snapshot").is_none()));
+        let draft = session.revert_to("edit_a")?;
+        assert_eq!(draft["content"][0]["text"], "edit_a");
+        assert!(session.code_turn("edit_a").is_err());
+        assert_eq!(session.code_turn("edit_k")?, "root_z");
+        let bad =
+            session.append_message(json!({"role":"user","content":[],"gcodeTurnId":"queued_b"}))?;
+        assert!(session.code_turn(&bad).is_err());
+        latest
+    };
+    assert!(undo("queued_b").is_err());
+    assert!(undo("edit_a").is_err());
+    for file in ["first.txt", "second.txt", "third.txt", "queued.txt"] {
+        assert!(dir.0.join(file).is_file());
+    }
+    {
+        let mut session = app.sessions.resume(&id)?;
+        session.switch_to(Some(&latest))?;
+        let bad =
+            session.append_message(json!({"role":"user","content":[],"gcodeTurnId":"root_z"}))?;
+        assert!(session.code_turn(&bad).is_err());
+        session.switch_to(Some(&latest))?;
+    }
+    let receipt = undo("edit_a")?;
+    assert_eq!(receipt["messageID"], "edit_a");
+    assert_eq!(receipt["paths"].as_array().unwrap().len(), 3);
+    assert!(undo("root_z").is_err());
+    for file in ["first.txt", "second.txt", "third.txt"] {
+        assert!(!dir.0.join(file).exists());
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.0.join("queued.txt"))?,
+        "queued_b"
+    );
+    undo("queued_b")?;
+    assert!(!dir.0.join("queued.txt").exists());
+    assert_eq!(app.sessions.snapshot(&id)?.leaf().unwrap().id, latest);
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupted_session_releases_writer_and_retains_unsent_inputs() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let client = Client {
+        app: Arc::new(app),
+        id,
+        events,
+    };
+    client
+        .call("POST", "prompt", json!({"id":"a","text":"第一轮"}))
+        .await?;
+    let (_socket, _) = tokio::task::spawn_blocking(move || receive(&listener)).await??;
+    client
+        .call(
+            "POST",
+            "prompt",
+            json!({"id":"b","delivery":"queue","text":"追问"}),
+        )
+        .await?;
+    let active = client.call("GET", "active", Value::Null).await?;
+    assert_eq!(
+        client
+            .call(
+                "POST",
+                "interrupt",
+                json!({"runID":active[&client.id]["runID"]})
+            )
+            .await?["interrupted"],
+        true
+    );
+    assert_eq!(finished(&mut rx, true).await?, ["a"]);
+    assert_eq!(
+        client.call("GET", "inbox", Value::Null).await?[0]["id"],
+        "b"
+    );
+    client.call("DELETE", "inbox/b", Value::Null).await?;
+    assert_eq!(client.call("GET", "inbox", Value::Null).await?, json!([]));
+    assert!(client
+        .app
+        .sessions
+        .resume(&client.id)?
+        .entries()
+        .iter()
+        .all(|e| e.id != "b"));
+    Ok(())
+}
+#[tokio::test]
+async fn inline_prompt_validates_image_bytes_and_uses_detected_mime() -> io::Result<()> {
+    const DATA: &str =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+    let (dir, app, listener) = Project::open()?;
+    {
+        let mut store = app.models()?;
+        let mut connection = store.connections().next().unwrap().clone();
+        connection.models[0]
+            .metadata
+            .input_types
+            .push("image".into());
+        store
+            .save(connection, gcode_ai::settings::Credential::Keep)
+            .map_err(io::Error::other)?;
+    }
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let client = Client {
+        id: app.sessions.create(&dir.0)?.header().id.clone(),
+        app: Arc::new(app),
+        events,
+    };
+    let prompt = |data: &str| json!({"id":"msg_image","files":[{"uri":format!("data:image/jpeg;base64,{data}")}]});
+    for broken in ["!!!!", "YWJj", "iVBORw0KGgo="] {
+        assert!(client.call("POST", "prompt", prompt(broken)).await.is_err());
+    }
+    let server = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        let (socket, request) = receive(&listener)?;
+        let parts = &request["messages"].as_array().unwrap().last().unwrap()["content"];
+        let part = parts
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|part| part["type"] == "image_url")
+            .unwrap();
+        assert_eq!(
+            part["image_url"]["url"],
+            format!("data:image/png;base64,{DATA}")
+        );
+        respond(socket, json!({"content":"red"}))
+    });
+    client.call("POST", "prompt", prompt(DATA)).await?;
+    assert_eq!(finished(&mut rx, false).await?, ["msg_image"]);
+    server.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_prompt_attachment_is_read_before_admission() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let client = Client {
+        app: Arc::new(app),
+        id,
+        events,
+    };
+    let path = dir.0.join("文件 A.txt");
+    let uri = url::Url::from_file_path(&path).unwrap();
+    let prompt = json!({"id":"msg_file","text":"查看附件","files":[{"uri":uri.as_str()}]});
+    assert!(client.call("POST", "prompt", prompt.clone()).await.is_err());
+    std::fs::write(&path, "附件正文")?;
+    let server = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        let (stream, req) = receive(&listener)?;
+        assert!(
+            req["messages"].as_array().unwrap().last().unwrap()["content"]
+                .to_string()
+                .contains("附件正文")
+        );
+        respond(stream, json!({"content":"处理完成"}))
+    });
+    client.call("POST", "prompt", prompt).await?;
+    assert_eq!(finished(&mut rx, false).await?, ["msg_file"]);
+    server.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupt_only_the_selected_child_session() -> io::Result<()> {
+    use gcode_context::{MemoryScope, MemoryStore};
+    let (dir, app, listener) = Project::open()?;
+    let workspace = dir.0.join("secondary");
+    std::fs::create_dir(&workspace)?;
+    let primary = MemoryStore::open(&dir.0, &dir.0)?;
+    primary.save(MemoryScope::Global, None, "shared-preference")?;
+    primary.save(MemoryScope::Project, None, "primary-decision")?;
+    MemoryStore::open(&dir.0, &workspace)?.save(
+        MemoryScope::Project,
+        None,
+        "secondary-decision",
+    )?;
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let parent = Client {
+        app: Arc::new(app),
+        id,
+        events,
+    };
+    parent
+        .call(
+            "POST",
+            "prompt",
+            json!({"id":"msg_delegate","text":"delegate"}),
+        )
+        .await?;
+    let (ready, started) = tokio::sync::oneshot::channel();
+    let server = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        let (stream, initial) = receive(&listener)?;
+        let system = initial["messages"][0]["content"].as_str().unwrap();
+        assert!(system.contains("primary-decision"));
+        assert!(!system.contains("secondary-decision"));
+        let args = json!({"tasks":[{"prompt":"review","directory":"secondary"}]});
+        respond(
+            stream,
+            json!({"tool_calls":[{"index":0,"id":"job","type":"function","function":{"name":"subagent","arguments":args.to_string()}}]}),
+        )?;
+        let (_pending, request) = receive(&listener)?;
+        let system = request["messages"][0]["content"].as_str().unwrap();
+        assert!(system.contains("shared-preference"));
+        assert!(system.contains("secondary-decision"));
+        assert!(!system.contains("primary-decision"));
+        ready.send(()).unwrap();
+        let (stream, req) = receive(&listener)?;
+        let system = req["messages"][0]["content"].as_str().unwrap();
+        assert!(system.contains("primary-decision"));
+        assert!(!system.contains("secondary-decision"));
+        assert!(req["messages"].to_string().contains("stopped"));
+        respond(stream, json!({"content":"continued"}))
+    });
+    started.await.map_err(io::Error::other)?;
+    let sid = timeout(Duration::from_secs(5), async {
+        loop {
+            if let Event::Child {
+                session_id: Some(id),
+                ..
+            } = rx.recv().await.unwrap()
+            {
+                break id;
+            }
+        }
+    })
+    .await
+    .map_err(io::Error::other)?;
+    let child = Client {
+        app: parent.app.clone(),
+        id: sid,
+        events: parent.events.clone(),
+    };
+    let active = parent.call("GET", "active", Value::Null).await?;
+    assert_eq!(active[&child.id]["type"], "running");
+    let info = parent
+        .app
+        .sessions
+        .route("GET", &format!("/api/session/{}", child.id), &Value::Null)
+        .unwrap()?;
+    assert_eq!(info["parentID"], parent.id);
+    assert_eq!(info["directory"], json!(workspace));
+    assert_eq!(active[&parent.id]["type"], "running");
+    let result = timeout(
+        Duration::from_secs(5),
+        child.call(
+            "POST",
+            "interrupt",
+            json!({"runID":active[&child.id]["runID"]}),
+        ),
+    )
+    .await
+    .map_err(io::Error::other)??;
+    assert_eq!(result["interrupted"], true);
+    assert_eq!(
+        child
+            .call(
+                "POST",
+                "interrupt",
+                json!({"runID":active[&child.id]["runID"]})
+            )
+            .await?["interrupted"],
+        false
+    );
+    server.await??;
+    finished(&mut rx, false).await?;
+    assert_eq!(parent.call("GET", "active", Value::Null).await?, json!({}));
+    Ok(())
+}
+
+#[tokio::test]
+async fn delegated_write_keeps_child_model_and_history_with_parent_only_undo() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let parent = Client {
+        app: Arc::new(app),
+        id,
+        events,
+    };
+    let path = dir.0.join("delegated.txt");
+    std::fs::write(&path, "original")?;
+    parent
+        .call(
+            "POST",
+            "prompt",
+            json!({"id":"msg_parent","text":"delegate"}),
+        )
+        .await?;
+    let server = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        for (name, args) in [
+            ("subagent", json!({"tasks":[{"prompt":"write"}]})),
+            (
+                "write",
+                json!({"path":"delegated.txt","content":"modified"}),
+            ),
+        ] {
+            let (stream, _) = receive(&listener)?;
+            respond(
+                stream,
+                json!({"tool_calls":[{"index":0,"id":name,"type":"function","function":{"name":name,"arguments":args.to_string()}}]}),
+            )?;
+        }
+        for _ in 0..2 {
+            let (stream, _) = receive(&listener)?;
+            respond(stream, json!({"content":"done"}))?;
+        }
+        Ok(())
+    });
+    server.await??;
+    let sid = loop {
+        if let Event::Child {
+            session_id: Some(id),
+            ..
+        } = rx.recv().await.unwrap()
+        {
+            break id;
+        }
+    };
+    finished(&mut rx, false).await?;
+    assert_eq!(std::fs::read_to_string(&path)?, "modified");
+    let snapshot = parent.app.sessions.snapshot(&sid)?;
+    let branch = snapshot.branch();
+    assert!(branch.iter().any(|e| matches!(&e.body, gcode_sessions::Body::ModelChange {provider,model_id} if provider=="connection" && model_id=="vendor/model")));
+    let turn = branch.iter().find(|entry| matches!(&entry.body,gcode_sessions::Body::Message{message} if message["role"]=="user")).unwrap().id.clone();
+    let count = branch.len();
+    drop(snapshot);
+    let child_error = parent
+        .app
+        .undo_changes(
+            &dir.0,
+            "POST",
+            &format!("/api/session/{sid}/changes/undo"),
+            &json!({"messageID":turn}),
+        )
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(child_error.kind(), io::ErrorKind::NotFound);
+    assert_eq!(std::fs::read_to_string(&path)?, "modified");
+    let diff = parent
+        .app
+        .sessions
+        .route(
+            "GET",
+            &format!("/api/session/{}/diff?from=msg_parent", parent.id),
+            &json!({}),
+        )
+        .unwrap()?;
+    assert_eq!(diff[0]["file"], "delegated.txt");
+    assert_eq!(diff[0]["before"], "original");
+    assert_eq!(diff[0]["after"], "modified");
+    parent
+        .app
+        .undo_changes(
+            &dir.0,
+            "POST",
+            &format!("/api/session/{}/changes/undo", parent.id),
+            &json!({"messageID":"msg_parent"}),
+        )
+        .unwrap()?;
+    assert_eq!(std::fs::read_to_string(&path)?, "original");
+    assert_eq!(parent.app.sessions.snapshot(&sid)?.branch().len(), count);
+    Ok(())
+}
+
+#[tokio::test]
+async fn runtime_events_follow_storage_and_leave_unrelated_logs_intact() -> io::Result<()> {
+    use std::fs;
+    let (dir, app, listener) = Project::open()?;
+    let old = app.log_locations()?.remove(0);
+    let original = fs::read(&old)?;
+    let next = dir.0.join("next");
+    app.sessions.set_data_dir(&next)?;
+    let submission = |connection: &str| -> io::Result<_> {
+        Ok(gcode_core::Submission {
+            session: app.sessions.create(&dir.0)?,
+            connection: connection.into(),
+            model: "vendor/model".into(),
+            effort: None,
+            delivery: gcode_agent::Delivery::Steer,
+            input: gcode_ai::Message::User {
+                text: "日志隐私".into(),
+                images: vec![],
+            },
+        })
+    };
+    assert!(app.submit(submission("unknown")?, |_| {}).await.is_err());
+    let paths = app.log_locations()?;
+    assert_eq!(paths.len(), 2);
+    assert_eq!(paths[1], old);
+    assert!(paths[0].starts_with(&next));
+    let text = fs::read_to_string(&paths[0])?;
+    assert!(text.contains("ManualFailed"));
+    assert!(!text.contains("日志隐私"));
+    fs::write(&paths[0], "unrelated")?;
+
+    let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        let (stream, _) = receive(&listener)?;
+        respond(stream, json!({"content":"完成"}))
+    });
+    app.submit(submission("connection")?, |_| {}).await?;
+    worker.await??;
+    assert_eq!(fs::read_to_string(&paths[0])?, "unrelated");
+    assert_eq!(fs::read(old)?, original);
+    Ok(())
+}
+
+#[tokio::test]
+async fn delayed_interrupt_does_not_stop_a_new_run_in_the_same_session() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let client = Client {
+        app: Arc::new(app),
+        id,
+        events,
+    };
+    let mut prior = Value::Null;
+    for id in ["first", "second"] {
+        client
+            .call("POST", "prompt", json!({"id":id,"text":id}))
+            .await?;
+        let socket = listener.try_clone()?;
+        let (_stream, _) = tokio::task::spawn_blocking(move || receive(&socket)).await??;
+        let active = client.call("GET", "active", Value::Null).await?;
+        let run_id = active[&client.id]["runID"].as_str().unwrap();
+        assert_eq!(
+            client
+                .app
+                .storage_settings("PUT", &json!({"dataDirectory":dir.0.join("busy")}))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert!(!dir.0.join("busy").exists());
+        let stop = json!({"runID":run_id});
+        assert_ne!(stop, prior);
+        if !prior.is_null() {
+            assert_eq!(
+                client.call("POST", "interrupt", prior).await?["interrupted"],
+                false
+            );
+            assert_eq!(client.call("GET", "active", Value::Null).await?, active);
+        }
+        assert!(client.call("POST", "interrupt", json!({})).await.is_err());
+        assert_eq!(
+            client.call("POST", "interrupt", stop.clone()).await?["interrupted"],
+            true
+        );
+        assert_eq!(finished(&mut rx, true).await?, [id]);
+        prior = stop;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupted_and_failed_streams_keep_visible_text_only() -> io::Result<()> {
+    use std::io::Write;
+    for cancel in [true, false] {
+        let (dir, app, listener) = Project::open()?;
+        let (events, mut rx) = mpsc::unbounded_channel();
+        let id = app.sessions.create(&dir.0)?.header().id.clone();
+        let client = Client {
+            app: Arc::new(app),
+            id,
+            events,
+        };
+        client
+            .call("POST", "prompt", json!({"id":"first","text":"inspect"}))
+            .await?;
+        let (mut stream, _) = receive(&listener)?;
+        let delta = json!({"choices":[{"index":0,"delta":{"content":"visible XR71","tool_calls":[{"index":0,"id":"not-ready","type":"function","function":{"name":"write","arguments":"{"}}]}}]});
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {delta}\n\n")?;
+        stream.flush()?;
+        timeout(Duration::from_secs(8), async {
+            while let Some(event) = rx.recv().await {
+                if matches!(event, Event::Stream(gcode_ai::Delta::Text(_))) {
+                    return;
+                }
+            }
+            panic!("no text received")
+        })
+        .await
+        .unwrap();
+        if cancel {
+            let active = client.call("GET", "active", Value::Null).await?;
+            client
+                .call(
+                    "POST",
+                    "interrupt",
+                    json!({"runID":active[&client.id]["runID"]}),
+                )
+                .await?;
+        }
+        drop(stream);
+        timeout(Duration::from_secs(8), async {
+            while let Some(event) = rx.recv().await {
+                if let Event::Finished { cancelled, error } = event {
+                    assert_eq!(cancelled, cancel);
+                    assert_eq!(error.is_some(), !cancel);
+                    return;
+                }
+            }
+            panic!("no terminal event");
+        })
+        .await
+        .unwrap();
+        let session = client.app.sessions.snapshot(&client.id)?;
+        let partial = session
+            .entries()
+            .iter()
+            .find_map(|entry| match &entry.body {
+                gcode_sessions::Body::Message { message } if message["role"] == "assistant" => {
+                    Some(message)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            partial["stopReason"],
+            if cancel { "aborted" } else { "error" }
+        );
+        assert_eq!(
+            partial["content"],
+            json!([{"type":"text","text":"visible XR71"}])
+        );
+        assert_eq!(gcode_sessions::history::history(&session)?.len(), 2);
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn completed_tools_are_durable_while_another_is_running() -> io::Result<()> {
+    use gcode_ai::Message;
+    let (dir, app, listener) = Project::open()?;
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let client = Client {
+        app: Arc::new(app),
+        id,
+        events,
+    };
+    client
+        .call("POST", "prompt", json!({"id":"batch","text":"run"}))
+        .await?;
+    let (socket, _) = receive(&listener)?;
+    let command = if cfg!(windows) {
+        "Write-Output 'pending'; Start-Sleep -Seconds 30"
+    } else {
+        "echo pending; sleep 30"
+    };
+    let calls = [
+        ("slow", "bash", json!({"command":command})),
+        (
+            "fast",
+            "write",
+            json!({"path":"probe.txt","content":"saved XR59"}),
+        ),
+    ];
+    let calls=calls.into_iter().enumerate().map(|(index,(id,name,args))|json!({"index":index,"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}})).collect::<Vec<_>>();
+    respond(socket, json!({"tool_calls":calls}))?;
+    timeout(Duration::from_secs(12), async {
+        let (mut wrote, mut running) = (false, false);
+        while !(wrote && running) {
+            match rx.recv().await.unwrap() {
+                Event::ToolFinished(Message::ToolResult { id, is_error, .. }) => {
+                    assert_eq!(id, "fast");
+                    assert!(!is_error);
+                    wrote = true;
+                }
+                Event::ToolProgress { id, output }
+                    if id == "slow" && output.contains("pending") =>
+                {
+                    running = true
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let snapshot = client.app.sessions.snapshot(&client.id)?;
+    assert!(snapshot.entries().iter().any(|entry| matches!(&entry.body,gcode_sessions::Body::Message{message} if message["toolCallId"]=="fast" && message["isError"]==false)));
+    drop(snapshot);
+    let active = client.call("GET", "active", Value::Null).await?;
+    client
+        .call(
+            "POST",
+            "interrupt",
+            json!({"runID":active[&client.id]["runID"]}),
+        )
+        .await?;
+    finished(&mut rx, true).await?;
+    let session = client.app.sessions.snapshot(&client.id)?;
+    let history = gcode_sessions::history::history(&session)?;
+    assert_eq!(history.len(), 4);
+    assert!(
+        matches!(&history[2],Message::ToolResult{id,is_error:true,content,..} if id=="slow" && content.contains("cancelled"))
+    );
+    assert!(matches!(&history[3],Message::ToolResult{id,is_error:false,..} if id=="fast"));
+    assert_eq!(
+        std::fs::read_to_string(dir.0.join("probe.txt"))?,
+        "saved XR59"
+    );
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}

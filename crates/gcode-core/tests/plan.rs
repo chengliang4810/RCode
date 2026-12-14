@@ -1,0 +1,321 @@
+mod common;
+use common::{receive, respond, Project};
+use gcode_coding_agent::Event;
+use serde_json::json;
+use std::{io, sync::Arc, time::Duration};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plan_survives_reopen_and_requires_explicit_confirmation() -> io::Result<()> {
+    reopened_plan(false).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn final_step_preserves_plan_without_inviting_tool_calls() -> io::Result<()> {
+    reopened_plan(true).await
+}
+
+async fn reopened_plan(final_step: bool) -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    if final_step {
+        app.role_request(
+            "POST",
+            "/api/config/agents/build",
+            &json!({"scope":"user","native":{"steps":1}}),
+        )
+        .unwrap()?;
+    }
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    if final_step {
+        app.sessions.resume(&id)?.set_agent("build")?;
+    }
+    drop(app);
+    for (text, allowed) in [("检查项目", false), ("confirm", true)] {
+        let app = Arc::new(gcode_core::Application::open(&dir.0)?);
+        let (send, mut recv) = tokio::sync::mpsc::unbounded_channel();
+        let path = format!("/api/session/{id}/command");
+        app.prompt(
+            "POST",
+            &path,
+            &json!({"name":"plan","text":text}),
+            move |_, event| {
+                if let Event::Finished { error, cancelled } = event {
+                    let _ = send.send((error, cancelled));
+                }
+            },
+        )
+        .await
+        .unwrap()?;
+        let (socket, body) = receive(&listener)?;
+        let prompt = body["messages"][0]["content"].as_str().unwrap();
+        if final_step {
+            assert!(body.get("tools").is_none());
+            assert!(!prompt.contains("Full tool access enabled"));
+            assert!(!prompt.contains("bash tool"));
+            assert!(prompt.contains(if allowed { "[DONE:n]" } else { "Plan:" }));
+        } else {
+            let tools = body["tools"].as_array().unwrap();
+            for name in ["write", "edit"] {
+                assert_eq!(tools.iter().any(|t| t["function"]["name"] == name), allowed);
+                assert_eq!(prompt.contains(&format!("- {name}:")), allowed);
+            }
+            assert!(tools.iter().any(|t| t["function"]["name"] == "bash"));
+        }
+        let reply = if allowed {
+            "[DONE:1]"
+        } else {
+            "Plan:\n1. 检查文件"
+        };
+        respond(socket, json!({"content":reply}))?;
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(8), recv.recv())
+                .await
+                .unwrap(),
+            Some((None, false))
+        );
+    }
+    Ok(())
+}
+
+async fn plan_turn(
+    app: &Arc<gcode_core::Application>,
+    id: &str,
+    listener: &std::net::TcpListener,
+    mut payload: serde_json::Value,
+    allow_changes: bool,
+) -> io::Result<String> {
+    payload["id"] = json!(gcode_sessions::new_message_id()?);
+    let endpoint = if payload.get("name").is_some() {
+        "command"
+    } else {
+        "prompt"
+    };
+    let (send, mut recv) = tokio::sync::mpsc::unbounded_channel();
+    app.prompt(
+        "POST",
+        &format!("/api/session/{id}/{endpoint}"),
+        &payload,
+        move |_, event| {
+            if let Event::Finished { error, cancelled } = event {
+                let _ = send.send((error, cancelled));
+            }
+        },
+    )
+    .await
+    .unwrap()?;
+    let (socket, body) = receive(listener)?;
+    let user = body["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(user["role"], "user");
+    let tools = body["tools"].as_array().unwrap();
+    for name in ["write", "edit"] {
+        assert_eq!(
+            tools.iter().any(|t| t["function"]["name"] == name),
+            allow_changes
+        );
+    }
+    assert!(tools.iter().any(|t| t["function"]["name"] == "bash"));
+    if allow_changes {
+        let args = json!({"path":"approved.txt","content":"approved"});
+        respond(
+            socket,
+            json!({"tool_calls":[{"index":0,"id":"approved_write","type":"function","function":{"name":"write","arguments":args.to_string()}}]}),
+        )?;
+        let (socket, request) = receive(listener)?;
+        let result = request["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(result["tool_call_id"], "approved_write");
+        respond(socket, json!({"content":"[DONE:1]"}))?;
+    } else {
+        respond(socket, json!({"content":"Plan:\n1. 写入确认文件"}))?;
+    }
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(8), recv.recv()).await?,
+        Some((None, false))
+    );
+    Ok(user["content"].to_string())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelling_plan_is_local_and_keeps_internal_todos() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let mut session = app.sessions.create(&dir.0)?;
+    let id = session.header().id.clone();
+    let mut progress = gcode_coding_agent::Run::restore_progress(&session)?;
+    progress
+        .todo(&json!({"action":"add","text":"检查文档"}))
+        .map_err(io::Error::other)?;
+    session.append(gcode_sessions::Body::Custom {
+        custom_type: "gcode.progress".into(),
+        data: serde_json::to_value(&progress)?,
+    })?;
+    drop(session);
+    let app = Arc::new(app);
+    plan_turn(
+        &app,
+        &id,
+        &listener,
+        json!({"text":"/plan 检查项目"}),
+        false,
+    )
+    .await?;
+    let before = app.sessions.snapshot(&id)?.entries().len();
+    let path = format!("/api/session/{id}/prompt");
+    let cancel = json!({"id":"cancel-original","text":"/plan 取消"});
+    for _ in 0..2 {
+        app.prompt("POST", &path, &cancel, |_, _| {})
+            .await
+            .unwrap()?;
+    }
+    listener.set_nonblocking(true)?;
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    drop(app);
+    let app = Arc::new(gcode_core::Application::open(&dir.0)?);
+    let saved = app.sessions.snapshot(&id)?;
+    assert_eq!(saved.entries().len(), before + 1);
+    assert_eq!(gcode_coding_agent::Run::restore_progress(&saved)?, progress);
+    assert!(!dir.0.join("approved.txt").exists());
+    plan_turn(&app, &id, &listener, json!({"text":"/plan 新计划"}), false).await?;
+    app.prompt("POST", &path, &cancel, |_, _| {})
+        .await
+        .unwrap()?;
+    assert!(
+        !gcode_coding_agent::Run::restore_progress(&app.sessions.snapshot(&id)?)?
+            .allows_tool("write")
+    );
+    let command = format!("/api/session/{id}/command");
+    app.prompt(
+        "POST",
+        &command,
+        &json!({"name":"plan","text":"cancel"}),
+        |_, _| {},
+    )
+    .await
+    .unwrap()?;
+    assert_eq!(
+        gcode_coding_agent::Run::restore_progress(&app.sessions.snapshot(&id)?)?,
+        progress
+    );
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn selecting_plan_reply_preserves_its_steps_and_only_its_own_usage() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let app = Arc::new(app);
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    plan_turn(
+        &app,
+        &id,
+        &listener,
+        json!({"text":"/plan 检查项目"}),
+        false,
+    )
+    .await?;
+    let source = app.sessions.snapshot(&id)?;
+    let reply = source
+        .branch()
+        .into_iter()
+        .find(|e| {
+            matches!(
+                &e.body, gcode_sessions::Body::Message { message } if message["role"] == "assistant"
+            )
+        })
+        .unwrap()
+        .id
+        .clone();
+    let route = |action: &str, body| {
+        app.sessions
+            .route("POST", &format!("/api/session/{id}/{action}"), &body)
+            .unwrap()
+    };
+    plan_turn(&app, &id, &listener, json!({"text":"继续检查"}), false).await?;
+    let copy = route("fork", json!({"entryID":reply,"position":"at"}))?;
+    let copied_id = copy["id"].as_str().unwrap();
+    route("branch", json!({"entryID":reply}))?;
+    for sid in [copied_id, &id] {
+        let session = app.sessions.snapshot(sid)?;
+        let progress = gcode_coding_agent::Run::restore_progress(&session)?;
+        assert_eq!(progress.steps().len(), 1);
+        assert!(!progress.allows_tool("write"));
+        assert_eq!(session.branch().iter().filter(|e| matches!(
+            &e.body, gcode_sessions::Body::Custom { custom_type, .. } if custom_type == "gcode.usage"
+        )).count(), 1);
+    }
+    assert!(!dir.0.join("approved.txt").exists());
+    plan_turn(
+        &app,
+        copied_id,
+        &listener,
+        json!({"text":"/plan confirm"}),
+        true,
+    )
+    .await?;
+    assert_eq!(
+        std::fs::read_to_string(dir.0.join("approved.txt"))?,
+        "approved"
+    );
+    assert!(
+        !gcode_coding_agent::Run::restore_progress(&app.sessions.snapshot(&id)?)?
+            .allows_tool("edit")
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicit_plan_and_confirmation_survive_structured_skill_expansion() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let app = Arc::new(app);
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    app.skill_request("POST","/api/config/skills/review",&json!({"scope":"user","description":"Code review","instructions":"Review the current files."})).unwrap()?;
+    let with_skill = |text: &str| json!({"text":text,"skills":[{"id":"review"}]});
+    let request = plan_turn(&app, &id, &listener, with_skill("/plan 检查项目"), false).await?;
+    assert!(request.contains("Review the current files."));
+    assert!(request.contains("检查项目"));
+    let request = plan_turn(&app, &id, &listener, with_skill("/plan confirm"), true).await?;
+    assert!(request.contains("Review the current files."));
+    assert_eq!(
+        std::fs::read_to_string(dir.0.join("approved.txt"))?,
+        "approved"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn expanded_template_cannot_confirm_plan_on_behalf_of_user() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let app = Arc::new(app);
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    app.skill_request(
+        "POST",
+        "/api/config/commands/review",
+        &json!({"scope":"user","template":"/plan confirm"}),
+    )
+    .unwrap()?;
+    plan_turn(
+        &app,
+        &id,
+        &listener,
+        json!({"text":"/plan 检查项目"}),
+        false,
+    )
+    .await?;
+    let expanded = plan_turn(
+        &app,
+        &id,
+        &listener,
+        json!({"name":"review","text":""}),
+        false,
+    )
+    .await?;
+    assert!(expanded.contains("/plan confirm"));
+    let path = dir.0.join("approved.txt");
+    assert!(!path.try_exists()?);
+    plan_turn(&app, &id, &listener, json!({"text":"/plan confirm"}), true).await?;
+    assert_eq!(std::fs::read_to_string(path)?, "approved");
+    Ok(())
+}

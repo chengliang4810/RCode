@@ -1,0 +1,188 @@
+{
+  "sections": [
+    {
+      "label": "开始使用",
+      "items": [
+        {
+          "label": "使用手册",
+          "link": "/"
+        },
+        {
+          "label": "安装 GCode",
+          "link": "/install/"
+        },
+        {
+          "label": "第一次会话",
+          "link": "/quickstart/"
+        },
+        {
+          "label": "连接设备",
+          "link": "/connect-devices/"
+        }
+      ]
+    },
+    {
+      "label": "日常使用",
+      "items": [
+        {
+          "label": "项目与工作目录",
+          "link": "/projects/"
+        },
+        {
+          "label": "个人助理",
+          "link": "/assistants/"
+        },
+        {
+          "label": "在手机上继续",
+          "link": "/mobile/"
+        },
+        {
+          "label": "语音输入与朗读",
+          "link": "/voice/"
+        },
+        {
+          "label": "审查改动与协作",
+          "link": "/git/"
+        },
+        {
+          "label": "浏览器与应用预览",
+          "link": "/preview/"
+        },
+        {
+          "label": "上下文用量",
+          "link": "/context/"
+        }
+      ]
+    },
+    {
+      "label": "自动化与工具",
+      "items": [
+        {
+          "label": "会话目标",
+          "link": "/session-goals/"
+        },
+        {
+          "label": "计划任务",
+          "link": "/scheduled-tasks/"
+        },
+        {
+          "label": "安装与使用 Skills",
+          "link": "/skills/"
+        },
+        {
+          "label": "MCP 工具",
+          "link": "/mcp/"
+        },
+        {
+          "label": "Magpie 集成",
+          "link": "/magpie/"
+        },
+        {
+          "label": "斜杠命令",
+          "link": "/commands-snippets/"
+        }
+      ]
+    },
+    {
+      "label": "远程与部署",
+      "items": [
+        {
+          "label": "通过 SSH 连接电脑",
+          "link": "/remote-instances/"
+        },
+        {
+          "label": "Private Relay",
+          "link": "/private-relay/"
+        },
+        {
+          "label": "安全与访问权限",
+          "link": "/security/"
+        },
+        {
+          "label": "Web / CLI 与 OpenCode",
+          "link": "/opencode-server/"
+        }
+      ]
+    },
+    {
+      "label": "配置与更新",
+      "items": [
+        {
+          "label": "模型与 Agent",
+          "link": "/providers/"
+        },
+        {
+          "label": "通知",
+          "link": "/notifications/"
+        },
+        {
+          "label": "主题",
+          "link": "/themes/"
+        },
+        {
+          "label": "更新与版本渠道",
+          "link": "/updates/"
+        }
+      ]
+    },
+    {
+      "label": "帮助",
+      "items": [
+        {
+          "label": "问题排查",
+          "link": "/troubleshooting/"
+        },
+        {
+          "label": "OpenCode 连接",
+          "link": "/troubleshooting/opencode-connection/"
+        },
+        {
+          "label": "Worktree 与 Git",
+          "link": "/troubleshooting/worktrees-git/"
+        },
+        {
+          "label": "远程访问",
+          "link": "/troubleshooting/remote-access/"
+        }
+      ]
+    },
+    {
+      "label": "进阶参考",
+      "collapsed": true,
+      "items": [
+        {
+          "label": "Worktree 会话",
+          "link": "/worktrees/"
+        },
+        {
+          "label": "VS Code 多模型比较",
+          "link": "/multi-run/"
+        },
+        {
+          "label": "项目操作",
+          "link": "/project-actions/"
+        },
+        {
+          "label": "Git 身份",
+          "link": "/git-identities/"
+        },
+        {
+          "label": "Magic Prompts",
+          "link": "/magic-prompts/"
+        },
+        {
+          "label": "用量与配额",
+          "link": "/usage/"
+        },
+        {
+          "label": "环境变量",
+          "link": "/environment/"
+        },
+        {
+          "label": "反向代理",
+          "link": "/reverse-proxy/"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "en": ["GCode encountered an error", "Reload GCode"],
+  "zh-Hans": ["GCode 遇到了错误", "重新载入 GCode"],
+  "zh-Hant": ["GCode 遇到錯誤", "重新載入 GCode"],
+  "ja": ["GCode でエラーが発生しました", "GCode を再読み込み"],
+  "ko": ["GCode에서 오류가 발생했습니다", "GCode 다시 불러오기"],
+  "fr": ["GCode a rencontré une erreur", "Recharger GCode"],
+  "es": ["GCode encontró un error", "Recargar GCode"],
+  "pl": ["W GCode wystąpił błąd", "Załaduj ponownie GCode"],
+  "pt-BR": ["O GCode encontrou um erro", "Recarregar o GCode"],
+  "uk": ["У GCode сталася помилка", "Перезавантажити GCode"]
+}

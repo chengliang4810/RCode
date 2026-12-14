@@ -1,0 +1,23 @@
+[package]
+name = "gcode-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+gcode-network = { path = "../gcode-network" }
+gcode-tools = { path = "../gcode-tools" }
+gcode-progress = { path = "../gcode-progress" }
+gcode-workspace = { path = "../gcode-workspace" }
+gcode-agent = { path = "../gcode-agent" }
+gcode-ai = { path = "../gcode-ai" }
+gcode-automation = { path = "../gcode-automation" }
+gcode-coding-agent = { path = "../gcode-coding-agent" }
+gcode-context = { path = "../gcode-context" }
+gcode-sessions = { path = "../gcode-sessions" }
+gcode-catalog = { path = "../gcode-catalog" }
+gcode-mcp = { path = "../gcode-mcp" }
+serde_json = "1"
+sha2 = "0.11"
+url = "2.5"
+tokio = {version="1",features=["macros","rt-multi-thread","sync","time"]}

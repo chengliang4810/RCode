@@ -1,0 +1,50 @@
+import { cleanup, effect, lifecycle, signal, untracked } from 'nsh';
+import { app, captureHostOperation, epoch } from './state';
+
+export type PageOperation = ReturnType<typeof captureHostOperation>;
+
+/** Display identity survives suspension. Only explicit operation objects may resume. */
+export function createPageOperations(active: () => boolean = () => true) {
+  const conn = app.connection(), identity = conn && { id: conn.id, url: conn.url, authorizationID: conn.authorizationID };
+  const operation = signal<PageOperation | null>(null), listeners = new Set<(previous: PageOperation | null) => void>();
+  let alive = true, retired = false;
+  function displayCurrent() {
+    const next = app.connection();
+    if (next?.id !== identity?.id || next?.url !== identity?.url || next?.authorizationID !== identity?.authorizationID) retired = true;
+    return alive && !retired;
+  }
+  function retire() {
+    const previous = operation();
+    if (!previous) return;
+    // Revoke callbacks before notifying owners; late finally cannot release a new gate.
+    operation.set(null);
+    listeners.forEach(listener => listener(previous));
+  }
+  effect(() => {
+    app.connection(); app.runtimeScope(); epoch(); lifecycle();
+    const displayed = displayCurrent(), visible = active();
+    // current() tracks the root's confirmed-readiness signal, including verified
+    // legacy snapshots whose null runtimeScope itself does not change on resume.
+    const candidate = captureHostOperation(), admitted = candidate.current();
+    untracked(() => {
+      if (!displayed || !visible || lifecycle() !== 'active' || !admitted) { retire(); return; }
+      if (operation()?.current()) return;
+      retire();
+      const current = () => displayCurrent() && operation() === assigned && candidate.current() && active();
+      const assigned: PageOperation = Object.freeze({ ...candidate, current, request: async (path, method, body) => {
+        if (!current()) throw new Error('page_operation_stale');
+        const result = await candidate.request(path, method, body);
+        if (!current()) throw new Error('page_operation_stale');
+        return result;
+      } });
+      operation.set(assigned);
+    });
+  });
+  cleanup(() => { alive = false; retire(); listeners.clear(); });
+  return {
+    displayCurrent, operation,
+    current: () => operation()?.current() === true,
+    capture() { const captured = operation(); if (!captured?.current()) throw new Error('page_operation_stale'); return captured; },
+    onRetire(listener: (previous: PageOperation | null) => void) { listeners.add(listener); return () => listeners.delete(listener); },
+  };
+}

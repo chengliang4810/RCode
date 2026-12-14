@@ -1,0 +1,19 @@
+[package]
+name = "gcode-coding-agent"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+gcode-mcp = { path = "../gcode-mcp" }
+gcode-catalog = { path = "../gcode-catalog" }
+gcode-context = { path = "../gcode-context" }
+gcode-ai = { path = "../gcode-ai" }
+gcode-agent = { path = "../gcode-agent" }
+gcode-sessions = { path = "../gcode-sessions" }
+gcode-tools = { path = "../gcode-tools" }
+gcode-progress = { path = "../gcode-progress" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }

@@ -1,0 +1,22 @@
+import { host, nativeComponent, platform, signal, token, View } from 'nsh';
+import { Switch as BaseSwitch, type SwitchProps } from 'nsh/base';
+
+const MobileSwitch = nativeComponent<{ checked?: boolean; disabled?: boolean; accessibilityLabel?: string; tint?: string; revision: number }, { change: { checked: boolean } }>(
+  'gcode.switch',
+  { props: ['checked', 'disabled', 'accessibilityLabel', 'tint', 'revision'], events: ['change'] },
+);
+
+/** Renders the system switch in GCode's mobile hosts and styled base Switch elsewhere. */
+export function NativeSwitch(props: SwitchProps) {
+  if ((platform.os !== 'ios' && platform.os !== 'android') || host.params.nativeSwitch !== true) return <BaseSwitch {...props} />;
+  const revision = signal(0);
+  const control = <MobileSwitch testID={props.testID} checked={props.checked} disabled={props.disabled}
+    accessibilityLabel={props.accessibilityLabel ?? undefined} tint={token('primary') ?? undefined} revision={revision()}
+    onChange={e => { props.onChange?.(e); revision.update(v => v + 1); }}
+    class={!props.children ? props.class : undefined} style={!props.children ? props.style : undefined}
+    tooltip={props.tooltip} onLayout={!props.children ? props.onLayout : undefined} />;
+  if (!props.children) return control;
+  return <View class={(props.class ?? 'min-h-12 flex-row items-center gap-3').replace(/\bflex-row-reverse\b/g, 'flex-row')} style={props.style} onLayout={props.onLayout}>
+    {props.children}{control}
+  </View>;
+}

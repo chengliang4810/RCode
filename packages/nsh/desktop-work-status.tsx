@@ -1,0 +1,766 @@
+import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
+import { cleanup, Clipboard, computed, effect, keymap, Scroll, Text, untracked, View, windowSize } from 'nsh';
+import { Button } from 'nsh/base';
+import { mergeWorkStatusSubagents } from './shared/components/chat/work-status/workStatusSubagents';
+import { normalizeDirectoryKey } from './shared/lib/pathNormalization';
+import { messageWork } from './chat-background-work';
+import { NativeAgentAvatar, NativeAgentAvatarStack } from './chat-identity';
+import { NativeTaskCompleteMark, NativeTaskGlyph, NativeTaskProgress } from './chat-tasks';
+import { createTasksProjection, summarizeWorkStatusTasks } from './chat-tasks-model';
+import { DESKTOP_BTN_TRANSITION } from './desktop-motion';
+import {
+  desktopWorkStatusFits,
+  useDesktopWindowActions,
+} from './desktop-state';
+import {
+  DESKTOP_GEOMETRY,
+  desktopGlassHoverFill,
+  desktopGlassPopoverStyle,
+  desktopPalette,
+} from './desktop-theme';
+import { Icon } from './Icon';
+import { t } from './i18n';
+import { createActive, createQuery, createScopeLane, createStore, createTimeout } from './kit';
+import { nameOf, record, text, unwrap, type ChatTarget, type Message } from './model';
+import { app, sessionWork } from './state';
+import { NativeShimmerText } from './text-motion';
+
+const DESKTOP_WORK_STATUS_INLINE_WIDTH = 196;
+const DESKTOP_WORK_STATUS_SCROLLBAR_LANE = 14;
+const DESKTOP_WORK_STATUS_AVATAR_SIZE = 15;
+const DESKTOP_WORK_STATUS_AVATAR_RADIUS = 4;
+
+type GitStatusInfo = { state: 'unknown' | 'not-repository' | 'ready'; branch: string | null; changed: number; additions: number; deletions: number };
+type WorktreeInfo = { name: string; path: string };
+type ChildSessionRow = { id: string; title: string; directory: string };
+type DirectoryStatusSnapshot = {
+  gitFailed?: boolean;
+  gitInfo: GitStatusInfo;
+  worktree: WorktreeInfo | null;
+};
+
+const EMPTY_GIT: GitStatusInfo = { state: 'unknown', branch: null, changed: 0, additions: 0, deletions: 0 };
+const EMPTY_DIR_SNAPSHOT: DirectoryStatusSnapshot = { gitInfo: EMPTY_GIT, worktree: null };
+const EMPTY_CHILDREN: readonly ChildSessionRow[] = [];
+
+function basename(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || path;
+}
+
+function parseGitInfo(value: unknown): GitStatusInfo {
+  const g = record(value);
+  if (g.isGitRepository === false) return { ...EMPTY_GIT, state: 'not-repository' };
+  const files = Array.isArray(g.files) ? g.files : [];
+  let additions = 0;
+  let deletions = 0;
+  for (const stat of Object.values(record(g.diffStats))) {
+    const s = record(stat);
+    additions += typeof s.insertions === 'number' ? s.insertions : 0;
+    deletions += typeof s.deletions === 'number' ? s.deletions : 0;
+  }
+  return { state: 'ready', branch: text(g.current) || null, changed: files.length, additions, deletions };
+}
+
+function parseWorktree(value: unknown, dir: string): WorktreeInfo | null {
+  if (!Array.isArray(value)) return null;
+  const cwd = normalizeDirectoryKey(dir);
+  let match: WorktreeInfo | null = null;
+  let bestLen = 0;
+  for (const item of value) {
+    const row = record(item);
+    const wtPath = text(row.path);
+    const key = normalizeDirectoryKey(wtPath);
+    if (!key || key.length <= bestLen || (cwd !== key && !cwd.startsWith(key.endsWith('/') ? key : `${key}/`))) {
+      continue;
+    }
+    match = { path: wtPath, name: text(row.name) || nameOf(key) };
+    bestLen = key.length;
+  }
+  return match;
+}
+
+function parseChildren(value: unknown, sessionId: string, dir: string): ChildSessionRow[] | null {
+  const rows = unwrap(value);
+  if (!Array.isArray(rows)) return null;
+  const parsed: ChildSessionRow[] = [];
+  for (const item of rows) {
+    const row = record(item);
+    const id = text(row.id);
+    if (!id || id === sessionId || row.parentID !== sessionId) continue;
+    parsed.push({
+      id,
+      title: text(row.title),
+      directory: text(record(row.location).directory) || text(row.directory) || dir,
+    });
+  }
+  return parsed;
+}
+
+export function DesktopWorkStatusPanel(props: {
+  target: ChatTarget;
+  messages: () => readonly Message[];
+  busy: () => boolean;
+  active?: () => boolean;
+  ready?: () => boolean;
+}) {
+  const {
+    desktopOpenRightSidebar,
+    desktopOpenSubagentTab,
+    desktopState,
+  } = useDesktopWindowActions();
+  const p = () => desktopPalette();
+  const active = () => props.active?.() ?? true;
+  const ready = () => props.ready?.() ?? true;
+  const fits = computed(() => desktopWorkStatusFits(windowSize().width));
+  const isOverlay = computed(() => !fits());
+  const visible = computed(() =>
+    active() && (fits() ? desktopState.workStatusPanelEnabled() : desktopState.workStatusOverlayOpen()),
+  );
+
+  const alive = createActive(undefined, false);
+  const copyTimer = createTimeout();
+  const lane = createScopeLane({ active: () => visible() });
+  const [ui, setUi] = createStore({
+    copiedKey: null as string | null,
+    hoveredCopyKey: null as string | null,
+    todosExpanded: true,
+    subagentsExpanded: false,
+    panelWarmed: false,
+  });
+
+  const panelMounted = computed(() => {
+    if (fits()) {
+      return desktopState.workStatusPanelEnabled() && ((active() && ready()) || ui.panelWarmed());
+    }
+    return (active() && desktopState.workStatusOverlayOpen()) || ui.panelWarmed();
+  });
+
+  effect(() => {
+    const isFits = fits();
+    const inlineEnabled = desktopState.workStatusPanelEnabled();
+    const isVis = visible();
+    const isReady = ready();
+    untracked(() => {
+      if (isFits && !inlineEnabled) {
+        if (ui.panelWarmed()) setUi('panelWarmed', false);
+        return;
+      }
+      if (isVis && (!isFits || isReady) && !ui.panelWarmed()) {
+        setUi('panelWarmed', true);
+      }
+    });
+  });
+
+  // Close overlay cleanly when viewport grows into inline mode.
+  effect(() => {
+    if (fits() && untracked(desktopState.workStatusOverlayOpen)) {
+      untracked(() => desktopState.workStatusOverlayOpen.set(false));
+    }
+  });
+
+  effect(() => {
+    if (!visible() && untracked(ui.hoveredCopyKey) !== null) {
+      untracked(() => setUi('hoveredCopyKey', null));
+    }
+  });
+
+  // Escape closes overlay popover (matching Electron WorkStatusPanel).
+  effect(() => {
+    if (!isOverlay() || !visible()) return;
+    if (!desktopWindowAcceptsKeys()) return;
+    cleanup(
+      keymap.bind('escape', () => { desktopState.workStatusOverlayOpen.set(false); }, {
+        when: 'always',
+        overFocused: true,
+      }),
+    );
+  });
+
+  // Share Git summary & worktree across all sessions in the same directory so switching sessions
+  // hits cache synchronously on frame 0 without collapsing branch/changes rows above subagents.
+  const dirStatusQuery = createQuery<DirectoryStatusSnapshot>({
+    lane,
+    key: () => (visible() && props.target.directory ? ['desktop-work-status-dir', props.target.directory] : null),
+    staleTime: 5_000,
+    initialData: EMPTY_DIR_SNAPSHOT,
+    keepPreviousData: true,
+    queryFn: async ({ request, previous }) => {
+      const prev = previous ?? EMPTY_DIR_SNAPSHOT;
+      const dir = props.target.directory;
+      const encodedDir = encodeURIComponent(dir);
+      const [gitRes, wtRes] = await Promise.allSettled([
+        request(`/api/git/status?directory=${encodedDir}`),
+        request(`/api/git/worktrees?directory=${encodedDir}`),
+      ]);
+      const git = gitRes.status === 'fulfilled' ? gitRes.value : null;
+      const gitFailed = typeof record(git).isGitRepository !== 'boolean';
+      return {
+        gitFailed,
+        gitInfo: gitFailed ? prev.gitInfo : parseGitInfo(git),
+        worktree: wtRes.status === 'fulfilled' && Array.isArray(wtRes.value) ? parseWorktree(wtRes.value, dir) : prev.worktree,
+      };
+    },
+  });
+
+  // Fetch child sessions per session ID while keeping its own cache entry across LRU eviction.
+  // Deferred until the chat transcript reveals so it never contends with initial cold open.
+  const childrenQuery = createQuery<readonly ChildSessionRow[]>({
+    lane,
+    key: () => (visible() && ready() && props.target.directory ? ['desktop-work-status-children', props.target.directory, props.target.id] : null),
+    staleTime: 15_000,
+    initialData: EMPTY_CHILDREN,
+    keepPreviousData: true,
+    queryFn: async ({ request, previous }) => {
+      const prev = previous ?? EMPTY_CHILDREN;
+      const dir = props.target.directory;
+      const sessionId = props.target.id;
+      const encodedParent = encodeURIComponent(sessionId);
+      const childRes = await request(`/api/session?parentID=${encodedParent}&limit=50`);
+      return parseChildren(childRes, sessionId, dir) ?? prev;
+    },
+  });
+
+  // Refresh Git diff stats when Git status bumps, window refocuses, or a busy session turn finishes.
+  let lastGitRev = untracked(desktopState.gitStatusRevision);
+  let lastGitRevalidateRev = untracked(() =>
+    typeof desktopState.gitRevalidateRevision === 'function' ? desktopState.gitRevalidateRevision() : 0,
+  );
+  effect(() => {
+    const rev = desktopState.gitStatusRevision();
+    if (rev !== lastGitRev) {
+      lastGitRev = rev;
+      if (untracked(visible) && props.target.directory) {
+        void dirStatusQuery.refetch(true);
+      }
+    }
+  });
+  effect(() => {
+    const rev =
+      typeof desktopState.gitRevalidateRevision === 'function' ? desktopState.gitRevalidateRevision() : 0;
+    if (rev !== lastGitRevalidateRev) {
+      lastGitRevalidateRev = rev;
+      if (untracked(visible) && props.target.directory) {
+        void dirStatusQuery.refetch(true);
+      }
+    }
+  });
+  let wasBusy = untracked(props.busy);
+  effect(() => {
+    const busyNow = props.busy();
+    const finished = wasBusy && !busyNow;
+    wasBusy = busyNow;
+    if (finished) {
+      untracked(() => {
+        if (visible() && props.target.directory) {
+          void dirStatusQuery.refetch(true);
+          void childrenQuery.refetch(true);
+        }
+      });
+    }
+  });
+
+  const dirSnapshot = () => dirStatusQuery.data() ?? EMPTY_DIR_SNAPSHOT;
+  const gitInfo = () => dirSnapshot().gitInfo;
+  const worktree = () => dirSnapshot().worktree;
+  const children = () => childrenQuery.data() ?? EMPTY_CHILDREN;
+
+  const project = computed(() => {
+    const dirKey = normalizeDirectoryKey(props.target.directory);
+    return (
+      app.projects().find(proj => {
+        const pKey = normalizeDirectoryKey(proj.path);
+        return pKey && (dirKey === pKey || dirKey.startsWith(`${pKey}/`));
+      }) ?? null
+    );
+  });
+
+  const projectLabel = computed(() => {
+    const proj = project();
+    if (proj?.name?.trim()) return proj.name.trim();
+    return props.target.directory ? basename(props.target.directory) : null;
+  });
+
+  const secondaryWorktree = computed(() => {
+    const wt = worktree();
+    if (!wt) return null;
+    const rootPath = project()?.path ?? props.target.directory;
+    return normalizeDirectoryKey(wt.path) === normalizeDirectoryKey(rootPath) ? null : wt;
+  });
+
+  const projectTodos = createTasksProjection();
+  const todos = computed(() => projectTodos(props.messages()) ?? []);
+  const todoSummary = computed(() => summarizeWorkStatusTasks(todos(), props.busy()));
+  const todoRows = computed(() => todoSummary().rows());
+
+  const work = () => sessionWork();
+  const childByID = computed(() => {
+    const rows = new Map(children().map(row => [row.id, row]));
+    for (const row of work()?.identities.values() ?? []) {
+      if (row.parentID === props.target.id) {
+        rows.set(row.id, { id: row.id, title: row.title, directory: row.directory });
+      }
+    }
+    return rows;
+  });
+
+  const subagents = computed(() => {
+    const executing = work()?.executing;
+    const tasks = props.messages().flatMap(message => messageWork(message).tasks);
+    return mergeWorkStatusSubagents(
+      tasks,
+      [...childByID().values()].map(row => ({ ...row, busy: executing?.has(row.id) === true })),
+      executing,
+    );
+  });
+
+  const workingSubagents = computed(() => subagents().filter(item => item.phase === 'working'));
+  const doneSubagents = computed(() => subagents().filter(item => item.phase === 'done'));
+  const totalBackgroundCount = computed(
+    () => subagents().length,
+  );
+  const totalWorkingCount = computed(() => workingSubagents().length);
+  const visibleFaces = computed(() =>
+    (workingSubagents().length > 0 ? workingSubagents() : subagents()).slice(0, 3),
+  );
+
+  const copyValue = (key: string, value: string) => {
+    if (!value) return;
+    void Clipboard.writeText(value)
+      .then(() => {
+        if (!alive()) return;
+        setUi('copiedKey', key);
+        copyTimer.schedule(() => { if (alive()) setUi('copiedKey', null); }, 1500);
+      })
+      .catch(() => {});
+  };
+
+  const closeOverlay = () => {
+    if (isOverlay()) desktopState.workStatusOverlayOpen.set(false);
+  };
+  const hoverBg = () => (isOverlay() ? desktopGlassHoverFill() : p().hover);
+  const avatarRingColor = () => (isOverlay() ? (p().elevated ?? p().background) : p().background);
+  const rowStyle = () => ({
+    width: '100%' as const,
+    minWidth: 0,
+    height: 30,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 8,
+    overflow: 'hidden' as const,
+  });
+  const subRowStyle = () => ({
+    width: '100%' as const,
+    minWidth: 0,
+    height: 28,
+    paddingHorizontal: 6,
+    borderRadius: 6,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 6,
+    overflow: 'hidden' as const,
+    ...DESKTOP_BTN_TRANSITION,
+  });
+  const labelStyle = () => ({
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13,
+    color: p().mutedForeground,
+    numberOfLines: 1,
+    textOverflow: 'ellipsis' as const,
+  });
+
+  function CopyIconButton(cProps: { copyKey: string; value: () => string; label: string }) {
+    const revealed = () => ui.hoveredCopyKey() === cProps.copyKey || ui.copiedKey() === cProps.copyKey;
+    return (
+      <Button
+        accessibilityLabel={cProps.label}
+        style={{
+          width: 22,
+          height: 22,
+          borderRadius: 5,
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+          opacity: revealed() ? 1 : 0,
+          pointerEvents: revealed() ? 'auto' : 'none',
+          ...DESKTOP_BTN_TRANSITION,
+        }}
+        hoverStyle={{ backgroundColor: hoverBg() }}
+        onPress={() => copyValue(cProps.copyKey, cProps.value())}
+      >
+        <Icon
+          name={ui.copiedKey() === cProps.copyKey ? 'check' : 'file-copy'}
+          size={13}
+          color={ui.copiedKey() === cProps.copyKey ? p().success : p().mutedForeground}
+        />
+      </Button>
+    );
+  }
+
+  return (
+    <If when={panelMounted()}>
+      <>
+        <If when={isOverlay() && visible()}>
+          <View
+            testID="desktop-work-status-backdrop"
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 25 }}
+            onPress={() => desktopState.workStatusOverlayOpen.set(false)}
+          />
+        </If>
+
+        <View
+          testID="desktop-work-status-panel"
+          accessibilityLabel={t('chat.workStatus.ariaLabel')}
+          accessibilityElementsHidden={!visible()}
+          style={{
+            position: 'absolute',
+            top: DESKTOP_GEOMETRY.headerHeight + (isOverlay() ? 4 : 8),
+            right: isOverlay() ? 12 : DESKTOP_WORK_STATUS_SCROLLBAR_LANE,
+            width: isOverlay() ? 264 : DESKTOP_WORK_STATUS_INLINE_WIDTH,
+            maxHeight: '80%',
+            overflow: 'hidden',
+            zIndex: isOverlay() ? 30 : 20,
+            display: visible() ? 'flex' : 'none',
+            pointerEvents: visible() ? 'auto' : 'none',
+            ...(isOverlay()
+              ? { ...desktopGlassPopoverStyle(16), borderCurve: 'continuous' as const, padding: 8 }
+              : { backgroundColor: 'transparent' }),
+          }}
+        >
+          <Scroll testID="desktop-work-status-scroll" style={{ width: '100%', minWidth: 0, maxHeight: 520 }}>
+            <View style={{ width: '100%', minWidth: 0, gap: 2 }}>
+              <If when={!!projectLabel()}>
+                <View
+                  style={rowStyle()}
+                  tooltip={`${t('chat.workStatus.section.project')}: ${project()?.path ?? props.target.directory}`}
+                >
+                  <Icon name="folder" size={14} color={p().mutedForeground} />
+                  <Text style={labelStyle()}>{projectLabel() ?? ''}</Text>
+                </View>
+              </If>
+
+              <If when={dirSnapshot().gitFailed === true}>
+                <Button
+                  testID="desktop-work-status-git-retry"
+                  accessibilityLabel={`${t('gitView.toast.refreshRepositoryFailed')} · ${t('chat.questionDelegate.retry')}`}
+                  tooltip={t('chat.questionDelegate.retry')}
+                  style={{ ...rowStyle(), ...DESKTOP_BTN_TRANSITION }}
+                  hoverStyle={{ backgroundColor: hoverBg() }}
+                  disabled={dirStatusQuery.isFetching()}
+                  onPress={() => { void dirStatusQuery.refetch(true); }}
+                >
+                  <Icon name="git-branch" size={14} color={p().mutedForeground} />
+                  <Text style={labelStyle()}>{t('gitView.toast.refreshRepositoryFailed')}</Text>
+                </Button>
+              </If>
+              <If when={!!gitInfo().branch}>
+                <View
+                  style={rowStyle()}
+                  tooltip={`${t('gitView.branch.currentBranchTooltip')}: ${gitInfo().branch ?? ''}`}
+                  onMouseEnter={() => setUi('hoveredCopyKey', 'branch')}
+                  onMouseLeave={() => {
+                    if (untracked(ui.hoveredCopyKey) === 'branch') setUi('hoveredCopyKey', null);
+                  }}
+                >
+                  <Icon name="git-branch" size={14} color={p().mutedForeground} />
+                  <Text style={labelStyle()}>{gitInfo().branch ?? ''}</Text>
+                  <CopyIconButton
+                    copyKey="branch"
+                    value={() => gitInfo().branch ?? ''}
+                    label={t('chat.workStatus.action.copyBranch')}
+                  />
+                </View>
+              </If>
+
+              <If when={!!secondaryWorktree()}>
+                <View
+                  style={rowStyle()}
+                  tooltip={`${t('sessions.sidebar.sessionDialogs.worktree.label')}: ${secondaryWorktree()?.path ?? ''}`}
+                  onMouseEnter={() => setUi('hoveredCopyKey', 'worktree')}
+                  onMouseLeave={() => {
+                    if (untracked(ui.hoveredCopyKey) === 'worktree') setUi('hoveredCopyKey', null);
+                  }}
+                >
+                  <Icon name="node-tree" size={14} color={p().mutedForeground} />
+                  <Text style={labelStyle()}>{secondaryWorktree()?.name ?? ''}</Text>
+                  <CopyIconButton
+                    copyKey="worktree"
+                    value={() => secondaryWorktree()?.path ?? ''}
+                    label={t('agentManager.detail.actions.copyWorktreePath')}
+                  />
+                </View>
+              </If>
+
+              <If when={gitInfo().changed > 0}>
+                <Button
+                  testID="desktop-work-status-changes"
+                  accessibilityLabel={t('chat.workStatus.action.openGit')}
+                  style={{ ...rowStyle(), ...DESKTOP_BTN_TRANSITION }}
+                  hoverStyle={{ backgroundColor: hoverBg() }}
+                  onPress={() => {
+                    closeOverlay();
+                    desktopOpenRightSidebar('git', { toggle: false });
+                  }}
+                >
+                  <Icon name="changes" size={14} color={p().mutedForeground} />
+                  <Text style={labelStyle()}>{t('chat.workStatus.compact.changes')}</Text>
+                  <If
+                    when={gitInfo().additions > 0 || gitInfo().deletions > 0}
+                    else={() => (
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          color: p().mutedForeground,
+                          flexShrink: 0,
+                          fontVariant: ['tabular-nums'],
+                          numberOfLines: 1,
+                        }}
+                      >
+                        {String(gitInfo().changed)}
+                      </Text>
+                    )}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          color: p().success,
+                          fontVariant: ['tabular-nums'],
+                          numberOfLines: 1,
+                        }}
+                      >
+                        {`+${gitInfo().additions}`}
+                      </Text>
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          color: p().error,
+                          fontVariant: ['tabular-nums'],
+                          numberOfLines: 1,
+                        }}
+                      >
+                        {`−${gitInfo().deletions}`}
+                      </Text>
+                    </View>
+                  </If>
+                </Button>
+              </If>
+
+              <If when={todoSummary().total > 0}>
+                <View
+                  testID="desktop-work-status-todos"
+                  accessibilityLabel={t('chat.workStatus.todos.title')}
+                  style={{ width: '100%', minWidth: 0, marginTop: 6, gap: 2 }}
+                >
+                  <Button
+                    testID="desktop-work-status-todos-toggle"
+                    accessibilityLabel={t('chat.workStatus.todos.title')}
+                    accessibilityState={{ expanded: ui.todosExpanded() }}
+                    style={{ ...rowStyle(), ...DESKTOP_BTN_TRANSITION }}
+                    hoverStyle={{ backgroundColor: hoverBg() }}
+                    onPress={() => setUi('todosExpanded', prev => !prev)}
+                  >
+                    <If
+                      when={todoSummary().allDone}
+                      else={() => (
+                        <NativeTaskProgress
+                          completed={todoSummary().completed}
+                          total={todoSummary().total}
+                          spinning={todoSummary().spinning}
+                          active={visible()}
+                          size={14}
+                          color={p().foreground}
+                        />
+                      )}
+                    >
+                      <NativeTaskCompleteMark
+                        size={14}
+                        color={p().success}
+                        foregroundColor={p().successForeground}
+                      />
+                    </If>
+                    <Text style={{ ...labelStyle(), color: p().foreground }}>
+                      {t('chat.workStatus.todos.title')}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        color: p().mutedForeground,
+                        flexShrink: 0,
+                        fontVariant: ['tabular-nums'],
+                        numberOfLines: 1,
+                      }}
+                    >
+                      {`${todoSummary().completed}/${todoSummary().total}`}
+                    </Text>
+                  </Button>
+                  <If when={ui.todosExpanded()}>
+                    <View
+                      testID="desktop-work-status-todos-list"
+                      style={{ width: '100%', minWidth: 0, paddingTop: 2, gap: 2 }}
+                    >
+                      <Each of={todoRows()} key={row => row.key}>
+                        {row => {
+                          const status = () => row().status;
+                          const done = () => status() === 'completed' || status() === 'cancelled';
+                          return (
+                            <View
+                              testID={`desktop-work-status-todo-${row().key}`}
+                              tooltip={row().todo.content}
+                              style={{
+                                width: '100%',
+                                minWidth: 0,
+                                flexDirection: 'row',
+                                alignItems: 'flex-start',
+                                gap: 8,
+                                paddingVertical: 3,
+                                paddingHorizontal: 8,
+                                overflow: 'hidden',
+                              }}
+                            >
+                              <View
+                                style={{
+                                  width: 14,
+                                  height: 18,
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <NativeTaskGlyph
+                                  status={status()}
+                                  size={14}
+                                  animate={false}
+                                  color={status() === 'in_progress' ? p().foreground : p().mutedForeground}
+                                />
+                              </View>
+                              <If
+                                when={status() === 'in_progress'}
+                                else={() => (
+                                  <Text
+                                    style={{
+                                      flex: 1,
+                                      minWidth: 0,
+                                      fontSize: 12,
+                                      lineHeight: 18,
+                                      color: p().mutedForeground,
+                                      textDecorationLine: done() ? 'line-through' : 'none',
+                                      opacity: done() ? 0.6 : 1,
+                                    }}
+                                  >
+                                    {row().todo.content}
+                                  </Text>
+                                )}
+                              >
+                                <NativeShimmerText
+                                  active={visible()}
+                                  text={row().todo.content}
+                                  shimmerBaseColor={p().mutedForeground}
+                                  highlightColor={p().foreground}
+                                  style={{
+                                    flex: 1,
+                                    minWidth: 0,
+                                    fontSize: 12,
+                                    lineHeight: 18,
+                                    color: p().foreground,
+                                  }}
+                                />
+                              </If>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </If>
+                </View>
+              </If>
+
+              <If when={totalBackgroundCount() > 0}>
+                <View style={{ width: '100%', minWidth: 0, marginTop: 4, gap: 2 }}>
+                  <Button
+                    testID="desktop-work-status-background-toggle"
+                    style={{ ...rowStyle(), ...DESKTOP_BTN_TRANSITION }}
+                    hoverStyle={{ backgroundColor: hoverBg() }}
+                    onPress={() => setUi('subagentsExpanded', prev => !prev)}
+                  >
+                    <If
+                      when={visibleFaces().length > 0}
+                      else={() => <Icon name="terminal" size={14} color={p().mutedForeground} />}
+                    >
+                      <NativeAgentAvatarStack
+                        testID="desktop-work-status-subagent-stack"
+                        items={visibleFaces()}
+                        size={DESKTOP_WORK_STATUS_AVATAR_SIZE}
+                        radius={DESKTOP_WORK_STATUS_AVATAR_RADIUS}
+                        ringWidth={2}
+                        overlap={-7}
+                        ringColor={avatarRingColor()}
+                        itemTestID={(_, idx) => `desktop-work-status-subagent-face-${idx}`}
+                      />
+                    </If>
+                    <Text style={labelStyle()}>
+                      {totalWorkingCount() > 0
+                        ? t('chat.workStatus.subagent.workingCount', { count: totalWorkingCount() })
+                        : t('chat.workStatus.subagent.doneCount', { count: doneSubagents().length })}
+                    </Text>
+                    <Icon
+                      name={ui.subagentsExpanded() ? 'arrow-down-s' : 'arrow-right-s'}
+                      size={14}
+                      color={p().mutedForeground}
+                    />
+                  </Button>
+                  <If when={ui.subagentsExpanded()}>
+                    <View style={{ width: '100%', minWidth: 0, paddingLeft: 6, gap: 2 }}>
+                      <Each of={subagents()} key={a => a.key}>
+                        {agent => (
+                          <Button
+                            tooltip={agent().label || agent().sessionID || t('chat.workStatus.subagent.untitled')}
+                            style={subRowStyle()}
+                            hoverStyle={{ backgroundColor: hoverBg() }}
+                            onPress={() => {
+                              const sid = agent().sessionID;
+                              if (!sid) return;
+                              closeOverlay();
+                              const child = childByID().get(sid);
+                              desktopOpenSubagentTab({
+                                kind: 'session',
+                                id: sid,
+                                title: agent().label || child?.title || sid,
+                                directory: child?.directory || props.target.directory,
+                              });
+                            }}
+                          >
+                            <NativeAgentAvatar
+                              name={agent().seed}
+                              size={DESKTOP_WORK_STATUS_AVATAR_SIZE}
+                              radius={DESKTOP_WORK_STATUS_AVATAR_RADIUS}
+                            />
+                            <Text
+                              style={{
+                                flex: 1,
+                                minWidth: 0,
+                                fontSize: 12,
+                                color: agent().phase === 'working' ? p().foreground : p().mutedForeground,
+                                numberOfLines: 1,
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {agent().label || agent().sessionID || t('chat.workStatus.subagent.untitled')}
+                            </Text>
+                          </Button>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+                </View>
+              </If>
+            </View>
+          </Scroll>
+        </View>
+      </>
+    </If>
+  );
+}

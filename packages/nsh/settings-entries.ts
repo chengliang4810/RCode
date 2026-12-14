@@ -1,0 +1,62 @@
+import type { I18nKey } from './shared/lib/i18n/messages/en';
+import type { Icon } from './Icon';
+
+export type SettingsPageID =
+  | 'general'
+  | 'projects'
+  | 'instances'
+  | 'providers'
+  | 'summary-ai'
+  | 'behavior'
+  | 'agents'
+  | 'mcp-servers'
+  | 'about'
+  // Retained route IDs for deep links, secondary triggers, and MCP item editing:
+  | 'appearance'
+  | 'chat'
+  | 'notifications'
+  | 'voice'
+  | 'sessions'
+  | 'mcp'
+  | 'archived-sessions'
+  | 'assistants'
+  | 'usage-insights'
+  | 'magic-prompts'
+  | 'git'
+  | 'commands'
+  | 'skills.installed';
+
+export type SettingsGroupID = 'general' | 'ai' | 'engine';
+
+type IconName = Parameters<typeof Icon>[0]['name'];
+export type SettingsEntry = {
+  page: SettingsPageID;
+  title: I18nKey;
+  group: SettingsGroupID;
+  icon: IconName;
+};
+
+const ENTRY_SPECS: readonly (readonly [SettingsPageID, I18nKey, SettingsGroupID, IconName])[] = [
+  ['general', 'settings.nsh.page.general.title', 'general', 'settings-2'],
+  ['notifications', 'settings.page.notifications.title', 'general', 'notification-3'],
+  ['voice', 'settings.page.voice.title', 'general', 'mic'],
+  ['instances', 'mobile.connect.saved.title', 'general', 'server'],
+  ['providers', 'settings.page.providers.title', 'ai', 'cloud'],
+  ['summary-ai', 'settings.nsh.page.defaultsSummary.title', 'ai', 'ai-generate-2'],
+  ['behavior', 'settings.behavior.page.title', 'ai', 'brain'],
+  ['agents', 'settings.page.agents.title', 'ai', 'node-tree'],
+  ['mcp-servers', 'settings.page.mcp.title', 'engine', 'file-code'],
+  ['about', 'settings.page.about.title', 'engine', 'information'],
+];
+
+export const SETTINGS_ENTRIES: readonly SettingsEntry[] = ENTRY_SPECS.map(
+  ([page, title, group, icon]) => ({ page, title, group, icon }),
+);
+
+/** Normalize legacy settings page IDs onto the streamlined 3-group navigation targets. */
+export function normalizeSettingsPage(page: SettingsPageID, options?: { hasEntity?: boolean; create?: boolean }): SettingsPageID {
+  if (page === 'appearance' || page === 'chat') return 'general';
+  if (page === 'sessions') return 'summary-ai';
+  if (page === 'mcp' && !options?.hasEntity && !options?.create) return 'mcp-servers';
+  return page;
+}

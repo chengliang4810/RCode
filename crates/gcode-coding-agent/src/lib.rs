@@ -1,0 +1,260 @@
+use gcode_agent::{delegation::Profile, Inbox};
+use gcode_ai::{Client, Delta, Message, Tool, ToolCall, Usage};
+use gcode_progress::Progress;
+use gcode_sessions::Session;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use tokio::sync::Notify;
+mod batch;
+mod compact;
+pub use compact::Compaction;
+pub use gcode_tools::valid_icon_image;
+pub use run::TurnModel;
+pub mod billing;
+pub mod delegate;
+pub mod goal;
+pub mod ponytail;
+mod run;
+
+pub fn attachment(path: &std::path::Path) -> std::io::Result<serde_json::Value> {
+    let directory = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("missing attachment directory"))?;
+    if !path.is_file() {
+        return Err(std::io::Error::other("missing attachment file"));
+    }
+    gcode_tools::execute(
+        directory,
+        "read",
+        &serde_json::json!({"path":path}),
+        &AtomicBool::new(false),
+    )
+    .map_err(std::io::Error::other)
+}
+
+pub struct Pending {
+    pub goal: Option<goal::Goal>,
+    pub id: String,
+    pub payload: serde_json::Value,
+    pub input: Option<Message>,
+}
+
+pub struct Queue {
+    pub current_images: bool,
+    pub follow_up_images: bool,
+    pub compacting: bool,
+    pub current: Option<String>,
+    pub pending: Inbox<Pending>,
+    pub seen: std::collections::HashSet<String>,
+    pub accepting: bool,
+}
+
+pub struct Control {
+    pub response_style: Option<String>,
+    pub contact_parts: Option<serde_json::Value>,
+    pub initial_goal: Option<goal::Goal>,
+    pub inbox: Mutex<Queue>,
+    pub initial_id: Option<String>,
+    pub agent: String,
+    pub role_prompt: String,
+    pub step_limit: Option<u64>,
+    stopped: Arc<AtomicBool>,
+    notify: Notify,
+    parent_turn: Option<String>,
+    delegation: delegate::Registry,
+}
+
+impl Control {
+    pub fn new(inbox: Inbox<Pending>) -> Self {
+        Self {
+            initial_id: None,
+            agent: String::new(),
+            role_prompt: String::new(),
+            step_limit: None,
+            response_style: None,
+            contact_parts: None,
+            initial_goal: None,
+            inbox: Mutex::new(Queue {
+                current_images: false,
+                follow_up_images: false,
+                compacting: false,
+                pending: inbox,
+                current: None,
+                seen: Default::default(),
+                accepting: false,
+            }),
+            stopped: Arc::new(AtomicBool::new(false)),
+            notify: Notify::new(),
+            parent_turn: None,
+            delegation: delegate::Registry::default(),
+        }
+    }
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+        self.notify.notify_one();
+        self.delegation.cancel_all();
+    }
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+    pub async fn cancelled(&self) {
+        if !self.stopped() {
+            self.notify.notified().await;
+        }
+    }
+}
+pub enum Event {
+    CompactStarted(String),
+    AutoCompactStarted(String),
+    CompactEnded(String, String),
+    CompactFailed(String, String),
+    Enqueued(serde_json::Value),
+    Contact {
+        assistant: String,
+        turn: String,
+        started: bool,
+    },
+    AssistantsChanged(u64),
+    Goal(serde_json::Value),
+    Delivered(String),
+    Cancelled(String),
+    Finished {
+        error: Option<String>,
+        cancelled: bool,
+    },
+    Child {
+        id: String,
+        state: gcode_agent::delegation::State,
+        session_id: Option<String>,
+    },
+    HookError(String),
+    Inference(String),
+    Stream(Delta),
+    Usage(Usage, Option<f64>),
+    ToolStarted(ToolCall),
+    ToolProgress {
+        id: String,
+        output: String,
+    },
+    ToolFinished(Message),
+}
+pub struct Run<'a> {
+    pub snapshot_root: &'a std::path::Path,
+    pub mcp: &'a mut [gcode_mcp::Client],
+    pub client: &'a Client,
+    pub session: &'a mut Session,
+    pub profile: &'a Profile,
+    pub system: String,
+    pub context: &'a gcode_context::Catalog,
+    pub pricing: Option<&'a gcode_catalog::Pricing>,
+    pub max_output: u32,
+    pub context_window: u64,
+    pub control: &'a Control,
+    pub progress: &'a mut Progress,
+}
+pub fn tools(profile: &Profile, progress: &Progress) -> Result<Vec<Tool>, String> {
+    gcode_tools::definitions()
+        .into_iter()
+        .chain([gcode_progress::todo_definition()])
+        .map(serde_json::from_value::<Tool>)
+        .filter(|t| {
+            t.as_ref().map_or(true, |t| {
+                profile.allows(&t.name, false) && progress.allows_tool(&t.name)
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+const UNSUPPORTED_IMAGE: &str =
+    "The selected model does not support images. Select a vision model or remove the image.";
+
+pub fn validate_images(message: &Message, supported: bool) -> std::io::Result<()> {
+    if !supported && matches!(message, Message::User { images, .. } if !images.is_empty()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            UNSUPPORTED_IMAGE,
+        ));
+    }
+    Ok(())
+}
+
+async fn execute(
+    changes: gcode_tools::TurnChanges,
+    mcp: &mut [gcode_mcp::Client],
+    profile: &Profile,
+    call: ToolCall,
+    control: &Control,
+    progress: &mut Progress,
+    mut output: impl FnMut(&[u8]) + Send + 'static,
+) -> Message {
+    let id = call.id;
+    let read = call.name == "read";
+    let stop = control.stopped.clone();
+    let cwd = profile.directory.clone();
+    let result = if control.stopped() {
+        Err("cancelled".to_owned())
+    } else if !profile.allows(&call.name, false) || !progress.allows_tool(&call.name) {
+        Err("tool unavailable in plan mode".to_owned())
+    } else if call.name == "todo" {
+        progress.todo(&call.arguments)
+    } else if let Some(server) = mcp
+        .iter_mut()
+        .find(|s| s.tools().iter().any(|t| t.name == call.name))
+    {
+        if progress.mode() == gcode_progress::PlanMode::Explore {
+            Err("external tools unavailable in plan mode".into())
+        } else {
+            tokio::select! {
+                biased;
+                _=control.notify.notified()=>Err("cancelled".to_owned()),
+                response=server.call(&call.name,call.arguments)=>response.map_err(|e|e.to_string()),
+            }
+        }
+    } else {
+        tokio::task::spawn_blocking(move || {
+            changes.execute(&cwd, &call.name, &call.arguments, &stop, &mut output)
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
+    };
+    let result = result.and_then(|value| {
+        if read && value["image"].is_object() && value["isError"] != true {
+            let queue = control
+                .inbox
+                .lock()
+                .map_err(|_| "queue unavailable".to_owned())?;
+            if !queue.current_images {
+                return Err(UNSUPPORTED_IMAGE.to_owned());
+            }
+        }
+        Ok(value)
+    });
+    let is_error = result.as_ref().map_or(true, |v| v["isError"] == true);
+    let mut images = Vec::new();
+    let content = match result {
+        Ok(mut v) if read && !is_error && v["image"].is_object() => {
+            let media_type = v["image"]["mimeType"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            if let serde_json::Value::String(data) = v["image"]["data"].take() {
+                images.push(gcode_ai::Image { media_type, data });
+            }
+            v["text"].as_str().unwrap_or_default().to_owned()
+        }
+        Ok(v) => v["text"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| v.to_string()),
+        Err(e) => e,
+    };
+    Message::ToolResult {
+        images,
+        id,
+        content,
+        is_error,
+    }
+}

@@ -1,0 +1,109 @@
+import { cleanup, effect, keymap, platform, signal, Text, untracked, View, type JSX, type ViewRef } from 'nsh';
+import { colorScheme, token } from './appearance-colors';
+import { Button, Input, type InputProps } from 'nsh/base';
+import { nativeChatTextStyle, nativeDensity } from './appearance';
+import { chatPressFeedback } from './chat-haptics';
+import { NativeComposerAttachmentMenu } from './composer-attachment-menu';
+import type { createNativeReferenceKeyboard } from './composer-reference-keyboard-native';
+import { androidChatComposerSurface, nativeComposerSurface, NativeSessionGlass } from './composer-surface';
+import { Icon } from './Icon';
+import { t } from './i18n';
+import { NativeComposerInlineChips } from './native-composer-inline-chips';
+import { NativeComposerSpellcheck } from './native-composer-spellcheck';
+import { NativeInputMetadata } from './native-input-metadata';
+import { NativeVoiceActivityIcon } from './voice-activity-icon';
+import type { Attachment } from './model';
+import type { NativeReference } from './composer-references';
+
+/** Keep the editor and hold-to-talk responder reachable through the hint text. */
+export function MobilePromptHint(props: { compact?: boolean; text: string; onAccept?: () => void }) {
+  const id = props.compact ? 'compact' : 'composer';
+  return <View style={{ position: 'absolute', top: props.compact ? 0 : 10, bottom: props.compact ? 0 : undefined, left: 0, right: 0, flexDirection: 'row', alignItems: 'center', gap: 6, pointerEvents: 'box-none' }}>
+    <View style={{ minWidth: 0, flexShrink: 1, pointerEvents: 'none' }}>
+      <Text testID={`${id}-suggestion-text`} class="text-muted-foreground" style={{ ...(props.compact ? { fontSize: 14 } : nativeChatTextStyle('composer')), numberOfLines: 1 }}>{props.text}</Text>
+    </View>
+    <Button testID={`${id}-accept-suggestion`} accessibilityLabel={props.text} onPress={props.onAccept}
+      class="shrink-0 items-center justify-center border-border/70 bg-muted/40"
+      style={{ width: 26, height: 21, borderRadius: 5, borderWidth: 0.5, borderBottomWidth: 1, opacity: 0.55 }}
+      activeStyle={{ opacity: 0.85, transform: [{ scale: 0.96 }] }}>
+      <Icon name="check" size={13} strokeWidth={1.75} color={token('muted-foreground')} />
+    </Button>
+  </View>;
+}
+
+/** Shared editor and expanded toolbar. The page owns its draft, voice and send operations. */
+export function NativeSessionComposer(props: {
+  inputID: string; attachID: string; active: boolean; decorate: boolean; resized?: boolean; value: string;
+  submittedPreview?: JSX.Element; showingSubmittedPreview?: boolean; decorationText: string;
+  references: readonly NativeReference[]; attachments?: readonly Attachment[]; label: string; placeholder: string; readonly: boolean;
+  suggestion?: string; onAcceptSuggestion?: () => void;
+  keyboard: ReturnType<typeof createNativeReferenceKeyboard>;
+  surfaceRef: (node: ViewRef | null) => void; actionsRef?: (node: ViewRef | null) => void;
+  editorRef?: Extract<InputProps['ref'], (node: never) => void>;
+  onFocus?: () => void; onBlur?: () => void; onChange: NonNullable<InputProps['onChange']>;
+  onKeyPress?: InputProps['onKeyPress'];
+  onAttach: (kind: 'images' | 'files') => void; attachDisabled: boolean;
+  dictation?: { enabled: () => boolean; recording: () => boolean; disabled?: () => boolean; onPress: () => void }; dictationID?: string;
+  accessories?: JSX.Element; resizeHandle?: JSX.Element; voiceTouch?: JSX.Element; modeControl?: JSX.Element; children?: JSX.Element;
+}) {
+  const glassReady = signal(false);
+  let editorHeight: number | undefined;
+  const glassID = `${props.inputID}-glass`, editorID = `${props.inputID}-editor`;
+  const resizedClass = () => props.resized ? 'flex-1 min-h-0' : undefined;
+  const surfaceStyle = () => {
+    const spacing = nativeDensity().chat.composerSurface;
+    return {
+      ...(platform.os === 'android' ? androidChatComposerSurface() : glassReady() ? {} : nativeComposerSurface),
+      ...spacing,
+      paddingTop: spacing.paddingTop + (props.resizeHandle ? 4 : 0),
+    };
+  };
+  return <View class={resizedClass()}>
+    <If when={platform.os === 'ios' && Number.parseInt(platform.version, 10) >= 26}>
+      <NativeSessionGlass class="absolute inset-0" onReady={() => glassReady.set(true)} />
+    </If>
+    <View testID={glassID} ref={props.surfaceRef} class={props.resized ? 'flex-1 min-h-0 px-3 pt-1 pb-1' : 'px-3 pt-1 pb-1'} style={surfaceStyle()}>
+      {props.resizeHandle}
+      {props.accessories}
+      <NativeInputMetadata ownerID={glassID} inputID={props.inputID} label={props.label} active={props.active} />
+      <NativeComposerSpellcheck ownerID={glassID} inputID={props.inputID} />
+      <View testID={editorID} class={resizedClass()} style={{ minHeight: props.showingSubmittedPreview ? editorHeight : undefined }}
+        onLayout={({ bounds }) => { if (bounds.size.height > 0) editorHeight = bounds.size.height; }}>
+        {props.submittedPreview}
+        <NativeComposerInlineChips ownerID={editorID} inputID={props.inputID} textLength={props.value.length} text={props.decorationText} attachments={props.attachments} references={props.references} active={props.decorate} />
+        <Input testID={props.inputID} accessibilityLabel={props.label} placeholder={props.showingSubmittedPreview || props.suggestion ? '' : props.placeholder}
+          class={`text-foreground android:placeholder:text-foreground/70 ${props.resized ? 'flex-1 min-h-0 py-[10px]' : 'min-h-[52px] max-h-36 py-[10px]'}`}
+          style={{ ...nativeChatTextStyle('composer'), ...(props.resized ? {} : nativeDensity().chat.input), backgroundColor: 'transparent', borderWidth: 0 }}
+          multiline readonly={props.readonly} value={props.value} ref={node => { props.editorRef?.(node); props.keyboard.ref(node); }}
+          selectedRange={props.keyboard.selectedRange()} submitBehavior={props.keyboard.submitBehavior()} onSubmit={props.keyboard.onSubmit}
+          onFocus={() => { props.onFocus?.(); props.keyboard.onFocus(); }} onBlur={() => { props.onBlur?.(); props.keyboard.onBlur(); }}
+          onKeyPress={e => {
+            props.onKeyPress?.(e);
+          }}
+          onSelectionChange={props.keyboard.onSelectionChange} onCompositionChange={props.keyboard.onCompositionChange} onChange={props.onChange} />
+        {props.voiceTouch}
+        <If when={!!props.suggestion && !props.value && !props.readonly && !props.showingSubmittedPreview}>
+          <MobilePromptHint text={props.suggestion!} onAccept={props.onAcceptSuggestion} />
+        </If>
+      </View>
+      <View ref={props.actionsRef} class="min-h-10 flex-row items-center gap-1" style={{ ...nativeDensity().chat.actions, marginHorizontal: nativeDensity().chat.composerActionMargin }}>
+        <NativeComposerAttachmentMenu testID={props.attachID} expanded disabled={props.attachDisabled} onSelect={props.onAttach} />
+        {props.modeControl}
+        <If when={props.dictation?.enabled()}>
+          <Button
+            testID={props.dictationID ?? 'composer-dictation'}
+            class="w-9 h-11 android:w-6 android:h-9 shrink-0 rounded-full items-center justify-center active:bg-accent disabled:opacity-40"
+            hitSlop={platform.os === 'android' ? { top: 4, bottom: 4, left: 4, right: 4 } : { left: 2, right: 2 }}
+            disabled={props.dictation?.disabled?.() === true}
+            accessibilityLabel={t(props.dictation?.recording() ? 'settings.voice.volcengine.finishRecording' : 'chat.dictation.start')}
+            onPress={() => { if (props.dictation && props.dictation.disabled?.() !== true) props.dictation.onPress(); }}
+          >
+            <NativeVoiceActivityIcon kind="mic" active={props.dictation?.recording() === true} visible={props.active} size={18} />
+          </Button>
+        </If>
+        <View class="flex-1" />
+        {props.children}
+      </View>
+    </View>
+  </View>;
+}

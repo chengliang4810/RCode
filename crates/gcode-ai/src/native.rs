@@ -1,0 +1,340 @@
+use crate::{
+    settings::{Connection, Credential, Error, Model, ModelStore},
+    Protocol,
+};
+use gcode_catalog::Catalog;
+use serde_json::{json, Map, Value};
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct NativeError {
+    pub status: u16,
+    pub code: &'static str,
+}
+type Result<T> = std::result::Result<T, NativeError>;
+fn failure(status: u16, code: &'static str) -> NativeError {
+    NativeError { status, code }
+}
+fn invalid() -> NativeError {
+    failure(400, "INVALID_MODEL")
+}
+impl From<Error> for NativeError {
+    fn from(e: Error) -> Self {
+        match e {
+            Error::Invalid | Error::Model(crate::Error::Address | crate::Error::InvalidRequest) => {
+                invalid()
+            }
+            Error::Missing => failure(404, "PROVIDER_NOT_FOUND"),
+            Error::Binding => failure(409, "CONNECTION_CHANGED"),
+            Error::Model(crate::Error::ModelsDisabled) => failure(400, "MODEL_DISCOVERY_DISABLED"),
+            Error::Model(crate::Error::Status(401 | 403)) => failure(502, "MODEL_AUTH_FAILED"),
+            Error::Model(crate::Error::Timeout) => failure(504, "MODEL_DISCOVERY_TIMEOUT"),
+            Error::Model(_) => failure(502, "MODEL_DISCOVERY_FAILED"),
+            Error::Cleanup { saved: true } => failure(500, "CONFIG_SAVED_CLEANUP_FAILED"),
+            Error::Cleanup { saved: false } | Error::Vault => {
+                failure(500, "CREDENTIAL_STORAGE_FAILED")
+            }
+            Error::Unavailable => failure(500, "CONFIG_UNAVAILABLE"),
+        }
+    }
+}
+
+fn provider(c: &Connection, catalog: &Catalog) -> Value {
+    let models:Map<_,_>=c.models.iter().map(|m|{
+ let meta=&m.metadata;
+ let mut limit=json!({"context":meta.context_window,"output":meta.max_output});
+ for key in &m.cleared_limits{limit[key]=Value::Null}
+ let tools=m.tools.or_else(||catalog.tool_call(&m.id,&c.base_url)).unwrap_or(true);
+ (m.id.clone(),json!({
+ "id":m.id,"providerID":c.id,"name":m.name.as_ref().unwrap_or(&m.id),
+ "limit":limit,"variants":meta.reasoning_levels,
+ "capabilities":{"tools":tools,"toolcall":tools,"input":meta.input_types,"output":["text"],"reasoning":!meta.reasoning_levels.is_empty()},
+ "cost":m.pricing(catalog,c)
+ }))
+ }).collect();
+    json!({"id":c.id,"name":c.name,"models":models,"package":c.protocol,"connected":true})
+}
+fn id(v: &Value) -> Result<&str> {
+    let s = v.as_str().ok_or_else(invalid)?;
+    if valid(s) {
+        Ok(s)
+    } else {
+        Err(invalid())
+    }
+}
+fn valid(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 512
+        && !s.contains(['#', '\0'])
+        && !s.contains(char::is_whitespace)
+        && !matches!(s, "__proto__" | "constructor" | "prototype")
+}
+fn pin(s: &str) -> Result<&str> {
+    if !valid(s)
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(invalid());
+    }
+    Ok(s)
+}
+fn protocol(p: &Value) -> Result<Protocol> {
+    serde_json::from_value(p.clone()).map_err(|_| invalid())
+}
+fn credential(body: &Value) -> Result<Credential<'_>> {
+    match body.get("apiKey") {
+        None => Ok(Credential::Clear),
+        Some(Value::String(s)) if s.trim().is_empty() => Ok(Credential::Clear),
+        Some(Value::String(s)) => Ok(Credential::Replace(s.trim())),
+        _ => Err(invalid()),
+    }
+}
+fn address(v: &Value) -> Result<String> {
+    v.as_str().map(String::from).ok_or_else(invalid)
+}
+async fn discover(store: &ModelStore, catalog: &Catalog, body: &Value) -> Result<Value> {
+    if let Some(model_id) = body.get("catalogModelId") {
+        let mid = id(model_id)?;
+        let base_url = address(&body["baseURL"])?;
+        let model = catalog.lookup(mid, &base_url).map(|meta| {
+            json!({
+                "id": mid, "context": meta.context_window, "output": meta.max_output,
+                "vision": meta.input_types.iter().any(|v| v == "image"),
+                "tools": catalog.tool_call(mid, &base_url).unwrap_or(true)
+            })
+        });
+        return Ok(json!({"model":model}));
+    }
+    let c = Connection {
+        id: "discovery".into(),
+        name: "discovery".into(),
+        protocol: protocol(&body["package"])?,
+        base_url: address(&body["baseURL"])?,
+        models: vec![],
+    };
+    let models = store.discover(&c, credential(body)?, catalog).await?;
+    let rows:Vec<_>=models.iter().filter(|m|valid(&m.id)).map(|m|json!({
+ "id":m.id,"name":m.name.as_ref().unwrap_or(&m.id),"context":m.metadata.context_window,"output":m.metadata.max_output,
+ "vision":m.metadata.input_types.iter().any(|v|v=="image"),"tools":m.tools.unwrap_or(true)
+ })).collect();
+    if !models.is_empty() && rows.is_empty() {
+        return Err(failure(502, "INVALID_MODEL_LIST"));
+    }
+    Ok(json!({"models":rows}))
+}
+fn path_only(path: &str) -> &str {
+    path.split_once('?').map_or(path, |(p, _)| p)
+}
+pub async fn query(
+    store: &ModelStore,
+    catalog: &Catalog,
+    method: &str,
+    path: &str,
+    body: &Value,
+) -> Option<Result<Value>> {
+    let value = match (method, path_only(path)) {
+        ("GET", "/api/config/catalog/providers") => {
+            json!({"schemaVersion":1,"providers":store.connections().map(|c|provider(c,catalog)).collect::<Vec<_>>()})
+        }
+        ("GET", "/api/provider") => {
+            json!({"data":store.connections().map(|c|provider(c,catalog)).collect::<Vec<_>>()})
+        }
+        ("GET", "/api/config/providers/sources") => {
+            let sources:Map<_,_>=store.connections().map(|c|{
+ let has=store.has_key(&c.id);
+ (c.id.clone(),json!({"origin":"user","auth":{"exists":has,"type":if has{Some("api")}else{None}},"user":{"exists":true,"path":"models.json"},"files":[{"scope":"user","path":"models.json"}]}))
+ }).collect();
+            Value::Object(sources)
+        }
+        ("POST", "/api/config/providers/custom/models") => {
+            return Some(discover(store, catalog, body).await)
+        }
+        _ => return None,
+    };
+    Some(Ok(value))
+}
+
+fn customize(
+    m: &mut Model,
+    name: Option<&Value>,
+    tools: Option<bool>,
+    vision: bool,
+    limit: &Value,
+) -> Result<()> {
+    m.name = match name {
+        None => None,
+        Some(v) => {
+            let s = v.as_str().ok_or_else(invalid)?.trim();
+            if s.len() > 1024 {
+                return Err(invalid());
+            }
+            (!s.is_empty()).then(|| s.to_owned())
+        }
+    };
+    m.tools = tools;
+    m.metadata.input_types.retain(|s| s != "image");
+    if vision {
+        m.metadata.input_types.push("image".into())
+    }
+    m.cleared_limits.clear();
+    for (key, field) in [
+        ("context", &mut m.metadata.context_window),
+        ("output", &mut m.metadata.max_output),
+    ] {
+        if let Some(v) = limit.get(key) {
+            if v.is_null() {
+                m.cleared_limits.push(key.to_owned());
+            } else {
+                *field = v
+                    .as_u64()
+                    .filter(|n| *n > 0 && *n <= 9_007_199_254_740_991)
+                    .ok_or_else(invalid)?
+            }
+        }
+    }
+    if limit["context"].is_number()
+        && limit["output"].is_number()
+        && m.metadata.max_output > m.metadata.context_window
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn create(store: &mut ModelStore, catalog: &Catalog, body: &Value) -> Result<Value> {
+    let pid = pin(id(&body["providerId"])?)?;
+    if store.connections().any(|c| c.id == pid) {
+        return Err(failure(409, "PROVIDER_EXISTS"));
+    }
+    let config = &body["config"];
+    let name = config["name"].as_str().ok_or_else(invalid)?.trim();
+    let mut connection = Connection {
+        id: pid.into(),
+        name: name.into(),
+        protocol: protocol(&config["package"])?,
+        base_url: address(&config["settings"]["baseURL"])?,
+        models: vec![],
+    };
+    let models = config["models"]
+        .as_object()
+        .filter(|m| !m.is_empty())
+        .ok_or_else(invalid)?;
+    for (mid, v) in models {
+        if !valid(mid) || !v.is_object() {
+            return Err(invalid());
+        }
+        let mut m = Model::suggest(mid, catalog, &connection);
+        let caps = &v["capabilities"];
+        let tools = match caps.get("tools") {
+            None => m.tools,
+            Some(t) => Some(t.as_bool().ok_or_else(invalid)?),
+        };
+        let vision = match caps.get("input") {
+            None => m.metadata.input_types.iter().any(|s| s == "image"),
+            Some(inputs) => inputs
+                .as_array()
+                .ok_or_else(invalid)?
+                .iter()
+                .any(|s| s == "image"),
+        };
+        customize(&mut m, v.get("name"), tools, vision, &v["limit"])?;
+        connection.models.push(m)
+    }
+    let key = credential(body)?;
+    if let Credential::Replace(secret) = key {
+        if pid.contains(secret)
+            || connection.name.contains(secret)
+            || connection.base_url.contains(secret)
+            || connection.models.iter().any(|m| {
+                m.id.contains(secret) || m.name.as_ref().is_some_and(|s| s.contains(secret))
+            })
+        {
+            return Err(invalid());
+        }
+    }
+    store.save(connection, key)?;
+    Ok(json!({"providerId":pid}))
+}
+fn update_model(store: &mut ModelStore, body: &Value) -> Result<Value> {
+    let pid = pin(id(&body["providerId"])?)?;
+    let mid = id(&body["modelId"])?;
+    let mut c = store
+        .connections()
+        .find(|c| c.id == pid)
+        .cloned()
+        .ok_or(Error::Missing)?;
+    let m = c
+        .models
+        .iter_mut()
+        .find(|m| m.id == mid)
+        .ok_or_else(invalid)?;
+    let inputs = body["inputModalities"].as_array().ok_or_else(invalid)?;
+    m.metadata.input_types = ["text", "audio", "video", "pdf"]
+        .into_iter()
+        .filter(|kind| *kind == "text" || inputs.iter().any(|i| i == kind))
+        .map(String::from)
+        .collect();
+    customize(
+        m,
+        Some(&body["name"]),
+        Some(body["tools"].as_bool().ok_or_else(invalid)?),
+        body["vision"].as_bool().ok_or_else(invalid)?,
+        body,
+    )?;
+    store.save(c, Credential::Keep)?;
+    Ok(json!({"providerId":pid,"modelId":mid}))
+}
+fn remove(store: &mut ModelStore, pid: &str) -> Result<Value> {
+    let pid = pin(pid)?;
+    let removed = store.connections().any(|c| c.id == pid);
+    if removed {
+        store.remove(pid)?
+    }
+    Ok(json!({"success":true,"removed":removed}))
+}
+
+fn valid_directory(value: &str) -> bool {
+    !value.trim().is_empty()
+        && !value.contains(['#', '\0'])
+        && value.split('%').skip(1).all(|part| {
+            part.get(..2)
+                .is_some_and(|hex| hex != "00" && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+}
+
+fn valid_removal_scope(path: &str) -> bool {
+    let mut config = false;
+    let mut directory = false;
+    let Some((_, query)) = path.split_once('?') else {
+        return false;
+    };
+    for field in query.split('&') {
+        match field.split_once('=') {
+            Some(("scope", "config")) if !config => config = true,
+            Some(("directory", value)) if !directory && valid_directory(value) => directory = true,
+            _ => return false,
+        }
+    }
+    config
+}
+
+pub fn mutate(
+    store: &mut ModelStore,
+    catalog: &Catalog,
+    method: &str,
+    path: &str,
+    body: &Value,
+) -> Option<Result<Value>> {
+    Some(match (method, path_only(path)) {
+        ("POST", "/api/config/providers/custom") => create(store, catalog, body),
+        ("PUT", "/api/config/providers/model") => update_model(store, body),
+        ("DELETE", p) => {
+            let pid = p.strip_prefix("/api/config/providers/custom/")?;
+            if !body.is_null() || !valid_removal_scope(path) {
+                return Some(Err(failure(400, "CONFIG_SCOPE_REQUIRED")));
+            }
+            remove(store, pid)
+        }
+        _ => return None,
+    })
+}

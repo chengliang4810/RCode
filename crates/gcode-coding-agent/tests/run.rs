@@ -1,0 +1,393 @@
+use gcode_agent::{
+    delegation::{Mode, Profile},
+    Delivery, Inbox,
+};
+use gcode_ai::{Client, Message, Protocol};
+use gcode_coding_agent::{Control, Run};
+use gcode_progress::Progress;
+use gcode_sessions::{history::history, Session};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+};
+
+fn request(listener: &TcpListener) -> (std::net::TcpStream, Value) {
+    let (socket, _) = listener.accept().unwrap();
+    socket
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut reader = BufReader::new(&socket);
+    let mut size = 0;
+    for line in reader.by_ref().lines() {
+        let l = line.unwrap().to_ascii_lowercase();
+        if l.is_empty() {
+            break;
+        }
+        if let Some(v) = l.strip_prefix("content-length:") {
+            size = v.trim().parse().unwrap()
+        }
+    }
+    let mut data = vec![0; size];
+    reader.read_exact(&mut data).unwrap();
+    let body: Value = serde_json::from_slice(&data).unwrap();
+    (socket, body)
+}
+fn respond(socket: &mut std::net::TcpStream, choice: Value) {
+    let payload = format!(
+        "data: {}\n\ndata: [DONE]\n\n",
+        json!({"choices":[choice],"usage":{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":10},"completion_tokens_details":{"reasoning_tokens":5}}})
+    );
+    write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",payload.len(),payload).unwrap();
+}
+
+#[tokio::test]
+async fn interrupted_and_cancelled_streams_record_one_charge_after_restart() -> std::io::Result<()>
+{
+    use gcode_coding_agent::Event;
+    use gcode_sessions::Body;
+    for (protocol, cancel, usage) in [
+        (Protocol::Anthropic, true, true),
+        (Protocol::Chat, false, true),
+        (Protocol::Chat, false, false),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let directory =
+            std::env::temp_dir().join(format!("gcode-bill-{}-{}", std::process::id(), addr.port()));
+        fs::create_dir(&directory)?;
+        let worker = std::thread::spawn(move || {
+            let (mut socket, _) = request(&listener);
+            let mut frame = String::new();
+            if cancel {
+                let start = json!({"type":"message_start","message":{"usage":{"input_tokens":15,
+                    "output_tokens":1,"cache_read_input_tokens":7,"cache_creation_input_tokens":6,
+                    "cache_creation":{"ephemeral_1h_input_tokens":4,"ephemeral_5m_input_tokens":2}}}});
+                let text = json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":"partial"}});
+                frame.push_str(&format!("data: {start}\n\ndata: {text}\n\n"));
+            } else {
+                let text = json!({"choices":[{"index":0,"delta":{"content":"partial"}}]});
+                frame.push_str(&format!("data: {text}\n\n"));
+                if usage {
+                    frame.push_str("data: {\"usage\":{\"prompt_tokens\":15,\"completion_tokens\":10},\"choices\":[]}\n\n");
+                }
+            }
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{frame}").unwrap();
+            if cancel {
+                let mut byte = [0];
+                assert!(matches!(socket.read(&mut byte), Ok(0) | Err(_)));
+            }
+        });
+        let client = Client::new(protocol, &format!("http://{addr}"), "").unwrap();
+        let mut session = Session::create(&directory.join("history"), &directory)?;
+        let path = session.path().to_owned();
+        let profile = Profile {
+            model: "local".into(),
+            mode: Mode::Execute,
+            effort: None,
+            directory: directory.clone(),
+        };
+        let control = Control::new(Inbox::new(Delivery::Steer));
+        let pricing =
+            serde_json::from_value(json!({"input":2,"output":4,"cache_read":1,"cache_write":3}))?;
+        let mut seen = Vec::new();
+        let run = Run {
+            snapshot_root: &directory.join("snapshots"),
+            mcp: &mut [],
+            context: &gcode_context::Catalog::load(&directory, &directory, false)?,
+            pricing: Some(&pricing),
+            client: &client,
+            session: &mut session,
+            profile: &profile,
+            system: "test".into(),
+            max_output: 200,
+            context_window: 200_000,
+            control: &control,
+            progress: &mut Progress::default(),
+        };
+        let err = run
+            .send(
+                Message::User {
+                    text: "test".into(),
+                    images: vec![],
+                },
+                |e| match e {
+                    Event::Stream(_) if cancel => control.stop(),
+                    Event::Usage(u, cost) => seen.push((u, cost)),
+                    _ => (),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind() == std::io::ErrorKind::Interrupted, cancel);
+        worker.join().unwrap();
+        assert_eq!(seen.len(), 1);
+        let (u, cost) = &seen[0];
+        assert_eq!(u.input, usage.then_some(15));
+        if cancel {
+            assert_eq!(
+                (u.cache_read, u.cache_write, u.cache_write_1h),
+                (Some(7), Some(6), Some(4))
+            );
+        }
+        if usage && !cancel {
+            assert_eq!(u.output, Some(10));
+            assert_eq!(*cost, Some(70.0 / 1_000_000.0));
+        } else {
+            assert_eq!(u.output, None);
+            assert_eq!(*cost, None);
+        }
+        drop(session);
+        let stored = Session::open(&path)?;
+        let charges = stored
+            .entries()
+            .iter()
+            .filter_map(|e| match &e.body {
+                Body::Custom { custom_type, data } if custom_type == "gcode.usage" => Some(data),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(charges.len(), 1);
+        assert_eq!(charges[0]["usage"], json!(u));
+        assert_eq!(charges[0]["usd"], json!(cost));
+        drop(stored);
+        fs::remove_dir_all(directory)?;
+    }
+    Ok(())
+}
+fn serve(listener: TcpListener, plan: bool) {
+    for step in 0..2 {
+        let (mut socket, body) = request(&listener);
+        assert!(body["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("PROJECT_RULE"));
+        let advertised = body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["function"]["name"] == "write");
+        assert_ne!(advertised, plan);
+        let choice = if step == 0 {
+            json!({"index":0,"delta":{"tool_calls":[{"index":0,"id":"write1","type":"function","function":{"name":"write","arguments":json!({"path":"test.txt","content":"文件"}).to_string()}}]},"finish_reason":"tool_calls"})
+        } else {
+            let last = body["messages"].as_array().unwrap().last().unwrap();
+            assert_eq!(last["tool_call_id"], "write1");
+            assert_eq!(
+                last["content"].as_str().unwrap().contains("unavailable"),
+                plan
+            );
+            json!({"index":0,"delta":{"content":"finished"},"finish_reason":"stop"})
+        };
+        respond(&mut socket, choice);
+    }
+}
+
+#[tokio::test]
+async fn writing_and_plan_rejection_survive_restart() -> std::io::Result<()> {
+    for plan in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let directory =
+            std::env::temp_dir().join(format!("gcode-run-{}-{}", std::process::id(), addr.port()));
+        fs::create_dir(&directory)?;
+        let client = Client::new(Protocol::Chat, &format!("http://{addr}"), "").unwrap();
+        let worker = std::thread::spawn(move || serve(listener, plan));
+        let mut session = Session::create(&directory.join("history"), &directory)?;
+        let path = session.path().to_owned();
+        let profile = Profile {
+            model: "local".into(),
+            mode: Mode::Execute,
+            effort: None,
+            directory: directory.clone(),
+        };
+        let mut progress = Progress::default();
+        if plan {
+            progress.begin_plan()
+        }
+        let control = Control::new(Inbox::new(Delivery::Steer));
+        fs::write(directory.join("AGENTS.md"), "PROJECT_RULE")?;
+        let context = gcode_context::Catalog::load(&directory, &directory, false)?;
+        let pricing =
+            serde_json::from_value(json!({"input":2,"output":4,"reasoning":6,"cache_read":1}))?;
+        let run = Run {
+            snapshot_root: &directory.join("snapshots"),
+            mcp: &mut [],
+            context: &context,
+            pricing: Some(&pricing),
+            client: &client,
+            session: &mut session,
+            profile: &profile,
+            system: "test".into(),
+            max_output: 200,
+            context_window: 200_000,
+            control: &control,
+            progress: &mut progress,
+        };
+        let text = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            run.send(
+                Message::User {
+                    text: "test".into(),
+                    images: vec![],
+                },
+                |_| {},
+            ),
+        )
+        .await??;
+        assert_eq!(text, "finished");
+        worker.join().unwrap();
+        drop(session);
+        let mut restored = Session::open(&path)?;
+        assert_eq!(history(&restored)?.len(), 4);
+        assert!(
+            (gcode_coding_agent::billing::branch_cost_usd(&restored).unwrap() - 0.00056).abs()
+                < 1e-10
+        );
+        assert_eq!(Run::restore_progress(&restored)?, progress);
+        let id = restored.entries()[0].id.clone();
+        fs::remove_file(directory.join("AGENTS.md"))?;
+        if plan {
+            assert!(!directory.join("test.txt").exists())
+        } else {
+            assert_eq!(fs::read_to_string(directory.join("test.txt"))?, "文件");
+            let changes = gcode_tools::TurnChanges::open(&directory.join("snapshots"), &id)?;
+            let leaf = restored.leaf().unwrap().id.clone();
+            restored.revert_to(&id)?;
+            assert_eq!(fs::read_to_string(directory.join("test.txt"))?, "文件");
+            restored.switch_to(Some(&leaf))?;
+            changes.undo()?;
+            assert!(!directory.join("test.txt").exists());
+            assert_eq!(history(&restored)?.len(), 4);
+        }
+        drop(restored);
+        fs::remove_dir_all(directory.join("snapshots"))?;
+        fs::remove_dir_all(directory.join("history"))?;
+        fs::remove_dir(directory)?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn confirmed_plan_restores_tools_and_refreshes_remaining_steps() -> std::io::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let directory =
+        std::env::temp_dir().join(format!("gcode-plan-{}-{}", std::process::id(), addr.port()));
+    fs::create_dir(&directory)?;
+    let client = Client::new(Protocol::Chat, &format!("http://{addr}"), "").unwrap();
+    let worker = std::thread::spawn(move || {
+        let mut requests = vec![];
+        let call = |index: usize, id: &str, name: &str, args: Value| json!({"index":index,"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}});
+        let write = json!({"path":"plan.txt","content":"before"});
+        let edit = json!({"path":"plan.txt","edits":[{"oldText":"before","newText":"after"}]});
+        for delta in [
+            json!({"tool_calls":[call(0,"blocked_write","write",write.clone()),call(1,"blocked_edit","edit",edit.clone())]}),
+            json!({"content":"Plan:\n1. Initialize plan.txt\n2. Edit the file"}),
+            json!({"tool_calls":[call(0,"write","write",write)]}),
+            json!({"content":"[DONE:1]","tool_calls":[call(0,"edit","edit",edit)]}),
+            json!({"content":"[DONE:2]","tool_calls":[call(0,"read","read",json!({"path":"plan.txt"}))]}),
+            json!({"content":"Verified"}),
+        ] {
+            let (mut socket, body) = request(&listener);
+            requests.push(body);
+            let finish = if delta["tool_calls"].is_array() {
+                "tool_calls"
+            } else {
+                "stop"
+            };
+            let choice = json!({"index":0,"delta":delta,"finish_reason":finish});
+            respond(&mut socket, choice);
+        }
+        requests
+    });
+    let file = directory.join("plan.txt");
+    let mut session = Session::create(&directory.join("history"), &directory)?;
+    let path = session.path().to_owned();
+    let context = gcode_context::Catalog::load(&directory, &directory, false)?;
+    let control = Control::new(Inbox::new(Delivery::Steer));
+    for (mode, input) in [(Mode::Plan, "/plan"), (Mode::Execute, "/plan confirm")] {
+        let mut progress = Run::restore_progress(&session)?;
+        if mode == Mode::Plan {
+            assert!(progress.confirm_plan().is_err());
+            progress.begin_plan();
+        } else {
+            assert_eq!(progress.steps().len(), 2);
+            progress.confirm_plan().unwrap();
+        }
+        let profile = Profile {
+            model: "local".into(),
+            mode,
+            effort: None,
+            directory: directory.clone(),
+        };
+        let run = Run {
+            snapshot_root: &directory.join("snapshots"),
+            mcp: &mut [],
+            context: &context,
+            pricing: None,
+            client: &client,
+            session: &mut session,
+            profile: &profile,
+            system: String::new(),
+            max_output: 512,
+            context_window: 200_000,
+            control: &control,
+            progress: &mut progress,
+        };
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            run.send(
+                Message::User {
+                    text: input.to_owned(),
+                    images: vec![],
+                },
+                |_| {},
+            ),
+        )
+        .await??;
+        drop(session);
+        session = Session::open(&path)?;
+        assert_eq!(Run::restore_progress(&session)?, progress);
+        if mode == Mode::Plan {
+            assert!(!file.exists());
+        } else {
+            assert_eq!(fs::read_to_string(&file)?, "after");
+            assert_eq!(progress.mode(), gcode_progress::PlanMode::Normal);
+            assert!(progress.steps().iter().all(|s| s.completed));
+        }
+    }
+    drop(session);
+    let requests = worker.join().unwrap();
+    fs::remove_dir_all(&directory)?;
+    for (index, request) in requests.iter().enumerate() {
+        let has = |name: &str| {
+            request["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["function"]["name"] == name)
+        };
+        assert!(has("bash"));
+        assert_eq!(has("write"), index >= 2);
+        assert_eq!(has("edit"), index >= 2);
+    }
+    for result in requests[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .take(2)
+    {
+        assert!(result["content"].as_str().unwrap().contains("unavailable"));
+    }
+    let system = |i: usize| requests[i]["messages"][0]["content"].as_str().unwrap();
+    assert!(system(0).contains("Use only read-only commands"));
+    assert!(system(2).contains("EXECUTING PLAN"));
+    assert!(system(2).contains("1. Initialize plan.txt"));
+    assert!(system(4).contains("2. Edit the file"));
+    assert!(!system(4).contains("1. Initialize plan.txt"));
+    assert!(!system(5).contains("EXECUTING PLAN"));
+    Ok(())
+}

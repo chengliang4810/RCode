@@ -1,0 +1,62 @@
+use gcode_progress::{PlanMode, Progress};
+use gcode_sessions::{Body, Session};
+use serde_json::json;
+use std::fs;
+
+fn persist(session: &mut Session, progress: &Progress) -> String {
+    session
+        .append(Body::Custom {
+            custom_type: "gcode.progress".into(),
+            data: serde_json::to_value(progress).unwrap(),
+        })
+        .unwrap()
+}
+
+fn restore(session: &Session) -> Progress {
+    session
+        .branch()
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.body {
+            Body::Custom { custom_type, data } if custom_type == "gcode.progress" => {
+                Some(serde_json::from_value(data.clone()).unwrap())
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn reopening_after_branch_changes_recovers_only_selected_progress() {
+    let root = std::env::temp_dir().join(format!("gcode-progress-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let mut session = Session::create(&root, &root).unwrap();
+    let path = session.path().to_owned();
+    let mut progress = Progress::default();
+    progress
+        .todo(&json!({"action":"add","text":"check paths"}))
+        .unwrap();
+    progress.begin_plan();
+    progress.observe_reply("Plan:\n1. Locate paths\n2. Resolve paths");
+    let base = persist(&mut session, &progress);
+    progress.confirm_plan().unwrap();
+    progress.observe_reply("[DONE:1]");
+    progress.todo(&json!({"action":"toggle","id":1})).unwrap();
+    let executed = persist(&mut session, &progress);
+    session.switch_to(Some(&base)).unwrap();
+    let mut other = restore(&session);
+    assert_eq!(other.mode(), PlanMode::Explore);
+    assert!(!other.todos()[0].done);
+    other.todo(&json!({"action":"clear"})).unwrap();
+    let alternate = persist(&mut session, &other);
+    session.switch_to(Some(&executed)).unwrap();
+    drop(session);
+    let mut session = Session::open(&path).unwrap();
+    assert_eq!(restore(&session), progress);
+    session.switch_to(Some(&alternate)).unwrap();
+    assert_eq!(restore(&session), other);
+    drop(session);
+    fs::remove_file(path.with_extension("lock")).unwrap();
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(root).unwrap();
+}

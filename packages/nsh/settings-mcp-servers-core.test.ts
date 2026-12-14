@@ -1,0 +1,37 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  readMcpServerRows,
+} from './settings-mcp-servers-core';
+
+describe('settings-mcp-servers-core', () => {
+  it('merges configured and runtime MCP rows and degrades cleanly when runtime read fails', async () => {
+    const request = vi.fn(async (path: string) => {
+      if (path.startsWith('/api/config/mcp')) {
+        return [{ name: 'context7', type: 'remote', enabled: true }];
+      }
+      if (path.startsWith('/api/mcp')) {
+        return {
+          data: [
+            { name: 'context7', status: { status: 'connected' } },
+            { name: 'example', type: 'local', status: 'connected' },
+          ],
+        };
+      }
+      throw new Error('unexpected');
+    });
+    const rows = await readMcpServerRows(request);
+    expect(rows).toEqual([
+      { name: 'context7', type: 'remote', enabled: true, status: 'connected' },
+      { name: 'example', type: 'local', enabled: true, status: 'connected' },
+    ]);
+
+    const degradedReq = vi.fn(async (path: string) => {
+      if (path.startsWith('/api/config/mcp')) {
+        return [{ name: 'context7', type: 'remote', enabled: true }];
+      }
+      throw new Error('offline');
+    });
+    const degraded = await readMcpServerRows(degradedReq);
+    expect(degraded).toEqual([{ name: 'context7', type: 'remote', enabled: true, status: '' }]);
+  });
+});

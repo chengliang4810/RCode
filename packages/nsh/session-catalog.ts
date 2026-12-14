@@ -1,0 +1,409 @@
+import { normalizePath } from './shared/lib/pathNormalization';
+import { record, sessionActivityAt, sessionsFrom, text, type Row, type RuntimeEvent, type Session } from './model';
+
+export type SessionCatalogIssues = Readonly<{ failedDirectories: readonly string[]; pendingDirectories: readonly string[] }>;
+
+export type SessionIndexDirectoryPagination = Readonly<{
+  hasMore: boolean;
+  nextCursor: string | null;
+}>;
+
+/**
+ * Extracts per-directory pagination metadata (`hasMore`, `nextCursor`) from `/api/gcode/session-index`
+ * with structural sharing so unchanged maps keep the exact previous reference.
+ */
+export function indexSessionDirectoryPagination(
+  entries: readonly { directory: string; hasMore?: unknown; nextCursor?: unknown }[],
+  previous?: ReadonlyMap<string, SessionIndexDirectoryPagination>,
+): ReadonlyMap<string, SessionIndexDirectoryPagination> {
+  const next = new Map<string, SessionIndexDirectoryPagination>();
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (!entry) continue;
+    const key = normalizePath(entry.directory);
+    if (!key) continue;
+    const hasMore = entry.hasMore === true;
+    const rawCursor = typeof entry.nextCursor === 'string' ? entry.nextCursor.trim() : '';
+    const nextCursor = hasMore && rawCursor ? rawCursor : null;
+    const prev = previous?.get(key);
+    next.set(
+      key,
+      prev && prev.hasMore === hasMore && prev.nextCursor === nextCursor
+        ? prev
+        : { hasMore, nextCursor },
+    );
+  }
+  if (previous && previous.size === next.size) {
+    let same = true;
+    for (const [k, v] of next) {
+      if (previous.get(k) !== v) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return previous;
+  }
+  return next;
+}
+
+/**
+ * Merges on-demand paginated directory sessions into the existing catalog while preserving
+ * object references for untouched rows and keeping newest activity first.
+ */
+export function mergeDirectoryPagedSessions(
+  existing: readonly Session[],
+  incoming: readonly Session[],
+): readonly Session[] {
+  if (!incoming.length) return existing;
+  const byId = new Map<string, Session>();
+  for (let i = 0; i < existing.length; i += 1) {
+    const item = existing[i]!;
+    byId.set(item.id, item);
+  }
+  let changed = false;
+  for (let i = 0; i < incoming.length; i += 1) {
+    const candidate = incoming[i]!;
+    if (!candidate.id) continue;
+    const prev = byId.get(candidate.id);
+    if (!prev) {
+      byId.set(candidate.id, candidate);
+      changed = true;
+    } else if (!sameSessionSummary(prev, candidate) && sessionActivityAt(candidate) >= sessionActivityAt(prev)) {
+      byId.set(candidate.id, candidate);
+      changed = true;
+    }
+  }
+  if (!changed) return existing;
+  return [...byId.values()].sort((a, b) => sessionActivityAt(b) - sessionActivityAt(a) || b.updated - a.updated);
+}
+
+const isPlainObject = (value: unknown): value is Row =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/** Zero-allocation structural equality matching JSON-serialized metadata equivalence. */
+export function sameJsonValue(a: unknown, b: unknown, depth = 0): boolean {
+  if (Object.is(a, b)) return true;
+  if (a === null || b === null || a === undefined || b === undefined) return false;
+  if (typeof a !== typeof b) return false;
+  if (typeof a !== 'object') return false;
+  if (depth > 12) return JSON.stringify(a) === JSON.stringify(b);
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!sameJsonValue(a[i], b[i], depth + 1)) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA);
+  let definedA = 0;
+  for (let i = 0; i < keysA.length; i += 1) {
+    const k = keysA[i]!;
+    const va = objA[k];
+    if (va === undefined) continue;
+    definedA += 1;
+    if (!sameJsonValue(va, objB[k], depth + 1)) return false;
+  }
+  const keysB = Object.keys(objB);
+  let definedB = 0;
+  for (let i = 0; i < keysB.length; i += 1) {
+    if (objB[keysB[i]!] !== undefined) definedB += 1;
+  }
+  return definedA === definedB;
+}
+
+function sameSessionSummary(a: Session, b: Session): boolean {
+  if (a === b) return true;
+  if (
+    a.id !== b.id ||
+    a.title !== b.title ||
+    a.directory !== b.directory ||
+    a.updated !== b.updated ||
+    a.created !== b.created ||
+    a.archivedAt !== b.archivedAt ||
+    a.settledAt !== b.settledAt ||
+    a.parentID !== b.parentID ||
+    a.projectID !== b.projectID ||
+    a.model?.providerID !== b.model?.providerID ||
+    a.model?.id !== b.model?.id ||
+    a.model?.variant !== b.model?.variant
+  ) {
+    return false;
+  }
+  return sameJsonValue(a.metadata ?? null, b.metadata ?? null);
+}
+
+/**
+ * Reuses prior `Session` object references for unchanged rows across `/api/gcode/session-index`
+ * refreshes and returns `previous` itself when the entire ordered catalog is unchanged.
+ */
+export function stabilizeSessions(
+  previous: readonly Session[],
+  incoming: readonly Session[],
+): readonly Session[] {
+  if (!previous.length) return incoming;
+  const byId = new Map<string, Session>();
+  for (let i = 0; i < previous.length; i += 1) {
+    const item = previous[i]!;
+    byId.set(item.id, item);
+  }
+  let allSameRef = previous.length === incoming.length;
+  const next = new Array<Session>(incoming.length);
+  for (let i = 0; i < incoming.length; i += 1) {
+    const candidate = incoming[i]!;
+    const existing = byId.get(candidate.id);
+    const chosen = existing && sameSessionSummary(existing, candidate) ? existing : candidate;
+    next[i] = chosen;
+    if (allSameRef && previous[i] !== chosen) allSameRef = false;
+  }
+  return allSameRef ? previous : next;
+}
+
+function mergeLiveSessionMetadata(previous: Row | undefined, incoming: Row): Row {
+  const prevGCode = record(previous?.gcode);
+  const nextGCode = record(incoming.gcode);
+  const mergedGCode: Row = { ...nextGCode };
+  if (!isPlainObject(nextGCode.sessionStatus) && isPlainObject(prevGCode.sessionStatus)) {
+    mergedGCode.sessionStatus = prevGCode.sessionStatus;
+  }
+  if (!isPlainObject(nextGCode.worktree) && isPlainObject(prevGCode.worktree)) {
+    mergedGCode.worktree = prevGCode.worktree;
+  }
+  const prevActivity = record(prevGCode.titleRefresh).activityUpdatedAt;
+  const nextTitleRefresh = isPlainObject(nextGCode.titleRefresh) ? nextGCode.titleRefresh : undefined;
+  const nextActivity = nextTitleRefresh?.activityUpdatedAt;
+  if (
+    typeof prevActivity === 'number' &&
+    Number.isFinite(prevActivity) &&
+    prevActivity > 0 &&
+    !(typeof nextActivity === 'number' && Number.isFinite(nextActivity) && nextActivity >= prevActivity)
+  ) {
+    mergedGCode.titleRefresh = { ...(nextTitleRefresh ?? {}), activityUpdatedAt: prevActivity };
+  }
+  return Object.keys(mergedGCode).length > 0 ? { ...incoming, gcode: mergedGCode } : { ...incoming };
+}
+
+export function readSessionArchiveEvent(event: RuntimeEvent) {
+  if (event.key !== 'global' || event.type !== 'gcode:session-index-changed') return;
+  const { archivedAt } = event.body;
+  const id = text(event.body.sessionID), directory = text(event.body.directory);
+  const key = normalizePath(directory);
+  if (!id || !key || typeof archivedAt !== 'number' || !Number.isSafeInteger(archivedAt) || archivedAt < 0) return;
+  const matchesDirectory = (path: string) => normalizePath(path) === key;
+  if (archivedAt > 0) return { id, directory, archivedAt, matchesDirectory, restored: undefined };
+  const row = record(event.body.session);
+  const path = text(record(row.location).directory) || text(row.directory);
+  if (row.id !== id || !matchesDirectory(path) || Number(record(row.time).archived) > 0) return;
+  const restored = sessionsFrom({ available: true, directories: [{ directory, sessions: [row] }] })[0];
+  if (restored) return { id, directory, archivedAt, matchesDirectory, restored };
+}
+
+export function applyCatalogLiveEvent(sessions: readonly Session[], event: RuntimeEvent): readonly Session[] {
+  const change = readSessionArchiveEvent(event);
+  if (!change) return applySessionLiveEvent(sessions, event);
+  const existing = sessions.find(row => row.id === change.id);
+  if (existing && !change.matchesDirectory(existing.directory)) return sessions;
+  if (!change.restored) return existing ? sessions.filter(row => row.id !== change.id) : sessions;
+  const next = existing ? sessions.filter(row => row.id !== change.id) : [...sessions];
+  next.push(change.restored);
+  return next.sort((a, b) => sessionActivityAt(b) - sessionActivityAt(a) || b.updated - a.updated);
+}
+
+export function isSessionLiveUpdateEvent(event: RuntimeEvent): boolean {
+  return (
+    event.type === 'gcode:session-metadata' ||
+    event.type === 'session.updated' ||
+    event.type === 'session.renamed' ||
+    (event.type === 'gcode:session-index-changed' && event.body.archivedAt !== undefined)
+  );
+}
+
+/**
+ * Applies live Host session metadata / title events (`gcode:session-metadata`,
+ * `session.updated`, `session.renamed`) directly onto an existing session list
+ * so title generation shimmer (`metadata.gcode.titleRefresh`) and final titles
+ * update immediately without waiting for `/api/gcode/session-index`.
+ * Returns the same array reference when nothing changed.
+ */
+export function applySessionLiveEvent<T extends Session>(
+  sessions: readonly T[],
+  event: RuntimeEvent,
+): readonly T[] {
+  if (!sessions.length) return sessions;
+  if (event.type === 'gcode:session-metadata') {
+    const sessionID = text(event.body.sessionID) || text(event.body.sessionId);
+    const incoming = event.body.metadata;
+    if (!sessionID || !isPlainObject(incoming)) return sessions;
+    let next: T[] | null = null;
+    for (let i = 0; i < sessions.length; i += 1) {
+      const session = sessions[i]!;
+      if (session.id !== sessionID) continue;
+      const merged = mergeLiveSessionMetadata(session.metadata, incoming);
+      if (sameJsonValue(session.metadata ?? null, merged)) continue;
+      if (!next) next = sessions.slice();
+      next[i] = { ...session, metadata: merged };
+    }
+    return next ?? sessions;
+  }
+  if (event.type === 'session.renamed') {
+    const sessionID = text(event.body.sessionID) || text(event.body.sessionId);
+    const title = event.body.title;
+    if (!sessionID || typeof title !== 'string') return sessions;
+    let next: T[] | null = null;
+    for (let i = 0; i < sessions.length; i += 1) {
+      const session = sessions[i]!;
+      if (session.id !== sessionID || session.title === title) continue;
+      if (!next) next = sessions.slice();
+      next[i] = { ...session, title };
+    }
+    return next ?? sessions;
+  }
+  if (event.type === 'session.updated') {
+    const info = record(event.body.info);
+    const sessionID = text(info.id);
+    if (!sessionID) return sessions;
+    const hasTitle = typeof info.title === 'string';
+    const incomingMetadata = isPlainObject(info.metadata) ? info.metadata : undefined;
+    const rawUpdated = record(info.time).updated;
+    const updated =
+      typeof rawUpdated === 'number' && Number.isFinite(rawUpdated) && rawUpdated > 0 ? rawUpdated : 0;
+    let next: T[] | null = null;
+    for (let i = 0; i < sessions.length; i += 1) {
+      const session = sessions[i]!;
+      if (session.id !== sessionID) continue;
+      const nextTitle = hasTitle ? (info.title as string) : session.title;
+      const nextUpdated = updated > session.updated ? updated : session.updated;
+      const nextMetadata = incomingMetadata
+        ? mergeLiveSessionMetadata(session.metadata, incomingMetadata)
+        : session.metadata;
+      const metadataChanged =
+        incomingMetadata !== undefined &&
+        !sameJsonValue(session.metadata ?? null, nextMetadata ?? null);
+      if (nextTitle === session.title && nextUpdated === session.updated && !metadataChanged) {
+        continue;
+      }
+      if (!next) next = sessions.slice();
+      next[i] = {
+        ...session,
+        title: nextTitle,
+        updated: nextUpdated,
+        ...(nextMetadata !== undefined ? { metadata: nextMetadata } : {}),
+      };
+    }
+    return next ?? sessions;
+  }
+  return sessions;
+}
+
+/**
+ * Optimistically moves a session to `targetDirectory` in the client catalog and strips
+ * stale worktree metadata that still points at the old path. Returns the same array
+ * reference when no change is needed.
+ */
+export function applySessionMove(
+  sessions: readonly Session[],
+  sessionID: string,
+  targetDirectory: string,
+  options?: { projectID?: string },
+): readonly Session[] {
+  const nextDir = normalizePath(targetDirectory);
+  if (!sessionID || !nextDir) return sessions;
+  let changed = false;
+  const next = sessions.map(session => {
+    if (session.id !== sessionID) return session;
+    const prevDir = normalizePath(session.directory);
+    const nextProjectID = options?.projectID?.trim() || session.projectID;
+    const meta = record(session.metadata);
+    const gcode = record(meta.gcode);
+    const wt = record(gcode.worktree);
+    const wtPath = normalizePath(text(wt.path));
+    const dropStaleWorktree = Boolean(wtPath && wtPath !== nextDir);
+    if (prevDir === nextDir && nextProjectID === session.projectID && !dropStaleWorktree) return session;
+    changed = true;
+    let nextMetadata = session.metadata;
+    if (dropStaleWorktree && session.metadata) {
+      const nextGCode = { ...gcode };
+      delete nextGCode.worktree;
+      nextMetadata = { ...meta, gcode: nextGCode };
+    }
+    return {
+      ...session,
+      directory: nextDir,
+      ...(nextProjectID ? { projectID: nextProjectID } : {}),
+      ...(nextMetadata !== session.metadata ? { metadata: nextMetadata } : {}),
+    };
+  });
+  return changed ? next : sessions;
+}
+
+/** Display adoption is per directory. A partial display never grants whole-catalog authority. */
+export function sessionCatalogFrom(payload: unknown, previous: readonly Session[]) {
+  const raw = record(payload), sync = record(raw.sync);
+  if (raw.available !== true || !Array.isArray(raw.directories)) throw new Error('Session index unavailable');
+  const paths = (key: string) => {
+    const v = sync[key];
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || v.some(p => typeof p !== 'string' || !normalizePath(p))) throw new Error('Invalid session index sync state');
+    return v.map(p => normalizePath(p)!);
+  };
+  const failed = new Set(paths('failedDirectories')), pending = new Set(paths('pendingDirectories')), completed = new Set(paths('completedDirectories'));
+  const unexplainedDeficit = typeof sync.completed === 'number' && typeof sync.total === 'number' && sync.completed + failed.size < sync.total;
+  const syncIncomplete = raw.complete === false || sync.active === true || unexplainedDeficit;
+  const incomplete = raw.partial === true || syncIncomplete;
+  const sessionRank = (row: Session) => sessionActivityAt(row);
+  const grouped = new Map<string, Session[]>();
+  for (const row of previous) { const p = normalizePath(row.directory); if (p) (grouped.get(p) ?? grouped.set(p, []).get(p)!).push(row); }
+  const seen = new Set<string>();
+  const parsedEntries: Array<{ path: string; entry: ReturnType<typeof record>; rows: Session[] }> = [];
+  // Track the freshest directory claiming each session ID in this payload so moved sessions
+  // are evicted from stale `prior` buckets in other directories (partial/hasMore/omitted).
+  const authoritativeDirById = new Map<string, { path: string; rank: number; updated: number }>();
+  for (const item of raw.directories) {
+    const entry = record(item), path = normalizePath(text(entry.directory));
+    if (!path || seen.has(path)) throw new Error('Invalid session index directory');
+    seen.add(path);
+    if (!Array.isArray(entry.sessions) || entry.sessions.some(row => !text(record(row).id))) { failed.add(path); continue; }
+    const rows = sessionsFrom({ available: true, directories: [{ ...entry, directory: path }] });
+    parsedEntries.push({ path, entry, rows });
+    for (const r of rows) {
+      const prevOwner = authoritativeDirById.get(r.id);
+      const rank = sessionRank(r);
+      if (!prevOwner || rank > prevOwner.rank || (rank === prevOwner.rank && r.updated >= prevOwner.updated)) {
+        authoritativeDirById.set(r.id, { path, rank, updated: r.updated });
+      }
+    }
+  }
+  const ownedElsewhere = (id: string, path: string) => {
+    const owner = authoritativeDirById.get(id);
+    return Boolean(owner && owner.path !== path);
+  };
+  const next = new Map<string, Session[]>();
+  for (const { path, entry, rows } of parsedEntries) {
+    const prior = (grouped.get(path) ?? []).filter(r => !ownedElsewhere(r.id, path));
+    const filteredRows = rows.filter(r => !ownedElsewhere(r.id, path));
+    const known = !failed.has(path) && !pending.has(path) && entry.partial !== true && (!incomplete || completed.has(path) || (!syncIncomplete && entry.partial === false));
+    if (!known) {
+      // Failed/pending index entries may seed a cold display, never erase a prior successful read.
+      const retained = new Map(prior.map(r => [r.id, r]));
+      for (const r of filteredRows) {
+        const old = retained.get(r.id);
+        if (!old || sessionRank(r) > sessionRank(old) || (sessionRank(r) === sessionRank(old) && r.updated >= old.updated)) {
+          retained.set(r.id, r);
+        }
+      }
+      next.set(path, [...retained.values()]);
+    } else {
+      const boundary = filteredRows.length ? Math.min(...filteredRows.map(sessionRank)) : 0, ids = new Set(filteredRows.map(r => r.id));
+      next.set(path, [...filteredRows, ...(entry.hasMore === true ? prior.filter(r => !ids.has(r.id) && (!filteredRows.length || sessionRank(r) <= boundary)) : [])]);
+    }
+  }
+  const complete = !incomplete && !failed.size && !pending.size;
+  for (const [p, rows] of grouped) {
+    if (!next.has(p) && (!complete || failed.has(p) || pending.has(p))) {
+      next.set(p, rows.filter(r => !ownedElsewhere(r.id, p)));
+    }
+  }
+  return { sessions: [...next.values()].flat().sort((a, b) => sessionRank(b) - sessionRank(a) || b.updated - a.updated), complete, issues: complete ? undefined : { failedDirectories: [...failed], pendingDirectories: [...pending] } as SessionCatalogIssues };
+}

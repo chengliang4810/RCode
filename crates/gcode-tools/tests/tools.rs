@@ -1,0 +1,395 @@
+use gcode_tools::{definitions, execute};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    time::{Duration, Instant},
+};
+
+struct Project(PathBuf);
+impl Project {
+    fn open() -> Self {
+        static ID: AtomicUsize = AtomicUsize::new(0);
+        let p = std::env::temp_dir().join(format!(
+            "gcode 工具 {}-{}",
+            std::process::id(),
+            ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&p).unwrap();
+        Self(p)
+    }
+    fn run(&self, name: &str, args: Value) -> Result<Value, String> {
+        execute(&self.0, name, &args, &AtomicBool::new(false))
+    }
+}
+impl Drop for Project {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn schema_and_invalid_inputs() {
+    let p = Project::open();
+    let tools = definitions();
+    let names = tools
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        ["read", "write", "edit", "bash", "grep", "find", "ls"]
+    );
+    for tool in &tools {
+        for parameter in tool["parameters"]["properties"]
+            .as_object()
+            .unwrap()
+            .values()
+        {
+            assert!(parameter["description"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty()));
+        }
+    }
+    let edits = &tools[2]["parameters"]["properties"]["edits"]["items"]["properties"];
+    for key in ["oldText", "newText"] {
+        assert!(edits[key]["description"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()));
+    }
+    assert_eq!(tools[0]["description"], gcode_tools::read_description(true));
+    assert!(!gcode_tools::read_description(false).contains("JPEG"));
+    let shell = tools[3]["description"].as_str().unwrap();
+    assert!(shell.contains(if cfg!(windows) { "PowerShell" } else { "Bash" }));
+    assert!(shell.contains("last 2000 lines or 50 KiB"));
+    for (name, args) in [
+        ("unknown", json!({})),
+        ("ls", json!({"limit":-1})),
+        ("read", json!({"path":".","offset":0})),
+        ("write", json!({"path":"file","content":"x","unknown":true})),
+        ("bash", json!({"command":"echo test","timeout":0})),
+    ] {
+        assert!(p.run(name, args).is_err());
+    }
+    assert!(!p.0.join("file").exists());
+}
+#[test]
+fn edit_matches_original_atomically_and_preserves_crlf() {
+    let p = Project::open();
+    let path = "src/a.txt";
+    let original = "\u{feff}alpha\r\nbeta\r\nabcabc\r\n";
+    p.run("write", json!({"path":path,"content":original}))
+        .unwrap();
+    for old in ["abc", "missing", "pha"] {
+        assert!(p.run("edit",json!({"path":path,"edits":[{"oldText":"alpha","newText":"X"},{"oldText":old,"newText":"Y"}]})).is_err());
+        assert_eq!(fs::read_to_string(p.0.join(path)).unwrap(), original);
+    }
+    p.run("edit",json!({"path":path,"edits":[{"oldText":"alpha","newText":"beta"},{"oldText":"beta","newText":"x\ny"}]})).unwrap();
+    assert_eq!(
+        fs::read_to_string(p.0.join(path)).unwrap(),
+        "\u{feff}beta\r\nx\r\ny\r\nabcabc\r\n"
+    );
+    let result = p
+        .run("read", json!({"path":path,"offset":2,"limit":2}))
+        .unwrap();
+    assert_eq!(result["text"], "x\r\ny\r\n\n[Continue with offset=4]");
+}
+
+#[test]
+fn concurrent_edits_are_serialized() {
+    let p = Project::open();
+    fs::write(p.0.join("a"), "first second").unwrap();
+    std::thread::scope(|s| {
+        for old in ["first", "second"] {
+            let p = &p;
+            s.spawn(move || {
+                p.run(
+                    "edit",
+                    json!({"path":"a","edits":[{"oldText":old,"newText":"done"}]}),
+                )
+                .unwrap()
+            });
+        }
+    });
+    assert_eq!(fs::read_to_string(p.0.join("a")).unwrap(), "done done");
+}
+
+#[test]
+fn searches_respect_ignore_rules_and_report_context() {
+    let p = Project::open();
+    fs::write(p.0.join(".gitignore"), "ignored/").unwrap();
+    for dir in ["src", "ignored"] {
+        p.run(
+            "write",
+            json!({"path":format!("{dir}/model.rs"),"content":"before\nGCode.Foo\nafter"}),
+        )
+        .unwrap();
+    }
+    let found = p.run("find", json!({"pattern":"*.rs"})).unwrap();
+    assert_eq!(found["text"], "src/model.rs");
+    let matched = p
+        .run(
+            "grep",
+            json!({"pattern":"gcode.","glob":"*.rs","literal":true,"ignoreCase":true,"context":1}),
+        )
+        .unwrap();
+    assert_eq!(
+        matched["text"],
+        "src/model.rs-1- before\nsrc/model.rs:2: GCode.Foo\nsrc/model.rs-3- after"
+    );
+    assert_eq!(
+        p.run("ls", json!({"limit":2})).unwrap()["details"]["truncated"],
+        true
+    );
+    assert!(p.run("grep", json!({"pattern":"["})).is_err());
+}
+
+#[test]
+fn read_detects_image_bytes_and_resizes() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+
+    let p = Project::open();
+    let img = image::RgbaImage::new(4096, 10);
+    img.save_with_format(p.0.join("file"), image::ImageFormat::Png)
+        .unwrap();
+    let output = p.run("read", json!({"path":"file"})).unwrap();
+    assert_eq!(output["image"]["mimeType"], "image/png");
+    assert_eq!(output["details"]["sentWidth"], 2048);
+    assert_eq!(output["details"]["scaleX"], 2.0);
+    let data = STANDARD.encode(fs::read(p.0.join("file")).unwrap());
+    assert_eq!(gcode_tools::inline_image(&data).unwrap(), output);
+    let bytes = STANDARD.decode(output["image"]["data"].as_str().unwrap()).unwrap();
+    let decoded = image::load_from_memory(&bytes).unwrap();
+    assert_eq!(decoded.width(), 2048);
+    assert_eq!(decoded.to_rgba8().get_pixel(0, 0).0[3], 0);
+    for invalid in ["", "!!!!", "YWJj", "iVBORw0KGgo="] {
+        assert!(gcode_tools::inline_image(invalid).is_err());
+    }
+}
+
+#[test]
+fn compressed_inline_picture_fits_the_encoded_byte_budget() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let mut seed = 1_u32;
+    let img = image::RgbaImage::from_fn(1024, 1024, |_, _| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        image::Rgba(seed.to_le_bytes())
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let data = STANDARD.encode(png.into_inner());
+    assert!(data.len() > 4 << 20);
+    let result = gcode_tools::inline_image(&data).unwrap();
+    let encoded = result["image"]["data"].as_str().unwrap();
+    assert!(encoded.len() <= 4 << 20);
+    let resized = image::load_from_memory(&STANDARD.decode(encoded).unwrap()).unwrap();
+    assert!(resized.width() < 1024 && resized.color().has_alpha());
+}
+
+#[test]
+fn command_runs_with_unicode_and_reports_exit() {
+    let p = Project::open();
+    let result = p.run("bash", json!({"command":"echo 中文"})).unwrap();
+    assert_eq!(result["text"].as_str().unwrap().trim(), "中文");
+    let error = p.run("bash", json!({"command":"exit 17"})).unwrap_err();
+    assert!(error.contains("17") || error.contains("0x11"), "{error}");
+}
+
+#[test]
+fn command_cancellation_and_timeout() {
+    let p = Project::open();
+    let command = if cfg!(windows) {
+        "Start-Sleep 30"
+    } else {
+        "sleep 30"
+    };
+    let start = Instant::now();
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            stop.store(true, Ordering::Release)
+        });
+        assert!(execute(&p.0, "bash", &json!({"command":command}), &stop)
+            .unwrap_err()
+            .contains("cancelled"));
+    });
+    assert!(p
+        .run("bash", json!({"command":command,"timeout":0.3}))
+        .unwrap_err()
+        .contains("timed out"));
+    assert!(start.elapsed() < Duration::from_secs(15));
+}
+
+#[test]
+fn streamed_command_keeps_complete_log_for_truncated_output() {
+    let p = Project::open();
+    let command = if cfg!(windows) {
+        "'abc' * 20000"
+    } else {
+        "printf 'abc%.0s' {1..20000}"
+    };
+    let mut chunks = Vec::new();
+    let result = gcode_tools::execute_with_output(
+        &p.0,
+        "bash",
+        &json!({"command":command}),
+        &AtomicBool::new(false),
+        |bytes| chunks.extend_from_slice(bytes),
+    )
+    .unwrap();
+    let log = result["details"]["fullOutputPath"].as_str().unwrap();
+    assert_eq!(fs::read(log).unwrap(), chunks);
+    fs::remove_file(log).unwrap();
+    assert!(chunks.len() >= 60000);
+    assert!(result["text"].as_str().unwrap().len() < 53000);
+}
+
+fn tracked(
+    turn: &gcode_tools::TurnChanges,
+    p: &Project,
+    name: &str,
+    args: Value,
+) -> Result<Value, String> {
+    turn.execute(&p.0, name, &args, &AtomicBool::new(false), |_| {})
+}
+
+#[test]
+fn undo_persists_and_only_restores_the_requested_turn() {
+    let p = Project::open();
+    let root = p.0.join("snapshot");
+    let first = gcode_tools::TurnChanges::open(&root, "first").unwrap();
+    tracked(&first, &p, "write", json!({"path":"a","content":"first"})).unwrap();
+    let second = gcode_tools::TurnChanges::open(&root, "second").unwrap();
+    tracked(
+        &second,
+        &p,
+        "edit",
+        json!({"path":"a","edits":[{"oldText":"first","newText":"second"}]}),
+    )
+    .unwrap();
+    tracked(&second, &p, "write", json!({"path":"b","content":"new"})).unwrap();
+    tracked(&second, &p, "write", json!({"path":"a","content":"third"})).unwrap();
+    assert_eq!(second.paths().unwrap().len(), 2);
+    assert!(first.undo().is_err());
+    drop(second);
+    let reopened = gcode_tools::TurnChanges::open(&root, "second").unwrap();
+    assert_eq!(reopened.undo().unwrap().len(), 2);
+    assert_eq!(fs::read_to_string(p.0.join("a")).unwrap(), "first");
+    assert!(!p.0.join("b").exists());
+    assert!(reopened.paths().unwrap().is_empty());
+    assert!(reopened.undo().unwrap().is_empty());
+    assert!(tracked(&reopened, &p, "write", json!({"path":"a","content":"bad"})).is_err());
+}
+
+#[test]
+fn undo_checks_every_file_before_applying_and_protects_external_edits() {
+    let p = Project::open();
+    let turn = gcode_tools::TurnChanges::open(&p.0.join("snapshot"), "2").unwrap();
+    for name in ["a", "b"] {
+        fs::write(p.0.join(name), [0xff, 0, 1]).unwrap();
+        tracked(&turn, &p, "write", json!({"path":name,"content":"changed"})).unwrap();
+    }
+    fs::write(p.0.join("b"), "user").unwrap();
+    assert!(tracked(
+        &turn,
+        &p,
+        "write",
+        json!({"path":"b","content":"overwritten"})
+    )
+    .is_err());
+    assert!(turn
+        .undo()
+        .unwrap_err()
+        .to_string()
+        .contains("file changed"));
+    assert_eq!(fs::read(p.0.join("a")).unwrap(), b"changed");
+    assert_eq!(fs::read(p.0.join("b")).unwrap(), b"user");
+    fs::write(p.0.join("b"), "changed").unwrap();
+    assert_eq!(turn.undo().unwrap().len(), 2);
+    assert_eq!(fs::read(p.0.join("a")).unwrap(), [0xff, 0, 1]);
+}
+
+#[test]
+fn bad_edit_and_cancel_do_not_publish_changes() {
+    let p = Project::open();
+    let root = p.0.join("snapshot");
+    assert!(gcode_tools::TurnChanges::open(&root, "../other").is_err());
+    let turn = gcode_tools::TurnChanges::open(&root, "ok").unwrap();
+    fs::write(p.0.join("a"), "same").unwrap();
+    assert!(tracked(
+        &turn,
+        &p,
+        "edit",
+        json!({"path":"a","edits":[{"oldText":"missing","newText":"bad"}]})
+    )
+    .is_err());
+    assert!(turn
+        .execute(
+            &p.0,
+            "write",
+            &json!({"path":"a","content":"bad"}),
+            &AtomicBool::new(true),
+            |_| {}
+        )
+        .is_err());
+    assert!(turn.paths().unwrap().is_empty());
+    assert!(turn.undo().unwrap().is_empty());
+    assert_eq!(fs::read(p.0.join("a")).unwrap(), b"same");
+}
+
+#[test]
+fn cancelled_command_keeps_bounded_tail_and_complete_output() {
+    let p = Project::open();
+    let stop = AtomicBool::new(false);
+    let command = if cfg!(windows) {
+        "[Console]::WriteLine(('abc' * 20000) + '取消前'); Start-Sleep 30"
+    } else {
+        "printf 'abc%.0s' {1..20000}; echo 取消前; sleep 30"
+    };
+    let mut chunks = Vec::new();
+    let error = gcode_tools::execute_with_output(
+        &p.0,
+        "bash",
+        &json!({"command":command,"timeout":15}),
+        &stop,
+        |bytes| {
+            chunks.extend_from_slice(bytes);
+            if chunks.len() >= 60000 + "取消前".len() {
+                stop.store(true, Ordering::Release);
+            }
+        },
+    )
+    .unwrap_err();
+    assert!(error.starts_with("bash: cancelled\n"));
+    assert!(error.contains("取消前"));
+    assert!(error.len() < 53000);
+    let (_, path) = error.rsplit_once("[Full output: ").unwrap();
+    let path = path.strip_suffix(']').unwrap();
+    assert_eq!(fs::read(path).unwrap(), chunks);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn timeout_keeps_partial_unicode_output_and_does_not_resume() {
+    let p = Project::open();
+    let command = if cfg!(windows) {
+        "[Console]::WriteLine('超时前'); Start-Sleep 30; 'unexpected'"
+    } else {
+        "echo 超时前; sleep 30; echo unexpected"
+    };
+    let mut chunks = Vec::new();
+    let error = gcode_tools::execute_with_output(
+        &p.0,
+        "bash",
+        &json!({"command":command,"timeout":5}),
+        &AtomicBool::new(false),
+        |bytes| chunks.extend_from_slice(bytes),
+    )
+    .unwrap_err();
+    assert_eq!(error.trim_end(), "bash: command timed out\n超时前");
+    assert_eq!(String::from_utf8(chunks).unwrap().trim_end(), "超时前");
+}

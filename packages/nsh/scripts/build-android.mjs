@@ -1,0 +1,286 @@
+#!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
+import { access, cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants, readdirSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { archiveMobileSources, stageNativeApplication } from './stage-native-application.mjs';
+import { assertOtaSdk, readOtaConfig, writeShellOtaConfig } from './ota-config.mjs';
+import { assertNshRevision, resolveNshExecutable } from './nsh-toolchain.mjs';
+
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const workspaceRoot = path.resolve(packageRoot, '../..');
+const args = process.argv.slice(2);
+if (args.includes('--help')) {
+  console.log(`node packages/nsh/scripts/build-android.mjs
+
+NSH_BIN: nsh executable (default: PATH nsh)
+NSH_DIST: distribution root containing embed/android/nsh.aar
+NSH_ANDROID_BUILD_OUTPUT: override the build output directory
+ANDROID_HOME / ANDROID_SDK_ROOT: SDK (default: ~/Library/Android/sdk or the Homebrew command-line tools)
+GCODE_WEBCREDENTIALS_DOMAINS: optional comma-separated RP hosts for passkey associatedDomains
+Output: packages/nsh/.nsh/out/GCodeNative.apk (primary ABI) and GCodeNative-<abi>.apk for other ABIs`);
+  process.exit(0);
+}
+if (args.length) throw new Error('No arguments are supported; see --help');
+
+const windows = process.platform === 'win32';
+function run(command, argv, options = {}) {
+  if (windows && command.endsWith('.jar')) {
+    const launch = command.endsWith('d8.jar') ? ['-cp', command, 'com.android.tools.r8.D8'] : ['-jar', command];
+    return run(javaLauncher, [...launch, ...argv], options);
+  }
+  const result = spawnSync(command, argv, { cwd: options.cwd ?? workspaceRoot, encoding: 'utf8', stdio: options.capture ? 'pipe' : 'inherit' });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`${path.basename(command)} failed (${result.status})${options.capture ? `: ${(result.stderr ?? '').trim()}` : ''}`);
+  return (result.stdout ?? '').trim();
+}
+
+async function executable(value) {
+  const candidates = value.includes('/') ? [path.resolve(value)] : (process.env.PATH ?? '').split(path.delimiter).map(dir => path.join(dir, value));
+  for (const candidate of candidates) {
+    try {
+      await access(candidate, constants.X_OK);
+      return candidate;
+    } catch { /* Next PATH entry. */ }
+  }
+  throw new Error(`Cannot find executable ${value}; set NSH_BIN or JAVA_HOME`);
+}
+
+function newest(directory) {
+  let versions;
+  try {
+    versions = readdirSync(directory, { withFileTypes: true }).filter(entry => entry.isDirectory() || entry.isSymbolicLink()).map(entry => entry.name);
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
+  versions.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  return versions.at(-1);
+}
+
+async function firstExisting(candidates) {
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      await access(candidate);
+      return candidate;
+    } catch { /* Next candidate. */ }
+  }
+  throw new Error(`Android SDK not found; tried ${candidates.filter(Boolean).join(', ')}`);
+}
+
+const sdk = await firstExisting([
+  process.env.ANDROID_HOME,
+  process.env.ANDROID_SDK_ROOT,
+  process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Android/Sdk'),
+  path.join(os.homedir(), 'Library/Android/sdk'),
+  '/opt/homebrew/share/android-commandlinetools',
+  '/usr/local/share/android-commandlinetools',
+  path.join(os.homedir(), 'Android/Sdk'),
+]);
+const androidJar = path.join(sdk, 'platforms/android-35/android.jar');
+await access(androidJar);
+const buildTools = newest(path.join(sdk, 'build-tools'));
+if (!buildTools) throw new Error('Android build-tools are not installed');
+const tool = name => path.join(sdk, 'build-tools', buildTools, !windows ? name
+  : ['d8', 'apksigner'].includes(name) ? `lib/${name}.jar` : `${name}.exe`);
+for (const name of ['aapt2', 'd8', 'zipalign', 'apksigner']) await access(tool(name));
+const javaHome = process.env.JAVA_HOME;
+const javaTool = name => javaHome ? path.join(javaHome, 'bin', name) : executable(name);
+const [javaLauncher, javac, jar, keytool] = await Promise.all(['java', 'javac', 'jar', 'keytool'].map(name => javaTool(windows ? `${name}.exe` : name)));
+
+const nsh = await resolveNshExecutable();
+assertNshRevision(nsh);
+const dist = process.env.NSH_DIST ? path.resolve(process.env.NSH_DIST) : path.resolve(path.dirname(nsh), '..');
+const release = await readOtaConfig();
+const aar = path.join(dist, 'embed/android/nsh.aar');
+try {
+  await access(aar);
+} catch {
+  throw new Error(`nsh.aar not found at ${aar}; set NSH_DIST to a distribution with embed/android/nsh.aar`);
+}
+await assertOtaSdk(dist, 'android');
+
+/** Passkey RP hosts, canonical and de-duplicated; empty means no meta-data. */
+function associatedDomains() {
+  const raw = (process.env.GCODE_WEBCREDENTIALS_DOMAINS ?? process.env.NSH_WEBCREDENTIALS_DOMAINS ?? '').trim();
+  if (!raw) return [];
+  const domains = [...new Set(raw.split(',').map(value => value.trim()).filter(Boolean))];
+  for (const domain of domains) {
+    const valid = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(domain)
+      && domain.length <= 253
+      && domain.split('.').every(label => label.length > 0 && label.length <= 63 && !label.startsWith('-') && !label.endsWith('-'));
+    if (!valid) throw new Error(`Invalid webcredentials domain: ${domain}`);
+  }
+  return domains;
+}
+
+// Third-party libraries: zxing core decodes QR frames (below, androidx.webkit routes HTML preview WebViews). Pinned by hash, not fetched at build time.
+const zxing = path.join(packageRoot, 'android/libs/zxing-core-3.5.3.jar');
+const zxingSha256 = '8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82';
+if (createHash('sha256').update(await readFile(zxing)).digest('hex') !== zxingSha256) throw new Error('zxing-core-3.5.3.jar does not match its pinned sha256');
+
+// androidx.webkit 1.12.1 classes.jar (Apache-2.0, extracted from the official AAR). Only ProxyController is used,
+// to route HTML preview WebViews through the loopback gui-network gateway. Pinned by hash, not fetched at build time.
+const webkit = path.join(packageRoot, 'android/libs/androidx-webkit-1.12.1-classes.jar');
+const webkitSha256 = 'b03291b19348fdb4e7c5a97b316a19d71a583f45e68fd2b9ea2ea0a867e25cad';
+if (createHash('sha256').update(await readFile(webkit)).digest('hex') !== webkitSha256) throw new Error('androidx-webkit-1.12.1-classes.jar does not match its pinned sha256');
+
+const out = process.env.NSH_ANDROID_BUILD_OUTPUT ? path.resolve(process.env.NSH_ANDROID_BUILD_OUTPUT) : path.join(packageRoot, '.nsh/out');
+const work = path.join(out, `android-${randomUUID()}`);
+const apk = path.join(out, 'GCodeNative.apk');
+const symbols = path.join(out, 'symbols-android');
+await mkdir(work, { recursive: true });
+await mkdir(out, { recursive: true });
+
+try {
+  // 1. Stage and build the TSX bundle exactly as iOS does.
+  const sourceStage = await stageNativeApplication({ root: path.join(work, 'native-source'), workspaceRoot });
+  const bundle = path.join(work, 'bundle');
+  run(nsh, ['build', sourceStage.entry, '--release', '--out', bundle], { cwd: sourceStage.cwd });
+  await archiveMobileSources(bundle, symbols);
+  const assets = path.join(work, 'assets');
+  await cp(bundle, path.join(assets, 'nsh'), { recursive: true });
+  await cp(path.join(packageRoot, 'RuntimeRecovery.json'), path.join(assets, 'RuntimeRecovery.json'));
+  await writeShellOtaConfig(release, dist, 'android', assets);
+
+  // 2. Runtime resources (if any) and Java sources.
+  const aarDir = path.join(work, 'aar');
+  await mkdir(aarDir, { recursive: true });
+  run(jar, ['xf', aar], { cwd: aarDir });
+  const compiled = path.join(work, 'compiled');
+  await mkdir(compiled, { recursive: true });
+  const aarRes = path.join(aarDir, 'res');
+  const aarResExists = await access(aarRes).then(() => true, () => false);
+  if (aarResExists) run(tool('aapt2'), ['compile', '--dir', aarRes, '-o', path.join(compiled, 'aar-res.zip')]);
+  run(tool('aapt2'), ['compile', '--dir', path.join(packageRoot, 'android/res'), '-o', path.join(compiled, 'app-res.zip')]);
+  const aarAssets = path.join(aarDir, 'assets');
+  if (await access(aarAssets).then(() => true, () => false)) {
+    for (const entry of await readdir(aarAssets)) {
+      await cp(path.join(aarAssets, entry), path.join(assets, entry), { recursive: true });
+    }
+  }
+
+  // Windows aapt2 emits backslashes for nested assets that AssetManager cannot open.
+  const generated = path.join(work, 'generated');
+  await mkdir(generated, { recursive: true });
+  const base = path.join(work, 'base.apk');
+  const domains = associatedDomains();
+  let manifest = await readFile(path.join(packageRoot, 'android/AndroidManifest.xml'), 'utf8');
+  const marker = /<!-- @gcode-associated-domains:[\s\S]*?-->/;
+  if (!marker.test(manifest)) throw new Error('AndroidManifest.xml lost its associated-domains marker');
+  manifest = manifest.replace(marker, domains.length
+    ? `<meta-data android:name="com.jimuqu.gcode.nsh.associatedDomains" android:value="${domains.map(host => `webcredentials:${host}`).join(',')}" />`
+    : '');
+  const manifestPath = path.join(work, 'AndroidManifest.xml');
+  await writeFile(manifestPath, manifest);
+  run(tool('aapt2'), [
+    'link', '-o', base, '-I', androidJar,
+    '--manifest', manifestPath,
+    '--java', generated,
+    '--min-sdk-version', '28', '--target-sdk-version', '35',
+    '--version-code', String(release.build), '--version-name', release.version,
+    path.join(compiled, 'app-res.zip'), ...(aarResExists ? [path.join(compiled, 'aar-res.zip')] : []),
+  ]);
+
+  // 4. Compile this package's Java against android.jar and the runtime classes.
+  const classes = path.join(work, 'classes');
+  await mkdir(classes, { recursive: true });
+  const sources = [];
+  async function java(dir) {
+    for (const entry of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) await java(full);
+      else if (entry.name.endsWith('.java')) sources.push(full);
+    }
+  }
+  await java(path.join(packageRoot, 'android/src'));
+  await java(generated);
+  const runtimeClasses = path.join(aarDir, 'classes.jar');
+  await access(runtimeClasses);
+  run(javac, ['--release', '17', '-Xlint:-options', '-encoding', 'UTF-8',
+    '-cp', [androidJar, runtimeClasses, zxing, webkit].join(path.delimiter), '-d', classes, ...sources]);
+
+  // 5. Dex our classes together with the AAR's runtime classes.
+  const ourJar = path.join(work, 'app-classes.jar');
+  run(jar, ['cf', ourJar, '-C', classes, '.']);
+  const dex = path.join(work, 'dex');
+  await mkdir(dex, { recursive: true });
+  run(tool('d8'), ['--release', '--min-api', '28', '--lib', androidJar, '--output', dex, runtimeClasses, zxing, webkit, ourJar]);
+  const dexFiles = (await readdir(dex)).filter(name => /^classes\d*\.dex$/.test(name)).sort();
+  if (!dexFiles.length) throw new Error('d8 produced no dex files');
+
+  // 6. Assemble: base resources + dex + stored native libraries.
+  const unaligned = path.join(work, 'unaligned.apk');
+  await cp(base, unaligned);
+  run(jar, ['uMf', unaligned, ...dexFiles, '-C', work, 'assets'], { cwd: dex });
+  const jni = path.join(aarDir, 'jni');
+  const abis = (await readdir(jni, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
+  const ndkVersion = newest(path.join(sdk, 'ndk'));
+  const ndk = process.env.ANDROID_NDK_HOME || (ndkVersion && path.join(sdk, 'ndk', ndkVersion));
+  const strip = ndk && path.join(ndk, 'toolchains/llvm/prebuilt', `${windows ? 'windows' : process.platform}-x86_64`, windows ? 'bin/llvm-strip.exe' : 'bin/llvm-strip');
+  if (!strip && process.env.NSH_ANDROID_KEYSTORE) throw new Error('Android release builds require ANDROID_NDK_HOME');
+  for (const abi of abis) {
+    const library = path.join(jni, abi, 'libnsh.so');
+    const staged = path.join(work, 'lib', abi, 'libnsh.so');
+    await mkdir(path.dirname(staged), { recursive: true });
+    if (strip) {
+      await cp(library, path.join(symbols, abi, 'libnsh.so'));
+      run(strip, ['--strip-unneeded', '-o', staged, library]);
+    } else await cp(library, staged);
+  }
+  if (!abis.length) throw new Error('nsh.aar has no jni/<abi>/libnsh.so');
+
+  // 7. Sign with the release key when configured, or create a debug key on demand.
+  const releaseKey = process.env.NSH_ANDROID_KEYSTORE;
+  const keystore = releaseKey || path.join(os.homedir(), '.android/debug.keystore');
+  const alias = releaseKey ? process.env.NSH_ANDROID_KEY_ALIAS : 'androiddebugkey';
+  if (releaseKey && (!alias || !process.env.NSH_ANDROID_STORE_PASSWORD || !process.env.NSH_ANDROID_KEY_PASSWORD)) {
+    throw new Error('Android release signing requires key alias, store password and key password');
+  }
+  if (!releaseKey && !(await access(keystore).then(() => true, () => false))) {
+    await mkdir(path.dirname(keystore), { recursive: true });
+    run(keytool, ['-genkeypair', '-keystore', keystore, '-storepass', 'android', '-keypass', 'android',
+      '-alias', 'androiddebugkey', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000',
+      '-dname', 'CN=Android Debug,O=Android,C=US']);
+  }
+  async function signApk(destination, abi) {
+    const archive = path.join(work, path.basename(destination));
+    const aligned = `${archive}.aligned`;
+    await cp(unaligned, archive);
+    run(jar, ['uM0f', archive, `lib/${abi}/libnsh.so`], { cwd: work });
+    run(tool('zipalign'), ['-P', '16', '-f', '4', archive, aligned]);
+    run(tool('apksigner'), ['sign', '--ks', keystore, '--ks-pass', releaseKey ? 'env:NSH_ANDROID_STORE_PASSWORD' : 'pass:android',
+      '--key-pass', releaseKey ? 'env:NSH_ANDROID_KEY_PASSWORD' : 'pass:android', '--ks-key-alias', alias, '--out', archive, aligned]);
+    run(tool('apksigner'), ['verify', archive]);
+    const entries = spawnSync(jar, ['tf', archive], { encoding: 'utf8' });
+    if (entries.status !== 0) throw new Error('Cannot inspect signed APK');
+    const names = entries.stdout.split(/\r?\n/);
+    if (!names.includes('assets/nsh/bundle.nshc') || !names.includes('assets/nsh/app.json') ||
+        names.some(name => name.startsWith('assets/') && name.includes('\\'))) {
+      throw new Error('Signed APK contains invalid NSH asset paths');
+    }
+    await cp(archive, destination);
+  }
+  const primary = abis.includes('arm64-v8a') ? 'arm64-v8a' : abis[0];
+  const variants = {};
+  for (const abi of abis) {
+    const destination = abi === primary ? apk : path.join(out, `GCodeNative-${abi}.apk`);
+    await signApk(destination, abi);
+    variants[abi] = path.basename(destination);
+  }
+  const evidence = {
+    apk: path.relative(workspaceRoot, apk),
+    bytes: (await readFile(apk)).length,
+    sdk, buildTools, aar: path.join(path.basename(dist), 'embed/android/nsh.aar'),
+    abis: [primary], variants, dex: dexFiles, sources: sources.length, associatedDomains: domains,
+  };
+  await writeFile(path.join(out, 'android-evidence.json'), JSON.stringify(evidence, null, 2) + '\n');
+  console.log(`Built ${path.relative(workspaceRoot, apk)} (${primary})`);
+  console.log(`Install with: ${path.join(sdk, 'platform-tools/adb')} install -r ${path.relative(workspaceRoot, apk)}`);
+} finally {
+  await rm(work, { recursive: true, force: true });
+}

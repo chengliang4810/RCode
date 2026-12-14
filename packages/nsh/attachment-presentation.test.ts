@@ -1,0 +1,77 @@
+import { expect, it, vi } from 'vitest';
+import { nativeAttachmentSource, nativeMarkdownLink } from './attachment-presentation';
+import { scheduleResourceRead } from './resources-request';
+
+const session = { kind: 'session' as const, id: 'session', title: '', directory: '/work' };
+it('keeps Windows host links on their original drive, including file URLs and line references', () => {
+  const target = { ...session, directory: 'D:\\project' };
+  for (const href of ['C:/Temp/a%20b.png', 'C:\\Temp\\a b.png', 'file:///C:/Temp/a%20b.png', '/api/fs/serve/C%3A/Temp/a%20b.png']) {
+    expect(nativeMarkdownLink(href, target, 'host')).toEqual({ kind: 'file', path: 'C:/Temp/a b.png' });
+  }
+  expect(nativeMarkdownLink('src/main.ts#L12', target, 'host')).toEqual({ kind: 'file', path: 'D:/project/src/main.ts', line: 12 });
+});
+it('routes Host file URLs through authenticated resources, preserving opaque contacts and rejecting credential URLs', () => {
+  expect(nativeAttachmentSource({ url: 'file:///work/my%20image.png' }, session, 'host')).toEqual({ kind: 'file', path: '/work/my image.png' });
+  expect(nativeAttachmentSource({ url: 'https://host.example/api/fs/serve/work/photo.png' }, session, 'host', 'https://host.example')).toEqual({ kind: 'file', path: '/work/photo.png' });
+  expect(nativeAttachmentSource({ url: 'https://host.example/private.png' }, session, 'host', 'https://host.example').kind).toBe('unavailable');
+  expect(nativeAttachmentSource({ type: 'file', mime: 'image/jpeg', name: 'a.png', data: '/9j/4AAQ', source: { type: 'uri', uri: 'file:///var/folders/x/a.png' } }, session, 'host'))
+    .toEqual({ kind: 'direct', src: 'data:image/jpeg;base64,/9j/4AAQ' });
+  expect(nativeAttachmentSource({ url: 'data:image/heic;base64,YQ==' }, session, 'host'))
+    .toEqual({ kind: 'direct', src: 'data:image/heic;base64,YQ==' });
+  expect(nativeAttachmentSource({ type: 'file', mime: 'image/png', source: { type: 'uri', uri: 'file:///work/a.png' } }, session, 'host')).toEqual({ kind: 'file', path: '/work/a.png' });
+  expect(nativeAttachmentSource({ type: 'file', mime: 'text/plain', data: 'aGk=' }, session, 'host').kind).toBe('unavailable');
+  expect(nativeAttachmentSource({ url: 'https://example.com/x.png?oc_client_token=secret' }, session, 'host').kind).toBe('unavailable');
+  const file = { type: 'file', attachmentID: 'opaque', sha256: 'a'.repeat(64), size: 12, mime: 'image/png', filename: 'a.png', generation: 4 };
+  expect(nativeAttachmentSource(file, { ...session, kind: 'assistant' }, 'host')).toMatchObject({ kind: 'contact', file: { assistantID: 'session', hostID: 'host', generation: 4 } });
+  expect(nativeAttachmentSource({ ...file, sha256: 'bad' }, { ...session, kind: 'assistant' }, 'host').kind).toBe('unavailable');
+  expect(nativeAttachmentSource({ ...file, kind: 'contact', hostID: 'old-host', assistantID: 'session' }, { ...session, kind: 'assistant' }, 'host').kind).toBe('unavailable');
+  expect(nativeAttachmentSource({ url: '../images/a%20b.png' }, session, 'host')).toEqual({ kind: 'file', path: '/images/a b.png' });
+});
+it('resolves Markdown image paths with escaped names and discards stale Host URL auth', () => {
+  const bot = { ...session, kind: 'assistant' as const };
+  expect(nativeAttachmentSource({ url: '/work/my%20image.png' }, bot, 'host')).toEqual({ kind: 'file', path: '/work/my image.png' });
+  expect(nativeAttachmentSource({ url: '/work/100%.png' }, bot, 'host')).toEqual({ kind: 'file', path: '/work/100%.png' });
+  expect(nativeAttachmentSource({ url: 'https://host.example/api/fs/serve/work/my%20image.png?gcode_url_token=expired' }, bot, 'host', 'https://host.example')).toEqual({ kind: 'file', path: '/work/my image.png' });
+});
+it('resolves Markdown links to Host files, source lines, and native image previews', () => {
+  const resolve = (href: string) => nativeMarkdownLink(href, session, 'host', 'https://host.example');
+  expect(resolve('/work/project.tsx:34')).toEqual({ kind: 'file', path: '/work/project.tsx', line: 34 });
+  expect(resolve('README.md:12-18')).toEqual({ kind: 'file', path: '/work/README.md', line: 12 });
+  expect(resolve('file:///work/a%20b.ts#L23C2')).toEqual({ kind: 'file', path: '/work/a b.ts', line: 23 });
+  expect(resolve('file:///work/a%23b.ts:23')).toEqual({ kind: 'file', path: '/work/a#b.ts', line: 23 });
+  expect(resolve('file:///work/my%20image.png')).toEqual({ kind: 'file', path: '/work/my image.png' });
+  expect(resolve('https://host.example/api/fs/serve/work/photo.png')).toEqual({ kind: 'file', path: '/work/photo.png' });
+  expect(resolve('/api/fs/raw?path=%2Fwork%2Fclip%20one.mp4')).toEqual({ kind: 'file', path: '/work/clip one.mp4' });
+  expect(resolve('https://host.example/api/fs/raw?path=%2Fwork%2Ftrack.mp3&gcode_url_token=expired')).toEqual({ kind: 'file', path: '/work/track.mp3' });
+  expect(resolve('/api/fs/raw?path=%2Fwork%2Ftrack.mp3&path=%2Fwork%2Falternate.mp3')).toBeNull();
+  expect(resolve('https://example.com/photo.png?size=small')).toEqual({ kind: 'image', src: 'https://example.com/photo.png?size=small' });
+  expect(resolve('https://example.com/docs')).toEqual({ kind: 'external', href: 'https://example.com/docs' });
+  expect(resolve('mailto:hello@example.com')).toEqual({ kind: 'external', href: 'mailto:hello@example.com' });
+  for (const href of ['#heading', 'javascript:123', 'file://other/work/notes.md#L2', 'https://host.example/private.png', 'https://example.com/a.png?token=private']) {
+    expect(resolve(href), href).toBeNull();
+  }
+});
+it('opens embedded raster media', () => {
+  const pixel = 'data:image/png;base64,aW1hZ2U=';
+  expect(nativeAttachmentSource({ source: { uri: pixel } }, session, 'host')).toEqual({ kind: 'direct', src: pixel });
+  expect(nativeAttachmentSource({ mime: 'image/png', data: 'aW1hZ2U=', url: 'file:///work/photo.png' }, session, 'host')).toEqual({ kind: 'direct', src: pixel });
+});
+it('opens public and embedded audio/video', () => {
+  const resolve = (href: string) => nativeMarkdownLink(href, session, 'host', 'https://host.example');
+  expect(resolve('https://cdn.example/clip%20one.mp4?version=2')).toEqual({ kind: 'publicMedia', name: 'clip one.mp4', mime: '', url: 'https://cdn.example/clip%20one.mp4?version=2' });
+  expect(resolve('https://cdn.example/clip.mp4?GCODE_URL_TOKEN=expired')).toBeNull();
+  expect(resolve('data:audio/mpeg;base64,YQ==')).toEqual({ kind: 'inlineMedia', name: 'media.mp3', mime: 'audio/mpeg', data: 'YQ==' });
+  expect(resolve('data:video/mp4;base64,invalid!')).toBeNull();
+  expect(resolve('data:audio/x-mpegurl;base64,YQ==')).toBeNull();
+  expect(resolve('song.mp3')).toEqual({ kind: 'file', path: '/work/song.mp3' });
+});
+it('bounds native reads and drops a retired queued source before dispatch', async () => {
+  let finish!: () => void, current = true;
+  const first = scheduleResourceRead(() => true, () => new Promise<void>(resolve => { finish = resolve; }));
+  const read = vi.fn(async () => true);
+  const second = scheduleResourceRead(() => current, read);
+  const rejected = expect(second).rejects.toThrow('resource_read_stale');
+  await Promise.resolve(); current = false; finish();
+  await first; await rejected;
+  expect(read).not.toHaveBeenCalled();
+});

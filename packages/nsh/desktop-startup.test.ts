@@ -1,0 +1,537 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import ts from 'typescript';
+import { describe, expect, test, vi } from 'vitest';
+import { dict as en } from './shared/lib/i18n/messages/en';
+import { dict as zhCN } from './shared/lib/i18n/messages/zh-CN';
+import { resolveNshBinSync } from './scripts/nsh-toolchain.mjs';
+
+const nshRoot = path.dirname(fileURLToPath(import.meta.url));
+const cli = resolveNshBinSync();
+
+type TreeNode = {
+  type: unknown;
+  props: Record<string, unknown>;
+  children: TreeNode[];
+};
+
+const LIGHT_PALETTE = {
+  dark: false,
+  background: '#FFFFFF',
+  foreground: '#212121',
+  mutedForeground: '#868585',
+  border: 'rgba(0, 0, 0, 0.08)',
+  hover: 'rgba(33, 33, 33, 0.04)',
+  buttonSolid: '#F4F4F4',
+  buttonSolidHover: '#E8E8E8',
+};
+
+const DARK_PALETTE = {
+  dark: true,
+  background: '#1A1A1A',
+  foreground: '#DEDEDE',
+  mutedForeground: '#8A8A8A',
+  border: 'rgba(255, 255, 255, 0.075)',
+  hover: 'rgba(255, 255, 255, 0.06)',
+  buttonSolid: '#2E2E2E',
+  buttonSolidHover: '#383838',
+};
+
+function makeSignal<T>(initial: T) {
+  let value = initial;
+  return Object.assign(() => value, {
+    set(next: T) {
+      value = next;
+    },
+  });
+}
+
+function loadModule<T>(file: string, imports: Record<string, unknown>): T {
+  const exports = {};
+  const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+  const output = ts.transpileModule(source, {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.React,
+      jsxFactory: 'h',
+      jsxFragmentFactory: 'Fragment',
+    },
+  }).outputText;
+
+  vm.runInNewContext(output, {
+    exports,
+    Fragment: (props: { children?: unknown }) => props.children,
+    require(name: string) {
+      if (!(name in imports)) throw new Error(`Unmocked dependency ${name} in ${file}`);
+      return imports[name];
+    },
+    h: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({
+      type,
+      props: { ...props, ...(children.length ? { children: children.length === 1 ? children[0] : children } : {}) },
+    }),
+    If: (props: { when: boolean; children?: unknown; else?: unknown }) =>
+      props.when ? props.children : typeof props.else === 'function' ? props.else() : props.else,
+    Each: (props: { of: unknown[]; children: (item: () => unknown) => unknown }) =>
+      props.of.map(item => props.children(() => item)),
+  });
+
+  return exports as T;
+}
+
+function loadDesktopOnboarding(options: {
+  locale?: 'en' | 'zh-CN'; dark?: boolean; os?: 'macos' | 'windows';
+  native?: (name: string) => Promise<unknown>;
+  onProgress?: (name: string, listener: (event: unknown) => void) => () => void;
+} = {}) {
+  const locale = options.locale ?? 'zh-CN';
+  const palette = options.dark ? DARK_PALETTE : LIGHT_PALETTE;
+  const dict = locale === 'zh-CN' ? zhCN : en;
+  const component = (name: string) => (props: Record<string, unknown>) => ({ __kind: name, ...props });
+  return loadModule<typeof import('./desktop-onboarding')>('./desktop-onboarding.tsx', {
+    nsh: {
+      cleanup: () => {},
+      Clipboard: { writeText: async () => {} },
+      createAnimatedValue: (initial: number) => ({ set: () => {}, keyframes: async () => {}, stop: async () => {}, value: initial }),
+      effect: () => {},
+      Image: component('Image'),
+      lifecycle: () => 'active',
+      openUrl: async () => {},
+      host: { params: {}, on: options.onProgress ?? (() => () => {}) },
+      platform: { os: options.os ?? 'macos', desktop: true },
+      reduceMotion: () => !!options.native,
+      signal: makeSignal,
+      Text: component('Text'),
+      View: component('View'),
+    },
+    'nsh/base': { Button: component('Button'), Input: component('Input'), Tab: component('Tab'), Tabs: component('Tabs') },
+    './branding': { GCodeMark: component('GCodeMark') },
+    './desktop-illustrations': {
+      buildDesktopStartupConnectingRingUri: () => 'data:image/svg+xml,%3Csvg%3E%3C/svg%3E',
+    },
+    './Icon': { Icon: component('Icon') },
+    './i18n': {
+      effectiveLocale: () => locale,
+      t: (key: keyof typeof en, params: Record<string, string | number> = {}) =>
+        (dict[key] ?? en[key]).replace(/\{(\w+)\}/g, (whole, name: string) => String(params[name] ?? whole)),
+    },
+    './runtime': { native: options.native ?? (async () => null) },
+    './state': { loadConnections: async () => {}, refresh: async () => {} },
+    './desktop-command-palette': { DesktopConnectionSurface: component('DesktopConnectionSurface') },
+    './desktop-motion': {
+      DESKTOP_BTN_TRANSITION: {},
+      DESKTOP_GLASS_PILL_ACTIVE_STYLE: {},
+      DESKTOP_SOLID_ACTIVE_STYLE: {},
+      DesktopConfirmPop: component('DesktopConfirmPop'),
+      desktopConfigureDisclosureLayout: () => {},
+      desktopGlassPillHoverStyle: () => ({}),
+      DesktopSpinner: component('DesktopSpinner'),
+      desktopSpringTransition: () => ({}),
+    },
+    './desktop-theme': {
+      DESKTOP_GEOMETRY: { headerHeight: 48 },
+      desktopButtonStyle: () => ({}),
+      desktopButtonHoverStyle: () => ({}),
+      desktopGlassActiveFill: () => 'rgba(255,255,255,0.1)',
+      desktopGlassDividerColor: () => 'rgba(255,255,255,0.06)',
+      desktopGlassInsetFill: () => 'rgba(255,255,255,0.06)',
+      desktopGlassModalStyle: () => ({}),
+      desktopPalette: () => palette,
+    },
+    './desktop-tour-stage': {
+      DesktopTourEmblem: component('DesktopTourEmblem'),
+      DesktopTourRise: component('DesktopTourRise'),
+      DesktopTourStageCanvas: component('DesktopTourStageCanvas'),
+      desktopTourGlassCardStyle: () => ({}),
+      desktopTourWindowSurfaceStyle: () => ({}),
+      desktopTourPalette: () => ({
+        dark: Boolean(options.dark),
+        fg: palette.foreground,
+        fgMuted: palette.mutedForeground,
+        cyan: '#38bdf8',
+        emerald: '#34d399',
+        rose: '#fb7185',
+        ctaBg: palette.buttonSolid,
+        ctaFg: palette.foreground,
+        ctaHoverBg: palette.buttonSolidHover,
+      }),
+    },
+  });
+}
+
+function resolveTree(node: unknown): TreeNode[] {
+  if (node == null || typeof node === 'boolean') return [];
+  if (Array.isArray(node)) return node.flatMap(resolveTree);
+  if (typeof node === 'string' || typeof node === 'number') {
+    return [{ type: 'text', props: { value: String(node) }, children: [] }];
+  }
+  if (typeof node !== 'object' || !('type' in node)) return [];
+  const el = node as { type: unknown; props?: Record<string, unknown> };
+  const props = el.props ?? {};
+  if (typeof el.type === 'function') {
+    const out = (el.type as (p: Record<string, unknown>) => unknown)(props);
+    if (out && typeof out === 'object' && '__kind' in out) {
+      const rendered = out as Record<string, unknown>;
+      return [{ type: rendered.__kind, props, children: resolveTree(props.children) }];
+    }
+    return resolveTree(out);
+  }
+  return [{ type: el.type, props, children: resolveTree(props.children) }];
+}
+
+function findByTestId(nodes: TreeNode[], testID: string): TreeNode | undefined {
+  for (const node of nodes) {
+    if (node.props.testID === testID) return node;
+    const nested = findByTestId(node.children, testID);
+    if (nested) return nested;
+  }
+  return undefined;
+}
+
+function findNode(nodes: TreeNode[], predicate: (node: TreeNode) => boolean): TreeNode | undefined {
+  for (const node of nodes) {
+    if (predicate(node)) return node;
+    const nested = findNode(node.children, predicate);
+    if (nested) return nested;
+  }
+  return undefined;
+}
+
+function collectText(node: TreeNode | undefined): string {
+  if (!node) return '';
+  if (node.type === 'text') return String(node.props.value ?? '');
+  return node.children.map(collectText).join('');
+}
+
+describe('DesktopStartupSplash (Electron-aligned startup loading)', () => {
+  test('maps local, remote, syncing, and remote-error startup phases to Electron status copy', () => {
+    const zh = loadDesktopOnboarding({ locale: 'zh-CN' });
+    expect(zh.isDesktopSplashPhase('booting')).toBe(true);
+    expect(zh.isDesktopSplashPhase('starting-local')).toBe(true);
+    expect(zh.isDesktopSplashPhase('connecting-remote')).toBe(true);
+    expect(zh.isDesktopSplashPhase('syncing')).toBe(true);
+    expect(zh.isDesktopSplashPhase('remote-error')).toBe(true);
+    expect(zh.isDesktopSplashPhase('ready')).toBe(false);
+    expect(zh.isDesktopSplashPhase('local-error')).toBe(false);
+
+    expect(zh.resolveDesktopStartupStatus('booting')).toBe('正在连接…');
+    expect(zh.resolveDesktopStartupStatus('starting-local')).toBe('正在启动服务…');
+    expect(zh.resolveDesktopStartupStatus('connecting-remote')).toBe('正在连接远程实例…');
+    expect(zh.resolveDesktopStartupStatus('connecting-remote', { remoteHostLabel: 'Mac Studio' })).toBe(
+      '正在连接到 Mac Studio…',
+    );
+    expect(zh.resolveDesktopStartupStatus('syncing')).toBe('正在同步会话…');
+    expect(zh.resolveDesktopStartupStatus('remote-error')).toBe('远程服务器不可达');
+    expect(zh.resolveDesktopStartupStatus('remote-error', { remoteHostLabel: 'Mac Studio' })).toBe(
+      '实例“Mac Studio”不可达',
+    );
+    expect(zh.resolveDesktopStartupStatus('ready')).toBe('');
+
+    const enMod = loadDesktopOnboarding({ locale: 'en' });
+    expect(enMod.resolveDesktopStartupStatus('booting')).toBe('Connecting…');
+    expect(enMod.resolveDesktopStartupStatus('connecting-remote')).toBe('Connecting to remote instance…');
+    expect(
+      enMod.resolveDesktopStartupStatus('connecting-remote', { remoteHostLabel: 'Build Box' }),
+    ).toBe('Connecting to Build Box…');
+  });
+
+  test('keeps the 120px GCode portrait mark centered while anchoring single-line status text 24px below it', () => {
+    const { DesktopStartupSplash } = loadDesktopOnboarding({ locale: 'zh-CN', dark: true });
+
+    const tree = resolveTree(DesktopStartupSplash({ statusText: '正在连接远程实例…' }));
+    const root = findByTestId(tree, 'desktop-startup-splash');
+    expect(root?.props.style).toMatchObject({
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: DARK_PALETTE.background,
+      position: 'relative',
+    });
+
+    const logo = findByTestId(tree, 'desktop-startup-splash-logo');
+    expect(logo?.type).toBe('GCodeMark');
+    expect(logo?.props.pixelSize).toBe(120);
+
+    const status = findByTestId(tree, 'desktop-startup-splash-status');
+    expect(collectText(status)).toBe('正在连接远程实例…');
+    expect(status?.props.style).toMatchObject({
+      fontSize: 13,
+      numberOfLines: 1,
+      textAlign: 'center',
+    });
+
+    const statusContainer = findNode(
+      tree,
+      node =>
+        typeof node.props.style === 'object' &&
+        node.props.style !== null &&
+        (node.props.style as Record<string, unknown>).marginTop === 84,
+    );
+    expect(statusContainer?.props.style).toMatchObject({
+      position: 'absolute',
+      top: '50%',
+      marginTop: 84,
+    });
+    expect(findByTestId(statusContainer?.children ?? [], 'desktop-startup-splash-logo')).toBeUndefined();
+  });
+
+  test('keeps portrait logo steady and renders recovery actions when remote startup fails', () => {
+    const { DesktopStartupSplash } = loadDesktopOnboarding({ locale: 'zh-CN' });
+    const onRetry = vi.fn();
+    const onSwitchLocal = vi.fn();
+
+    const tree = resolveTree(
+      DesktopStartupSplash({
+        statusText: '实例“Mac Studio”不可达',
+        actions: [
+          { testID: 'desktop-startup-retry-remote', label: '重试', primary: true, onPress: onRetry },
+          { testID: 'desktop-startup-switch-local', label: '切换到本机', onPress: onSwitchLocal },
+        ],
+      }),
+    );
+
+    expect(findByTestId(tree, 'desktop-startup-splash-logo')?.props.pixelSize).toBe(120);
+    expect(collectText(findByTestId(tree, 'desktop-startup-splash-status'))).toBe('实例“Mac Studio”不可达');
+    expect(findByTestId(tree, 'desktop-startup-splash-actions')).toBeDefined();
+    expect(collectText(findByTestId(tree, 'desktop-startup-switch-local'))).toBe('切换到本机');
+
+    (findByTestId(tree, 'desktop-startup-retry-remote')?.props.onPress as () => void)();
+    (findByTestId(tree, 'desktop-startup-switch-local')?.props.onPress as () => void)();
+    expect(onRetry).toHaveBeenCalledOnce();
+    expect(onSwitchLocal).toHaveBeenCalledOnce();
+  });
+
+  test('NativeStartup uses DesktopStartupSplash on desktop and preserves StartupConnectionSplash on mobile', () => {
+    const component = (name: string) => (props: Record<string, unknown>) => ({ __kind: name, ...props });
+    const onboarding = loadDesktopOnboarding({ locale: 'zh-CN' });
+    const { NativeStartup } = loadModule<typeof import('./native-startup')>('./native-startup.tsx', {
+      nsh: {
+        host: { params: {} },
+        platform: { os: 'ios' },
+        signal: makeSignal,
+        View: component('View'),
+      },
+      'nsh/base': { Button: component('Button') },
+      'nsh/desktop': { isAvailable: false },
+      './application': { GCodeNativeApp: component('GCodeNativeApp') },
+      './desktop-application': { GCodeDesktopApp: component('GCodeDesktopApp') },
+      './desktop-onboarding': {
+        DesktopStartupSplash: onboarding.DesktopStartupSplash,
+        desktopStartupBootstrapMessage: onboarding.desktopStartupBootstrapMessage,
+      },
+      './newauthorization-cache-cleanup-root': { NativeAuthorizationCacheCleanupRoot: component('CleanupRoot') },
+      './state': { retireHistoryAuthorization: async () => {} },
+      './i18n': { t: (key: string) => key, ensureLocaleLoaded: () => Promise.resolve() },
+      './Icon': { Icon: component('Icon') },
+      './mobile-welcome': { StartupConnectionSplash: component('StartupConnectionSplash') },
+    });
+
+    const desktopTree = resolveTree(NativeStartup({ forceDesktop: true }));
+    expect(findByTestId(desktopTree, 'desktop-startup-splash-logo')?.props.pixelSize).toBe(120);
+    expect(collectText(findByTestId(desktopTree, 'desktop-startup-splash-status'))).toBe('正在连接…');
+
+    const mobileTree = resolveTree(NativeStartup());
+    expect(findNode(mobileTree, node => node.type === 'StartupConnectionSplash')).toBeDefined();
+    expect(findByTestId(mobileTree, 'desktop-startup-splash')).toBeUndefined();
+  });
+
+  test.each(['cold-local', 'first-run-chat', 'remote-failure', 'remote-ready', 'local-new-window', 'default-new-window', 'remote-with-local-window', 'remote-delayed-activation'])('restores desktop workspaces in the real NSH engine (%s)', scenario => {
+    const testRoot = path.join(nshRoot, '.nsh', 'test');
+    mkdirSync(testRoot, { recursive: true });
+    const temp = mkdtempSync(path.join(testRoot, 'desktop-startup-'));
+    const hostPath = path.join(temp, 'remote-host.js');
+    writeFileSync(
+      hostPath,
+      `
+      export const params = { desktop: true, platform: ${JSON.stringify(scenario === 'first-run-chat' ? 'windows' : 'macos')} };
+      export function createHost() {
+        const remote = { id: 'remote-box', label: 'Studio Box', url: 'https://studio.example.test', transport: 'relay', lastUsedAt: 1 };
+        const local = { id: 'local', label: 'Local', url: 'http://127.0.0.1:55432', transport: 'direct', lastUsedAt: 1 };
+        const scenario = ${JSON.stringify(scenario)};
+        const remoteReady = ['remote-ready', 'local-new-window', 'default-new-window', 'remote-with-local-window', 'remote-delayed-activation'].includes(scenario);
+        const remoteScope = { hostID: remote.id, lease: 'remote-lease' };
+        const localScope = { hostID: local.id, lease: 'local-lease' };
+        const cold = scenario === 'cold-local' || scenario === 'first-run-chat';
+        let selected = cold ? null : remote.id;
+        let registered = false;
+        let remoteActivated = scenario !== 'remote-delayed-activation';
+        let localStartAttempts = 0;
+        const snapshot = () => ({
+          selected,
+          runtimeScope: selected === local.id ? localScope : selected === remote.id && remoteActivated ? remoteScope : null,
+          leases: { ...(remoteActivated ? { [remote.id]: remoteScope } : {}), ...(registered ? { [local.id]: localScope } : {}) },
+          connections: registered ? (cold ? [local] : [remote, local]) : selected ? [remote] : [],
+        });
+        return {
+          async call(name, input) {
+            if (name === 'authorization.cache.ready') return { owner: 'desktop-root', tickets: [] };
+            if (name === 'authorization.cache.list') return [];
+            if (name === 'authorization.cache.retry') return true;
+            if (name === 'connection.list') return snapshot();
+            if (name === 'connection.activate') {
+              const connection = snapshot().connections.find(row => row.id === input.id);
+              if (!connection) throw new Error('connection not found');
+              if (input.id === remote.id && !remoteActivated) {
+                await new Promise(resolve => setTimeout(resolve, 750));
+                remoteActivated = true;
+              }
+              return { connection, runtimeScope: snapshot().leases[input.id], snapshot: snapshot() };
+            }
+            if (name === 'desktop.localServer.ensure') {
+              if (scenario === 'remote-with-local-window') {
+                throw new Error('local_connection_unavailable');
+              }
+              if (scenario === 'remote-ready' && ++localStartAttempts === 1) throw new Error('local_server_failed');
+              if ((scenario === 'local-new-window' || scenario === 'default-new-window') && input.select) {
+                throw new Error('local_start_must_preserve_remote_selection');
+              }
+              registered = true;
+              if (input.select) selected = local.id;
+              return { status: {} };
+            }
+            if (name === 'runtime.stream' || name === 'runtime.stop') return true;
+            if (name === 'appearance.reset') return { revision: 1 };
+            if (name === 'appearance.apply') {
+              return { uiFontFamily: 'system-ui', monoFontFamily: 'monospace', assistantFontFamilies: { light: 'system-ui', dark: 'system-ui' }, unsupportedFonts: [] };
+            }
+            if (name !== 'runtime.request') return null;
+
+            const p = input.path;
+            if (input.expectedHost?.hostID === remote.id && remoteReady) {
+              if (p === '/api/config/settings') return { status: 200, body: { projects: [{ id: 'proj_remote', name: 'Remote Workspace Repo', path: '/workspace/remote' }] } };
+              if (p === '/api/gcode/session-index') return { status: 200, body: { available: true, directories: [{ directory: '/workspace/remote', sessions: [] }] } };
+            } else if (input.expectedHost?.hostID === local.id && registered) {
+              if (scenario === 'first-run-chat' && p === '/api/config/settings') return { status: 200, body: { projects: [] } };
+              if (scenario === 'first-run-chat' && p === '/api/gcode/session-index') return { status: 200, body: { available: true, directories: [] } };
+              if (p === '/api/config/settings') return { status: 200, body: { projects: [{ id: 'proj_local', name: 'Local Workspace Repo', path: '/workspace/local' }] } };
+              if (p === '/api/gcode/session-index') return { status: 200, body: { available: true, directories: [{ directory: '/workspace/local', sessions: [] }] } };
+            } else {
+              throw new Error('network_unreachable');
+            }
+            if (p === '/api/session-folders/order') {
+              return { status: 200, body: { revision: 0, sessionOrderByScope: {}, sessionOrderActivityByScope: {} } };
+            }
+            if (p === '/api/gcode/assistants/capability') return { status: 200, body: { supported: true, enabled: false } };
+            if (p === '/api/gcode/assistants/snapshot') return { status: 200, body: { enabled: false, revision: 1, assistants: [] } };
+            if (p === '/api/gcode/scheduled-tasks') return { status: 200, body: { tasks: [], failedProjectIds: [] } };
+            if (p === '/api/session/active') return { status: 200, body: { data: {} } };
+            return { status: 200, body: {} };
+          },
+        };
+      }
+      `,
+    );
+
+    try {
+      const testPath = path.join(temp, 'startup.test.ts');
+      writeFileSync(testPath, `
+          import { expect, open, test } from 'nsh/test';
+          test('startup', async () => {
+            const app = await open(${JSON.stringify(path.join(nshRoot, 'desktop-test-app.tsx'))}, {
+              platform: ${JSON.stringify(scenario === 'first-run-chat' ? 'windows' : 'macos')}, width: 1280, height: 800, network: 'live',
+              storage: ${JSON.stringify({
+                'gcode.nsh.desktop.windowSession.v1': JSON.stringify(
+                  scenario === 'remote-with-local-window'
+                    ? [{ windowId: 'main', connectionId: 'remote-box' }, { windowId: 'main-2', connectionId: 'local' }]
+                    : [],
+                ),
+              })},
+            });
+            ${scenario === 'first-run-chat' ? `
+              await app.waitFor('id:desktop-new-session-editor');
+              expect(app.count('id:desktop-setup-tour-shell')).toBe(0);
+              expect(app.count('id:desktop-new-session-editor')).toBe(1);
+              await app.keyboard.press('ctrl+p');
+              await app.waitFor('id:desktop-command-palette-input');
+              await app.type('id:desktop-command-palette-input', 'onboarding');
+              await app.press('id:desktop-palette-item-cmd:open-setup-tour');
+              await app.waitFor('id:desktop-tour-step-tab-4');
+              await app.press('id:desktop-tour-step-tab-4');
+              await app.waitFor('id:desktop-tour-ready-start-chat');
+              await app.press('id:desktop-tour-ready-start-chat');
+              await app.waitUntil(() => !app.windowIds().includes('gcode-setup-tour'));
+              expect(app.count('id:desktop-new-session-editor')).toBe(1);
+              expect(app.windowIds()).toEqual(['main']);
+            ` : ''}
+            ${scenario === 'remote-with-local-window' ? `
+              await app.waitFor("Remote Workspace Repo");
+              await app.waitFor("id:desktop-app-root >> nth=1 >> id:desktop-onboarding-retry-server");
+              expect(app.count("id:desktop-onboarding-retry-server")).toBe(1);
+            ` : ''}
+            ${scenario === 'remote-delayed-activation' ? `
+              await app.waitFor('text:Connecting to Studio Box…');
+              await app.waitUntil(() => {
+                expect(app.count('id:desktop-startup-splash-actions')).toBe(0);
+                return app.shows('text:Remote Workspace Repo');
+              });
+            ` : ''}
+            ${scenario === 'remote-failure' ? `
+              await app.waitFor("id:desktop-startup-switch-local", { timeout: 15000 });
+              await app.press("id:desktop-startup-switch-local");
+            ` : ''}
+            ${scenario === 'remote-ready' || scenario === 'local-new-window' ? `
+              await app.waitFor("Remote Workspace Repo");
+              await app.press("id:desktop-header-host-button");
+              await app.waitFor("id:desktop-services-open-window-remote-box");
+              await app.waitFor("id:desktop-services-open-window-local");
+            ` : ''}
+            ${scenario === 'remote-ready' ? `
+              await app.press("id:desktop-services-popover >> label:Settings");
+              await app.waitFor("id:desktop-settings-open-window-local");
+              await app.press("id:desktop-settings-close");
+              await app.press("id:desktop-header-host-button");
+              await app.press("id:desktop-services-switch-local");
+              await app.waitFor('text:Instance "Local" is unreachable');
+              await app.waitFor("Remote Workspace Repo");
+              await app.press("id:desktop-header-host-button");
+              await app.press("id:desktop-services-switch-local");
+            ` : ''}
+            ${scenario === 'local-new-window' ? `
+              await app.press("id:desktop-services-open-window-local");
+              await app.waitUntil(() => app.windowIds().includes("main-2"));
+              await app.waitFor("id:desktop-app-root >> nth=1 >> text:Local Workspace Repo");
+              await app.window("main-2").pressClose();
+              await app.waitFor("Remote Workspace Repo");
+            ` : ''}
+            ${scenario === 'default-new-window' ? `
+              const primary = "id:desktop-app-root >> nth=0";
+              const secondary = "id:desktop-app-root >> nth=1";
+              await app.waitFor(primary + " >> text:Remote Workspace Repo");
+              await app.keyboard.press("mod+shift+n");
+              await app.waitFor(secondary + " >> text:Local Workspace Repo");
+              await app.waitFor(primary + " >> text:Remote Workspace Repo");
+              await app.window("main-2").pressClose();
+              await app.host.send("desktop.dockMenu", { id: "new-window" });
+              await app.waitFor(secondary + " >> text:Local Workspace Repo");
+              await app.waitFor(primary + " >> text:Remote Workspace Repo");
+            ` : ''}
+            ${scenario === 'cold-local' || scenario === 'remote-failure' || scenario === 'remote-ready' ? `
+              await app.waitFor("Local Workspace Repo");
+            ` : ''}
+            ${scenario === 'remote-ready' ? `
+              await app.press("id:desktop-header-host-button");
+              await app.waitFor("id:desktop-services-open-window-local");
+              expect(app.count("id:desktop-services-open-window-local")).toBe(1);
+            ` : ''}
+          });
+        `);
+      const result = spawnSync(
+        cli,
+        ['test', testPath, '--web-host', hostPath],
+        {
+          cwd: nshRoot,
+          encoding: 'utf8',
+          timeout: 60_000,
+        },
+      );
+      expect(result.error, result.stdout + result.stderr).toBeUndefined();
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+});

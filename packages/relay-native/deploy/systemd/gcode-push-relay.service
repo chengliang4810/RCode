@@ -1,0 +1,49 @@
+# GCode Native APNs Push Relay systemd unit (isolated from Layer 1)
+#
+# Preparation:
+#   sudo useradd --system --home-dir /var/lib/gcode-push-relay --shell /usr/sbin/nologin gcode-push-relay
+#   sudo install -d -m 0750 -o root -g gcode-push-relay /etc/gcode-relay
+#   sudo install -m 0640 -o root -g gcode-push-relay gcode-push-relay.env /etc/gcode-relay/gcode-push-relay.env
+#   sudo install -m 0400 -o gcode-push-relay -g gcode-push-relay AuthKey.p8 /etc/gcode-relay/AuthKey.p8
+#   sudo cp gcode-push-relay.service /etc/systemd/system/gcode-push-relay.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now gcode-push-relay
+
+[Unit]
+Description=GCode Native Push Relay (APNs)
+Documentation=https://github.com/example/gcode
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gcode-push-relay
+Group=gcode-push-relay
+StateDirectory=gcode-push-relay
+StateDirectoryMode=0750
+Environment=GCODE_PUSH_RELAY_DATABASE_PATH=/var/lib/gcode-push-relay/push-relay.sqlite
+EnvironmentFile=/etc/gcode-relay/gcode-push-relay.env
+ExecStart=/usr/local/bin/gcode-push-relay
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=35
+LimitNOFILE=65536
+
+# Security hardening (only /var/lib/gcode-push-relay is writable for SQLite WAL)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/gcode-push-relay
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

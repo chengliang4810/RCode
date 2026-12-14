@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="24500" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="GCodeLaunchController">
+    <device id="retina6_12" orientation="portrait" appearance="light"/>
+    <dependencies>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="24500"/>
+        <capability name="Named colors" minToolsVersion="9.0"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+        <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+    </dependencies>
+    <scenes>
+        <scene sceneID="GCodeLaunchScene">
+            <objects>
+                <viewController id="GCodeLaunchController" sceneMemberID="viewController">
+                    <view key="view" contentMode="scaleToFill" id="GCodeLaunchView">
+                        <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                        <subviews>
+                            <imageView userInteractionEnabled="NO" contentMode="scaleAspectFit" image="GCodeMark" translatesAutoresizingMaskIntoConstraints="NO" id="GCodeLaunchMark">
+                                <rect key="frame" x="136.5" y="366" width="120" height="120"/>
+                                <constraints>
+                                    <constraint firstAttribute="width" constant="120" id="GCodeMarkWidth"/>
+                                    <constraint firstAttribute="height" constant="120" id="GCodeMarkHeight"/>
+                                </constraints>
+                            </imageView>
+                        </subviews>
+                        <viewLayoutGuide key="safeArea" id="GCodeLaunchSafeArea"/>
+                        <color key="backgroundColor" name="GCodeLaunchBackground"/>
+                        <constraints>
+                            <constraint firstItem="GCodeLaunchMark" firstAttribute="centerX" secondItem="GCodeLaunchView" secondAttribute="centerX" id="GCodeBrandCenterX"/>
+                            <constraint firstItem="GCodeLaunchMark" firstAttribute="centerY" secondItem="GCodeLaunchView" secondAttribute="centerY" id="GCodeBrandCenterY"/>
+                        </constraints>
+                    </view>
+                </viewController>
+                <placeholder placeholderIdentifier="IBFirstResponder" id="GCodeLaunchResponder" userLabel="First Responder" sceneMemberID="firstResponder"/>
+            </objects>
+        </scene>
+    </scenes>
+    <resources>
+        <image name="GCodeMark" width="120" height="120"/>
+        <namedColor name="GCodeLaunchBackground">
+            <color white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+        </namedColor>
+    </resources>
+</document>

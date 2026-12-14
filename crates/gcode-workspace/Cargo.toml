@@ -1,0 +1,13 @@
+[package]
+name = "gcode-workspace"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+ignore = "0.4"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+serde_json = "1"
+url = "2.5"

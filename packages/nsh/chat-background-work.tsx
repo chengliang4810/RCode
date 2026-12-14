@@ -1,0 +1,455 @@
+import { mobilePressClass } from './mobile-press-motion';
+import { computed, effect, lifecycle, platform, safeArea, Scroll, signal, Text, untracked, View, windowSize } from 'nsh';
+import { token } from './appearance-colors';
+import { Button, Popover } from 'nsh/base';
+import { mergeWorkStatusSubagents, projectTranscriptSubagents } from './shared/components/chat/work-status/workStatusSubagents';
+import { NativeAgentAvatar, NativeAgentAvatarStack, type NativeAgentAvatarStackItem } from './chat-identity';
+import {
+  DESKTOP_BTN_TRANSITION,
+  DESKTOP_GLASS_PILL_ACTIVE_STYLE,
+  DESKTOP_SOLID_ACTIVE_STYLE,
+  DesktopFadeSlide,
+  DesktopSpinner,
+  desktopFloatingPillHoverStyle,
+  desktopSpringTransition,
+} from './desktop-motion';
+import {
+  desktopGlassActiveFill,
+  desktopGlassDividerColor,
+  desktopGlassHoverFill,
+  desktopGlassPillStyle,
+  DESKTOP_GLASS_POPOVER_FADE_CLASS,
+  DESKTOP_GLASS_POPOVER_TRANSITION,
+  desktopGlassPopoverStyle,
+  desktopPalette,
+} from './desktop-theme';
+import { Icon } from './Icon';
+import { t } from './i18n';
+import { createTimeout } from './kit';
+import { text, type ChatTarget, type Message } from './model';
+import { navigationIconActionClass } from './navigation-actions';
+import { NativeSheet } from './native-sheet';
+import { sessionWork } from './state';
+import { NativeShimmerText } from './text-motion';
+import { messageWork, type ChatBackgroundWork } from './chat-background-work-model';
+
+export { createChatBackgroundWork, messageWork, type BackgroundWorkChild, type BackgroundWorkChildrenState, type ChatBackgroundWork } from './chat-background-work-model';
+
+type DesktopBackgroundPreview = Readonly<{
+  kind: 'subagent';
+  text: string;
+}>;
+
+/**
+ * Glanceable single-task preview shown inside the PC composer capsule when exactly one
+ * detached background task is active; returns null for multi-task stacks or untitled items.
+ */
+function resolveDesktopBackgroundPreview(
+  agents: readonly { label: string }[],
+): DesktopBackgroundPreview | null {
+  if (agents.length !== 1) return null;
+  const label = agents[0].label.replace(/\s+/g, ' ').trim();
+  return label ? { kind: 'subagent', text: label } : null;
+}
+
+/**
+ * Desktop keeps background indicators visible while the window is unfocused (`inactive`)
+ * and pauses only when fully backgrounded; mobile follows strict foreground `active`.
+ */
+function isBackgroundWorkLifecycleActive(desktop: boolean): boolean {
+  if (typeof lifecycle !== 'function') return true;
+  const state = lifecycle();
+  return desktop ? state !== 'background' : state === 'active';
+}
+
+type DesktopPillFace = Readonly<{ key: string; seed?: string }>;
+type DesktopPillSnapshot = Readonly<{
+  label: string;
+  faces: readonly DesktopPillFace[];
+  preview: DesktopBackgroundPreview | null;
+}>;
+
+type WorkAgent = ReturnType<typeof mergeWorkStatusSubagents>[number];
+
+function sameAgents(a: readonly WorkAgent[], b: readonly WorkAgent[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i];
+    const right = b[i];
+    if (
+      left.key !== right.key ||
+      left.sessionID !== right.sessionID ||
+      left.label !== right.label ||
+      left.seed !== right.seed ||
+      left.phase !== right.phase
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameFaces(a: readonly DesktopPillFace[], b: readonly DesktopPillFace[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].key !== b[i].key || a[i].seed !== b[i].seed) return false;
+  }
+  return true;
+}
+
+function sameDesktopDisplay(a: DesktopPillSnapshot, b: DesktopPillSnapshot): boolean {
+  return (
+    a.label === b.label &&
+    a.preview?.kind === b.preview?.kind &&
+    a.preview?.text === b.preview?.text &&
+    sameFaces(a.faces, b.faces)
+  );
+}
+
+export function NativeChatBackgroundWork(props: {
+  sessionID?: string;
+  directory: string;
+  active: boolean;
+  expanded: boolean;
+  historyReady?: boolean;
+  messages?: () => readonly Message[];
+  work?: ChatBackgroundWork;
+  onOpenChat: (target: ChatTarget) => void;
+  onNotify?: (title: string, kind?: 'info' | 'success' | 'error') => void;
+}) {
+  const desktop = platform?.desktop === true;
+  const open = signal(false), settled = signal<ReadonlySet<string>>(new Set());
+  const candidates = computed(() => {
+    if (props.work) return { isLive: false, agents: [] as WorkAgent[] };
+    const isLive = props.active && isBackgroundWorkLifecycleActive(desktop);
+    const { executing, identities } = sessionWork();
+    if (!isLive || (!executing.size && ![...settled()].some(k => k.startsWith('agent:')))) {
+      return { isLive, agents: [] as WorkAgent[] };
+    }
+    const sid = props.sessionID ?? '';
+    const children = [...identities.values()].filter(r => r.parentID === sid), tasks: Array<ReturnType<typeof projectTranscriptSubagents>[number]> = [];
+    for (const m of props.messages?.() ?? []) { const w = messageWork(m); tasks.push(...w.tasks); }
+    return {
+      isLive: true,
+      agents: mergeWorkStatusSubagents(tasks, children.map(c => ({ ...c, busy: executing.has(c.id) })), executing),
+    };
+  });
+  // `null` when inactive/backgrounded; string of newline-joined working keys when live.
+  // Keeping liveness and keys in one primitive computed avoids diamond glitches on session reactivation.
+  const keys = computed<string | null>(() => {
+    if (props.work) return null;
+    const c = candidates();
+    if (!c.isLive) return null;
+    return [...c.agents.filter(a => a.phase === 'working').map(a => `agent:${a.key}`)].join('\n');
+  });
+  untracked(() => { const init = keys(); if (init) settled.set(new Set(init.split('\n'))); });
+  const addTimer = createTimeout(), removeTimer = createTimeout();
+  let wasLive = untracked(keys) !== null;
+  let skipPresenceAnimation = true;
+  effect(() => {
+    if (props.work) return;
+    const raw = keys();
+    const prev = untracked(settled);
+    if (raw === null) {
+      wasLive = false;
+      addTimer.clear();
+      removeTimer.clear();
+      skipPresenceAnimation = true;
+      if (prev.size) settled.set(new Set());
+      return;
+    }
+    const next = new Set(raw.split('\n').filter(Boolean));
+    if (!wasLive) {
+      wasLive = true;
+      addTimer.clear();
+      removeTimer.clear();
+      skipPresenceAnimation = true;
+      settled.set(next);
+      return;
+    }
+    const appeared = [...next].filter(k => !prev.has(k)), left = [...prev].filter(k => !next.has(k));
+    if (appeared.length) addTimer.schedule(() => { skipPresenceAnimation = false; settled.set(new Set([...settled(), ...appeared])); }, 600); else addTimer.clear();
+    if (left.length) removeTimer.schedule(() => { skipPresenceAnimation = false; settled.set(new Set([...settled()].filter(k => next.has(k)))); }, 1500); else removeTimer.clear();
+  });
+  let prevAgents: WorkAgent[] = [];
+  const agents = computed(() => {
+    if (props.work) return props.work.settledAgents();
+    const next = candidates().agents.filter(a => settled().has(`agent:${a.key}`));
+    if (sameAgents(prevAgents, next)) return prevAgents;
+    prevAgents = next;
+    return next;
+  });
+  const count = computed(() => agents().length);
+  const visible = computed(() => count() > 0);
+  const label = computed(() => t('chat.sessionBackground.tasksRunning', { count: count() }));
+  effect(() => { if (!props.active || !props.expanded || !visible()) untracked(() => open.set(false)); });
+  effect(() => { if (props.work && open() && props.active && props.expanded) void props.work.refreshChildren(); });
+  let prevFaces: DesktopPillFace[] = [];
+  const faces = computed(() => {
+    const previewFaces: DesktopPillFace[] = agents().slice(0, 4).map(a => ({ key: `agent:${a.key}`, seed: a.seed }));
+    const next = previewFaces;
+    if (sameFaces(prevFaces, next)) return prevFaces;
+    prevFaces = next;
+    return next;
+  });
+  const sheetHeight = () => Math.min(.65, Math.max(.24, (76 + 48 * count() + 26 + safeArea().bottom) / windowSize().height));
+  const labelFor = (v: string) => v.trim() || t('chat.workStatus.subagent.untitled');
+
+  if (desktop) {
+    const p = () => desktopPalette();
+    const popoverOpen = computed(() => open() && props.active && props.expanded && visible());
+
+    let prevDisplay: DesktopPillSnapshot = {
+      label: '',
+      faces: [],
+      preview: null,
+    };
+    const display = computed<DesktopPillSnapshot>(() => {
+      if (!visible()) return prevDisplay;
+      const next: DesktopPillSnapshot = {
+        label: label(),
+        faces: faces(),
+        preview: resolveDesktopBackgroundPreview(agents()),
+      };
+      if (sameDesktopDisplay(prevDisplay, next)) return prevDisplay;
+      prevDisplay = next;
+      return next;
+    });
+
+    const desktopStackItems = computed<NativeAgentAvatarStackItem[]>(() =>
+      display().faces.map(face => ({ key: face.key, seed: face.seed })),
+    );
+
+    return (
+      <DesktopFadeSlide
+        open={visible}
+        offsetY={6}
+        skipAnimation={() => skipPresenceAnimation}
+        style={{ alignSelf: 'center', maxWidth: '100%' }}
+      >
+        <Popover
+          open={popoverOpen()}
+          placement="top"
+          align="center"
+          offset={8}
+          margin={12}
+          closeOnEscape
+          closeOnPressOutside
+          onOpenChange={e => {
+            if (!e.open || (props.active && props.expanded && visible())) {
+              open.set(e.open);
+            }
+          }}
+          popupStyle={{
+            ...desktopGlassPopoverStyle(16),
+            width: 368,
+            maxWidth: '90%',
+            maxHeight: 360,
+            overflow: 'hidden',
+            flexDirection: 'column',
+            ...DESKTOP_GLASS_POPOVER_TRANSITION,
+          }}
+          popupStartingClass={DESKTOP_GLASS_POPOVER_FADE_CLASS}
+          popupEndingClass={DESKTOP_GLASS_POPOVER_FADE_CLASS}
+          trigger={
+            <View
+              testID="chat-background-work"
+              role="button"
+              accessibilityLabel={display().label}
+              accessibilityState={{ expanded: popoverOpen(), disabled: !props.active || !props.expanded || !visible() }}
+              style={{
+                ...desktopGlassPillStyle(999),
+                ...(popoverOpen() ? { backgroundColor: desktopGlassActiveFill() } : {}),
+                height: 30,
+                minWidth: 0,
+                paddingLeft: 9,
+                paddingRight: 10,
+                maxWidth: '100%',
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 7,
+                ...desktopSpringTransition(),
+              }}
+              hoverStyle={desktopFloatingPillHoverStyle()}
+              activeStyle={DESKTOP_GLASS_PILL_ACTIVE_STYLE}
+            >
+                  <NativeAgentAvatarStack
+                    testID="chat-background-work-stack"
+                    items={desktopStackItems()}
+                    size={16}
+                    radius={4}
+                    ringWidth={2}
+                    overlap={-7}
+                    ringColor={p().elevated ?? p().background}
+                  />
+
+              <NativeShimmerText
+                active={visible()}
+                text={display().label}
+                style={{ fontSize: 12, fontWeight: '500', color: p().foreground, flexShrink: 0 }}
+                shimmerBaseColor={p().mutedForeground}
+                highlightColor={p().foreground}
+              />
+
+              <If when={!!display().preview}>
+                <>
+                  <View
+                    style={{
+                      width: 1,
+                      height: 11,
+                      backgroundColor: desktopGlassDividerColor(),
+                      flexShrink: 0,
+                    }}
+                  />
+                  <View
+                    testID="chat-background-work-preview-box"
+                    style={{
+                      maxWidth: 220,
+                      flexShrink: 1,
+                      minWidth: 0,
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <Text
+                      testID="chat-background-work-preview"
+                      style={{
+                        fontSize: 12,
+                        color: p().mutedForeground,
+                        numberOfLines: 1,
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {display().preview?.text ?? ''}
+                    </Text>
+                  </View>
+                </>
+              </If>
+
+              <View style={{ flexShrink: 0 }}>
+                <Icon
+                  name={popoverOpen() ? 'arrow-up-s' : 'arrow-down-s'}
+                  size={13}
+                  color={p().mutedForeground}
+                />
+              </View>
+            </View>
+          }
+        >
+          <If when={popoverOpen()}>
+            <View testID="chat-background-work-popover" style={{ flexDirection: 'column', maxHeight: 344 }}>
+              <Scroll style={{ maxHeight: 344 }} contentStyle={{ padding: 6, gap: 4 }}>
+                <If when={agents().length > 0}>
+                  <View style={{ gap: 2 }}>
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        paddingHorizontal: 8,
+                        paddingTop: 4,
+                        paddingBottom: 2,
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '500', color: p().mutedForeground }}>
+                        {t('chat.workStatus.section.subagents')}
+                      </Text>
+                      <Text style={{ fontSize: 11, color: p().mutedForeground, fontVariant: ['tabular-nums'] }}>
+                        {String(agents().length)}
+                      </Text>
+                    </View>
+                    <Each of={agents()} key={a => a.key}>
+                      {agent => (
+                        <Button
+                          testID={`background-subagent-${agent().key}`}
+                          accessibilityLabel={labelFor(agent().label)}
+                          disabled={!agent().sessionID}
+                          style={{
+                            minHeight: 34,
+                            paddingHorizontal: 8,
+                            paddingVertical: 5,
+                            borderRadius: 8,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 8,
+                            ...DESKTOP_BTN_TRANSITION,
+                          }}
+                          hoverStyle={{ backgroundColor: desktopGlassHoverFill() }}
+                          activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
+                          onPress={() => {
+                            const id = agent().sessionID;
+                            if (!id || !props.active) return;
+                            const row = props.work?.childByID().get(id) ?? sessionWork().identities.get(id);
+                            open.set(false);
+                            props.onOpenChat({
+                              kind: 'session',
+                              id,
+                              title: row?.title || labelFor(agent().label),
+                              directory: row?.directory || props.directory,
+                            });
+                          }}
+                        >
+                          <NativeAgentAvatar name={agent().seed} size={20} radius={5} />
+                          <Text
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              fontSize: 12.5,
+                              color: p().foreground,
+                              numberOfLines: 1,
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {labelFor(agent().label)}
+                          </Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                            <DesktopSpinner size={11} color={p().primary} />
+                            <Text style={{ fontSize: 11, color: p().mutedForeground }}>
+                              {t('chat.workStatus.subagent.working')}
+                            </Text>
+                          </View>
+                          <If when={!!agent().sessionID}>
+                            <Icon name="arrow-right-s" size={14} color={p().mutedForeground} />
+                          </If>
+                        </Button>
+                      )}
+                    </Each>
+                  </View>
+                </If>
+
+              </Scroll>
+            </View>
+          </If>
+        </Popover>
+      </DesktopFadeSlide>
+    );
+  }
+
+  const mobileStackItems = computed<NativeAgentAvatarStackItem[]>(() =>
+    faces().map(face => ({ key: face.key, seed: face.seed })),
+  );
+
+  return <If when={count() > 0}>
+    <View class="items-center pb-2">
+      <Button testID="chat-background-work" class={`rounded-full flex-row items-center border border-border bg-secondary px-2.5 py-1.5 ${mobilePressClass('control')}`} accessibilityLabel={label()} disabled={!props.active || !props.expanded} onPress={() => open.set(true)}>
+        <NativeAgentAvatarStack
+          testID="chat-background-work-stack"
+          items={mobileStackItems()}
+          size={22}
+          radius={5}
+          ringWidth={2}
+          overlap={-8}
+          ringColor={String(token('secondary'))}
+        />
+      </Button>
+    </View>
+    <NativeSheet testID="chat-background-work-sheet" open={open() && props.active && props.expanded} closeOnSwipe detents={[sheetHeight(), 1]} viewportDetents onOpenChange={e => open.set(e.open)} popupClass="bg-background rounded-t-3xl" backdropClass="bg-background/50">
+      <View class="min-h-14 flex-row items-center justify-between gap-2 px-4"><Text class="flex-1 min-w-0 text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>{label()}</Text><Button class={navigationIconActionClass('sheet')} accessibilityLabel={t('mobile.surface.closeAria')} onPress={() => open.set(false)}><Icon name="close" size={18} /></Button></View>
+      <Scroll class="flex-1" contentStyle={{ paddingBottom: 16 + safeArea().bottom }}>
+        <If when={agents().length > 0}>
+          <Text class="px-4 pb-1 pt-3 text-xs text-muted-foreground">{t('chat.workStatus.section.subagents')}</Text>
+          <Each of={agents()} key={a => a.key}>{agent => <Button testID={`background-subagent-${agent().key}`} class={`min-h-12 flex-row items-center gap-3 px-4 ${mobilePressClass('row')}`} accessibilityLabel={labelFor(agent().label)} disabled={!agent().sessionID} onPress={() => { const id = agent().sessionID; if (!id || !props.active) return; const row = props.work?.childByID().get(id) ?? sessionWork().identities.get(id); open.set(false); props.onOpenChat({ kind: 'session', id, title: row?.title || labelFor(agent().label), directory: row?.directory || props.directory }); }}><NativeAgentAvatar name={agent().seed} size={28} radius={6} /><Text class="min-w-0 flex-1 text-sm text-foreground" style={{ numberOfLines: 1 }}>{labelFor(agent().label)}</Text><If when={!!agent().sessionID}><Icon name="arrow-right-s" size={16} /></If></Button>}</Each>
+        </If>
+      </Scroll>
+    </NativeSheet>
+  </If>;
+}

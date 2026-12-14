@@ -1,0 +1,85 @@
+use std::collections::VecDeque;
+pub mod delegation;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    #[default]
+    Steer,
+    FollowUp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Checkpoint {
+    BeforeInference,
+    LoopFinished,
+}
+
+pub struct Inbox<T> {
+    pending: VecDeque<(Delivery, T)>,
+    pub default_delivery: Delivery,
+}
+
+impl<T> Inbox<T> {
+    pub fn new(default_delivery: Delivery) -> Self {
+        Self {
+            pending: VecDeque::new(),
+            default_delivery,
+        }
+    }
+
+    pub fn enqueue(&mut self, message: T, delivery: Option<Delivery>) {
+        self.pending
+            .push_back((delivery.unwrap_or(self.default_delivery), message));
+    }
+
+    pub fn pending(&self) -> impl Iterator<Item = &(Delivery, T)> {
+        self.pending.iter()
+    }
+
+    pub fn steer(&mut self, matches: impl Fn(&T) -> bool) -> Option<&T> {
+        let (delivery, item) = self.pending.iter_mut().find(|(_, item)| matches(item))?;
+        *delivery = Delivery::Steer;
+        Some(item)
+    }
+
+    pub fn withdraw(&mut self, matches: impl Fn(&T) -> bool) -> Option<T> {
+        let index = self
+            .pending
+            .iter()
+            .position(|(_, message)| matches(message))?;
+        self.pending.remove(index).map(|(_, message)| message)
+    }
+
+    pub fn take_next(&mut self, checkpoint: Checkpoint) -> Option<T> {
+        let index = self.next_index(checkpoint)?;
+        self.pending.remove(index).map(|(_, message)| message)
+    }
+
+    pub fn try_take_next<R, E>(
+        &mut self,
+        checkpoint: Checkpoint,
+        commit: impl FnOnce(&T) -> Result<R, E>,
+    ) -> Result<Option<(T, R)>, E> {
+        let Some(index) = self.next_index(checkpoint) else {
+            return Ok(None);
+        };
+        let result = commit(&self.pending[index].1)?;
+        Ok(self
+            .pending
+            .remove(index)
+            .map(|(_, message)| (message, result)))
+    }
+
+    fn next_index(&self, checkpoint: Checkpoint) -> Option<usize> {
+        self.pending
+            .iter()
+            .position(|(mode, _)| *mode == Delivery::Steer)
+            .or_else(|| {
+                (checkpoint == Checkpoint::LoopFinished && !self.pending.is_empty()).then_some(0)
+            })
+    }
+
+    pub fn recover_drafts(&mut self) -> Vec<T> {
+        self.pending.drain(..).map(|(_, message)| message).collect()
+    }
+}

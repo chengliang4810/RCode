@@ -1,0 +1,123 @@
+mod common;
+use common::{receive, respond, Project};
+use gcode_ai::settings::Credential;
+use gcode_core::Application;
+use serde_json::json;
+use std::{fs, io, sync::Arc};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn independent_generation_keeps_main_request_running_and_accounts_once() -> io::Result<()> {
+    let (project, app, listener) = Project::open()?;
+    let mut config = app.models()?.connections().next().unwrap().clone();
+    config.models[0].metadata.pricing =
+        Some(serde_json::from_value(json!({"input":2.0,"output":4.0}))?);
+    app.models()?
+        .save(config, Credential::Clear)
+        .map_err(io::Error::other)?;
+    let app = Arc::new(app);
+    let session = app.sessions.create(&project.0)?;
+    let id = session.header().id.clone();
+    let file = session.path().to_path_buf();
+    drop(session);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.prompt(
+        "POST",
+        &format!("/api/session/{id}/prompt"),
+        &json!({"id":"original","text":"Original question"}),
+        move |_, ev| {
+            if let gcode_coding_agent::Event::Finished { error, cancelled } = ev {
+                let _ = tx.send((error, cancelled));
+            }
+        },
+    )
+    .await
+    .unwrap()?;
+    let (main, _) = receive(&listener)?;
+    let before = fs::read(&file)?;
+    let route = format!("/api/session/{id}/generate?directory=project");
+    for (path, body) in [
+        (route.as_str(), json!({"prompt":"Side question"})),
+        (
+            "/api/small-model/generate",
+            json!({"purpose":"commit","prompt":"Summarize diff","system":"Commit","directory":project.0,"preferredProviderID":"connection","preferredModelID":"vendor/model"}),
+        ),
+        (
+            "/api/small-model/test",
+            json!({"mode":"provider","providerID":"connection","modelID":"vendor/model"}),
+        ),
+    ] {
+        let owner = app.clone();
+        let is_session = path == route;
+        let path = path.to_owned();
+        let task =
+            tokio::spawn(
+                async move { owner.generate_request("POST", &path, &body).await.unwrap() },
+            );
+        let (socket, request) = receive(&listener)?;
+        assert!(request.get("tools").is_none());
+        assert_eq!(
+            request["messages"]
+                .to_string()
+                .contains("Original question"),
+            is_session
+        );
+        assert!(app.models().is_ok());
+        respond(socket, json!({"content":"Done"}))?;
+        let reply = task.await.unwrap()?;
+        assert!(reply["text"] == "Done" || reply["ok"] == true);
+        assert!(app.running(&id)?.is_some());
+        assert_eq!(fs::read(&file)?, before);
+    }
+    respond(main, json!({"content":"Original answer"}))?;
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
+            .await
+            .unwrap(),
+        Some((None, false))
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while Arc::strong_count(&app) != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(app);
+    let restarted = Application::open(&project.0)?;
+    let analytics = restarted
+        .usage_request("GET", "/api/usage/analytics?range=all")
+        .unwrap()?;
+    let summary = &analytics["summary"];
+    assert_eq!(summary["totalTokens"], 60);
+    assert_eq!(summary["sessions"], 1);
+    assert_eq!(summary["turns"], 4);
+    assert!((summary["costUsd"].as_f64().unwrap() - 0.00016).abs() < 1e-12);
+    let log = fs::read_to_string(project.0.join(".gcode/generation-usage.jsonl"))?;
+    assert!(!log.contains("question") && !log.contains("Done"));
+    assert!(restarted
+        .generate_request("POST", &route, &json!({"prompt":"  "}))
+        .await
+        .unwrap()
+        .is_err());
+    let mut parent = restarted.sessions.create(&project.0)?;
+    parent.append(gcode_sessions::Body::Custom {
+        custom_type: "gcode.usage".into(),
+        data: json!({"childSessionId":id,"turn":"delegate","model":"vendor/model",
+            "usage":{"input":10,"output":5},"usd":0.00004}),
+    })?;
+    let linked = restarted
+        .usage_request("GET", "/api/usage/analytics?range=all")
+        .unwrap()?;
+    assert_eq!(linked["summary"], *summary);
+    drop(parent);
+    drop(restarted);
+    fs::rename(file, project.0.join("detached-child.backup"))?;
+    let reopened = Application::open(&project.0)?;
+    let fallback = reopened
+        .usage_request("GET", "/api/usage/analytics?range=all")
+        .unwrap()?;
+    for metric in ["totalTokens", "costUsd", "turns"] {
+        assert_eq!(fallback["summary"][metric], summary[metric], "{metric}");
+    }
+    Ok(())
+}

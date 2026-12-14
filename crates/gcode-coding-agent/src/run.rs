@@ -1,0 +1,651 @@
+use super::*;
+use gcode_agent::Checkpoint;
+use gcode_ai::Request;
+use gcode_context::{HookEvent, HookInput};
+
+use gcode_sessions::{
+    history::{history, record},
+    Body,
+};
+use std::io::{Error, Result};
+
+pub fn restore(session: &Session) -> Result<Progress> {
+    for entry in session.branch().iter().rev() {
+        if let Body::Custom { custom_type, data } = &entry.body {
+            if custom_type == "gcode.progress" {
+                return Ok(serde_json::from_value(data.clone())?);
+            }
+        }
+    }
+    Ok(Progress::default())
+}
+fn save(session: &mut Session, progress: &Progress) -> Result<()> {
+    session.append(Body::Custom {
+        custom_type: "gcode.progress".into(),
+        data: serde_json::to_value(progress)?,
+    })?;
+    Ok(())
+}
+pub struct TurnModel<'a> {
+    pub profile: &'a Profile,
+    pub client: &'a Client,
+    pub pricing: Option<&'a gcode_catalog::Pricing>,
+    pub max_output: u32,
+    pub context_window: u64,
+}
+
+impl<'a> Run<'a> {
+    fn turn_changes(&self, turn: &str) -> Result<gcode_tools::TurnChanges> {
+        let owner = self.control.parent_turn.as_deref().unwrap_or(turn);
+        gcode_tools::TurnChanges::open(self.snapshot_root, owner)
+    }
+
+    fn request_tools(&self) -> Result<Vec<Tool>> {
+        if !self.client.supports_tools() {
+            return Ok(Vec::new());
+        }
+        let mut available = tools(self.profile, self.progress).map_err(Error::other)?;
+        if !self.control.is_child() {
+            available.push(delegate::definition(
+                self.control,
+                self.profile,
+                self.client,
+            ));
+        }
+        available.sort_by_key(|tool| gcode_context::tool_order(&tool.name));
+        if self.progress.mode() != gcode_progress::PlanMode::Explore
+            && self.profile.mode == gcode_agent::delegation::Mode::Execute
+        {
+            for tool in self.mcp.iter().flat_map(|client| client.tools()) {
+                if tool.name == "update_goal" || available.iter().any(|t| t.name == tool.name) {
+                    return Err(Error::other("duplicate MCP tool name"));
+                }
+                available.push(tool.clone());
+            }
+        }
+        if let Some(read) = available.iter_mut().find(|tool| tool.name == "read") {
+            read.description = gcode_tools::read_description(self.client.supports_images()).into();
+        }
+        Ok(available)
+    }
+
+    pub fn restore_progress(session: &Session) -> Result<Progress> {
+        restore(session)
+    }
+    pub async fn send(self, input: Message, emit: impl FnMut(Event)) -> Result<String> {
+        self.send_with_follow_up(input, None, emit).await
+    }
+    pub async fn send_with_follow_up(
+        mut self,
+        input: Message,
+        follow_up: Option<TurnModel<'a>>,
+        mut emit: impl FnMut(Event),
+    ) -> Result<String> {
+        validate_images(&input, self.client.supports_images())?;
+        let mut objective = self.control.initial_goal.clone();
+        let outcome = self
+            .drive(input, &mut emit, &mut objective, follow_up)
+            .await;
+        if let Err(error) = &outcome {
+            if let Some(current) = objective
+                .as_mut()
+                .filter(|g| g.status == goal::Status::Active)
+            {
+                current.pause(if error.kind() == std::io::ErrorKind::Interrupted {
+                    "interrupted"
+                } else {
+                    "error"
+                });
+                goal::save(self.session, Some(current), &mut emit)?;
+            }
+        }
+        outcome
+    }
+    async fn drive(
+        &mut self,
+        mut input: Message,
+        mut emit: impl FnMut(Event),
+        objective: &mut Option<goal::Goal>,
+        mut follow_up: Option<TurnModel<'a>>,
+    ) -> Result<String> {
+        let check = || {
+            if self.control.stopped() {
+                Err(Error::new(std::io::ErrorKind::Interrupted, "cancelled"))
+            } else {
+                Ok(())
+            }
+        };
+        check()?;
+        if !matches!(&input, Message::User { .. })
+            || self.profile.directory != self.session.header().cwd
+        {
+            return Err(Error::other("invalid request"));
+        }
+        let base_system = std::mem::take(&mut self.system);
+        let mut refresh_memory = self.control.is_child();
+        let mut req = Request {
+            model: self.profile.model.clone(),
+            effort: self.profile.effort.clone(),
+            system: String::new(),
+            messages: history(self.session)?,
+            tools: self.request_tools()?,
+            max_output: self.max_output,
+        };
+        {
+            let mut queue = self
+                .control
+                .inbox
+                .lock()
+                .map_err(|_| Error::other("queue unavailable"))?;
+            queue.current_images = self.client.supports_images();
+            queue.follow_up_images = follow_up
+                .as_ref()
+                .map_or(queue.current_images, |next| next.client.supports_images());
+        }
+        let mut context = String::new();
+        let mut previous_skills = None;
+        let ponytail = ponytail::load(self.session)?;
+        let mut events = vec![HookEvent::Submitted];
+        if self.control.is_child() {
+            events.push(HookEvent::Child);
+        }
+        if !self
+            .session
+            .entries()
+            .iter()
+            .any(|e| matches!(e.body, Body::Message { .. }))
+        {
+            events.push(HookEvent::Start);
+        } else {
+            events.push(HookEvent::Resume);
+        }
+        let mut turn = gcode_sessions::history::record_submission(
+            self.session,
+            &mut input,
+            self.control.initial_id.as_deref(),
+            self.control.contact_parts.as_ref(),
+            self.control.response_style.as_deref(),
+        )?;
+        if let Some(id) = &self.control.initial_id {
+            if objective.is_some() {
+                goal::save(self.session, objective.as_ref(), &mut emit)?;
+            }
+            self.control
+                .inbox
+                .lock()
+                .map_err(|_| Error::other("queue unavailable"))?
+                .accepting = true;
+            emit(Event::Delivered(id.clone()));
+        }
+        let mut changes = self.turn_changes(&turn)?;
+        if restore(self.session)? != *self.progress {
+            save(self.session, self.progress)?;
+        }
+        req.messages.push(input);
+        let mut remaining = self.control.step_limit;
+        loop {
+            check()?;
+            let final_step = remaining == Some(1);
+            req.tools.retain(|tool| tool.name != "update_goal");
+            let active = objective
+                .as_ref()
+                .filter(|g| g.status == goal::Status::Active);
+            let disabled = !self.client.supports_tools();
+            if active.is_some() && !final_step && !disabled {
+                req.tools.push(goal::definition());
+            }
+            let saved_tools = final_step.then(|| std::mem::take(&mut req.tools));
+            let skills = req
+                .tools
+                .iter()
+                .any(|t| matches!(t.name.as_str(), "read" | "bash"));
+            if previous_skills != Some(skills) || refresh_memory {
+                context = if refresh_memory || previous_skills.is_some() {
+                    let (prompt, diagnostics) = self.context.refreshed_prompt_for(skills).await?;
+                    for issue in diagnostics {
+                        emit(Event::HookError(format!("memory: {}", issue.error)));
+                    }
+                    prompt
+                } else {
+                    self.context.prompt_for(skills)
+                };
+                previous_skills = Some(skills);
+            }
+            req.system = gcode_context::request_prompt(
+                &self.profile.directory,
+                &base_system,
+                &self.control.role_prompt,
+                &context,
+                Some((&req.model, self.client.connection_id())),
+                req.tools.iter().map(|tool| tool.name.as_str()),
+            );
+            if self
+                .control
+                .compact_context(
+                    self.session,
+                    self.client,
+                    &req,
+                    self.pricing,
+                    Compaction::Automatic {
+                        turn: &turn,
+                        context_window: self.context_window,
+                    },
+                    &mut emit,
+                )
+                .await?
+            {
+                events.push(HookEvent::Restored);
+                req.messages = history(self.session)?;
+            }
+            let prompt = req
+                .messages
+                .iter()
+                .rev()
+                .find_map(|m| match m {
+                    Message::User { text, .. } => Some(text.as_str()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            let hooks = self
+                .context
+                .hooks
+                .run(
+                    &HookInput {
+                        session_id: &self.session.header().id,
+                        prompt,
+                        events: &events,
+                        ponytail,
+                    },
+                    &self.control.stopped,
+                )
+                .await;
+            events.clear();
+            for error in hooks.errors {
+                emit(Event::HookError(error));
+            }
+            check()?;
+            if let Some(prompt) = self.progress.prompt_for_tools(!req.tools.is_empty()) {
+                req.system.push('\n');
+                req.system.push_str(&prompt);
+            }
+            if let Some(g) = active {
+                req.system.push_str("\n\n");
+                if final_step || disabled {
+                    req.system.push_str("Active user goal: ");
+                    req.system.push_str(&g.objective);
+                } else {
+                    req.system.push_str(&g.prompt());
+                }
+            }
+            if !hooks.context.is_empty() {
+                req.system.push_str("\n\n");
+                req.system.push_str(&hooks.context);
+            }
+            if final_step {
+                req.system.push_str("\n\nThis is the final step allowed for this turn. Answer directly without tool calls. Report only verified results and identify unfinished work, if any.");
+            } else if disabled {
+                req.system.push_str("\n\nThis model does not support tool calls. Answer directly using the available context. Do not claim to have executed actions.");
+                if active.is_some() {
+                    req.system
+                        .push_str(" The active goal will pause after this response.");
+                }
+            }
+            let assistant_id = gcode_sessions::new_message_id()?;
+            emit(Event::Inference(assistant_id.clone()));
+            let inference = self
+                .client
+                .clone()
+                .with_retry(tokio::time::sleep)
+                .track_interrupted_usage();
+            let mut partial = String::new();
+            let response = tokio::select! {
+                biased;
+                _ = self.control.notify.notified() => Err(Error::new(std::io::ErrorKind::Interrupted, "cancelled")),
+                response = inference.stream(&req, |delta| {
+                    if let gcode_ai::Delta::Text(text) = &delta {
+                        partial.push_str(text);
+                    }
+                    emit(Event::Stream(delta));
+                }) => response.map_err(Error::other),
+            };
+            let reply = match response {
+                Ok(reply) => reply,
+                Err(error) => {
+                    if !partial.is_empty() {
+                        gcode_sessions::history::record_partial(
+                            self.session,
+                            &assistant_id,
+                            &partial,
+                            error.kind() == std::io::ErrorKind::Interrupted,
+                        )?;
+                    }
+                    billing::record_interrupted(
+                        self.session,
+                        &turn,
+                        &assistant_id,
+                        &inference,
+                        &req.model,
+                        self.pricing,
+                        &mut emit,
+                    )?;
+                    return Err(error);
+                }
+            };
+            if let Some(tools) = saved_tools {
+                req.tools = tools;
+            }
+            if let Some(left) = &mut remaining {
+                *left = left.saturating_sub(1);
+            }
+            let calls = reply.calls.clone();
+            let finished = calls.is_empty();
+            let text = reply.text.clone();
+            let truncated = reply.truncated;
+            let usage = reply.usage.clone();
+            let assistant = Message::Assistant(reply);
+            let entry =
+                gcode_sessions::history::record_with_id(self.session, &assistant, &assistant_id)?;
+            billing::record_interrupted(
+                self.session,
+                &turn,
+                &entry,
+                &inference,
+                &req.model,
+                self.pricing,
+                &mut emit,
+            )?;
+            let cost = billing::record_usage(
+                self.session,
+                &turn,
+                &entry,
+                self.client.connection_id(),
+                &req.model,
+                &usage,
+                self.pricing,
+            )?;
+            emit(Event::Usage(usage, cost));
+            req.messages.push(assistant);
+            if (final_step || req.tools.is_empty()) && !finished {
+                let reason = if final_step {
+                    "agent step limit reached"
+                } else {
+                    "tools unavailable for this model"
+                };
+                for call in calls {
+                    emit(Event::ToolStarted(call.clone()));
+                    let result = Message::ToolResult {
+                        id: call.id,
+                        content: if final_step {
+                            "Agent step limit reached. Tool was not executed.".into()
+                        } else {
+                            "Tools unavailable for this model. Tool was not executed.".into()
+                        },
+                        is_error: true,
+                        images: vec![],
+                    };
+                    record(self.session, &result)?;
+                    emit(Event::ToolFinished(result));
+                }
+                return Err(Error::other(reason));
+            }
+            if truncated {
+                return Err(Error::other("truncated model reply"));
+            }
+            if self.progress.observe_reply(&text) {
+                save(self.session, self.progress)?;
+            }
+            refresh_memory = calls.iter().any(|call| {
+                matches!(call.name.as_str(), "write" | "edit" | "bash" | "subagent")
+                    || call.name.starts_with("mcp__")
+            });
+            let declared = |call: &ToolCall| req.tools.iter().any(|tool| tool.name == call.name);
+            let serial = if batch::independent(&calls) && calls.iter().all(declared) {
+                let results = batch::run(
+                    calls,
+                    self.session,
+                    &changes,
+                    self.profile,
+                    self.control,
+                    self.progress,
+                    &mut emit,
+                )
+                .await?;
+                req.messages.extend(results);
+                Vec::new()
+            } else {
+                calls
+            };
+            for call in serial {
+                if self.control.stopped() {
+                    let skipped = Message::ToolResult {
+                        id: call.id,
+                        content: "cancelled before execution".into(),
+                        is_error: true,
+                        images: vec![],
+                    };
+                    record(self.session, &skipped)?;
+                    emit(Event::ToolFinished(skipped));
+                    continue;
+                }
+                if !declared(&call) {
+                    emit(Event::ToolStarted(call.clone()));
+                    let reason = if self.control.is_child() && call.name == "subagent" {
+                        delegate::RECURSIVE_DELEGATION
+                    } else {
+                        "Tool unavailable in this request. Tool was not executed."
+                    };
+                    let rejected = Message::ToolResult {
+                        id: call.id,
+                        content: reason.into(),
+                        is_error: true,
+                        images: vec![],
+                    };
+                    record(self.session, &rejected)?;
+                    emit(Event::ToolFinished(rejected.clone()));
+                    req.messages.push(rejected);
+                    continue;
+                }
+                if call.name == "bash" {
+                    let results = batch::run(
+                        vec![call],
+                        self.session,
+                        &changes,
+                        self.profile,
+                        self.control,
+                        self.progress,
+                        &mut emit,
+                    )
+                    .await?;
+                    req.messages.extend(results);
+                    continue;
+                }
+                let todo = call.name == "todo";
+                emit(Event::ToolStarted(call.clone()));
+                let result = if call.name == "update_goal" {
+                    goal::apply(objective, call, self.session, &mut emit)?
+                } else if call.name == "subagent" {
+                    delegate::execute(
+                        delegate::Parent {
+                            profile: self.profile,
+                            client: self.client,
+                            control: self.control,
+                            session: self.session,
+                            turn: &turn,
+                            system: &base_system,
+                            context: self.context,
+                            pricing: self.pricing,
+                            max_output: self.max_output,
+                            context_window: self.context_window,
+                            snapshot_root: self.snapshot_root,
+                            progress: self.progress,
+                        },
+                        call,
+                        &mut emit,
+                    )
+                    .await?
+                } else {
+                    execute(
+                        changes.clone(),
+                        self.mcp,
+                        self.profile,
+                        call,
+                        self.control,
+                        self.progress,
+                        |_| {},
+                    )
+                    .await
+                };
+                record(self.session, &result)?;
+                if todo {
+                    save(self.session, self.progress)?;
+                }
+                emit(Event::ToolFinished(result.clone()));
+                req.messages.push(result);
+            }
+            check()?;
+            let checkpoint = if finished {
+                Checkpoint::LoopFinished
+            } else {
+                Checkpoint::BeforeInference
+            };
+            if finished {
+                if let Some(current) = objective
+                    .as_mut()
+                    .filter(|g| g.status == goal::Status::Active)
+                {
+                    current.advance(&text);
+                    if disabled && current.status == goal::Status::Active {
+                        current.pause("tools_unavailable");
+                    } else if final_step && current.status == goal::Status::Active {
+                        current.pause("step_limit");
+                    }
+                    goal::save(self.session, Some(current), &mut emit)?;
+                }
+            }
+            let continuing = objective
+                .as_ref()
+                .is_some_and(|g| g.status == goal::Status::Active);
+            let next = loop {
+                let next = {
+                    let mut queue = self
+                        .control
+                        .inbox
+                        .lock()
+                        .map_err(|_| Error::other("queue unavailable"))?;
+                    check()?;
+                    let supports_images = if checkpoint == Checkpoint::LoopFinished {
+                        queue.follow_up_images
+                    } else {
+                        queue.current_images
+                    };
+                    let next = queue.pending.try_take_next(checkpoint, |item| {
+                        item.input
+                            .as_ref()
+                            .map(|input| {
+                                validate_images(input, supports_images)?;
+                                let owner = match checkpoint {
+                                    Checkpoint::BeforeInference => &turn,
+                                    Checkpoint::LoopFinished => &item.id,
+                                };
+                                gcode_sessions::history::record_delivery(
+                                    self.session,
+                                    input,
+                                    &item.id,
+                                    item.payload.get("contactParts"),
+                                    owner,
+                                )
+                            })
+                            .transpose()
+                    })?;
+                    if let Some((item, _)) = &next {
+                        if item.input.is_none() {
+                            queue.compacting = true;
+                        } else {
+                            queue.current_images = supports_images;
+                            queue.current = Some(item.id.clone());
+                        }
+                    }
+                    if finished && next.is_none() && !continuing {
+                        queue.accepting = false;
+                    }
+                    next
+                };
+
+                match next {
+                    Some((
+                        Pending {
+                            id, input: None, ..
+                        },
+                        None,
+                    )) => {
+                        if self
+                            .control
+                            .compact_context(
+                                self.session,
+                                self.client,
+                                &req,
+                                self.pricing,
+                                Compaction::Manual(id),
+                                &mut emit,
+                            )
+                            .await
+                            .is_ok()
+                        {
+                            req.messages = history(self.session)?;
+                            events.push(HookEvent::Restored);
+                        }
+                        check()?;
+                    }
+                    item => break item,
+                }
+            };
+            if let Some((
+                Pending {
+                    id,
+                    input: Some(message),
+                    goal: replacement,
+                    ..
+                },
+                Some(entry),
+            )) = next
+            {
+                events.push(HookEvent::Submitted);
+                refresh_memory = true;
+                if replacement.is_some() {
+                    *objective = replacement;
+                    goal::save(self.session, objective.as_ref(), &mut emit)?;
+                }
+                emit(Event::Delivered(id));
+                if checkpoint == Checkpoint::LoopFinished {
+                    remaining = self.control.step_limit;
+                    if let Some(next) = follow_up.take() {
+                        self.profile = next.profile;
+                        self.client = next.client;
+                        req.tools = self.request_tools()?;
+                        self.pricing = next.pricing;
+                        self.max_output = next.max_output;
+                        self.context_window = next.context_window;
+                        req.model.clone_from(&self.profile.model);
+                        req.effort.clone_from(&self.profile.effort);
+                        req.max_output = self.max_output;
+                    }
+                    turn = entry;
+                    changes = self.turn_changes(&turn)?;
+                }
+                req.messages.push(message);
+            } else if finished && continuing {
+                let text = if remaining == Some(1) {
+                    "Report verified progress and any remaining blockers for the active goal."
+                } else {
+                    "Continue the active goal. Verify progress or report a concrete blocker using update_goal."
+                };
+                req.messages.push(Message::User {
+                    text: text.into(),
+                    images: vec![],
+                });
+            } else if finished {
+                return Ok(text);
+            }
+        }
+    }
+}
