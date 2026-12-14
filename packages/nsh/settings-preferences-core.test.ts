@@ -130,6 +130,7 @@ describe('Native Settings Host preference contract', () => {
     }
   });
   it('classifies actual device Chat consumers and compatibility flag without pretending client usage reporting is implemented', () => {
+    expect(settingsPreferenceFields.some(field => field.key === 'questionAutoDelegateEnabled')).toBe(false);
     for (const key of ['allowPromptingSubagentSessions', 'collapsibleUserMessages', 'persistChatDraft']) expect(settingsPreferenceFields.find(field => field.key === key)).toMatchObject({ consumer: 'device-chat', local: true });
     expect(settingsPreferenceFields.find(field => field.key === 'iosNativeUiEnabled')).toMatchObject({ consumer: 'device-preference', local: true, initial: false });
     expect(settingsPreferenceFields.find(field => field.key === 'reportUsage')).toMatchObject({ consumer: 'unconnected', initial: false });

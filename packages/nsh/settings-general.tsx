@@ -362,7 +362,6 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
   const followUp = () => (text(s.settings().followUpBehavior) === 'queue' ? 'queue' : 'steer');
   const showReasoning = () => s.settings().showReasoningTraces === true;
   const allowSubagentPrompt = () => deviceChatPreferences()?.allowPromptingSubagentSessions === true;
-  const questionAutoDelegate = () => s.settings().questionAutoDelegateEnabled !== false;
 
   const languageItems = () =>
     (Object.keys(LANGUAGE_LABELS) as (keyof typeof LANGUAGE_LABELS)[]).map(value => ({
@@ -669,18 +668,6 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
               checked={allowSubagentPrompt()}
               disabled={s.saving()}
               onChange={next => { void saveAllowSubagentPrompt(next); }}
-            />
-          </SettingsTarget>
-
-          <SettingsTarget id="chat.question-auto-delegate" target={props.target} onReveal={navigation.reveal}>
-            <SettingsToggleRow
-              separated
-              testID="settings-general-question-delegate"
-              label={t('settings.chat.questionDelegate.label')}
-              description={t('settings.chat.questionDelegate.description')}
-              checked={questionAutoDelegate()}
-              disabled={busy()}
-              onChange={next => { void patchConfig({ questionAutoDelegateEnabled: next }); }}
             />
           </SettingsTarget>
         </SettingsGroup>

@@ -78,7 +78,6 @@ export const settingsSearchItems: readonly SettingsSearchItem[] = [
     ['general', 'chat.follow-up-behavior', 'settings.gcode.visual.field.followUpBehavior', 'follow up queue steer chat 追问 排队 引导 发送', 'settings.gcode.visual.field.followUpBehaviorDescription'],
     ['general', 'chat.reasoning-traces', 'settings.gcode.visual.field.showReasoningTraces', 'thinking reasoning traces 思考 推理', 'settings.gcode.visual.field.showReasoningTracesHint'],
     ['general', 'chat.subagent-read-only-banner', 'settings.gcode.visual.field.allowPromptingSubagentSessions', 'subagent child session read only prompt 子智能体 会话 发消息'],
-    ['general', 'chat.question-auto-delegate', 'settings.chat.questionDelegate.label', 'question auto delegate 问题 自动 委派', 'settings.chat.questionDelegate.description'],
     ['notifications', 'notifications.nativeNotificationsEnabled', 'settings.page.notifications.title', 'notifications alerts push 通知 提醒 推送'],
     ['notifications', 'notifications.notifyOnCompletion', 'settings.notifications.page.events.completionLabel', 'notifications completion done 完成 通知'],
     ['notifications', 'notifications.notifyOnError', 'settings.notifications.page.events.errorLabel', 'notifications error failure 报错 异常 通知'],

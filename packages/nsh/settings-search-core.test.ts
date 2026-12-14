@@ -27,7 +27,7 @@ describe('Native Settings field search (streamlined 3-group layout)', () => {
     expect(ids.has('chat.follow-up-behavior')).toBe(true);
     expect(ids.has('chat.reasoning-traces')).toBe(true);
     expect(ids.has('chat.subagent-read-only-banner')).toBe(true);
-    expect(ids.has('chat.question-auto-delegate')).toBe(true);
+    expect(ids.has('chat.question-auto-delegate')).toBe(false);
     expect(ids.has('notifications.nativeNotificationsEnabled')).toBe(true);
     expect(ids.has('notifications.notifyOnPermission')).toBe(false);
     expect(ids.has('voice.sttProvider')).toBe(true);

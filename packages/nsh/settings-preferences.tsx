@@ -56,7 +56,7 @@ const chatGroups: readonly PreferenceGroup[] = [
   { key: 'transport', label: 'settings.gcode.visual.section.messageStreamTransport', rows: ['message-transport'] },
   { key: 'diff', label: 'settings.gcode.visual.section.diffLayout', rows: ['diff-layout'] },
   { key: 'goal', label: 'settings.gcode.visual.goal.sectionTitle', rows: ['session-goal'] },
-  { key: 'assistance', label: 'settings.gcode.visual.section.sessionAssistance', rows: ['session-title-refresh', 'subagent-read-only-banner', 'question-auto-delegate'] },
+  { key: 'assistance', label: 'settings.gcode.visual.section.sessionAssistance', rows: ['session-title-refresh', 'subagent-read-only-banner'] },
   { key: 'message', label: 'settings.gcode.visual.section.messageAppearance', rows: ['reasoning-traces', 'collapsible-thinking', 'collapsible-user-messages', 'assistant-tps'] },
   { key: 'composer', label: 'settings.gcode.visual.section.composer', rows: ['follow-up-behavior', 'persist-drafts'] },
 ];

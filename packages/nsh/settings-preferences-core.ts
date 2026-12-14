@@ -34,7 +34,6 @@ export const settingsPreferenceFields: readonly SettingsPreferenceField[] = [
   field('chat', 'sessionGoalEnabled', 'session-goal', 'settings.gcode.visual.field.sessionGoal', 'boolean', 'appearance', { initial: true }),
   field('chat', 'sessionTitleRefreshEnabled', 'session-title-refresh', 'settings.gcode.visual.field.sessionTitleRefresh', 'boolean', 'host-runtime', { initial: true }),
    field('chat', 'allowPromptingSubagentSessions', 'subagent-read-only-banner', 'settings.gcode.visual.field.allowPromptingSubagentSessions', 'boolean', 'device-chat', { local: true, initial: false }),
-  field('chat', 'questionAutoDelegateEnabled', 'question-auto-delegate', 'settings.chat.questionDelegate.label', 'boolean', 'host-runtime', { initial: true, description: 'settings.chat.questionDelegate.description' }),
   field('chat', 'showReasoningTraces', 'reasoning-traces', 'settings.gcode.visual.field.showReasoningTraces', 'boolean', 'appearance', { initial: false, description: 'settings.gcode.visual.field.showReasoningTracesHint' }),
   field('chat', 'collapsibleThinkingBlocks', 'collapsible-thinking', 'settings.gcode.visual.field.collapsibleThinkingBlocks', 'boolean', 'appearance', { initial: true }),
   field('chat', 'collapsibleUserMessages', 'collapsible-user-messages', 'settings.gcode.visual.field.collapsibleUserMessages', 'boolean', 'device-chat', { initial: true, local: true }),
