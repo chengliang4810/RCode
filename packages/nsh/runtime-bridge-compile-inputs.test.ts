@@ -36,7 +36,7 @@ it('every actual literal RuntimeBridge compile-input list includes the real Atta
   }
   for (const file of ['terminal-runtime-fixture.mjs',
     'settings-voice-recognition-sdk.test.ts', 'settings-voice-recognition-transport.test.ts', 'settings-voice-recognition-relay.test.ts',
-    'remote-desktop-transport-native.test.ts', 'scripts/check-native-bridge.mjs', 'scripts/check-passkey.mjs']) expect(discovered.has(file), file).toBe(true);
+    'remote-desktop-transport-native.test.ts', 'scripts/check-native-bridge.mjs']) expect(discovered.has(file), file).toBe(true);
   expect(existsSync(path.join(root, 'ios/AttachmentUploadPolicy.swift'))).toBe(true);
 });
 

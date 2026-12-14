@@ -509,7 +509,6 @@ public final class NotificationBridge implements NativeHandlers.Bridge, NativeHa
 
     private static String code(Throwable error) {
         if (error instanceof NotificationFailure) return ((NotificationFailure) error).code;
-        if (error instanceof PasskeyFailure) return ((PasskeyFailure) error).code;
         String message = error.getMessage();
         if (message != null && !message.isEmpty()) return message;
         Log.w("nsh", "notification bridge failure without a code: " + error.getClass().getName());

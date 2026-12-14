@@ -9,7 +9,7 @@ import { connectErrorKey, isCameraScanCancelled, parseDirectOrPairingScan, scanC
 const root = path.dirname(fileURLToPath(import.meta.url));
 const connectionSurface = ts.createSourceFile('connection-surface.tsx', readFileSync(path.join(root, 'connection-surface.tsx'), 'utf8'), ts.ScriptTarget.ES2023, true, ts.ScriptKind.TSX);
 const production = ts.transpileModule(connectionSurface.statements.filter(statement =>
-  ts.isFunctionDeclaration(statement) && ['scanWelcomeConnection', 'redeemFromWelcome', 'connectDirectFromWelcome'].includes(statement.name?.text ?? ''),
+  ts.isFunctionDeclaration(statement) && ['scanWelcomeConnection', 'redeemFromWelcome'].includes(statement.name?.text ?? ''),
 ).map(statement => statement.getText(connectionSurface).replace(/^export\s+/, '')).join('\n') + '\nscanWelcomeConnection;', {
   compilerOptions: { target: ts.ScriptTarget.ES2023 },
 }).outputText;
@@ -24,7 +24,7 @@ function fixture(readScan: () => Promise<string>) {
   const connect = vi.fn(async (_input: unknown) => ({ connections: [] }));
   const load = vi.fn(), refresh = vi.fn(), report = vi.fn();
   const welcomeError = cell<string | null>(null);
-  const pendingPasswordTarget = cell<unknown>(null);
+  const pendingPairingTarget = cell<unknown>(null);
   const scanConnecting = cell<{ label: string | null } | null>(null);
   let generation = 1;
   const connection = cell<{ id: string } | null>(null);
@@ -37,7 +37,7 @@ function fixture(readScan: () => Promise<string>) {
     welcomeScanInFlight: false,
     welcomeBusy: cell(false),
     welcomeError,
-    pendingPasswordTarget,
+    pendingPairingTarget,
     scanConnecting,
     welcomeController: { pairingLink: cell(''), panel: cell(null) },
     native: (name: string, input: unknown) => name === 'camera.scan' ? readScan() : connect(input),
@@ -52,7 +52,7 @@ function fixture(readScan: () => Promise<string>) {
     scanConnectingLabel,
     report,
   }) as (options?: { fromConnectedHome: boolean }) => Promise<void>;
-  return { scan, routes, connect, load, refresh, report, welcomeError, pendingPasswordTarget, scanConnecting, suspend, connection };
+  return { scan, routes, connect, load, refresh, report, welcomeError, pendingPairingTarget, scanConnecting, suspend, connection };
 }
 
 it('connects after the camera permission prompt suspended the runtime mid-scan', async () => {
@@ -70,7 +70,7 @@ it('does not use a scan result after the selected connection changed', async () 
 it('scanning a pairing code connects immediately from Home without pushing a confirmation form', async () => {
   const f = fixture(async () => 'gcode://connect?v=2&p=fixture');
   await f.scan({ fromConnectedHome: true });
-  expect(f.connect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pairingLink: 'gcode://connect?v=2&p=fixture', url: '' }));
+  expect(f.connect).toHaveBeenCalledExactlyOnceWith({ pairingLink: 'gcode://connect?v=2&p=fixture', url: '', token: '', label: '' });
   expect(f.load).toHaveBeenCalledExactlyOnceWith({ forceReconnect: true });
   expect(f.refresh).toHaveBeenCalledTimes(1);
   expect(f.routes.map(route => route.kind)).toEqual(['root']);

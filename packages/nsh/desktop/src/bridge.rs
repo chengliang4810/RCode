@@ -1598,65 +1598,16 @@ pub fn register(
                         }
                     }
                 } else {
+                    if token.trim().is_empty() {
+                        call.reject("auth_required");
+                        return;
+                    }
                     let raw_url = args.get("url").and_then(Value::as_str).unwrap_or("");
                     match canonical_origin(raw_url) {
                         Ok(o) => url_str = o,
                         Err(e) => {
                             call.reject(e);
                             return;
-                        }
-                    }
-                    if let Some(password) = args
-                        .get("password")
-                        .and_then(Value::as_str)
-                        .filter(|p| !p.is_empty())
-                    {
-                        let tmp = SavedConnection {
-                            id: String::new(),
-                            label: String::new(),
-                            url: url_str.clone(),
-                            token: String::new(),
-                            last_used_at: 0.0,
-                            relay: None,
-                            editor_version: None,
-                            authorization_id: None,
-                            transport_id: None,
-                        };
-                        let login_body = json!({
-                            "password": password,
-                            "issueClientToken": true,
-                            "trustDevice": true,
-                            "clientKind": "desktop",
-                            "clientLabel": format!("GCode Native {}", platform_name()),
-                            "devicePlatform": platform_name(),
-                            "dedupeKey": format!("gcode-nsh-desktop-{}", platform_name()),
-                            "appVersion": "0.1.0",
-                        });
-                        match perform_http(
-                            &tmp,
-                            None,
-                            "/auth/session",
-                            "POST",
-                            Some(&login_body),
-                            HashMap::new(),
-                            15,
-                        )
-                        .await
-                        {
-                            Ok((200, ct, bytes)) => {
-                                let body = decode_response_body(&ct, &bytes);
-                                if let Some(cred) = body.get("clientToken").and_then(Value::as_str)
-                                {
-                                    token = cred.to_owned();
-                                } else {
-                                    call.reject("unlock_failed");
-                                    return;
-                                }
-                            }
-                            _ => {
-                                call.reject("unlock_failed");
-                                return;
-                            }
                         }
                     }
                 }
@@ -3821,10 +3772,6 @@ pub fn register(
         "navigation.back",
         "navigation.keyboard-handoff",
         "feedback.layout",
-        "passkey.authorizeManagement",
-        "passkey.register",
-        "passkey.cancel",
-        "passkey.authReset",
         "remoteDesktop.open",
         "remoteDesktop.close",
         "remoteDesktop.input",

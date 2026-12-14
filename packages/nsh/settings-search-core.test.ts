@@ -41,7 +41,6 @@ describe('Native Settings field search (streamlined 3-group layout)', () => {
     expect(ids.has('appearance.pwa-install-name')).toBe(false);
     expect(ids.has('appearance.pwa-orientation')).toBe(false);
     expect(ids.has('appearance.terminal-font-size')).toBe(false);
-    expect(ids.has('sessions.passkeys')).toBe(false);
     expect(ids.has('git.github-account')).toBe(false);
     for (const id of ['/plan', '/goal']) expect(searchSettingsFields(id, t)).toContainEqual(expect.objectContaining({ page: 'commands', id }));
     expect(searchSettingsFields('/debug', t)).toMatchObject([{ page: 'commands', id: '/debug' }]);

@@ -8,7 +8,7 @@ import java.util.TreeMap;
 
 /**
  * Small JSON codec for the pieces that must behave identically on a plain JVM (unit tests) and on
- * Android: the durable notification inbox, PasskeyWire.canonical and base64url checks. Numbers parse
+ * Android: the durable notification inbox and base64url checks. Numbers parse
  * to Long when integral, otherwise Double; maps stringify with sorted keys, matching Foundation's
  * .sortedKeys output used by the iOS port.
  */
@@ -30,7 +30,7 @@ public final class NotificationJson {
         return out.toString();
     }
 
-    /** Exact-key check helper shared by the notification and passkey validators. */
+    /** Exact-key check helper for notification validators. */
     public static boolean hasExactKeys(Map<?, ?> value, String... keys) {
         if (value == null || value.size() != keys.length) return false;
         for (String key : keys) if (!value.containsKey(key)) return false;

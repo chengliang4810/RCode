@@ -27,9 +27,6 @@
         android:supportsRtl="true"
         android:theme="@style/GCodeTheme"
         android:usesCleartextTraffic="true">
-        <!-- @gcode-associated-domains: build-android.mjs injects
-             com.jimuqu.gcode.nsh.associatedDomains from GCODE_WEBCREDENTIALS_DOMAINS. -->
-
         <service
             android:name=".GCodeNotificationService"
             android:exported="false"

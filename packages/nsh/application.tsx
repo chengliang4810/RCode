@@ -9,7 +9,7 @@ import { NativeChangesSheet } from './chat-changes';
 import { NativeChatHeaderEdge } from './chat-chrome-native';
 import { ChatModels } from './chat-models';
 import { Chat } from './chat-page';
-import { AddConnectionPage, canScanQr, homeSurface, pendingPasswordTarget, RECOVERY_DELAY_MS, ReauthorizeConnection, recoveryElapsed, redeemFromWelcome, scanConnecting, scanWelcomeConnection, welcomeController, welcomeError, welcomeSharedProps } from './connection-surface';
+import { AddConnectionPage, canScanQr, homeSurface, pendingPairingTarget, RECOVERY_DELAY_MS, ReauthorizeConnection, recoveryElapsed, redeemFromWelcome, scanConnecting, scanWelcomeConnection, welcomeController, welcomeError, welcomeSharedProps } from './connection-surface';
 import { NativeConfirmDialogHost } from './confirm-dialog';
 import { NativeActionSheetHost } from './native-action-menu';
 import { ContextUsageRoute } from './context-usage-route';
@@ -298,7 +298,7 @@ export function GCodeNativeApp() {
     const needsConnecting = Boolean(appFlag('connectionsReady', true) && app.connection() && !app.online() && !appFlag('everConnectedForHost', false) && !appFlag('authExpired', false));
     untracked(() => { if (needsConnecting) recoveryTimer.schedule(() => recoveryElapsed.set(true), RECOVERY_DELAY_MS); else { recoveryTimer.clear(); recoveryElapsed.set(false); } });
   });
-  effect(() => { if (homeSurface().phase === 'connected') untracked(() => { welcomeController.resetAll(); pendingPasswordTarget.set(null); }); });
+  effect(() => { if (homeSurface().phase === 'connected') untracked(() => { welcomeController.resetAll(); pendingPairingTarget.set(null); }); });
 
   const appResourceNotice = signal<ToastMessage | null>(null);
   cleanup(() => { projectChangesSource.set(null); appDirectResource.set(null); });

@@ -13,12 +13,12 @@ import { NativeSheet } from './native-sheet';
 import { hasUIKitNavigation, SubviewNavigation } from './subview-navigation';
 
 export type WelcomePanel = 'more' | 'rename' | 'remove' | null;
-export type PendingWelcomeConnection = { id: string; label: string; reason: 'pairing' | 'password' } | null;
+export type PendingWelcomeConnection = { id: string; label: string; reason: 'pairing' } | null;
 export type MobileConnectionWelcomeProps = {
   connections: () => readonly Connection[]; isBusy: () => boolean; error: () => string | null; setError: (message: string | null) => void;
   pendingConnection: () => PendingWelcomeConnection; canScanQr?: () => boolean; onCancelPending: () => void;
   onScanQr: () => Promise<void>; onRedeemPairing: (link: string) => Promise<void>; onConnectSaved: (saved: Connection) => Promise<string | void>;
-  onSubmitPassword: (password: string) => Promise<void>; onRenameConnection: (id: string, label: string) => Promise<boolean>;
+  onRenameConnection: (id: string, label: string) => Promise<boolean>;
   onRemoveConnection: (id: string) => Promise<boolean>; controller: WelcomeUiController; testIDPrefix?: string;
 };
 type WelcomeHistoryPhase = 'closed' | 'opening' | 'open' | 'dragging' | 'returning' | 'closing';
@@ -28,13 +28,13 @@ export function createWelcomeUiController() {
   const [state, setState] = createStore({
     panel: null as WelcomePanel, attemptId: null as string | null, connectionErrors: new Map<string, string>(),
     editingId: null as string | null, isScanning: false, isPasting: false, menuId: null as string | null,
-    menuAnchor: null as ViewRef | null, name: '', password: '', pairingLink: '', pasteError: '', historyPhase: 'closed' as WelcomeHistoryPhase,
+    menuAnchor: null as ViewRef | null, name: '', pairingLink: '', pasteError: '', historyPhase: 'closed' as WelcomeHistoryPhase,
   });
   const bind = <K extends keyof typeof state>(key: K) => Object.assign(() => state[key](), { set: (value: ReturnType<(typeof state)[K]>) => setState(key, value as never) });
   return {
     panel: bind('panel'), attemptId: bind('attemptId'), connectionErrors: bind('connectionErrors'), editingId: bind('editingId'),
     isScanning: bind('isScanning'), isPasting: bind('isPasting'), menuId: bind('menuId'), menuAnchor: bind('menuAnchor'),
-    name: bind('name'), password: bind('password'), pairingLink: bind('pairingLink'), pasteError: bind('pasteError'), historyPhase: bind('historyPhase'),
+    name: bind('name'), pairingLink: bind('pairingLink'), pasteError: bind('pasteError'), historyPhase: bind('historyPhase'),
     setConnectionError(id: string, message?: string) { if (state.connectionErrors().get(id) === message) return; const next = new Map(state.connectionErrors()); if (message) next.set(id, message); else next.delete(id); setState('connectionErrors', next); },
     resetAll() { setState.reset({ connectionErrors: new Map(), pairingLink: state.pairingLink() }); },
   };
@@ -59,7 +59,7 @@ async function runWelcomeScan(props: MobileConnectionWelcomeProps, disabled: boo
 }
 async function connectWelcomeSaved(props: MobileConnectionWelcomeProps, saved: Connection) {
   const c = props.controller;
-  c.attemptId.set(saved.id); c.setConnectionError(saved.id); c.password.set(''); props.setError(null);
+  c.attemptId.set(saved.id); c.setConnectionError(saved.id); props.setError(null);
   const message = await props.onConnectSaved(saved);
   if (message) c.setConnectionError(saved.id, message);
 }
@@ -88,7 +88,7 @@ const checkSwipeIntent = (g: { id: number; x: number; y: number } | null, e: Ges
   onReject(); return false;
 };
 const sheetTitleText = (pending: PendingWelcomeConnection, panel: WelcomePanel) =>
-  t(pending ? (pending.reason === 'pairing' ? 'mobile.connect.pairing.expired' : 'mobile.connect.password.label') : panel === 'rename' ? 'mobile.connect.history.rename' : panel === 'remove' ? 'mobile.connect.history.remove' : 'mobile.connect.welcome.moreOptions');
+  t(pending ? 'mobile.connect.pairing.expired' : panel === 'rename' ? 'mobile.connect.history.rename' : panel === 'remove' ? 'mobile.connect.history.remove' : 'mobile.connect.welcome.moreOptions');
 const savedRowStatus = (saved: Connection, latest: Connection | undefined, props: MobileConnectionWelcomeProps) => {
   const c = props.controller;
   return c.attemptId() === saved.id && props.isBusy() && props.pendingConnection() === null && c.panel() !== 'rename' && c.panel() !== 'remove'
@@ -148,7 +148,7 @@ export function StartupConnectionSplash(props: { surface?: Extract<HomeSurfacePh
     </View></If>
     <If when={recovery() !== 'none'}><Scroll testID="startup-recovery" style={{ position: 'absolute', left: 0, right: 0, top: '50%', bottom: 0, marginTop: 84 }} contentStyle={{ paddingHorizontal: 24, paddingBottom: safeArea().bottom + 12, alignItems: 'center', gap: 16 }}>
       <View class="w-full items-center gap-2" style={{ maxWidth: 336 }}><Text style={{ color: p().foreground, fontSize: 16, fontWeight: '600', textAlign: 'center' }}>{t('sessionAuth.error.networkTitle')}</Text><Text style={{ color: p()['muted-foreground'], fontSize: 14, lineHeight: 21, textAlign: 'center' }}>{t('sessionAuth.error.networkDescription')}</Text></View>
-      <Button testID="startup-recovery-switch" style={{ minHeight: 36, paddingHorizontal: 14, borderRadius: 10, backgroundColor: p().muted, alignItems: 'center', justifyContent: 'center' }} onPress={() => props.onCancel?.()}><Text style={{ color: p().foreground, fontSize: 13, fontWeight: '500' }}>{t('mobile.connect.cancelPassword')}</Text></Button>
+      <Button testID="startup-recovery-switch" style={{ minHeight: 36, paddingHorizontal: 14, borderRadius: 10, backgroundColor: p().muted, alignItems: 'center', justifyContent: 'center' }} onPress={() => props.onCancel?.()}><Text style={{ color: p().foreground, fontSize: 13, fontWeight: '500' }}>{t('mobile.connect.switchServer')}</Text></Button>
     </Scroll></If>
   </View>;
 }
@@ -191,7 +191,7 @@ export function WelcomeOptionsSheet(props: MobileConnectionWelcomeProps & { acti
   cleanup(() => { generation++; });
 
   const openPanel = (next: WelcomePanel) => openWelcomePanel(props, next);
-  const closeSheet = () => { if (disabled()) return; if (props.pendingConnection()) { props.onCancelPending(); c.password.set(''); } else openPanel(null); };
+  const closeSheet = () => { if (disabled()) return; if (props.pendingConnection()) { props.onCancelPending(); } else openPanel(null); };
   const commitHeight = (next: boolean) => { if (!reduceMotion()) surface?.animateLayout({ type: 'spring', stiffness: 576, damping: 48, mass: 1 }); setUi({ expanded: next, previewHeight: null }); };
   function startDrag(e: GestureResponderEvent, source: 'surface' | 'body' | 'handle') {
     if (e.touches.length !== 1) { finishDrag(false); return; }
@@ -242,7 +242,7 @@ export function WelcomeOptionsSheet(props: MobileConnectionWelcomeProps & { acti
     if (parsed.kind !== 'pairing') { props.setError(t('mobile.connect.link.invalid')); return; }
     c.attemptId.set(null); await props.onRedeemPairing(parsed.link);
   };
-  const submitPassword = () => { if (sheetOpen() && props.pendingConnection()?.reason === 'password' && !disabled() && c.password().trim()) void props.onSubmitPassword(c.password()); };
+
   const submitRename = () => { const target = editing(); if (sheetOpen() && !props.pendingConnection() && c.panel() === 'rename' && target && !disabled() && c.name().trim()) void props.onRenameConnection(target.id, c.name()).then(saved => { if (saved && c.panel() === 'rename' && c.editingId() === target.id) c.panel.set(null); }); };
   const title = computed(() => (panel() === 'more' && !pending() && !props.onOpenHistory ? t('mobile.connect.link.useLink') : sheetTitleText(pending(), panel())));
   const cardInputStyle = () => ({ height: 36, borderRadius: 8, paddingHorizontal: 12, backgroundColor: p().card, color: p().foreground, borderWidth: 1, borderColor: p().border, fontSize: 16 });
@@ -261,13 +261,6 @@ export function WelcomeOptionsSheet(props: MobileConnectionWelcomeProps & { acti
           <WelcomeErrorText testID="welcome-sheet-error" message={props.error()} />
           <If when={scanSupported()}><WelcomeScanButton testID="welcome-pairing-scan" disabled={disabled()} primary active={props.active()} isScanning={c.isScanning()} isBusy={props.isBusy()} onPress={() => { void runWelcomeScan(props, disabled(), true); }} /></If>
           <Button testID="welcome-pairing-use-link" disabled={disabled()} style={{ minHeight: scanSupported() ? 40 : 48, borderRadius: scanSupported() ? 12 : 999, backgroundColor: scanSupported() ? undefined : p().foreground, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 }} onPress={() => { props.onCancelPending(); openPanel('more'); }}><Text style={{ color: scanSupported() ? p().foreground : p().background, fontSize: scanSupported() ? 15 : 19, fontWeight: '500' }}>{t('mobile.connect.link.useLink')}</Text></Button>
-        </View></If>
-        <If when={pending()?.reason === 'password'}><View class="gap-4">
-          <Text style={{ color: p().foreground, fontSize: 13, fontWeight: '500', numberOfLines: 1 }}>{connectionLabel(pending(), t)}</Text>
-          <Input testID="welcome-password-input" class="android:placeholder:text-foreground/70" {...inputCommon} masked autoComplete="current-password" returnKeyType="go" onSubmit={submitPassword} value={c.password()} onChange={e => { c.password.set(e.value); props.setError(null); }} accessibilityLabel={t('mobile.connect.password.label')} placeholder={t('mobile.connect.password.placeholder')} disabled={props.isBusy()} style={cardInputStyle()} />
-          <WelcomeErrorText testID="welcome-sheet-error" message={props.error()} />
-          <WelcomeActionButton testID="welcome-password-submit" variant="primary" disabled={props.isBusy() || !c.password().trim()} label={t(props.isBusy() ? 'mobile.connect.connecting' : 'mobile.connect.unlockButton')} onPress={submitPassword} />
-          <WelcomeActionButton testID="welcome-password-cancel" variant="ghost" disabled={props.isBusy()} label={t('mobile.connect.cancelPassword')} onPress={closeSheet} />
         </View></If>
         <If when={!pending() && panel() === 'rename' && !!editing()}><View class="gap-4">
           <Input testID="welcome-rename-input" {...inputCommon} value={c.name()} onChange={e => { c.name.set(e.value); props.setError(null); }} disabled={props.isBusy()} accessibilityLabel={t('mobile.instances.label.label')} maxLength={120} autoComplete="off" returnKeyType="done" onSubmit={submitRename} style={cardInputStyle()} />
@@ -333,11 +326,11 @@ export function MobileConnectionWelcome(props: MobileConnectionWelcomeProps & { 
   let generation = 0, gesture: { id: number; x: number; y: number; width: number; lastPos: number; lastTime: number; lastMove: number; velocity: number; distance: number } | null = null;
 
   const retireHistory = () => { generation++; gesture = null; setOverlay('waitingForSheet', false); progress.set(0); clearMenu(c); c.historyPhase.set('closed'); };
-  cleanup(() => { if (historyOpen()) { c.panel.set(null); c.password.set(''); } retireHistory(); });
+  cleanup(() => { if (historyOpen()) { c.panel.set(null); } retireHistory(); });
   effect(() => {
     const shown = visible(), appState = lifecycle(), reduced = reduceMotion(), optionsRequested = sheetOpen();
     untracked(() => {
-      if (!shown) { if (optionsRequested || overlay.waitingForSheet() || historyOpen()) { c.panel.set(null); c.password.set(''); retireHistory(); } return; }
+      if (!shown) { if (optionsRequested || overlay.waitingForSheet() || historyOpen()) { c.panel.set(null); retireHistory(); } return; }
       if (optionsRequested && overlay.waitingForSheet()) setOverlay('waitingForSheet', false);
       if (appState === 'active' && !reduced) return;
       // There is no animation to finish while covered by the OS or motion is disabled.

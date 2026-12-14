@@ -78,8 +78,7 @@ import CryptoKit
     private var diagnostics: DiagnosticsBridge?
     private var notifications: NotificationBridge?
     private(set) var iosPush: NativeIOSPush?
-    private var passkeys: PasskeyBridge?
-    private var shutdownTask: Task<Void, Never>?
+    private var didShutdown = false
     private weak var failureView: UIView?
     private var authorizationCacheCleanup: AuthorizationCacheCleanupBridge?
     private var pendingLink: URL?
@@ -116,13 +115,6 @@ import CryptoKit
             bridge = RuntimeBridge(app: surface, store: try ConnectionStore())
             if let bridge {
                 bridge.setForeground(UIApplication.shared.applicationState != .background)
-                let passkeys = PasskeyBridge(app: surface, presenter: self,
-                    associatedDomains: Set(Bundle.main.object(forInfoDictionaryKey: "GCodeWebcredentialsDomains") as? [String] ?? []),
-                    capture: { [weak bridge] expectedHost in
-                        guard let bridge else { throw CancellationError() }
-                        return try bridge.passkeyTransport(expectedHost: expectedHost)
-                    })
-                self.passkeys = passkeys
                 let appearance = AppearanceBridge(app: surface, selectedHost: { [weak bridge] in
                     guard let bridge, bridge.isForeground else { return nil }
                     return bridge.store.selected?.id
@@ -297,14 +289,14 @@ import CryptoKit
             surface.params["runtimeReload"] = true
             surface.params["nativeOrientation"] = true
             surface.handle("runtime.reload") { [weak self] _, reply in
-                guard let self, self.shutdownTask == nil, self.failureView == nil, self.hostWindow != nil else {
+                guard let self, !self.didShutdown, self.failureView == nil, self.hostWindow != nil else {
                     reply.reject("reload_unavailable")
                     return
                 }
                 reply.resolve(true)
                 // Unwind the JS-to-native call before retiring Host bridges and replacing the root controller.
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.shutdownTask == nil, self.failureView == nil else { return }
+                    guard let self, !self.didShutdown, self.failureView == nil else { return }
                     self.bridge?.setForeground(false)
                     self.shutdown()
                     self.reloadRuntime(nil)
@@ -343,7 +335,7 @@ import CryptoKit
     private func showFailure() {
         // Unwind the native-to-JS call before retiring its Host bridges or replacing the surface.
         DispatchQueue.main.async { [weak self] in
-            guard let self, failureView == nil, shutdownTask == nil else { return }
+            guard let self, failureView == nil, !didShutdown else { return }
             bridge?.setForeground(false)
             shutdown()
             surface.accessibilityElementsHidden = true
@@ -360,9 +352,7 @@ import CryptoKit
     private func reloadRuntime(_ overlay: UIView?) {
         guard hostWindow != nil else { return }
         let link = pendingLink
-        let shutdown = shutdownTask
         Task { @MainActor [weak self] in
-            await shutdown?.value
             guard let self, let window = self.hostWindow else { return }
             let finish = { [weak window] in
                 guard let window else { return }
@@ -394,16 +384,15 @@ import CryptoKit
     override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); visible = false }
     func suspendResourcePreview() { terminal?.setForeground(false); bridge?.setForeground(false); resourceWebPreview?.invalidate() }
     func resumeRuntime() {
-        guard shutdownTask == nil else { return }
+        guard !didShutdown else { return }
         bridge?.setForeground(true); terminal?.setForeground(true)
         authorizationCacheCleanup?.requestSweep()
         Task { [weak bridge] in await bridge?.retryAuthorizationRetirements() }
     }
     func shutdown() {
-        guard shutdownTask == nil else { return }
-        let passkeys = passkeys
+        guard !didShutdown else { return }
+        didShutdown = true
         Self.shutdown(bridge: bridge, notifications: notifications, diagnostics: diagnostics, recognition: recognition, terminal: terminal)
-        shutdownTask = Task { @MainActor in await passkeys?.close() }
     }
     private static func shutdown(bridge: RuntimeBridge?, notifications: NotificationBridge?, diagnostics: DiagnosticsBridge?, recognition: VoiceRecognitionBridge?, terminal: TerminalBridge?) {
         withExtendedLifetime((notifications, diagnostics, recognition, terminal)) {
@@ -413,15 +402,14 @@ import CryptoKit
         }
     }
     deinit {
-        let bridge = bridge, notifications = notifications, diagnostics = diagnostics, recognition = recognition, terminal = terminal, passkeys = passkeys, pendingShutdown = shutdownTask
+        guard !didShutdown else { return }
+        let bridge = bridge, notifications = notifications, diagnostics = diagnostics, recognition = recognition, terminal = terminal
         Task { @MainActor in
-            if let pendingShutdown { await pendingShutdown.value; return }
             Self.shutdown(bridge: bridge, notifications: notifications, diagnostics: diagnostics, recognition: recognition, terminal: terminal)
-            await passkeys?.close()
         }
     }
     private func confirmLinkIfReady() {
-        guard visible, deepLinkReady, shutdownTask == nil, presentedViewController == nil, let link = pendingLink else { return }
+        guard visible, deepLinkReady, !didShutdown, presentedViewController == nil, let link = pendingLink else { return }
         pendingLink = nil
         guard link.host?.lowercased() == "connect" else {
             surface.send("navigation.link", ["url": link.absoluteString])

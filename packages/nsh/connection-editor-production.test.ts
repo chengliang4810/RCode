@@ -128,7 +128,7 @@ describe('connection editor production strict Host (pure Node/VM, not an NSH ren
   it('the exact public Connect id/version form may replace only the scripted non-selected record, with runtimeInvalidated absent', () => {
     const { host, audit } = isolatedHost(), before = audit();
     const descriptor = host.call('connection.editor', { id: 'connection-editor-secondary' }) as { version: string };
-    const input = { id: 'connection-editor-secondary', version: descriptor.version, pairingLink: 'synthetic-reauthorize-secondary', url: 'https://replacement.example.invalid', label: 'Reauthorized secondary', password: '', token: '' };
+    const input = { id: 'connection-editor-secondary', version: descriptor.version, pairingLink: 'synthetic-reauthorize-secondary', url: 'https://replacement.example.invalid', label: 'Reauthorized secondary', token: '' };
     const result = host.call('connection.connect', input) as ConnectionEditorSnapshot;
     expect(result.selected).toBe(primaryID); expect('runtimeInvalidated' in result).toBe(false);
     expect(result.connections[0]).toEqual(before.connections[0]);
@@ -143,7 +143,7 @@ describe('connection editor production strict Host (pure Node/VM, not an NSH ren
 
   it('reauthorization rejects extra/missing fields, a different id, guessed pairing data and any injected credential before mutating records', () => {
     const { host, audit } = isolatedHost(), before = audit();
-    const valid = { id: 'connection-editor-secondary', version: 'synthetic-version-0', pairingLink: 'synthetic-reauthorize-secondary', url: 'https://replacement.example.invalid', label: 'Reauthorized secondary', password: '', token: '' };
+    const valid = { id: 'connection-editor-secondary', version: 'synthetic-version-0', pairingLink: 'synthetic-reauthorize-secondary', url: 'https://replacement.example.invalid', label: 'Reauthorized secondary', token: '' };
     const { version: _version, ...missingVersion } = valid;
     for (const input of [missingVersion, { ...valid, id: primaryID }, { ...valid, pairingLink: '' }, { ...valid, token: 'synthetic-injected' }, { ...valid, password: 'synthetic-injected' }, { ...valid, relay: {} }]) expect(() => host.call('connection.connect', input)).toThrow();
     const after = audit();
@@ -158,6 +158,7 @@ describe('connection editor production strict Host (pure Node/VM, not an NSH ren
       '/api/session/connection-editor-authority?directory=%2Ffixture%2Fconnection-editor',
       '/api/session/connection-editor-authority/message?directory=%2Ffixture%2Fconnection-editor&limit=20&order=desc',
       '/api/session/connection-editor-authority/inbox?directory=%2Ffixture%2Fconnection-editor',
+      '/api/session/connection-editor-authority/todo?directory=%2Ffixture%2Fconnection-editor',
       '/api/session/connection-editor-authority/form?directory=%2Ffixture%2Fconnection-editor',
     ]) expect(read(resource).status).toBe(200);
     expect(host.call('runtime.stream', { path: '/api/gcode/events', key: 'global' })).toBe(true);
@@ -333,7 +334,7 @@ engine('public edit cross-origin rejection retains label/URL; explicit reauthori
   ]);
 }, 100_000);
 
-engine('public password reauthorization with captured secondary id/version pops both pages back to Instances without retiring the selected Chat', () => {
+engine('public credential reauthorization with captured secondary id/version pops both pages back to Instances without retiring the selected Chat', () => {
   productionEngine([
     'await app.press("id:connection-edit-connection-editor-secondary"); await app.waitFor("id:connection-editor-url");',
     'expect(app.value("id:connection-editor-label")).toBe("Other synthetic connection"); expect(app.value("id:connection-editor-url")).toBe("https://secondary.example.invalid");',
@@ -341,7 +342,7 @@ engine('public password reauthorization with captured secondary id/version pops 
     'await app.clear("id:connection-editor-url"); await app.type("id:connection-editor-url", "https://replacement.example.invalid");',
     'await app.press("id:connection-editor-reauthorize"); await app.waitFor("id:pairing-link"); await app.waitFor("id:server-url");',
     'expect(app.value("id:server-url")).toBe("https://replacement.example.invalid");',
-    'await app.type("id:connection-password", "fixture-password-only");',
+    'await app.type("id:connection-token", "synthetic-reauthorize-secondary");',
     'const beforeConnect = await readAudit(); assertNoReconnect(initial, beforeConnect); expect(beforeConnect.reauthorizations).toEqual([]);',
     'await app.press("id:connect-submit");',
     'await app.waitFor("id:pairing-link", { state: "gone" }); await app.waitFor("id:connection-editor-label", { state: "gone" });',

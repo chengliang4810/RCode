@@ -98,7 +98,7 @@ export const settingsDict = {
   'settings.remoteDesktop.installed': '已安裝',
   'settings.remoteDesktop.reinstall': '需要新版安裝程式',
   'settings.remoteDesktop.failed': '操作未完成，請檢查權限後重試。如關閉狀態儲存失敗，本次執行仍會阻止遠端控制。',
-  'settings.remoteDesktop.disabled': '此 Mac 尚未開啟遠端桌面。請在「設定 → 遠端實例 → 遠端桌面」完成權限檢查並開啟。',
+  'settings.remoteDesktop.disabled': '電腦端尚未開啟遠端桌面。請在「設定 → 遠端執行個體 → 遠端桌面」完成權限檢查並開啟。',
   'settings.voice.volcengine.save': '儲存',
   'settings.voice.volcengine.saveFailed': '儲存失敗，變更已保留，請重試。',
   'settings.voice.volcengine.loadFailed': '無法讀取此伺服器的語音設定。',

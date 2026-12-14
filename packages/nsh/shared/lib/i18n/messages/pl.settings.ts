@@ -98,7 +98,7 @@ export const settingsDict = {
   'settings.remoteDesktop.installed': 'Zainstalowano',
   'settings.remoteDesktop.reinstall': 'Wymagany nowy instalator',
   'settings.remoteDesktop.failed': 'Nie udało się ukończyć operacji. Sprawdź uprawnienia i spróbuj ponownie. Jeśli zapis wyłączenia zawiedzie, zdalne sterowanie pozostanie zablokowane podczas tego uruchomienia.',
-  'settings.remoteDesktop.disabled': 'Pulpit zdalny na tym Macu jest wyłączony. Włącz go w Ustawienia → Instancje zdalne → Pulpit zdalny i sprawdź uprawnienia.',
+  'settings.remoteDesktop.disabled': 'Pulpit zdalny na komputerze zdalnym jest wyłączony. Włącz go w Ustawienia → Zdalne instancje → Pulpit zdalny i sprawdź uprawnienia.',
   'settings.voice.volcengine.save': 'Zapisz',
   'settings.voice.volcengine.saveFailed': 'Nie udało się zapisać. Zmiany zostały zachowane; spróbuj ponownie.',
   'settings.voice.volcengine.loadFailed': 'Nie udało się wczytać ustawień głosu z tego serwera.',

@@ -69,11 +69,11 @@ export function createHost() {
       if (name === 'connection.connect') {
         // Exact current Connect form wire. This scripted response does not redeem,
         // authenticate, store credentials or implement Swift's authorization algorithm.
-        keys(input, ['id', 'version', 'pairingLink', 'url', 'password', 'token', 'label']);
-        const pairing = input.pairingLink === 'synthetic-reauthorize-secondary' && input.password === '';
-        const password = input.pairingLink === '' && input.password === 'fixture-password-only';
-        if (input.id !== 'connection-editor-secondary' || !(pairing || password) ||
-            input.url !== 'https://replacement.example.invalid' || input.label !== 'Reauthorized secondary' || input.token !== '') throw new Error('Unexpected connection-editor fixture reauthorization');
+        keys(input, ['id', 'version', 'pairingLink', 'url', 'token', 'label']);
+        const pairing = input.pairingLink === 'synthetic-reauthorize-secondary';
+        const credential = input.pairingLink === '' && input.token === 'synthetic-reauthorize-secondary';
+        if (input.id !== 'connection-editor-secondary' || !(pairing || credential) ||
+            input.url !== 'https://replacement.example.invalid' || input.label !== 'Reauthorized secondary' || (pairing && input.token !== '')) throw new Error('Unexpected connection-editor fixture reauthorization');
         if (input.version !== 'synthetic-version-' + versions.get(input.id)) return expected('connection_editor_stale');
         const index = connections.findIndex(connection => connection.id === input.id);
         connections[index] = { ...connections[index], label: input.label, url: input.url, transportID: 'synthetic-replacement-transport' };
@@ -142,6 +142,9 @@ export function createHost() {
         route.expect('GET', ['directory', 'limit', 'order'], ['directory', 'limit', 'order']);
         if (params.get('limit') !== '20' || params.get('order') !== 'desc') throw new Error('Unexpected connection-editor authority page');
         return ok({ data: [{ id: 'connection-editor-authoritative-message', type: 'assistant', text: 'Existing authoritative synthetic reply' }], cursor: {} });
+      }
+      if (path === '/api/session/connection-editor-authority/todo') {
+        route.expect('GET', ['directory'], ['directory']); return ok([]);
       }
       if (path === '/api/session/connection-editor-authority/inbox' || path === '/api/session/connection-editor-authority/form') {
         route.expect('GET', ['directory'], ['directory']); return ok({ data: [] });

@@ -207,13 +207,6 @@ await writeFile(info, JSON.stringify({ ...plist, ...compiledIconInfo }));
 run('plutil', ['-convert', 'xml1', info]);
 await access(path.join(staging, 'Assets.car'));
 if (compiledIconInfo.CFBundleIcons?.CFBundlePrimaryIcon?.CFBundleIconName !== 'AppIcon') throw new Error('Compiled asset catalog does not declare the primary AppIcon');
-const requestedWebcredentials = (process.env.NSH_WEBCREDENTIALS_DOMAINS ?? '').split(',').map(value => value.trim()).filter(Boolean);
-if (new Set(requestedWebcredentials).size !== requestedWebcredentials.length || requestedWebcredentials.some(domain => {
-  if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(domain) || domain.length > 253 || domain.split('.').some(label => !label || label.length > 63 || label.startsWith('-') || label.endsWith('-'))) return true;
-  const url = new URL(`https://${domain}`);
-  return url.hostname !== domain || !!url.port || url.pathname !== '/' || !!url.search || !!url.hash;
-})) throw new Error('NSH_WEBCREDENTIALS_DOMAINS must contain unique canonical RP hostnames');
-if (requestedWebcredentials.length && (!device || !identity)) throw new Error('Webcredentials domains require a signed device build');
 if (device && identity) {
   if (!process.env.NSH_PROVISIONING_PROFILE) throw new Error('Development device signing requires NSH_PROVISIONING_PROFILE');
   const profile = path.resolve(process.env.NSH_PROVISIONING_PROFILE);
@@ -246,13 +239,6 @@ if (device && identity) {
     plist.GCodeAPNSEnvironment = pushEnvironment;
   }
   if (store && !plist.GCodeAPNSEnvironment) throw new Error('App Store signing requires a profile with production APS for the exact app ID');
-  if (requestedWebcredentials.length) {
-    const domains = requestedWebcredentials.map(domain => `webcredentials:${domain}`);
-    const permitted = entitlements['com.apple.developer.associated-domains'];
-    if (!Array.isArray(permitted) || domains.some(domain => !permitted.includes('*') && !permitted.includes(domain))) throw new Error('Provisioning profile does not authorize the requested webcredentials domains');
-    signingEntitlements['com.apple.developer.associated-domains'] = domains;
-    plist.GCodeWebcredentialsDomains = domains;
-  }
   await writeFile(info, JSON.stringify({ ...plist, ...compiledIconInfo }));
   run('plutil', ['-convert', 'xml1', info]);
   if (process.env.NSH_WIDGET_PROVISIONING_PROFILE) {

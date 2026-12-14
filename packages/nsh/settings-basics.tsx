@@ -2,7 +2,7 @@ import { cleanup, effect, host, lifecycle, platform, Scroll, Text, untracked, Vi
 import { token } from './appearance-colors';
 import { Button } from 'nsh/base';
 import { nativeChatTextStyle } from './appearance';
-import { pendingPasswordTarget, scanWelcomeConnection, welcomeSharedProps } from './connection-surface';
+import { scanWelcomeConnection, welcomeSharedProps } from './connection-surface';
 import { Icon } from './Icon';
 import { t } from './i18n';
 import type { I18nKey } from './shared/lib/i18n/messages/en';
@@ -41,13 +41,12 @@ function optionTitle(key: string, value: string) {
 
 function SettingsConnections(props: SettingsCallbacks & { state: ReturnType<typeof settingsPageLifetime>; active: () => boolean; target?: string; onReveal: (node: ViewRef) => void }) {
   const { state } = props, controller = createWelcomeUiController();
-  const [s, setS] = createStore({ switchingId: null as string | null, failure: null as { id: string; message: string } | null, scanError: null as string | null, scanChallenge: null as ReturnType<typeof pendingPasswordTarget>, sheetPresent: false });
-  const pending = () => { const c = s.scanChallenge(); return c && c === pendingPasswordTarget() ? welcomeSharedProps.pendingConnection() : null; };
+  const [s, setS] = createStore({ switchingId: null as string | null, failure: null as { id: string; message: string } | null, scanError: null as string | null, sheetPresent: false });
   const scanSupported = () => welcomeSharedProps.canScanQr?.() === true;
   let alive = true;
   const active = () => alive && props.active();
-  const disabled = () => !active() || !state.current() || state.busy() || !!s.switchingId() || welcomeSharedProps.isBusy() || controller.isScanning() || !!controller.panel() || !!pending() || s.sheetPresent();
-  cleanup(() => { alive = false; if (pending()) welcomeSharedProps.onCancelPending(); });
+  const disabled = () => !active() || !state.current() || state.busy() || !!s.switchingId() || welcomeSharedProps.isBusy() || controller.isScanning() || !!controller.panel() || s.sheetPresent();
+  cleanup(() => { alive = false; });
 
   async function selectConnection(connection: Connection) {
     const { id } = connection;
@@ -62,7 +61,7 @@ function SettingsConnections(props: SettingsCallbacks & { state: ReturnType<type
   async function scan() {
     if (disabled() || !scanSupported()) return;
     setS({ failure: null, scanError: null }); controller.isScanning.set(true);
-    try { await scanWelcomeConnection(); if (active()) { setS('scanChallenge', pendingPasswordTarget()); if (!pending()) setS('scanError', welcomeSharedProps.error()); } }
+    try { await scanWelcomeConnection(); if (active()) setS('scanError', welcomeSharedProps.error()); }
     finally { if (alive) controller.isScanning.set(false); }
   }
   function openLink() {
@@ -110,7 +109,7 @@ function SettingsConnections(props: SettingsCallbacks & { state: ReturnType<type
         <SettingsActionButton testID="settings-instances-use-link" disabled={disabled()} label={t('mobile.connect.link.useLink')} onPress={openLink} />
       </View></SettingsRow>
     </SettingsGroup></SettingsTarget>
-    <WelcomeOptionsSheet {...welcomeSharedProps} controller={controller} active={active} pendingConnection={pending} onPresenceChange={present => setS('sheetPresent', present)} />
+    <WelcomeOptionsSheet {...welcomeSharedProps} controller={controller} active={active} pendingConnection={() => null} onPresenceChange={present => setS('sheetPresent', present)} />
   </>;
 }
 

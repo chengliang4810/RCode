@@ -57,8 +57,8 @@ public final class XxxBridge {
 文件前缀为 `Terminal*`、`RemoteDesktop*`、`VoiceRecognition*`。
 
 ### Agent 5 `security-notify`
-`PasskeyBridge`/`PasskeyPolicy`（Android Credential Manager 在无 AndroidX 依赖时不可用：用 `android.credentials.CredentialManager`（API 34+）反射/直接调用，低版本返回与 iOS 同形状的 unsupported）、`NotificationBridge`/`NotificationLaunch*`（用 `NotificationManager` 渠道 + 本地通知；FCM 无依赖不可用，APNs 对应的推送注册返回明确 unsupported，`notification.live`/`launch.*` 的本地 admission/receipt 逻辑完整实现）。
-文件前缀：`Passkey*`、`Notification*`。
+`NotificationBridge`/`NotificationLaunch*`（用 `NotificationManager` 渠道 + 本地通知；FCM 无依赖不可用，APNs 对应的推送注册返回明确 unsupported，`notification.live`/`launch.*` 的本地 admission/receipt 逻辑完整实现）。
+文件前缀：`Notification*`。
 
 ## 验收（每个 Agent 交付前自测）
 

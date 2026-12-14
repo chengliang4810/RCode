@@ -26,7 +26,7 @@ const props = {
   isBusy: busy, error, setError: (value: string | null) => error.set(value), pendingConnection: () => null,
   onCancelPending() {}, onScanQr: noop, onRedeemPairing: noop,
   onConnectSaved: async () => { count.set(count() + 1); busy.set(true); await new Promise(resolve => setTimeout(resolve, 1000)); busy.set(false); return 'Test server is unreachable'; },
-  onSubmitPassword: noop, onRenameConnection: async () => true, onRemoveConnection: async () => true,
+  onRenameConnection: async () => true, onRemoveConnection: async () => true,
 };
 host.on('fixture.control', value => {
   if (value === 'load') saved.set(true);

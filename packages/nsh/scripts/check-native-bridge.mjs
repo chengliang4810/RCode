@@ -16,7 +16,6 @@ if (typeof Bun === 'undefined') throw new Error('Run with bun: the native Relay 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const temporary = await mkdtemp(path.join(os.tmpdir(), 'gcode-nsh-bridge-'));
 const credential = `gcode_client_${randomUUID()}`;
-let passwordIssued = false;
 let directAttachments = 0;
 let redemptions = 0;
 let networkRequests = 0;
@@ -32,14 +31,6 @@ const server = createServer(async (req, res) => {
   networkRequests += 1;
   if (url.pathname === '/health') return json({ serverId: 'native_fixture' });
   if (url.pathname === '/api/client-auth/pairing/redeem') { redemptions += 1; return json({ clientToken: credential, server: { label: 'Relay fixture' } }); }
-  if (url.pathname === '/auth/session') {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    const args = JSON.parse(body);
-    passwordIssued ||= args.password === 'fixture-password' && args.issueClientToken === true && args.trustDevice === true && args.clientKind === 'mobile';
-    if (args.password === 'slow-fixture') return setTimeout(() => json({ clientToken: credential }), 300);
-    return json({ clientToken: credential });
-  }
   const directAttachment = url.pathname.startsWith('/api/fs/prompt-attachments/');
   if (directAttachment) {
     const chunks = [];
@@ -55,6 +46,7 @@ const server = createServer(async (req, res) => {
     return json({ success: true, path: '/fixture/附件 #.txt', sha256: digest, size: body.length, mime: 'text/plain' });
   }
   if (url.pathname === '/api/config/settings') {
+    if (req.headers.authorization === 'Bearer slow-fixture') return setTimeout(() => json({}, 401), 300);
     if (url.searchParams.has('slow')) return setTimeout(() => json({ stale: true }), 300);
     const authorized = req.headers.authorization === `Bearer ${credential}`;
     return json({ authorized }, authorized ? 200 : 401);
@@ -299,7 +291,10 @@ final class ProbeProtocol: URLProtocol {
             do { _ = try await call(name, args) } catch { return }
             throw NativeFailure.message("Expected rejection: \\(args["path"] ?? name)")
         }
-        _ = try await call("connection.connect", ["url": origin, "password": "fixture-password"])
+        try await rejected("connection.connect", ["url": origin])
+        try await rejected("connection.connect", ["url": origin, "token": "invalid-fixture"])
+        try require(store.saved == 0, "unauthorized connection was saved")
+        _ = try await call("connection.connect", ["url": origin, "token": "${credential}"])
         try require(store.saved == 1, "validated connection was not saved")
         let savedID = store.selected!.id
         func networkCount() async throws -> Int {
@@ -332,16 +327,16 @@ final class ProbeProtocol: URLProtocol {
         try await editorRejected(.pairingRequired, "connection.edit", ["id": savedID, "version": editedVersion, "label": "Must not save", "url": "https://new-origin.example.invalid"])
         try await editorRejected(.stale, "connection.rename", ["id": savedID, "version": oldVersion, "label": "Stale name"])
         try await editorRejected(.stale, "connection.edit", ["id": savedID, "version": renamedVersion, "label": "Stale candidate", "url": origin])
-        try await editorRejected(.stale, "connection.connect", ["id": savedID, "version": oldVersion, "label": "Stale authorization", "url": origin, "password": "fixture-password"])
+        try await editorRejected(.stale, "connection.connect", ["id": savedID, "version": oldVersion, "label": "Stale authorization", "url": origin, "token": "${credential}"])
         try await editorRejected(.pairingRequired, "connection.connect", ["id": savedID, "version": editedVersion, "label": "Unauthorized origin", "url": "https://new-origin.example.invalid"])
         let afterRejectNetwork = try await networkCount()
         try require(afterRejectNetwork == beforeMetadataNetwork && editorInvalidations == 0 && store.persisted == durableBeforeFailures && stillCurrent.isCurrent(), "Local edit/rejection contacted a server, invalidated the runtime or changed storage")
         store.failNextWrite = true
-        try await editorRejected(.storage, "connection.connect", ["id": savedID, "version": editedVersion, "label": "Failed reauthorization", "url": origin, "password": "fixture-password"])
+        try await editorRejected(.storage, "connection.connect", ["id": savedID, "version": editedVersion, "label": "Failed reauthorization", "url": origin, "token": "${credential}"])
         let afterFailedReauthNetwork = try await networkCount()
         try require(afterFailedReauthNetwork == afterRejectNetwork + 2, "Reauthorization did not use independent sign-in and access validation exactly once")
         try require(store.persisted == durableBeforeFailures && store.selected?.id == savedID && store.selected?.label == edited.label && store.selected?.token == edited.token && store.selected?.url == edited.url && store.selected?.editorVersion == edited.editorVersion && editorInvalidations == 0 && stillCurrent.isCurrent(), "Failed replacement changed the old durable/in-memory credentials or live runtime")
-        let replacement = try await call("connection.connect", ["id": savedID, "version": editedVersion, "label": "Reauthorized", "url": origin, "password": "fixture-password"]) as? [String: Any]
+        let replacement = try await call("connection.connect", ["id": savedID, "version": editedVersion, "label": "Reauthorized", "url": origin, "token": "${credential}"]) as? [String: Any]
         try require(store.selected?.id == savedID && store.selected?.label == "Reauthorized" && store.selected?.lastUsedAt == original.lastUsedAt && store.selected?.editorVersion != edited.editorVersion && replacement?["runtimeInvalidated"] as? Bool == true && editorInvalidations == 1 && !stillCurrent.isCurrent(), "Successful replacement failed stable identity, selection, revision or single invalidation")
         let durableReplacement = try JSONDecoder().decode(ConnectionEditorRecords.self, from: store.persisted)
         try require(durableReplacement.selected == savedID && durableReplacement.connections.count == 1, "Replacement lost selected ID or changed record count")
@@ -375,7 +370,7 @@ final class ProbeProtocol: URLProtocol {
             try require(redirect.status == 302, "resource followed redirect: \\(label)")
             let icon = try await transport.read("/api/projects/synthetic%20project/icon?v=123", 1024)
             try require(icon.status == 200 && icon.mime.hasPrefix("image/svg+xml") && String(decoding: icon.data, as: UTF8.self).hasPrefix("<svg"), "project icon bearer/body failed: \\(label)")
-            for endpoint in ["/api/fs/serve/fixture/declared-large", "/api/fs/serve/fixture/chunked-large", "/api/config/settings", "/api/fs/serve/%2e%2e/auth/session", "/api/projects/p/icon", "/api/projects/a%2Fb/icon?v=1", "/api/projects/p/icon?v=1&url=https://fixture.invalid"] {
+            for endpoint in ["/api/fs/serve/fixture/declared-large", "/api/fs/serve/fixture/chunked-large", "/api/config/settings", "/api/fs/serve/%2e%2e/auth/forbidden", "/api/projects/p/icon", "/api/projects/a%2Fb/icon?v=1", "/api/projects/p/icon?v=1&url=https://fixture.invalid"] {
                 do { _ = try await transport.read(endpoint, 1024) } catch { continue }
                 throw NativeFailure.message("resource failed to enforce path/byte bound: \\(label)")
             }
@@ -389,7 +384,7 @@ final class ProbeProtocol: URLProtocol {
         _ = try await call("connection.select", ["id": savedID])
         do { _ = try await staleResource.value; throw NativeFailure.message("Stale resource was accepted") } catch is CancellationError {} catch { try require(!capturedResource.isCurrent(), "Resource scope remained current") }
         try require(!capturedResource.isCurrent() && invalidations == 1, "Resource invalidation hook failed")
-        for endpoint in ["/api/plain", "/api/redirect", "/api/fs/read?html", "/api/fs/read?oversized", "/api/client-auth/clients", "/api/auth/reset", "/api/%63lient-auth/clients", "/api/../auth/session", "/api/%2e%2e/auth/session", "/api/%252e%252e/auth/session", "//example.invalid/api/config/settings"] {
+        for endpoint in ["/api/plain", "/api/redirect", "/api/fs/read?html", "/api/fs/read?oversized", "/api/client-auth/clients", "/api/auth/reset", "/api/%63lient-auth/clients", "/api/../auth/forbidden", "/api/%2e%2e/auth/forbidden", "/api/%252e%252e/auth/forbidden", "//example.invalid/api/config/settings"] {
             try await rejected("runtime.request", ["path": endpoint])
         }
         let stale = Task { try await call("runtime.request", ["path": "/api/config/settings?slow"]) }
@@ -397,7 +392,7 @@ final class ProbeProtocol: URLProtocol {
         _ = try await call("connection.select", ["id": savedID])
         do { _ = try await stale.value; throw NativeFailure.message("Stale request was accepted") } catch is CancellationError {}
         do { _ = try await bridge.uploadStagedAttachment(uploadScope, Data("stale".utf8), "stale.txt", "text/plain"); throw NativeFailure.message("Stale upload was accepted") } catch RuntimeHostScopeFailure.stale {}
-        let pendingConnect = Task { try await call("connection.connect", ["url": origin, "password": "slow-fixture"]) }
+        let pendingConnect = Task { try await call("connection.connect", ["url": origin, "token": "slow-fixture"]) }
         try await Task.sleep(nanoseconds: 30_000_000)
         _ = try await call("connection.select", ["id": savedID])
         do { _ = try await pendingConnect.value; throw NativeFailure.message("Stale connect was accepted") } catch is CancellationError {}
@@ -486,9 +481,8 @@ final class ProbeProtocol: URLProtocol {
     }
 }
 `);
-  await run('xcrun', ['swiftc', '-swift-version', '5', '-parse-as-library', '-I', temporary, '-L', temporary, '-lNativeShell', '-Xlinker', '-rpath', '-Xlinker', temporary, path.join(root, 'ios/PasskeyPolicy.swift'), path.join(root, 'ios/RuntimeHostScope.swift'), path.join(root, 'ios/AttachmentUploadPolicy.swift'), path.join(root, 'ios/AttachmentReceiptJournal.swift'), path.join(root, 'ios/VoiceRecognitionCore.swift'), path.join(root, 'ios/VoiceRecognitionRuntime.swift'), path.join(root, 'ios/RuntimeBridge.swift'), path.join(root, 'ios/SessionMessageStream.swift'), path.join(root, 'ios/SessionMessageStreamDirect.swift'), path.join(root, 'ios/connection-editor.swift'), path.join(root, 'ios/ResourceWebPreviewBridge.swift'), path.join(root, 'ios/GuiNetworkWire.swift'), path.join(root, 'ios/GuiNetworkGateway.swift'), path.join(root, 'ios/GuiNetworkLease.swift'), path.join(root, 'ios/RelayTunnel.swift'), path.join(root, 'ios/TerminalBridge.swift'), path.join(root, 'ios/TerminalTransport.swift'), path.join(temporary, 'StoreFixture.swift'), path.join(temporary, 'Check.swift'), '-o', path.join(temporary, 'check')]);
+  await run('xcrun', ['swiftc', '-swift-version', '5', '-parse-as-library', '-I', temporary, '-L', temporary, '-lNativeShell', '-Xlinker', '-rpath', '-Xlinker', temporary, path.join(root, 'ios/RuntimeHostScope.swift'), path.join(root, 'ios/AttachmentUploadPolicy.swift'), path.join(root, 'ios/AttachmentReceiptJournal.swift'), path.join(root, 'ios/VoiceRecognitionCore.swift'), path.join(root, 'ios/VoiceRecognitionRuntime.swift'), path.join(root, 'ios/RuntimeBridge.swift'), path.join(root, 'ios/SessionMessageStream.swift'), path.join(root, 'ios/SessionMessageStreamDirect.swift'), path.join(root, 'ios/connection-editor.swift'), path.join(root, 'ios/ResourceWebPreviewBridge.swift'), path.join(root, 'ios/GuiNetworkWire.swift'), path.join(root, 'ios/GuiNetworkGateway.swift'), path.join(root, 'ios/GuiNetworkLease.swift'), path.join(root, 'ios/RelayTunnel.swift'), path.join(root, 'ios/TerminalBridge.swift'), path.join(root, 'ios/TerminalTransport.swift'), path.join(temporary, 'StoreFixture.swift'), path.join(temporary, 'Check.swift'), '-o', path.join(temporary, 'check')]);
   await run(path.join(temporary, 'check'), [`http://127.0.0.1:${server.address().port}`, relayLink]);
-  if (!passwordIssued) throw new Error('Password endpoint did not receive required client-token issuance fields');
   if (directAttachments !== 2) throw new Error('Attachment upload did not satisfy direct/Relay target and integrity contracts');
   if (redemptions !== 1) throw new Error(`Pairing must redeem once; observed ${redemptions}`);
 } finally {

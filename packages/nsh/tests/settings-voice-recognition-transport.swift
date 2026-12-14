@@ -84,7 +84,6 @@ import NativeShell
                     self.hostCancelled = true; self.hostWait?.resume(throwing: CancellationError()); self.hostWait = nil
                 } })
             }
-            if request.url?.path == "/auth/session" { return (self.hostStatus, ["clientToken": "fixture-reauthorized"]) }
             return (self.hostStatus, ["ok": true])
         })
     }

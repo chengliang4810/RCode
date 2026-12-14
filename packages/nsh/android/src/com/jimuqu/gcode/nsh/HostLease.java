@@ -6,7 +6,7 @@ import java.util.concurrent.CompletableFuture;
 /**
  * Captured, authenticated access to exactly one Host at one lifecycle generation.
  * RuntimeBridge is the only implementation; every other bridge (resources, terminal,
- * remote desktop, voice, passkey, notifications) builds its transport on
+ * remote desktop, voice, notifications) builds its transport on
  * top of this interface and never sees a URL, cookie, password or bearer.
  * Mirrors the iOS *Transport structs in packages/nsh/ios/RuntimeBridge.swift.
  */

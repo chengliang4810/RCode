@@ -20,7 +20,6 @@ NSH_BIN: nsh executable (default: PATH nsh)
 NSH_DIST: distribution root containing embed/android/nsh.aar
 NSH_ANDROID_BUILD_OUTPUT: override the build output directory
 ANDROID_HOME / ANDROID_SDK_ROOT: SDK (default: ~/Library/Android/sdk or the Homebrew command-line tools)
-GCODE_WEBCREDENTIALS_DOMAINS: optional comma-separated RP hosts for passkey associatedDomains
 Output: packages/nsh/.nsh/out/GCodeNative.apk (primary ABI) and GCodeNative-<abi>.apk for other ABIs`);
   process.exit(0);
 }
@@ -104,20 +103,6 @@ try {
 }
 await assertOtaSdk(dist, 'android');
 
-/** Passkey RP hosts, canonical and de-duplicated; empty means no meta-data. */
-function associatedDomains() {
-  const raw = (process.env.GCODE_WEBCREDENTIALS_DOMAINS ?? process.env.NSH_WEBCREDENTIALS_DOMAINS ?? '').trim();
-  if (!raw) return [];
-  const domains = [...new Set(raw.split(',').map(value => value.trim()).filter(Boolean))];
-  for (const domain of domains) {
-    const valid = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(domain)
-      && domain.length <= 253
-      && domain.split('.').every(label => label.length > 0 && label.length <= 63 && !label.startsWith('-') && !label.endsWith('-'));
-    if (!valid) throw new Error(`Invalid webcredentials domain: ${domain}`);
-  }
-  return domains;
-}
-
 // Third-party libraries: zxing core decodes QR frames (below, androidx.webkit routes HTML preview WebViews). Pinned by hash, not fetched at build time.
 const zxing = path.join(packageRoot, 'android/libs/zxing-core-3.5.3.jar');
 const zxingSha256 = '8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82';
@@ -168,15 +153,7 @@ try {
   const generated = path.join(work, 'generated');
   await mkdir(generated, { recursive: true });
   const base = path.join(work, 'base.apk');
-  const domains = associatedDomains();
-  let manifest = await readFile(path.join(packageRoot, 'android/AndroidManifest.xml'), 'utf8');
-  const marker = /<!-- @gcode-associated-domains:[\s\S]*?-->/;
-  if (!marker.test(manifest)) throw new Error('AndroidManifest.xml lost its associated-domains marker');
-  manifest = manifest.replace(marker, domains.length
-    ? `<meta-data android:name="com.jimuqu.gcode.nsh.associatedDomains" android:value="${domains.map(host => `webcredentials:${host}`).join(',')}" />`
-    : '');
-  const manifestPath = path.join(work, 'AndroidManifest.xml');
-  await writeFile(manifestPath, manifest);
+  const manifestPath = path.join(packageRoot, 'android/AndroidManifest.xml');
   run(tool('aapt2'), [
     'link', '-o', base, '-I', androidJar,
     '--manifest', manifestPath,
@@ -276,7 +253,7 @@ try {
     apk: path.relative(workspaceRoot, apk),
     bytes: (await readFile(apk)).length,
     sdk, buildTools, aar: path.join(path.basename(dist), 'embed/android/nsh.aar'),
-    abis: [primary], variants, dex: dexFiles, sources: sources.length, associatedDomains: domains,
+    abis: [primary], variants, dex: dexFiles, sources: sources.length,
   };
   await writeFile(path.join(out, 'android-evidence.json'), JSON.stringify(evidence, null, 2) + '\n');
   console.log(`Built ${path.relative(workspaceRoot, apk)} (${primary})`);

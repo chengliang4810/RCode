@@ -20,7 +20,7 @@ const welcomeBusy = signal(false);
 let welcomeScanInFlight = false;
 export const canScanQr = signal(false);
 export const welcomeError = signal<string | null>(null);
-export const pendingPasswordTarget = signal<{ id: string; url: string; label: string } | null>(null);
+export const pendingPairingTarget = signal<PendingWelcomeConnection>(null);
 export const scanConnecting = signal<{ label: string | null } | null>(null);
 export const recoveryElapsed = signal(false);
 
@@ -40,39 +40,24 @@ export const homeSurface = computed(() => {
   return phase;
 });
 export const activePendingWelcome = computed<PendingWelcomeConnection>(() => {
-  const pw = pendingPasswordTarget();
-  if (pw) return { id: pw.id, label: pw.label, reason: 'password' };
+  const pending = pendingPairingTarget();
+  if (pending) return pending;
   const s = homeSurface(), conn = app.connection();
   return s.phase === 'welcome' && s.pendingReason === 'pairing' && conn ? { id: conn.id, label: conn.label, reason: 'pairing' } : null;
 });
 export const pendingWelcomeConnection = activePendingWelcome;
-export function resetWelcomeTransient() { welcomeController.resetAll(); pendingPasswordTarget.set(null); }
+export function resetWelcomeTransient() { welcomeController.resetAll(); pendingPairingTarget.set(null); }
 
 export async function redeemFromWelcome(link: string) {
   if (welcomeBusy()) return;
   welcomeBusy.set(true); welcomeError.set(null); scanConnecting.set({ label: scanConnectingLabel({ kind: 'pairing', link }) });
   try {
-    const snapshot = await native<ConnectionEditorSnapshot>('connection.connect', { pairingLink: link, url: '', password: '', token: '', label: '' });
+    const snapshot = await native<ConnectionEditorSnapshot>('connection.connect', { pairingLink: link, url: '', token: '', label: '' });
     snapshot.connections = connectionSnapshotFrom(snapshot).connections;
-    welcomeController.pairingLink.set(''); welcomeController.panel.set(null); pendingPasswordTarget.set(null);
+    welcomeController.pairingLink.set(''); welcomeController.panel.set(null); pendingPairingTarget.set(null);
     await loadConnections({ forceReconnect: true }); nav.popToRoot(); void Promise.resolve(refresh()).catch(() => {});
   } catch (failure) { welcomeError.set(t(connectErrorKey(failure))); }
   finally { scanConnecting.set(null); welcomeBusy.set(false); }
-}
-
-export async function connectDirectFromWelcome(target: { id?: string; url: string; label: string; password?: string }) {
-  if (welcomeBusy()) return;
-  welcomeBusy.set(true); welcomeError.set(null);
-  scanConnecting.set({ label: scanConnectingLabel({ kind: 'url', url: target.url }) ?? (target.label || null) });
-  try {
-    await native<ConnectionEditorSnapshot>('connection.connect', { pairingLink: '', url: target.url, password: target.password ?? '', token: '', label: target.label });
-    pendingPasswordTarget.set(null); welcomeController.panel.set(null);
-    await loadConnections({ forceReconnect: true }); nav.popToRoot(); void Promise.resolve(refresh()).catch(() => {});
-  } catch (failure) {
-    const msg = failure instanceof Error ? failure.message : String(failure ?? '');
-    if (msg === 'auth_required' && !target.password) { pendingPasswordTarget.set({ id: target.id ?? '', url: target.url, label: target.label }); welcomeError.set(null); }
-    else welcomeError.set(t(connectErrorKey(failure)));
-  } finally { scanConnecting.set(null); welcomeBusy.set(false); }
 }
 
 export async function scanWelcomeConnection(options?: { fromConnectedHome: boolean }) {
@@ -108,18 +93,17 @@ export const welcomeSharedProps: MobileConnectionWelcomeProps = {
   controller: welcomeController, canScanQr, connections: () => app.connections(), isBusy: () => welcomeBusy(),
   error: () => welcomeError(), setError: message => welcomeError.set(message), pendingConnection: () => activePendingWelcome(),
   onScanQr: scanWelcomeConnection, onRedeemPairing: redeemFromWelcome,
-  onCancelPending: () => { const hadPw = !!pendingPasswordTarget(); pendingPasswordTarget.set(null); welcomeError.set(null); if (!hadPw && homeSurface().phase === 'welcome') void disconnectConnection().catch(() => {}); },
+  onCancelPending: () => { const detached = !!pendingPairingTarget(); pendingPairingTarget.set(null); welcomeError.set(null); if (!detached && homeSurface().phase === 'welcome') void disconnectConnection().catch(() => {}); },
   onConnectSaved: async saved => {
     if (welcomeBusy()) return;
     welcomeBusy.set(true); welcomeError.set(null);
     try { await switchConnection(saved.id); if (app.online()) nav.popToRoot(); }
     catch (failure) {
       const msg = failure instanceof Error ? failure.message : String(failure ?? '');
-      if (msg === 'auth_required' && saved.transport !== 'relay') { await disconnectConnection().catch(() => {}); pendingPasswordTarget.set({ id: saved.id, url: saved.url, label: saved.label }); }
+      if (msg === 'auth_required') { await disconnectConnection().catch(() => {}); pendingPairingTarget.set({ id: saved.id, label: saved.label, reason: 'pairing' }); }
       else if (!appFlag('authExpired', false) && !appFlag('relayAuthFailed', false)) { await disconnectConnection().catch(() => {}); return t(connectErrorKey(failure)); }
     } finally { welcomeBusy.set(false); }
   },
-  onSubmitPassword: async password => { const target = pendingPasswordTarget(); if (target) await connectDirectFromWelcome({ id: target.id, url: target.url, label: target.label, password }); },
   onRenameConnection: (id, label) => runWelcomeAction(async () => {
     const editor = record(await native('connection.editor', { id }));
     const snapshot = connectionSnapshotFrom(await native('connection.rename', { id, version: text(editor.version), label: label.trim() }));
@@ -136,7 +120,7 @@ export const welcomeSharedProps: MobileConnectionWelcomeProps = {
 };
 
 export function ReauthorizeConnection(props: { edit: ConnectionEditorMutation }) {
-  const [form, setForm] = createStore({ link: '', url: props.edit.url ?? '', password: '', credential: '', label: props.edit.label, pending: false, scanning: false, error: '', pasteError: '', advanced: !!props.edit.url });
+  const [form, setForm] = createStore({ link: '', url: props.edit.url ?? '', credential: '', label: props.edit.label, pending: false, scanning: false, error: '', pasteError: '', advanced: !!props.edit.url });
   const busy = () => form.pending() || form.scanning();
   async function pasteLink() {
     if (busy()) return;
@@ -156,7 +140,7 @@ export function ReauthorizeConnection(props: { edit: ConnectionEditorMutation })
       if (nav.routes().at(-1) !== source || app.connection()?.id !== connectionID || !raw) return;
       const parsed = parseDirectOrPairingScan(raw);
       if (parsed.kind === 'pairing') await connect({ pairingLink: parsed.link, url: '' });
-      else if (parsed.kind === 'url') { setForm({ advanced: true, url: parsed.url }); await connect({ pairingLink: '', url: parsed.url }); }
+      else if (parsed.kind === 'url') setForm({ advanced: true, url: parsed.url, link: '', credential: '', error: t('mobile.connect.error.authRequired') });
       else setForm('error', t('mobile.connect.scan.invalid'));
     } catch (failure) { if (!isCameraScanCancelled(failure)) setForm('error', t(connectErrorKey(failure))); }
     finally { setForm('scanning', false); }
@@ -165,12 +149,13 @@ export function ReauthorizeConnection(props: { edit: ConnectionEditorMutation })
     if (form.pending() || (form.scanning() && !scanned)) return;
     setForm({ error: '', pasteError: '', pending: true });
     const activePairingLink = scanned?.pairingLink ?? form.link(), activeUrl = scanned?.url ?? form.url();
+    if (!activePairingLink && !form.credential().trim()) { setForm({ pending: false, error: t('mobile.connect.error.authRequired') }); return; }
     const target = activePairingLink ? scanConnectingLabel({ kind: 'pairing', link: activePairingLink }) : activeUrl ? scanConnectingLabel({ kind: 'url', url: activeUrl }) : null;
     if (scanned) scanConnecting.set({ label: target ?? (form.label().trim() || null) });
     try {
-      const snapshot = await native<ConnectionEditorSnapshot>('connection.connect', { id: props.edit.id, version: props.edit.version, pairingLink: activePairingLink, url: activeUrl, password: scanned ? '' : form.password(), token: scanned ? '' : form.credential(), label: form.label() });
+      const snapshot = await native<ConnectionEditorSnapshot>('connection.connect', { id: props.edit.id, version: props.edit.version, pairingLink: activePairingLink, url: activeUrl, token: activePairingLink ? '' : form.credential(), label: form.label() });
       snapshot.connections = connectionSnapshotFrom(snapshot).connections;
-      setForm({ link: '', password: '', credential: '' });
+      setForm({ link: '', credential: '' });
       if (snapshot.runtimeInvalidated === true) { await loadConnections({ forceReconnect: true }); nav.popToRoot(); void Promise.resolve(refresh()).catch(() => {}); }
       else { app.connections.set(snapshot.connections); nav.pop(2); }
     } catch (failure) { setForm('error', t(connectErrorKey(failure))); }
@@ -192,8 +177,7 @@ export function ReauthorizeConnection(props: { edit: ConnectionEditorMutation })
         <If when={form.advanced()}>
           <SettingsRow label={t('mobile.connect.url.label')} layout="stacked" separated><SettingsTextInput testID="server-url" fullWidth inputStyle={{ textAlign: 'left' }} value={form.url()} onChange={value => setForm({ url: value, error: '' })} keyboardType="url" autoCapitalize="none" autoCorrect={false} accessibilityLabel={t('mobile.connect.url.label')} /></SettingsRow>
           <SettingsRow label={t('mobile.instances.label.label')} separated><SettingsTextInput value={form.label()} onChange={value => setForm('label', value)} placeholder={t('mobile.instances.label.placeholder')} accessibilityLabel={t('mobile.instances.label.label')} /></SettingsRow>
-          <SettingsRow label={t('mobile.connect.password.label')} separated><SettingsTextInput testID="connection-password" masked value={form.password()} onChange={value => setForm({ password: value, error: '' })} accessibilityLabel={t('mobile.connect.password.label')} /></SettingsRow>
-          <SettingsRow label={t('mobile.connect.token.label')} separated><SettingsTextInput masked value={form.credential()} onChange={value => setForm({ credential: value, error: '' })} autoCapitalize="none" autoCorrect={false} accessibilityLabel={t('mobile.connect.token.label')} /></SettingsRow>
+          <SettingsRow label={t('mobile.connect.token.label')} separated><SettingsTextInput testID="connection-token" masked value={form.credential()} onChange={value => setForm({ credential: value, error: '' })} autoCapitalize="none" autoCorrect={false} accessibilityLabel={t('mobile.connect.token.label')} /></SettingsRow>
         </If>
       </SettingsGroup>
       <If when={app.connections().length > 0}><SettingsGroup label={t('mobile.connect.saved.title')}>
@@ -212,6 +196,6 @@ export function ReauthorizeConnection(props: { edit: ConnectionEditorMutation })
 export function AddConnectionPage(props: { route: Extract<Route, { kind: 'connect' }> }) {
   const controller = createWelcomeUiController();
   if (props.route.link) { controller.pairingLink.set(props.route.link); controller.panel.set('more'); }
-  cleanup(() => { pendingPasswordTarget.set(null); });
+  cleanup(() => { pendingPairingTarget.set(null); });
   return <NavPage title={t('mobile.connect.welcome.title')} headerBackTitle="" class="flex-1 bg-background"><MobileConnectionWelcome {...welcomeSharedProps} controller={controller} visible={() => nav.routes().at(-1) === props.route} /></NavPage>;
 }

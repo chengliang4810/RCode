@@ -43,12 +43,6 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         void retire(String connectionID, String authorizationID) throws Exception;
     }
 
-    /**
-     * Passkey management keeps a separate full UI-session cookie owner; on iOS that owner
-     * lives in PasskeyBridge's transport. Here it is reached through
-     * {@link PasskeyTransportSource} on the captured lease, so no credential handling moves
-     * out of the runtime.
-     */
     public interface StreamListener {
         void onOpen(int status, Map<String, String> headers);
         void onData(byte[] chunk);
@@ -103,7 +97,6 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
     private volatile boolean destroyed;
     private java.util.function.Consumer<Boolean> onInvalidate;
     private volatile AuthorizationRetired onAuthorizationRetired;
-    private final Map<String, PasskeyManagementSession> passkeySessions = new LinkedHashMap<>();
     private final Set<ConnectionEditorRetirement> failedRetirements = new LinkedHashSet<>();
     private final Set<ConnectionEditorRetirement> retiring = new LinkedHashSet<>();
     private final Object retirementLock = new Object();
@@ -729,7 +722,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         if (socket != null) directRequests.remove(socket);
     }
 
-    private final class Lease implements HostLease, PasskeyTransportSource, NotificationHostScope.Authorization,
+    private final class Lease implements HostLease, NotificationHostScope.Authorization,
             TerminalTransport.RawPost, VoiceRecognitionRuntime.RawUpload, VolcengineSpeechTicket.Source {
         private final ConnectionEditorConnection connection;
         private final int leaseGeneration;
@@ -751,11 +744,6 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
          * version; a legacy record without one stays null so receipt owners fail closed.
          */
         @Override public String authorizationID() { return connection.authorizationID; }
-
-        @Override public PasskeyTransport passkeyTransport() throws Exception {
-            return RuntimeBridge.this.passkeyTransport(
-                new HostAdmission(connection, leaseGeneration, RuntimeHostScope.fromLeaseScope(scope)));
-        }
 
         @Override public boolean isCurrent() {
             synchronized (cleanups) { if (retired) return false; }
@@ -1274,17 +1262,6 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         }
         RuntimeHostScope expected = args.get("expectedHost") == null ? null : RuntimeHostScope.parse(args.get("expectedHost"));
         HostAdmission admission = admit(expected, !"GET".equals(method));
-        if (isPasskeyManagement(path, method)) {
-            Object body = args.get("body");
-            if (body != null && !(body instanceof Map)) throw new PasskeyFailure(PasskeyFailure.INVALID);
-            PasskeyTransport transport = passkeyTransport(admission);
-            PasskeyTransport.Response response = transport.request(path, method, RuntimeBridgeJson.object(body));
-            if (response == null) throw new PasskeyFailure(PasskeyFailure.RESPONSE);
-            Map<String, Object> value = new LinkedHashMap<>();
-            value.put("status", response.status);
-            value.put("body", response.body);
-            return value;
-        }
         Request request = makeRequest(path, admission.connection, method, args.get("body"), false);
         boolean writesVoiceSettings = "PUT".equals(method) && Set.of("/api/voice/settings", "/api/voice/volcengine").contains(path);
         if (writesVoiceSettings) invalidateVoiceSettingsRead();
@@ -1829,30 +1806,14 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                 else if (!trimmedServerLabel.isEmpty()) label = trimmedServerLabel;
             } else {
                 url = ConnectionEditorRecords.origin(string(input, "url"));
-                Object password = args.get("password");
-                if (password instanceof String && !((String) password).isEmpty()) {
-                    ConnectionEditorConnection temporary = new ConnectionEditorConnection("", "", url, "", 0, null, null, null, null);
-                    Map<String, Object> session = new LinkedHashMap<>();
-                    session.put("password", password);
-                    session.put("issueClientToken", Boolean.TRUE);
-                    session.put("trustDevice", Boolean.TRUE);
-                    session.put("clientKind", "mobile");
-                    session.put("clientLabel", clientLabel());
-                    session.put("devicePlatform", "android");
-                    session.put("appVersion", appVersion);
-                    HostLease.JsonResponse response = exchange(
-                        makeRequest("/auth/session", temporary, "POST", session, true), temporary, null, attempt, scope);
-                    Map<String, Object> body = RuntimeBridgeJson.object(response.body);
-                    Object credential = body == null ? null : body.get("clientToken");
-                    if (response.status != 200 || !(credential instanceof String) || ((String) credential).isEmpty()) {
-                        throw new RuntimeBridgeFailure("unlock_failed", "设备解锁失败 (" + response.status + ")");
-                    }
-                    token = (String) credential;
-                }
+                if (token.trim().isEmpty()) throw new RuntimeBridgeFailure("auth_required", "请重新配对");
                 ConnectionEditorConnection candidate = new ConnectionEditorConnection("", label, url, token, 0, relay, null, null, null);
                 HostLease.JsonResponse settings = exchange(
                     makeRequest("/api/config/settings", candidate, "GET", null, false), candidate, pairingTunnel, attempt, scope);
                 checkAttempt(attempt, scope);
+                if (settings.status == 401 || settings.status == 403) {
+                    throw new RuntimeBridgeFailure("auth_required", "请重新配对");
+                }
                 if (settings.status != 200) {
                     throw new RuntimeBridgeFailure("host_unavailable", "无法访问设备 (" + settings.status + ")，请检查连接授权");
                 }
@@ -2301,99 +2262,6 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         }
     }
 
-    // ----------------------------------------------------------------- passkey management
-
-    /**
-     * Native management has a separate full UI-session cookie owner. It never promotes a
-     * client bearer, never uses Relay and never alters Host scope classification.
-     */
-    private PasskeyTransport passkeyTransport(HostAdmission admission) throws Exception {
-        final ConnectionEditorConnection connection = admission.connection;
-        if (connection.relay != null || connection.authorizationID == null) throw new PasskeyFailure(PasskeyFailure.LOCKED);
-        final RuntimeHostScope expected = admission.expectedHost;
-        final java.util.function.BooleanSupplier current = () -> {
-            try {
-                checkHost(connection, admission.generation, expected);
-                return true;
-            } catch (RuntimeBridgeFailure failure) {
-                return false;
-            }
-        };
-        final String key = connection.id + "\n" + connection.authorizationID;
-        final PasskeyManagementSession session;
-        synchronized (stateLock) {
-            checkHost(connection, admission.generation, expected);
-            PasskeyManagementSession existing = passkeySessions.get(key);
-            if (existing == null) {
-                java.net.URI origin = java.net.URI.create(connection.url.replaceAll("/+$", ""));
-                existing = new PasskeyManagementSession(origin, current,
-                    request -> passkeyExecute(connection, request));
-                passkeySessions.put(key, existing);
-            }
-            session = existing;
-        }
-        return new PasskeyTransport() {
-            private boolean cleaned;
-
-            @Override public java.net.URI origin() { return session.origin(); }
-
-            @Override public boolean isCurrent() { return current.getAsBoolean(); }
-
-            @Override public PasskeyTransport.Response request(String path, String method, Map<String, Object> body) throws Exception {
-                PasskeyManagementSession.Response response = session.request(path, method, body);
-                return new PasskeyTransport.Response(response.status, response.body);
-            }
-
-            @Override public void bind(Map<String, Object> options, String ceremony) throws Exception {
-                session.bind(options, ceremony);
-            }
-
-            @Override public void complete(String ceremony, String credential) throws Exception {
-                session.complete(ceremony, credential);
-            }
-
-            @Override public void cancel(String ceremony) { session.cancel(ceremony); }
-
-            @Override public void reset() throws Exception {
-                if (!cleaned) {
-                    if (!session.resetAcknowledged()) throw new PasskeyFailure(PasskeyFailure.RESET);
-                    // Before the first committed cleanup the captured lease must still be valid;
-                    // retries never remove a newly authorized connection.
-                    if (!current.getAsBoolean()) throw new PasskeyFailure(PasskeyFailure.CANCELLED);
-                    store.remove(connection.id);
-                    cleaned = true;
-                    synchronized (stateLock) { passkeySessions.remove(key); }
-                    session.retire();
-                    stop();
-                }
-                if (connection.authorizationID != null) {
-                    retireAuthorization(new ConnectionEditorRetirement(connection.id, connection.authorizationID));
-                }
-                for (ConnectionEditorRetirement pending : store.pendingAuthorizationRetirements()) {
-                    if (pending.connectionID.equals(connection.id) && pending.authorizationID.equals(connection.authorizationID)) {
-                        throw new PasskeyFailure(PasskeyFailure.CLEANUP);
-                    }
-                }
-            }
-
-            @Override public void onRetire(Runnable cleanup) { session.observeRetirement(cleanup); }
-        };
-    }
-
-    private PasskeyManagementSession.Response passkeyExecute(ConnectionEditorConnection connection,
-                                                             PasskeyManagementSession.Request request) throws Exception {
-        RuntimeBridgeHttp.Response response = readDirect(request.url, request.method, request.headers,
-            request.body, 1024 * 1024, 20000, null);
-        Map<String, Object> body;
-        if (response.data.length == 0) body = new LinkedHashMap<>();
-        else {
-            body = RuntimeBridgeJson.object(RuntimeBridgeJson.parse(
-                new String(response.data, java.nio.charset.StandardCharsets.UTF_8)));
-            if (body == null) throw new PasskeyFailure(PasskeyFailure.RESPONSE);
-        }
-        return new PasskeyManagementSession.Response(response.status, response.headerValues(), body);
-    }
-
     // ----------------------------------------------------------------- transport
 
     private static final class Request {
@@ -2420,7 +2288,6 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             if (".".equals(segment) || "..".equals(segment)) throw new RuntimeBridgeFailure("invalid_path", "无效的 Host API 路径");
         }
         boolean allowed = decoded.startsWith("/api/") || "/health".equals(decoded)
-            || (authentication && "/auth/session".equals(decoded))
             || (authentication && "/api/client-auth/pairing/redeem".equals(decoded))
             || (authentication && "/auth/url-token".equals(decoded));
         if (!allowed) throw new RuntimeBridgeFailure("invalid_path", "无效的 Host API 路径");
@@ -2643,20 +2510,17 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             tunnelsToClose.addAll(tunnels.values());
             tunnels.clear();
         }
-        List<PasskeyManagementSession> management = new ArrayList<>(passkeySessions.values());
-        passkeySessions.clear();
         var listener = onInvalidate;
-        return new RetiredResources(jobs, retired, tunnelsToClose, management, guiNetworkLeases,
+        return new RetiredResources(jobs, retired, tunnelsToClose, guiNetworkLeases,
                 listener == null ? null : () -> listener.accept(preserveAppearance));
     }
 
     private record RetiredResources(List<StreamJob> jobs, List<Lease> leases, List<RelayTunnel> tunnels,
-                                    List<PasskeyManagementSession> management, GuiNetworkLeases guiNetworkLeases,
+                                    GuiNetworkLeases guiNetworkLeases,
                                     Runnable invalidation) {
         void close() {
             guiNetworkLeases.revoke();
             for (RelayTunnel tunnel : tunnels) tunnel.close();
-            for (PasskeyManagementSession session : management) session.retire();
             for (StreamJob job : jobs) job.cancel();
             for (Lease lease : leases) lease.retire();
             if (invalidation != null) invalidation.run();
@@ -2769,18 +2633,5 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             items.add(new String[] {decodedName, decodedValue});
         }
         return items;
-    }
-
-    private static boolean isPasskeyManagement(String path, String method) {
-        if ("/auth/passkey/status".equals(path)) return "GET".equals(method);
-        if ("/auth/passkey/register/options".equals(path) || "/auth/passkey/register/verify".equals(path)
-                || "/api/auth/reset".equals(path)) {
-            return "POST".equals(method);
-        }
-        if ("/api/passkeys".equals(path)) return "GET".equals(method);
-        if (path.startsWith("/api/passkeys/") && "DELETE".equals(method)) {
-            return RuntimeHostText.identifier(path.substring("/api/passkeys/".length()));
-        }
-        return false;
     }
 }

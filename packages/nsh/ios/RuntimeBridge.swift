@@ -7,7 +7,6 @@ import NativeShell
 /// construction, connection persistence and lifecycle fences remain production code.
 @MainActor struct RuntimeHostIO {
     let json: (URLRequest, SavedConnection) async throws -> (Int, Any)
-    var managementJSON: ((URLRequest, SavedConnection) async throws -> (Int, [String: String], [String: Any]))? = nil
 }
 
 struct SpeechResourceResponse {
@@ -95,7 +94,6 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private var terminalResources: [UUID: () -> Void] = [:]
     private let hostAuthority = RuntimeHostAuthority()
     private var runtimeRequests: [UUID: Task<(Int, Any), Error>] = [:]
-    private var passkeySessions: [String: PasskeyManagementSession] = [:]
     var onInvalidate: ((_ preserveAppearance: Bool) -> Void)?
     /// Native-only exact old authorization cleanup. Never fired for ordinary
     /// invalidation, rename/select, background, or an uncommitted store write.
@@ -299,7 +297,6 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private func retireResources(preserveAppearance: Bool = false, keepTunnels: Bool = false) {
         wakeRetryWaiters()
         guiNetworkLeases.revoke()
-        let management = passkeySessions; passkeySessions.removeAll(); management.values.forEach { $0.retire() }
         generation += 1; connectionAttempt += 1; streams.values.forEach { $0.cancel() }; streams.removeAll(); streamTokens.removeAll()
         streamScopes.removeAll()
         chatStreamOwner = nil
@@ -396,7 +393,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
               let decoded = parts.percentEncodedPath.removingPercentEncoding,
               !decoded.contains("\\"), !decoded.contains("%"), !decoded.contains("//"),
               !decoded.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
-              (decoded.hasPrefix("/api/") || decoded == "/health" || (authentication && decoded == "/auth/session")),
+              (decoded.hasPrefix("/api/") || decoded == "/health"),
               authentication || (!decoded.hasPrefix("/api/client-auth") && decoded != "/api/auth" && !decoded.hasPrefix("/api/auth/")),
               let url = URL(string: path, relativeTo: connection.url)?.absoluteURL,
               url.scheme == connection.url.scheme, url.host == connection.url.host, url.port == connection.url.port else { throw NativeFailure.message("无效的 Host API 路径") }
@@ -563,12 +560,6 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let admission = try admit(expected, required: method != "GET")
         let connection = admission.connection
         if let route = URLComponents(string: path)?.path.lowercased(), route == "/api/hosts" || route.hasPrefix("/api/hosts/") { throw RuntimeHostScopeFailure.invalid }
-        if PasskeyWire.management(path, method) {
-            guard args["body"] == nil || args["body"] is [String: Any] else { throw PasskeyFailure.invalid }
-            let transport = try passkeyTransport(expectedHost: admission.expectedHost)
-            let (status, body) = try await transport.request(path, method, args["body"] as? [String: Any])
-            return ["status": status, "body": body]
-        }
         if path == "/api/voice/settings", method == "GET", args["body"] == nil {
             let (status, value) = try await scopedHostJSON(connection, scope: admission.generation, expectedHost: admission.expectedHost) {
                 let response = try await self.readVoiceSettings(connection)
@@ -619,57 +610,6 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         return try await task.value
     }
 
-    /// Native management has a separate full UI-session cookie owner. Never
-    /// promote a client bearer, use Relay, or alter Host scope classification.
-    func passkeyTransport(expectedHost: RuntimeHostScope) throws -> PasskeyTransport {
-        let admission = try admit(expectedHost, required: true), connection = admission.connection
-        guard connection.relay == nil, let authorization = connection.authorizationID else { throw PasskeyFailure.locked }
-        let key = connection.id + "\n" + authorization
-        let current = { [weak self] in
-            guard let self else { return false }
-            return (try? self.checkHost(connection, generation: admission.generation, expected: expectedHost)) != nil
-        }
-        let owner: PasskeyManagementSession
-        if let existing = passkeySessions[key] { owner = existing }
-        else {
-            owner = PasskeyManagementSession(origin: connection.url, current: current) { [weak self] request in
-                guard let self, current() else { throw CancellationError() }
-                // The test seam sees the constructed request, including absence of
-                // paired-client Authorization. Production reads bounded JSON only.
-                if let io = self.hostIO {
-                    if let management = io.managementJSON { return try await management(request, connection) }
-                    let (status, body) = try await io.json(request, connection)
-                    guard let body = body as? [String: Any] else { throw PasskeyFailure.response }
-                    return (status, [:], body)
-                }
-                let (response, data) = try await Self.boundedBytes(request, session: self.session, limit: 1024 * 1024)
-                guard current(), response.value(forHTTPHeaderField: "Content-Type")?.split(separator: ";").first?.lowercased() == "application/json",
-                      let body = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw PasskeyFailure.response }
-                var headers: [String: String] = [:]
-                for (key, value) in response.allHeaderFields { if let key = key as? String { headers[key] = String(describing: value) } }
-                return (response.statusCode, headers, body)
-            }
-            passkeySessions[key] = owner
-        }
-        var cleaned = false
-        return PasskeyTransport(origin: connection.url, isCurrent: current, request: owner.request, bind: owner.bind, complete: owner.complete, cancel: owner.cancel, reset: { [weak self] in
-            guard let self else { throw CancellationError() }
-            if !cleaned {
-                guard owner.resetAcknowledged else { throw PasskeyFailure.reset }
-                // Before the first committed cleanup the captured lease must still be
-                // valid; retries never remove a newly authorized connection.
-                guard current() else { throw CancellationError() }
-                try self.store.remove(connection.id)
-                cleaned = true; owner.retire(); self.passkeySessions.removeValue(forKey: key)
-                self.stop()
-            }
-            if let authorization = connection.authorizationID {
-                let retirement = try AuthorizationRetirement(connectionID: connection.id, authorizationID: authorization)
-                await self.retireAuthorization(retirement)
-            }
-            guard !self.store.pendingAuthorizationRetirements.contains(where: { $0.connectionID == connection.id && $0.authorizationID == connection.authorizationID }) else { throw PasskeyFailure.cleanup }
-        }, onRetire: owner.observeRetirement)
-    }
     /// Captured native admission, never the latest lease at dispatch time. All
     /// terminal HTTP/WS/SSE use this exact connection and its authorized Relay.
     func terminalTransport(expectedHost: RuntimeHostScope) throws -> TerminalTransport {
@@ -1707,23 +1647,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             else if !serverLabel.isEmpty { label = serverLabel }
         } else {
             url = try Self.origin(try string(input, "url"))
-            if let password = args["password"] as? String, !password.isEmpty {
-                let temporary = SavedConnection(id: "", label: "", url: url, token: "", lastUsedAt: 0)
-                let loginBody: [String: Any] = [
-                    "password": password,
-                    "issueClientToken": true,
-                    "trustDevice": true,
-                    "clientKind": "mobile",
-                    "clientLabel": "GCode Native iOS",
-                    "devicePlatform": "ios",
-                    "dedupeKey": Self.mobileDedupeKey(),
-                    "appVersion": Self.clientAppVersion,
-                ]
-                let (status, response) = try await send(makeRequest("/auth/session", connection: temporary, method: "POST", body: loginBody, authentication: true), connection: temporary)
-                try checkCurrent()
-                guard status == 200, let credential = (response as? [String: Any])?["clientToken"] as? String, !credential.isEmpty else { throw NativeFailure.message("unlock_failed") }
-                token = credential
-            }
+            guard !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw NativeFailure.message("auth_required") }
             let candidate = SavedConnection(id: "", label: label, url: url, token: token, lastUsedAt: 0, relay: relay)
             let (status, _) = try await send(makeRequest("/api/config/settings", connection: candidate), connection: candidate, tunnel: pairingTunnel)
             try checkCurrent()

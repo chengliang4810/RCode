@@ -98,7 +98,7 @@ export const settingsDict = {
   'settings.remoteDesktop.installed': 'Instalado',
   'settings.remoteDesktop.reinstall': 'Se necesita un instalador nuevo',
   'settings.remoteDesktop.failed': 'No se pudo completar la operación. Comprueba los permisos y vuelve a intentarlo. Si no se guarda la desactivación, el control remoto seguirá bloqueado durante esta ejecución.',
-  'settings.remoteDesktop.disabled': 'El escritorio remoto está desactivado en este Mac. Actívalo en Ajustes → Instancias remotas → Escritorio remoto y comprueba los permisos.',
+  'settings.remoteDesktop.disabled': 'El escritorio remoto está desactivado en el equipo remoto. Actívalo en Ajustes → Instancias remotas → Escritorio remoto y comprueba los permisos.',
   'settings.voice.volcengine.save': 'Guardar',
   'settings.voice.volcengine.saveFailed': 'No se pudo guardar. Tus cambios se conservan; vuelve a intentarlo.',
   'settings.voice.volcengine.loadFailed': 'No se pudieron cargar los ajustes de voz de este servidor.',

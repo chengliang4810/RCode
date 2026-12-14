@@ -534,7 +534,7 @@ macOS 桌面输入框长按听写时，500ms 阈值一到就用鼠标的最新�
 - workspace MCP 先打开 `NativeChatMcp`，不直接跳设置；系统 Sheet 真正打开且前台活跃后才读取该目录的 config 与 v2 `mcp.list`，两域独立保留成功结果，关闭不请求。每行开关读取实际 status，不乐观猜 connected；POST 结果未知/ACK 后回读失败时保留待核验状态，刷新只 GET，不自动重发。相同 Host 的关闭/重开或 lease 更换不丢该待核验状态；完整 Chat 销毁/杀进程后的 mutation journal 尚未持久化，不能宣称跨进程恢复。新增动作等待真实 dismiss completion 后进入同目录 `create:true` 的既有 MCP 编辑器。当前 UIKit 只读验收不切换用户 MCP 服务。
 - QuickJS 的 Intl 没有完整 IANA 数据。`schedule.dateContext` 从 captured Host scope 取得 Foundation 真实 offset/transition 表，JS 校验后将其作为 Luxon ZoneLike 交回现有 cron-parser；不切 UTC、不手写 cron 算法，也不猜范围外 offset。运行预览只在四个真实结果和格式化均成功后显示，失败保留完整异常链。该桥是只读本地计算，不创建或修改真实计划。
 - 远程桌面使用独立全屏原生路由，关闭回到原 Chat/Tab。原生层使用 captured Host/generation 的认证直连或同一授权 E2EE Relay WS 子流，JS 不持有 URL 凭据。iOS 和 Android 接收 Host 切到 JPEG 时发出的 `{"type":"transport","transport":"tunnel"}` 通知，在真实 Image 解码后 ACK 并进入可操作状态。NSH 通过这一兼容流接收画面，直连、Relay 和设备输入分别验收。
-- NSH macOS 桌面宿主内置原生远程桌面服务端（`desktop/native/macos_remote_desktop.m` + `desktop/src/remote_desktop.rs`）：主进程内直接通过 ScreenCaptureKit GPU 缩放采集 + Metal `CIContext` 硬件 JPEG 编码（单槽最新帧防积压、RTT/体积自适应画质、8 秒静默保活）+ Quartz `CGEvent` 输入注入，无需隐藏 Chromium 或外部 `input-helper` 子进程；通过一次性 32 字节票据认证的 loopback 二进制 TCP 通道直连 `local-server.mjs`，再由 `packages/gateway/src/domains/ops/remote-desktop.ts` 提供 `GET /api/remote-desktop` 与 `/api/remote-desktop/ws`（强制配对或密码认证、单会话互斥、设备撤销即时断开）。设置入口位于桌面「设置 → 远程实例 → 远程桌面」（`desktop-remote-desktop-section.tsx`），默认关闭且需授予屏幕录制与辅助功能权限后方可开启。
+- NSH macOS 桌面宿主内置原生远程桌面服务端（`desktop/native/macos_remote_desktop.m` + `desktop/src/remote_desktop.rs`）：主进程内直接通过 ScreenCaptureKit GPU 缩放采集 + Metal `CIContext` 硬件 JPEG 编码（单槽最新帧防积压、RTT/体积自适应画质、8 秒静默保活）+ Quartz `CGEvent` 输入注入，无需隐藏 Chromium 或外部 `input-helper` 子进程；通过一次性 32 字节票据认证的 loopback 二进制 TCP 通道直连 `local-server.mjs`，再由 `packages/gateway/src/domains/ops/remote-desktop.ts` 提供 `GET /api/remote-desktop` 与 `/api/remote-desktop/ws`（强制配对认证、单会话互斥、设备撤销即时断开）。设置入口位于桌面「设置 → 远程实例 → 远程桌面」（`desktop-remote-desktop-section.tsx`），默认关闭且需授予屏幕录制与辅助功能权限后方可开启。
 
 ## Wire contracts
 
@@ -635,7 +635,7 @@ iOS 和 Android 的缓冲 Relay GET 协商 gzip，解压后的单响应上限为
 
 队列取消未获权威确认前，不允许将编辑项重新发送。草稿恢复失败与写入失败分开重试，保留当前输入。Git status 失败不等于干净仓库；展开刷新失败保留前次列表，关闭时不构造每文件行。
 
-原生凭据只存于当前设备 Keychain。与移动 Web 一致，添加远程实例只接受配对链接/配对码（桌面端另支持 SSH），不提供按服务器地址直连；主动扫码读到配对码后立即发起连接。已保存的直连实例仍可切换，Host 要求密码时显示密码输入；粘贴链接仍需用户提交。首次启动收到配对深链时直接兑换，已有连接上的外部配对深链进入欢迎页的链接弹层确认。HTTP redirect 不转发 Authorization。配对兑换的一次性 secret 不写普通 Storage、日志或仓库。
+原生凭据只存于当前设备 Keychain。与移动 Web 一致，添加远程实例只接受配对链接/配对码（桌面端另支持 SSH），不提供按服务器地址直连；主动扫码读到配对码后立即发起连接。已保存的直连实例仍可切换，凭据失效时提示重新配对；粘贴链接仍需用户提交。首次启动收到配对深链时直接兑换，已有连接上的外部配对深链进入欢迎页的链接弹层确认。HTTP redirect 不转发 Authorization。配对兑换的一次性 secret 不写普通 Storage、日志或仓库。
 
 ## 完整验收范围与当前缺口
 
@@ -707,7 +707,7 @@ Android 与 iOS 的有意差异：
 | `projects-worktree-branches.ts` / `projects-worktree-form.ts` | 复用共享 `rankBranchesForQuery`，补齐多词、子序列缩写、`currentBranch` 与 `branchRecency` 排序 |
 | `transcript-search.ts` / `transcript-search-bar.tsx` | 对话内搜索（`chat-header.tsx` 菜单 `search` 与 `mod+f`/`escape` 快捷键）：按时间顺序遍历已加载消息、保持倒序 `<List>` `scrollToIndex` 行映射、聚焦高亮与循环上下条导航 |
 | `mobile-init-model.ts` + `ios/RuntimeBridge.swift` / `ios/QRScanner.swift` | 对齐 Relay 配对 pre-redeem `/health` 403 门控与带小数秒 ISO-8601 `expiresAt` 校验、`dedupeKey`/实版本号、全局 SSE 401/403 停重试（`authExpired`）与指数退避重置、区分冷启动 splash / 无 Tab 欢迎页 / 离线 / 配对失效横幅，以及二维码取消/无权限映射与粘贴入口 |
-| `mobile-welcome.tsx` / `native-startup.tsx` | 初始化视图：iOS／Android 系统开屏、授权缓存清理、已保存实例连接和网络恢复共用整窗正中的 120×120pt/dp Logo 画布。连接文案与恢复操作从中线下 84pt/dp 开始布局。加载 Logo 只动画透明度，和三个状态点一起尊重减少动画及前台生命周期。恢复页停止动画。欢迎页及连接历史的配对链接、密码和重命名表单分别用同一按钮/键盘提交处理。连接阶段和传输仍由既有 owner 决定。 |
+| `mobile-welcome.tsx` / `native-startup.tsx` | 初始化视图：iOS／Android 系统开屏、授权缓存清理、已保存实例连接和网络恢复共用整窗正中的 120×120pt/dp Logo 画布。连接文案与恢复操作从中线下 84pt/dp 开始布局。加载 Logo 只动画透明度，和三个状态点一起尊重减少动画及前台生命周期。恢复页停止动画。欢迎页及连接历史的配对链接和重命名表单分别用同一按钮/键盘提交处理。连接阶段和传输仍由既有 owner 决定。 |
 
 初始化以当前手机 `MobileApp.tsx`、`MobileConnectionWelcome.tsx` 和 `mobile-welcome.css` 为对照。`mobile-welcome-art.tsx` 使用单一原生 Shader：固定 14pt 点阵，两个高亮遮罩复用 Web 4.2s 的位置/尺寸关键帧，另有独立的 2.4s、0.6→1→0.6 透明度周期。Logo 和背景光晕静止，两个周期共用原生时钟，无 JS 逐帧更新。欢迎路由不可见、弹层/历史覆盖、扫码、后台时暂停；减少动态效果时使用首个遮罩位置和完整高亮。`mobile-welcome.test.ts` 在 Node VM 执行实际 TSX，覆盖这些暂停条件和回调，不证明 UIKit 绘制。
 
@@ -715,9 +715,9 @@ NSH headless 已测 402×874 的 Logo／状态位置、恢复返回欢迎页、�
 
 欢迎历史页不是 NavStack 路由，由欢迎页持有全屏 `Overlay`（与 Web 的 `MobileWindowMotion` 同层级）。单一原生进度控制横向位移、页面透明度及遮罩透明度；普通进退为 200ms、`cubic-bezier(0.32, 0.72, 0, 1)`。Web 的手势不是 UIKit 边缘 pop：可在页面内向右拖，超过 8pt 横向意图后接管；释放用 10% 宽度（限定 40–64pt）或 12pt 加 0.65pt/ms 的甩动阈值判定，按剩余距离续动（至少 80ms），取消回到原位。减少动态效果跳过补间。退场完成前隐藏并锁住下层欢迎控件；菜单先消费后退，选项 Sheet 从「连接历史」进入时等实际 `onClose`，欢迎页被覆盖或退役后废弃旧动效完成。头部返回、叠层后退及手势共享同一关闭逻辑。
 
-欢迎页和历史页共用欢迎入口专用底部 `Overlay`，承载链接、密码、重命名、删除和配对过期表单。按移动 Web 的 `MobileResizableSheet fitContent`、`MobileWindowMotion` 与同设备截图校正：手机宽度贴边、16pt 顶角、内容定高，宽屏最大 512pt；空表单按 25pt 横向内边距、42pt 输入、48pt 连接按钮和 52pt 历史行布局。正文允许自然折行。向下拖正文只能从滚动顶部开始，输入触摸保留给输入框；手柄支持扩展／收起与下拖关闭，复用 Web 的高度吸附判定。所有关闭入口都受忙态限制。软键盘由 `env(keyboard-inset-height)` 抬升容器，内层只缩滚动区；聚焦字段在空间缩小时就近滚入可视区。下层在退场完成前保持不可操作、对辅助技术隐藏；弹层挂载后将无障碍焦点移到标题，退出后回到来源按钮或历史页。
+欢迎页和历史页共用欢迎入口专用底部 `Overlay`，承载链接、重命名、删除和配对过期表单。按移动 Web 的 `MobileResizableSheet fitContent`、`MobileWindowMotion` 与同设备截图校正：手机宽度贴边、16pt 顶角、内容定高，宽屏最大 512pt；空表单按 25pt 横向内边距、42pt 输入、48pt 连接按钮和 52pt 历史行布局。正文允许自然折行。向下拖正文只能从滚动顶部开始，输入触摸保留给输入框；手柄支持扩展／收起与下拖关闭，复用 Web 的高度吸附判定。所有关闭入口都受忙态限制。软键盘由 `env(keyboard-inset-height)` 抬升容器，内层只缩滚动区；聚焦字段在空间缩小时就近滚入可视区。下层在退场完成前保持不可操作、对辅助技术隐藏；弹层挂载后将无障碍焦点移到标题，退出后回到来源按钮或历史页。
 
-连接历史使用透明的 iOS 系统导航栏。已保存设备的连接失败按连接 ID 暂存，首页最近设备与历史行共用右侧错误标记，图标为红色实心圆内嵌白色感叹号。点按感叹号打开锚定提示，点击设备行或首页继续按钮可重连。重试和删除清除对应设备的旧错误。扫码、链接及密码表单的错误提示使用普通前景色。
+连接历史使用透明的 iOS 系统导航栏。已保存设备的连接失败按连接 ID 暂存，首页最近设备与历史行共用右侧错误标记，图标为红色实心圆内嵌白色感叹号。点按感叹号打开锚定提示，点击设备行或首页继续按钮可重连。重试和删除清除对应设备的旧错误。扫码和链接表单的错误提示使用普通前景色。
 
 首屏 `canScanQr` 使用已有原生能力 owner 提供的布尔值；未注入时维持既有扫码入口。不可扫码时，首屏没有历史实例就把「使用连接链接」作为主按钮，历史页和过期配对只保留链接入口。暗色简中无扫码使用实机基线校正 48pt 主按钮、正文和次按钮字号及间距；实际 UIKit 字形与视觉位置仍需用同设备复拍验证。
 

@@ -20,7 +20,7 @@ import java.util.Map;
  * main-thread replies, dp conversion and a small deterministic JSON codec.
  *
  * Bridges owned by this file's owner are constructed directly; the runtime,
- * resource, terminal, desktop, voice, passkey and notification bridges belong to
+ * resource, terminal, desktop, voice and notification bridges belong to
  * the other files of this package and are adopted through their uniform
  * (Activity, HostLeaseProvider, NshView) shape. Bridge classes without the small
  * `Bridge` interface are reached reflectively, so one missing optional lifecycle
@@ -60,7 +60,6 @@ public final class NativeHandlers {
     private ResourceWebPreviewBridge webPreview;
     private TerminalBridge terminal;
     private RemoteDesktopBridge remoteDesktop;
-    private PasskeyBridge passkeys;
     private AuthorizationCacheCleanupBridge cacheCleanup;
     private boolean installed;
     private AttachmentBridge attachments;
@@ -109,8 +108,6 @@ public final class NativeHandlers {
         add(reflective(terminal));
         remoteDesktop = new RemoteDesktopBridge(activity, leases, view);
         add(reflective(remoteDesktop));
-        passkeys = new PasskeyBridge(activity, leases, view);
-        passkeys.install();
         notifications = new NotificationBridge(activity, leases, view);
         if (runtime instanceof RuntimeBridge) {
             final RuntimeBridge bridge = (RuntimeBridge) runtime;
@@ -174,7 +171,6 @@ public final class NativeHandlers {
         invalidated = true;
         if (terminal != null) terminal.shutdown();
         if (remoteDesktop != null) remoteDesktop.shutdown();
-        if (passkeys != null) passkeys.invalidate();
         if (cacheCleanup != null) cacheCleanup.invalidate();
         if (resources != null) resources.shutdown();
         if (webPreview != null) webPreview.shutdown();
@@ -212,7 +208,6 @@ public final class NativeHandlers {
         foreground = value;
         if (voice != null) voice.setForeground(value);
         if (webPreview != null) webPreview.setForeground(value);
-        if (passkeys != null) passkeys.setForeground(value);
         for (Bridge bridge : bridges) {
             if (bridge instanceof Foreground) {
                 try {

@@ -398,8 +398,6 @@ final class HistoryProductionHost {
             if scenario == "normal" || appearanceProfile != nil { settings["diffLayoutPreference"] = diffLayout; record("synthetic-layout-read", ["diffLayoutPreference": diffLayout]) }
             return ok(settings)
         case "/api/config/themes": try r.expect("GET"); return ok(["themes": []])
-        case "/auth/passkey/status": try r.expect("GET"); record("lazy-passkey-status-read"); return ok(["enabled": false])
-        case "/api/passkeys": try r.expect("GET"); record("lazy-passkey-list-read"); return ok(["passkeys": []])
         case "/api/gcode/session-index": try r.expect("GET"); return ok(["available": true, "directories": [["directory": Self.directory, "sessions": [session], "hasMore": false]]])
         case "/api/gcode/assistants/snapshot":
             try r.expect("GET")

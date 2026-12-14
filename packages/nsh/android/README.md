@@ -86,7 +86,7 @@ APK 内容：`classes.dex`（本包 Java + `nsh.aar` 的 `classes.jar`）、
 
 `MainActivity` 装配全部 Bridge（含其他文件的 `RuntimeBridge`、`Resource*`、
 `Terminal*`、`RemoteDesktop*`、`VoiceRecognition*`、
-`Passkey*`、`Notification*`、`AuthorizationCacheCleanup*`），
+`Notification*`、`AuthorizationCacheCleanup*`），
 `RuntimeBridge.setOnInvalidate` 把失效原因交给 `NativeHandlers`。`onResume/onPause` 转
 `setForeground`，仅退役外观请求的 revision，已绘制的主题继续显示。`TerminalBridge` 负责终端传输，NSH `Terminal` 组件负责渲染。
 Host 换代仅停止失效的语音录音，退后台停止当前录音。语音桥持续服务同一 Activity，只有 Activity 销毁才注销音频路由监听并关闭工作线程池。远程桌面与终端桥遵循同一生命周期：`invalidate()` 仅结束当前会话并允许重新建立，`shutdown()` 才在 Activity 销毁时标记不可用、注销网络监听并关闭线程池；`RelayTunnel` 为 `/api/remote-desktop/ws` 提供有界 32 条 / 1 MiB 队列，以承接真实 Host 在 `fallback` 抵达前的 `ready`/`offer`/ICE 突发消息。
@@ -105,10 +105,6 @@ Host 换代仅停止失效的语音录音，退后台停止当前录音。语音
 
 普通文件和 HTTPS localhost 沿用既有资源预览路径。这个动态入口覆盖单个 HTTP origin。非回环 HTML 预览通过离线固定 SHA-256 的 `libs/androidx-webkit-1.12.1-classes.jar`（`ProxyController`）与 `GuiNetworkGateway` / `GuiNetworkLeases` 装配回环 SOCKS5 代理，经本地或远程目标的 `/api/gui-network/ws`（直连或独立 E2EE Relay）访问 Host 视角网络（含 `http://` iframe、内网与 localhost 及 WebSocket）；最后一份租约释放、切 Host 或退后台时关闭监听并清除代理覆盖，不支持 `PROXY_OVERRIDE` 时回退直连 HTTPS。
 
-Passkey 的 RP 校验读取 manifest meta-data
-`com.jimuqu.gcode.nsh.associatedDomains`（逗号分隔 `webcredentials:<host>`）。
-构建时设置 `GCODE_WEBCREDENTIALS_DOMAINS="example.com,login.example.com"` 注入；
-未设置则不写该 meta-data，passkey 明确返回 `passkey_associated_domain_required`。
 
 ## 明确 unsupported / 受限项
 
@@ -158,10 +154,9 @@ javac --release 17 -d /tmp/nsh-bindings \
   tests/native-input-bindings/Main.java
 java -cp /tmp/nsh-bindings Main
 
-# notifications / passkeys (platform-free policy classes only)
+# notifications (platform-free policy classes only)
 rm -rf /tmp/nsh-policy && mkdir -p /tmp/nsh-policy
 javac --release 17 -sourcepath src -d /tmp/nsh-policy tests/notification-policy/Main.java && java -cp /tmp/nsh-policy Main
-javac --release 17 -sourcepath src -d /tmp/nsh-policy tests/passkey-policy/Main.java && java -cp /tmp/nsh-policy Main
 
 # terminal / remote desktop / voice recognition（见各自 run.sh）
 sh packages/nsh/android/tests/realtime-io/run.sh
@@ -175,7 +170,6 @@ sh packages/nsh/android/tests/resources-preview/run.sh
 | `tests/attachment-receipt` | assistant/uploadId 校验、percent-encoding、SHA-256、prepare→PUT→GET→ACK→DELETE、retiring fence、journal 64 上限/CAS/损坏存储 |
 | `tests/native-input-bindings` | spellcheck 只在非 composition 时启用、retire 恢复、替换与 stale generation；AX binding 写入/让权/回滚/替换/单行拒绝 |
 | `tests/notification-policy` | 通知 admission、receipt/TTL、CAS、retirement、后台 SSE 解析、指数退避、流配置/目标解析、external 点击收件箱与直连/中继故障分类 |
-| `tests/passkey-policy` | passkey policy、会话隔离与单次尝试证明 |
 | `tests/realtime-io` | 终端协议/渲染、远程桌面几何、语音识别的纯逻辑 |
 | `tests/resources-preview` | 资源路由/MIME/上限、回环代理 |
 

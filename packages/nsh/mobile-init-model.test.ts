@@ -34,7 +34,7 @@ describe('mobile initialization state machine & connect error mapping', () => {
     expect(connectErrorKey(new Error('host_mismatch'))).toBe('mobile.connect.error.unreachable');
     expect(connectErrorKey(new Error('pairing_failed'))).toBe('mobile.connect.error.authRequired');
     expect(connectErrorKey(new Error('auth_required'))).toBe('mobile.connect.error.authRequired');
-    expect(connectErrorKey(new Error('unlock_failed'))).toBe('mobile.connect.error.passwordFailed');
+    expect(connectErrorKey(new Error('pairing_failed'))).toBe('mobile.connect.error.authRequired');
     expect(connectErrorKey(new Error('invalid_url'))).toBe('mobile.connect.error.invalidUrl');
     expect(connectErrorKey(new Error('camera_denied'))).toBe('mobile.connect.scan.permissionDenied');
     expect(connectErrorKey(new Error('camera_permission_denied'))).toBe('mobile.connect.scan.permissionDenied');

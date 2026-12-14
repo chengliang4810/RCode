@@ -98,7 +98,7 @@ export const settingsDict = {
   'settings.remoteDesktop.installed': 'Installed',
   'settings.remoteDesktop.reinstall': 'New installer required',
   'settings.remoteDesktop.failed': 'Could not complete the operation. Check permissions and try again. If turning off could not be saved, remote control stays blocked for this app run.',
-  'settings.remoteDesktop.disabled': 'Remote desktop is off on this Mac. Enable it in Settings → Remote instances → Remote desktop and complete the permission checks.',
+  'settings.remoteDesktop.disabled': 'Remote desktop is off on the host computer. Enable it in Settings → Remote Instances → Remote desktop and complete the permission checks.',
   'settings.voice.volcengine.save': 'Save',
   'settings.voice.volcengine.saveFailed': 'Save failed. Your changes are retained; try again.',
   'settings.voice.volcengine.loadFailed': 'Could not load speech settings from this server.',

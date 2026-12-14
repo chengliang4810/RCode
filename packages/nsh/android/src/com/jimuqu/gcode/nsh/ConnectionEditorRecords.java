@@ -108,8 +108,6 @@ public final class ConnectionEditorRecords {
         }
         Object pairing = input.get("pairingLink");
         if (pairing instanceof String && !((String) pairing).isEmpty()) return;
-        Object password = input.get("password");
-        if (password instanceof String && !((String) password).isEmpty()) return;
         Object token = input.get("token");
         if (!(token instanceof String) || ((String) token).isEmpty() || previous.relay != null) {
             throw new ConnectionEditorFailure(ConnectionEditorFailure.PAIRING_REQUIRED);

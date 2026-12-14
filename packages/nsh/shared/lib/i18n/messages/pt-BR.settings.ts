@@ -98,7 +98,7 @@ export const settingsDict = {
   'settings.remoteDesktop.installed': 'Instalado',
   'settings.remoteDesktop.reinstall': 'Novo instalador necessário',
   'settings.remoteDesktop.failed': 'Não foi possível concluir a operação. Verifique as permissões e tente novamente. Se não for possível salvar a desativação, o controle remoto continuará bloqueado nesta execução.',
-  'settings.remoteDesktop.disabled': 'A área de trabalho remota está desativada neste Mac. Ative em Configurações → Instâncias remotas → Área de trabalho remota e verifique as permissões.',
+  'settings.remoteDesktop.disabled': 'A área de trabalho remota está desativada no computador remoto. Ative em Configurações → Instâncias remotas → Área de trabalho remota e verifique as permissões.',
   'settings.voice.volcengine.save': 'Salvar',
   'settings.voice.volcengine.saveFailed': 'Não foi possível salvar. Suas alterações foram mantidas; tente novamente.',
   'settings.voice.volcengine.loadFailed': 'Não foi possível carregar as configurações de voz deste servidor.',

@@ -30,7 +30,7 @@ const CONNECT_ERROR_KEYS: Readonly<Record<string, I18nKey>> = {
   invalid_pairing: 'mobile.connect.link.invalid', pairing_expired: 'mobile.connect.pairing.expired',
   pairing_unreachable: 'mobile.connect.error.unreachable', host_unavailable: 'mobile.connect.error.unreachable',
   host_mismatch: 'mobile.connect.error.unreachable', pairing_failed: 'mobile.connect.error.authRequired',
-  auth_required: 'mobile.connect.error.authRequired', unlock_failed: 'mobile.connect.error.passwordFailed',
+  auth_required: 'mobile.connect.error.authRequired',
   invalid_url: 'mobile.connect.error.invalidUrl', camera_denied: 'mobile.connect.scan.permissionDenied',
   camera_permission_denied: 'mobile.connect.scan.permissionDenied', camera_unavailable: 'mobile.connect.scan.unsupported',
 };

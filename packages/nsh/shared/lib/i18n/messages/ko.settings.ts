@@ -98,7 +98,7 @@ export const settingsDict = {
   'settings.remoteDesktop.installed': '설치됨',
   'settings.remoteDesktop.reinstall': '새 설치 프로그램 필요',
   'settings.remoteDesktop.failed': '작업을 완료하지 못했습니다. 권한을 확인하고 다시 시도하세요. 끄기 상태를 저장하지 못해도 이번 실행 중에는 원격 제어를 차단합니다.',
-  'settings.remoteDesktop.disabled': '이 Mac의 원격 데스크톱이 꺼져 있습니다. “설정 → 원격 인스턴스 → 원격 데스크톱”에서 권한을 확인하고 켜세요.',
+  'settings.remoteDesktop.disabled': '원격 컴퓨터의 원격 데스크톱이 꺼져 있습니다. “설정 → 원격 인스턴스 → 원격 데스크톱”에서 권한을 확인하고 켜세요.',
   'settings.voice.volcengine.save': '저장',
   'settings.voice.volcengine.saveFailed': '저장하지 못했습니다. 변경 사항은 유지됩니다. 다시 시도하세요.',
   'settings.voice.volcengine.loadFailed': '이 서버의 음성 설정을 불러올 수 없습니다.',

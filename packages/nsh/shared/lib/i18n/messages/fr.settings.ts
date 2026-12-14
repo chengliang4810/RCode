@@ -98,7 +98,7 @@ export const settingsDict = {
   'settings.remoteDesktop.installed': 'Installé',
   'settings.remoteDesktop.reinstall': 'Nouvel installateur requis',
   'settings.remoteDesktop.failed': 'L’opération n’a pas abouti. Vérifiez les autorisations et réessayez. Si la désactivation ne peut pas être enregistrée, le contrôle à distance reste bloqué pour cette exécution.',
-  'settings.remoteDesktop.disabled': 'Le bureau à distance est désactivé sur ce Mac. Activez-le dans Réglages → Instances distantes → Bureau à distance et vérifiez les autorisations.',
+  'settings.remoteDesktop.disabled': 'Le bureau à distance est désactivé sur cet ordinateur. Activez-le dans Réglages → Instances distantes → Bureau à distance et vérifiez les autorisations.',
   'settings.voice.volcengine.save': 'Enregistrer',
   'settings.voice.volcengine.saveFailed': 'Échec de l’enregistrement. Vos modifications sont conservées ; réessayez.',
   'settings.voice.volcengine.loadFailed': 'Impossible de charger les paramètres vocaux de ce serveur.',

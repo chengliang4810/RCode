@@ -98,7 +98,7 @@ export const settingsDict = {
   'settings.remoteDesktop.installed': 'インストール済み',
   'settings.remoteDesktop.reinstall': '新しいインストーラーが必要',
   'settings.remoteDesktop.failed': '操作を完了できませんでした。権限を確認して再試行してください。無効化の保存に失敗しても、今回の起動中はリモート操作を拒否します。',
-  'settings.remoteDesktop.disabled': 'この Mac のリモートデスクトップは無効です。「設定 → リモートインスタンス → リモートデスクトップ」で権限を確認し、有効にしてください。',
+  'settings.remoteDesktop.disabled': '接続先のパソコンのリモートデスクトップは無効です。「設定 → リモートインスタンス → リモートデスクトップ」で権限を確認し、有効にしてください。',
   'settings.voice.volcengine.save': '保存',
   'settings.voice.volcengine.saveFailed': '保存に失敗しました。変更は保持されています。再試行してください。',
   'settings.voice.volcengine.loadFailed': 'このサーバーの音声設定を読み込めませんでした。',

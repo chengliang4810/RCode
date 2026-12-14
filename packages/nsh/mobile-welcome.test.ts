@@ -233,7 +233,6 @@ describe('MobileConnectionWelcome & WelcomeHistoryPage parity', () => {
       onScanQr: vi.fn(async () => {}),
       onRedeemPairing: vi.fn(async () => {}),
       onConnectSaved: vi.fn(async () => {}),
-      onSubmitPassword: vi.fn(async () => {}),
       onRenameConnection: vi.fn(async () => true),
       onRemoveConnection: vi.fn(async () => true),
     };
@@ -333,7 +332,6 @@ describe('MobileConnectionWelcome & WelcomeHistoryPage parity', () => {
       onScanQr: vi.fn(async () => {}),
       onRedeemPairing,
       onConnectSaved: vi.fn(async () => {}),
-      onSubmitPassword: vi.fn(async () => {}),
       onRenameConnection: vi.fn(async () => true),
       onRemoveConnection: vi.fn(async () => true),
     };
@@ -389,7 +387,6 @@ describe('MobileConnectionWelcome & WelcomeHistoryPage parity', () => {
       onScanQr: vi.fn(async () => {}),
       onRedeemPairing: vi.fn(async () => {}),
       onConnectSaved,
-      onSubmitPassword: vi.fn(async () => {}),
       onRenameConnection: vi.fn(async () => true),
       onRemoveConnection: vi.fn(async () => true),
     };
@@ -415,12 +412,12 @@ describe('MobileConnectionWelcome & WelcomeHistoryPage parity', () => {
     expect(mocks.timing).not.toHaveBeenCalled();
   });
 
-  test('Connection History marks only tapped row busy or failed, opens rename/remove sheets cleanly, and supports pairing/password pending sheets', async () => {
+  test('Connection History marks only tapped row busy or failed, opens rename/remove sheets cleanly, and supports pending re-pairing', async () => {
     const { MobileConnectionWelcome, createWelcomeUiController } = loadWelcome();
     const controller = createWelcomeUiController();
     const isBusy = makeSignal(false);
     const error = makeSignal<string | null>(null);
-    const pendingConnection = makeSignal<{ id: string; label: string; reason: 'pairing' | 'password' } | null>(null);
+    const pendingConnection = makeSignal<{ id: string; label: string; reason: 'pairing' } | null>(null);
     let finishConnection!: (message?: string) => void;
     const onConnectSaved = vi.fn(() => new Promise<string | undefined>(resolve => { finishConnection = resolve; }));
     const onCancelPending = vi.fn(() => pendingConnection.set(null));
@@ -438,7 +435,6 @@ describe('MobileConnectionWelcome & WelcomeHistoryPage parity', () => {
       onScanQr: vi.fn(async () => {}),
       onRedeemPairing: vi.fn(async () => {}),
       onConnectSaved,
-      onSubmitPassword: vi.fn(async () => {}),
       onRenameConnection,
       onRemoveConnection,
     };
@@ -496,18 +492,6 @@ describe('MobileConnectionWelcome & WelcomeHistoryPage parity', () => {
     (findByTestId(tree, 'welcome-pairing-use-link')?.props.onPress as () => void)();
     expect(onCancelPending).toHaveBeenCalledTimes(1);
 
-    // Password sheet calls cancel cleanly
-    pendingConnection.set({ id: 'z', label: 'Recent device', reason: 'password' });
-    tree = render();
-    const password = findByTestId(tree, 'welcome-password-input');
-    expect(password?.props.autoComplete).toBe('current-password');
-    (password?.props.onSubmit as () => void)();
-    expect(props.onSubmitPassword).not.toHaveBeenCalled();
-    (password?.props.onChange as (event: { value: string }) => void)({ value: 'fixture' });
-    (password?.props.onSubmit as () => void)();
-    expect(props.onSubmitPassword).toHaveBeenCalledWith('fixture');
-    (findByTestId(tree, 'welcome-password-cancel')?.props.onPress as () => void)();
-    expect(onCancelPending).toHaveBeenCalledTimes(2);
-    expect(controller.password()).toBe('');
+    expect(controller.panel()).toBe('more');
   });
 });
