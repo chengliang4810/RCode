@@ -65,7 +65,14 @@ function inputFixture(kind: 'editor' | 'input' | 'supporting', domain = 'skills.
     nativeDensity: () => ({ scale: 1, settings: { multiline: { padding: 12 }, control: { padding: 8 }, inputWidth: 160 } }),
     settingsType: () => labelType, settingsBorder: () => 'border', settingsInteraction: () => 'hover', t: (key: string) => key,
   };
-  const textInput = new Script(compile(declaration('settings-controls.tsx', 'SettingsTextInput') + '\nSettingsTextInput;')).runInNewContext(environment);
+  const controls = source('settings-controls.tsx');
+  const helpers = new Set(['parseHex', 'toHex', 'blend', 'opaqueHex', 'compositeOver', 'withAlpha', 'mixOpaque', 'luma',
+    'deriveCardColor', 'resolveSettingsPalette', 'readToken', 'readDark', 'settingsPalette', 'settingsInputSurface', 'SettingsTextInput']);
+  const surface = controls.statements.filter(node => ts.isFunctionDeclaration(node)
+    ? helpers.has(node.name?.text ?? '')
+    : ts.isVariableStatement(node) && node.declarationList.declarations.some(d => helpers.has(d.name.getText(controls))));
+  const textInput = new Script(compile([...surface.map(node => node.getText(controls)), 'SettingsTextInput;'].join('\n')))
+    .runInNewContext({ ...environment, nativeAppearance: undefined });
   Object.assign(environment, { SettingsTextInput: textInput, readOnly: () => false, domain,
     value: () => contents.value, locked: () => false, anchor: () => () => {}, reveal: () => {},
     target: (_id: string, content: () => unknown) => content(),
@@ -74,7 +81,18 @@ function inputFixture(kind: 'editor' | 'input' | 'supporting', domain = 'skills.
     state: { busy: () => false },
   });
   let code: string;
-  if (kind === 'editor') code = declaration('settings-collections.tsx', 'editor') + `\neditor(${JSON.stringify(domain + '.' + key)}, ${JSON.stringify(key)}, "title");`;
+  if (kind === 'editor') {
+    const tree = source('settings-collections.tsx');
+    let call: ts.CallExpression | undefined;
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && node.expression.getText(tree) === 'editor' && node.arguments.length >= 2 &&
+        ts.isStringLiteral(node.arguments[1]) && node.arguments[1].text === key) call = node;
+      ts.forEachChild(node, visit);
+    };
+    visit(tree);
+    if (!call) throw new Error(`Missing editor field ${key}`);
+    code = declaration('settings-collections.tsx', 'editor') + '\n' + call.getText(tree);
+  }
   else if (kind === 'input') code = declaration('settings-collections.tsx', 'input') + `\ninput(${JSON.stringify(key)}, "title", true, true);`;
   else {
     const tree = source('settings-skill-files.tsx'); let expression = '';
@@ -128,8 +146,10 @@ it.each([['agents', 'description'], ['commands', 'description'], ['skills.instal
   expect(input.props.style).toMatchObject({ fontSize: labelType.fontSize, fontFamily: labelType.fontFamily });
 });
 
-it.each([['agents', 'system'], ['commands', 'template']])('%s/%s editor follows the device editor font', (domain, key) => {
+it.each([['agents', 'prompt'], ['commands', 'template']])('%s/%s editor follows the device editor font', (domain, key) => {
   boundary.device = { codeFontSize: 200, editorFontSize: 32 };
   const { input } = inputFixture('editor', domain, key);
+  expect(input.props.multiline).toBe(true);
+  expect(input.props.testID).toBe(`settings-${key}`);
   expect(input.props.style).toMatchObject({ fontFamily: 'Canonical Mono', fontSize: 32, lineHeight: 48 });
 });

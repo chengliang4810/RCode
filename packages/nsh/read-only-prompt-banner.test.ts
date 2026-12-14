@@ -217,7 +217,7 @@ describe('DesktopChat read-only subagent composer column', () => {
       /testID="read-only-prompt-banner"[\s\S]*?\.\.\.desktopGlassComposerStyle\(DESKTOP_GEOMETRY\.composerRadius\)/,
     );
     expect(chatSource).toMatch(
-      /testID="read-only-prompt-open-settings"[\s\S]*?desktopOpenSettings\(\{\s*page:\s*'chat',\s*target:\s*'chat\.subagent-read-only-banner'\s*\}\)/,
+      /testID="read-only-prompt-open-settings"[\s\S]*?desktopOpenSettings\(\{\s*page:\s*'general',\s*target:\s*'chat\.subagent-read-only-banner'\s*\}\)/,
     );
     expect(chatSource).toMatch(
       /testID="read-only-prompt-banner"[\s\S]*?<If when=\{chat\.busy\(\)\}>[\s\S]*?<DesktopComposerStopButton size=\{28\} \/>/,

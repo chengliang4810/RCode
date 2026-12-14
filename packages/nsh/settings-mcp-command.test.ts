@@ -12,6 +12,9 @@ import * as collectionsCore from './settings-collections-core';
 import * as collectionOperations from './settings-collection-operations';
 import * as collectionJSONC from './settings-collection-jsonc';
 import * as settingsSearch from './settings-search-core';
+import * as promptCommands from './prompt-commands';
+import * as magicState from './settings-magic-state';
+import * as magicDefaults from './settings-magic-defaults';
 
 type Node = { type: unknown; props: Record<string, unknown>; children: unknown[] };
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -94,6 +97,9 @@ it('preserves trailing and blank newlines in MCP multiline command input and att
     './settings-collections-core': collectionsCore,
     './settings-collection-operations': collectionOperations,
     './settings-search-core': settingsSearch,
+    './prompt-commands': promptCommands,
+    './settings-magic-state': magicState,
+    './settings-magic-defaults': magicDefaults,
     
     './settings-collection-jsonc': collectionJSONC,
     './settings-collection-kv': { SettingsCollectionKV: 'SettingsCollectionKV' },
@@ -103,7 +109,6 @@ it('preserves trailing and blank newlines in MCP multiline command input and att
     './native-sheet': { NativeSheet: 'NativeSheet' },
     './settings-providers': { SettingsProviders: 'SettingsProviders' },
     './settings-skill-files': { SettingsSkillFiles: 'SettingsSkillFiles' },
-    './settings-permissions': { SettingsPermissions: 'SettingsPermissions', SettingsSavedPermissions: 'SettingsSavedPermissions' },
     './settings-mcp-live': { SettingsMcpLive: 'SettingsMcpLive' },
     
     
@@ -138,6 +143,9 @@ it('preserves trailing and blank newlines in MCP multiline command input and att
   modules['./glass-surface'] = { hasMacGlass: () => false };
   modules['./desktop-theme'] = {};
   modules['./settings-controls'] = evaluate('./settings-controls.tsx');
+  modules['./settings-target'] = evaluate('./settings-target.tsx');
+  modules['./settings-system-command'] = evaluate('./settings-system-command.tsx');
+  modules['./settings-magic-prompts'] = evaluate('./settings-magic-prompts.tsx');
   const { SettingsCollection } = evaluate<typeof import('./settings-collections')>('./settings-collections.tsx');
 
   const renderTree = SettingsCollection({ page: 'mcp', create: true, onOpen: () => {}, onBack: () => {} } as never) as unknown as Node;
@@ -169,11 +177,13 @@ it('preserves trailing and blank newlines in MCP multiline command input and att
   const eachKeys = () => collectNodes(renderTree)
     .filter(n => n.type === 'Each' && Array.isArray(n.props.of) && typeof n.props.key === 'function')
     .map(n => (n.props.of as unknown[]).map(n.props.key as (item: unknown) => string));
-  expect(eachKeys()).toEqual([
-    ['clientId', 'clientSecret', 'scope', 'redirectUri'],
-    ['environment', 'headers'],
-  ]);
+  const connectionFields = () => collectNodes(renderTree)
+    .filter(n => ['settings-url', 'settings-timeout'].includes(String(n.props.testID)))
+    .map(n => n.props.testID);
+  expect(connectionFields()).toEqual(['settings-url', 'settings-timeout']);
+  expect(eachKeys()).toEqual([['environment', 'headers']]);
   (typeRendered!.props.onChange as (event: { value: string }) => void)({ value: 'local' });
+  expect(connectionFields()).toEqual([]);
   expect(eachKeys()).toEqual([['environment']]);
   expect(commandInput()?.props.value).toBe(command);
 

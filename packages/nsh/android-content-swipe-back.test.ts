@@ -40,10 +40,13 @@ describe('Android content-wide interactive swipe-back SDK patch', () => {
     expect(sdkScript).toContain('ensureLowerSized(lower)');
     expect(sdkScript).toContain('mounter.hideKeyboardIn(upper)');
     expect(sdkScript).toContain('abortContentSwipe()');
-    expect(sdkScript).toContain('protected boolean drawChild(Canvas canvas, View child, long drawingTime)');
-    // Transition depth scrim must stay pure solid drawRect without blur or offscreen saveLayer.
-    const drawChild = extractMethod(sdkScript, 'protected boolean drawChild(Canvas canvas, View child, long drawingTime)');
-    expect(drawChild).not.toMatch(/saveLayer|BlurMaskFilter|RenderEffect|setShadowLayer/);
+    const stack = sdkScript.split(/^  edit\('/m).filter(part => part.startsWith('crates/nsh-platform-android/java/com/longbridge/nsh/StackBox.java')).join('\n');
+    const start = extractMethod(stack, 'private void startContentSwipe(MotionEvent e, int index)');
+    const update = extractMethod(stack, 'private void updateContentSwipe(float dragX)');
+    expect(start).toMatch(/slideLayer\(lower\);\s+slideLayer\(upper\);\s+place\(lower, upper, 0f, getWidth\(\), false\);/);
+    expect(update).toContain('place(shown.get(shown.size() - 2), top(), swipeDragX / w, w, false);');
+    expect(update).toContain('invalidate();');
+    expect(stack).not.toMatch(/saveLayer|BlurMaskFilter|RenderEffect|setShadowLayer/);
   });
 
   test('executes production Java commit and duration heuristics directly via JDK', () => {

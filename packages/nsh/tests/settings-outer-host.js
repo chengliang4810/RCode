@@ -115,6 +115,7 @@ export function createHost({ nativePicker = false } = {}) {
     }
     if (path === '/api/behavior/agents-md') {
       if (method === 'PUT') {
+        if (behaviorDocumentReadbackMissed) throw new Error('Readback retry must not rewrite the document');
         if (body.revision !== String(documentWrites)) throw new Error('Behavior document revision mismatch');
         documentOnlyReadback = true;
         documentWrites++;

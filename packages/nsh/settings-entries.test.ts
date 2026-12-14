@@ -24,14 +24,13 @@ describe('streamlined NSH settings entries contract', () => {
     ]);
   });
 
-  it('normalizes legacy page IDs without breaking MCP entity editing', () => {
-    expect(normalizeSettingsPage('appearance')).toBe('general');
-    expect(normalizeSettingsPage('chat')).toBe('general');
-    expect(normalizeSettingsPage('notifications')).toBe('notifications');
-    expect(normalizeSettingsPage('voice')).toBe('voice');
+  it('preserves current pages and routes only the MCP root to the server list', () => {
+    for (const { page } of SETTINGS_ENTRIES) expect(normalizeSettingsPage(page)).toBe(page);
+    for (const page of ['projects', 'archived-sessions', 'assistants', 'usage-insights', 'skills.installed'] as const) {
+      expect(normalizeSettingsPage(page)).toBe(page);
+    }
     expect(normalizeSettingsPage('mcp')).toBe('mcp-servers');
     expect(normalizeSettingsPage('mcp', { hasEntity: true })).toBe('mcp');
     expect(normalizeSettingsPage('mcp', { create: true })).toBe('mcp');
-    expect(normalizeSettingsPage('plugins')).toBe('plugins');
   });
 });

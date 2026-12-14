@@ -17,7 +17,7 @@ function fixtureHost() {
 describe('isolated Bot/Voice fake bridge with no URL globals (not QuickJS)', () => {
   it('accepts only exact route/query/method and supplied real directory', () => {
     const send = fixtureHost();
-    expect(send('/api/config?location%5Bdirectory%5D=%2Fworkspace%2Factual').body).toEqual([{ type: 'document', info: { model: 'not-used/model' } }]);
+    expect(send('/api/config?location%5Bdirectory%5D=%2Fworkspace%2Factual').body).toEqual({ model: 'configured/model#high' });
     expect(send('/api/config/catalog/providers').status).toBe(200);
     expect(send('/api/config/catalog/providers?directory=%2Fworkspace%2Factual').status).toBe(200);
     expect(send('/api/dictation/status?provider=local').body.provider).toBe('local');
