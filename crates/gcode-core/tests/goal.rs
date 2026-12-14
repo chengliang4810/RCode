@@ -125,10 +125,20 @@ async fn goal_continues_then_completes_with_evidence_and_reopens() -> io::Result
     let app = Arc::new(app);
     let id = app.sessions.create(&dir.0)?.header().id.clone();
     assert_eq!(get(&app, &id).await?, Value::Null);
+    app.skill_request(
+        "PUT",
+        "/api/config/commands/goal/instructions",
+        &json!({"text":"先运行验证再报告"}),
+    )
+    .unwrap()?;
     let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
         let (stream, req) = receive(&listener)?;
         assert!(req["tools"].to_string().contains("update_goal"));
         let prompt = req["messages"][0]["content"].as_str().unwrap();
+        assert!(prompt.contains("先运行验证再报告"));
+        assert!(!prompt.contains(gcode_coding_agent::GOAL_INSTRUCTIONS));
+        assert!(prompt.contains("Active user goal: 检查文件"));
+        assert!(prompt.contains("update_goal"));
         let advertised: Vec<_> = prompt
             .split_once("<tools>\n")
             .unwrap()
@@ -150,6 +160,10 @@ async fn goal_continues_then_completes_with_evidence_and_reopens() -> io::Result
         respond(stream, json!({"content":"检查中"}))?;
         let (stream, req) = receive(&listener)?;
         assert!(req["messages"].to_string().contains("检查中"));
+        assert!(req["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("先运行验证再报告"));
         let args = json!({"status":"complete","reason":"验证通过"});
         respond(
             stream,

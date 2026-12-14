@@ -106,8 +106,8 @@ impl Goal {
         self.reason = Some(reason.into());
         self.updated_at = now();
     }
-    pub(crate) fn prompt(&self) -> String {
-        format!("Active user goal: {}\nContinue working until this objective is verified. Use update_goal with status complete and concrete evidence when finished. Use paused and a reason if blocked. Do not declare success based on partial progress. Round {} of {}.",self.objective,self.rounds+1,self.max_rounds)
+    pub(crate) fn prompt(&self, instructions: &str) -> String {
+        format!("Active user goal: {}\n{instructions}\nUse update_goal with status complete and concrete evidence when finished. Use paused and a reason if blocked. Round {} of {}.",self.objective,self.rounds+1,self.max_rounds)
     }
     pub(crate) fn advance(&mut self, text: &str) {
         self.rounds = self.rounds.saturating_add(1);

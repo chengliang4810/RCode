@@ -264,7 +264,10 @@ impl<'a> Run<'a> {
                 emit(Event::HookError(error));
             }
             check()?;
-            if let Some(prompt) = self.progress.prompt_for_tools(!req.tools.is_empty()) {
+            if let Some(prompt) = self
+                .progress
+                .prompt_for_tools(!req.tools.is_empty(), &self.control.plan_instructions)
+            {
                 req.system.push('\n');
                 req.system.push_str(&prompt);
             }
@@ -273,8 +276,11 @@ impl<'a> Run<'a> {
                 if final_step || disabled {
                     req.system.push_str("Active user goal: ");
                     req.system.push_str(&g.objective);
+                    req.system.push('\n');
+                    req.system.push_str(&self.control.goal_instructions);
                 } else {
-                    req.system.push_str(&g.prompt());
+                    req.system
+                        .push_str(&g.prompt(&self.control.goal_instructions));
                 }
             }
             if !hooks.context.is_empty() {

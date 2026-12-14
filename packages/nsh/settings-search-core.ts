@@ -1,4 +1,4 @@
-import { magicCommands } from './prompt-commands';
+import { magicCommands, systemCommands } from './prompt-commands';
 import type { I18nKey } from './shared/lib/i18n/messages/en';
 
 type SearchPage =
@@ -58,6 +58,9 @@ export function prepareCollectionSearchTarget(page: string, target?: string): { 
 
 export const settingsSearchItems: readonly SettingsSearchItem[] = [
   ...collectionSearchItems,
+  ...systemCommands.map(({ name, title }): SettingsSearchItem => ({
+    page: 'commands', id: '/' + name, title, keywords: `/${name} system command 系统命令 提示词`,
+  })),
   ...magicCommands.map(({ name, label }): SettingsSearchItem => ({
     page: 'commands', id: '/' + name, title: `settings.magicPrompts.sidebar.item.${label}`, keywords: `/${name} slash command 内置命令 指令`,
   })),

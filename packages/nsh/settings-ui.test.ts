@@ -188,6 +188,42 @@ test('native Magic Prompts saves, reloads, resets one block and resets all using
   expect(result.status, result.stdout + result.stderr).toBe(0);
 }, 60_000);
 
+test.each(['ios', 'macos'] as const)('system commands isolate strategies, preserve failed edits and reset each command (%s)', platform => {
+  const steps = [
+    'await app.press("id:fixture-commands");',
+    'await app.waitFor("text:System Commands");',
+    'await app.press("text:/plan");',
+    'await app.waitFor("id:system-command-text");',
+    'expect(app.value("id:system-command-text")).toBe("Default plan");',
+    'expect(app.shows("id:settings-entity-delete")).toBe(false);',
+    'expect(app.enabled("id:system-command-reset")).toBe(false);',
+    'await app.type("id:system-command-text", "Custom plan");',
+    'const edited = app.value("id:system-command-text");',
+    'await app.press("label:Save");',
+    'await app.waitFor("text:HTTP 409: System command conflict");',
+    'expect(app.value("id:system-command-text")).toBe(edited);',
+    'await app.press("label:Save");',
+    'await app.waitUntil(() => app.enabled("id:system-command-reset"));',
+    'await app.back();',
+    'await app.press("text:/goal");',
+    'await app.waitFor("id:system-command-text");',
+    'expect(app.value("id:system-command-text")).toBe("Default goal");',
+    'await app.type("id:system-command-text", "Custom goal");',
+    'await app.press("label:Save");',
+    'await app.waitUntil(() => app.enabled("id:system-command-reset"));',
+    'await app.press("id:system-command-reset");',
+    'await app.waitUntil(() => app.value("id:system-command-text") === "Default goal");',
+    'await app.back();',
+    'await app.press("text:/plan");',
+    'await app.waitFor("id:system-command-text");',
+    'expect(app.value("id:system-command-text")).toBe(edited);',
+    'await app.press("id:system-command-reset");',
+    'await app.waitUntil(() => app.value("id:system-command-text") === "Default plan");',
+  ];
+  const result = runSettingsEngineFixture(directory, 'settings-test-app.tsx', 'tests/settings-host.js', steps, 60_000, [], platform);
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+}, 70_000);
+
 test('built-in commands open their own prompt editors without global reset', () => {
   const steps = ['await app.press("id:fixture-commands");'];
   for (const { name, prompt } of magicCommands) {

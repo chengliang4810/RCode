@@ -8,6 +8,8 @@ import { nativeCodeTextViewStyles } from './appearance';
 import { nativeEditorTextStyle } from './native-editor-style';
 import { Icon } from './Icon';
 import type { I18nKey } from './shared/lib/i18n/messages/en';
+import { systemCommands } from './prompt-commands';
+import { SystemCommandEditor } from './settings-system-command';
 import { commandPromptEntries } from './settings-magic-state';
 import { MagicPromptsEditor } from './settings-magic-prompts';
 import { record, text, type Row } from './model';
@@ -56,6 +58,8 @@ const parsePosInt = (raw: unknown) => { const n = Number(raw); if (!Number.isSaf
 
 export function SettingsCollection(props: Props) {
   if (props.page === 'commands' && !props.create) {
+    const system = systemCommands.find(item => '/' + item.name === (props.entity ?? props.target));
+    if (system) return <SystemCommandEditor {...props} command={system} />;
     const command = commandPromptEntries.find(item => item.entity === (props.entity ?? props.target));
     if (command) return <MagicPromptsEditor entry={command} registerHeader={props.registerHeader} />;
   }
@@ -265,11 +269,14 @@ export function SettingsCollection(props: Props) {
 
   const collectionGroups = (): { label?: string; items: Row[] }[] => {
     const cfg = GROUP_CONFIG[domain];
+    const system = domain === 'commands' ? systemCommands.filter(command =>
+      s.rows().some(row => row.isBuiltIn === true && row.name === command.name)
+    ).map(command => ({ id: '/' + command.name, name: '/' + command.name, description: t(command.title), isBuiltIn: true })) : [];
     const items = domain === 'commands' ? [
       ...commandPromptEntries.map(entry => ({ id: entry.entity, name: entry.entity, isBuiltIn: true, description: t(`settings.magicPrompts.sidebar.item.${entry.label}`) })),
-      ...s.rows().filter(row => !row.isBuiltIn || !commandPromptEntries.some(command => command.name === text(row.name).toLowerCase())),
+      ...s.rows().filter(row => !row.isBuiltIn || !systemCommands.some(command => command.name === row.name) && !commandPromptEntries.some(command => command.name === text(row.name).toLowerCase())),
     ] : s.rows();
-    return cfg ? [{ label: t(cfg[0]), items: items.filter(cfg[2]) }, { label: t(cfg[1]), items: items.filter(i => !cfg[2](i)) }].filter(g => g.items.length > 0) : items.length ? [{ label: undefined, items }] : [];
+    return cfg ? [{ label: t('settings.commands.sidebar.section.system'), items: system }, { label: t(cfg[0]), items: items.filter(cfg[2]) }, { label: t(cfg[1]), items: items.filter(i => !cfg[2](i)) }].filter(g => g.items.length > 0) : items.length ? [{ label: undefined, items }] : [];
   };
   const canManageRows = ['agents', 'commands', 'skills.installed'].includes(domain), hasScope = (creating || domain === 'agents');
   const nameField = (label: I18nKey) => <SettingsRow label={t(label)}><SettingsTextInput accessibilityLabel={t(label)} value={s.name()} disabled={!creating || locked()} autoCapitalize="none" autoCorrect={false} onChange={n => { if (!locked()) setS('name', n); }} /></SettingsRow>;

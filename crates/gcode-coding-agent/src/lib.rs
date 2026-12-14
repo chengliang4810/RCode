@@ -51,7 +51,11 @@ pub struct Queue {
     pub accepting: bool,
 }
 
+pub const GOAL_INSTRUCTIONS: &str = "Continue working until this objective is verified. Do not declare success based on partial progress.";
+
 pub struct Control {
+    pub plan_instructions: String,
+    pub goal_instructions: String,
     pub response_style: Option<String>,
     pub contact_parts: Option<serde_json::Value>,
     pub initial_goal: Option<goal::Goal>,
@@ -73,6 +77,8 @@ impl Control {
             agent: String::new(),
             role_prompt: String::new(),
             step_limit: None,
+            plan_instructions: gcode_progress::PLAN_INSTRUCTIONS.into(),
+            goal_instructions: GOAL_INSTRUCTIONS.into(),
             response_style: None,
             contact_parts: None,
             initial_goal: None,

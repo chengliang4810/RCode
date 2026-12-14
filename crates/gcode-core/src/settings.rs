@@ -441,11 +441,60 @@ impl Application {
         Ok(response)
     }
 
-    pub(super) fn response_style(&self) -> Result<Option<String>> {
+    pub(super) fn command_instructions(
+        &self,
+        name: &str,
+        method: &str,
+        body: &Value,
+    ) -> Result<Value> {
+        let (key, default) = match name {
+            "plan" => ("planInstructions", gcode_progress::PLAN_INSTRUCTIONS),
+            "goal" => ("goalInstructions", gcode_coding_agent::GOAL_INSTRUCTIONS),
+            _ => return Err(invalid()),
+        };
+        let _guard = lock(&WRITES)?;
+        let path = self.home.join(".gcode/settings.json");
+        let mut data = read(&path)?;
+        match method {
+            "GET" => (),
+            "PUT" => {
+                let text = body["text"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty() && s.encode_utf16().count() <= 20_000)
+                    .ok_or_else(invalid)?;
+                if text == default {
+                    data.remove(key);
+                } else {
+                    data.insert(key.into(), json!(text));
+                }
+            }
+            "DELETE" => {
+                data.remove(key);
+            }
+            _ => return Err(invalid()),
+        }
+        if method != "GET" {
+            write(&path, &data)?;
+        }
+        let saved = data.get(key).and_then(Value::as_str);
+        Ok(json!({"text":saved.unwrap_or(default),"overridden":saved.is_some()}))
+    }
+
+    pub(super) fn configure_prompts(
+        &self,
+        control: &mut super::Control,
+        first: bool,
+    ) -> Result<()> {
         let _guard = lock(&WRITES)?;
         let settings = read(&self.home.join(".gcode/settings.json"))?;
-        if settings.get("responseStyleEnabled") != Some(&Value::Bool(true)) {
-            return Ok(None);
+        if let Some(text) = settings.get("planInstructions").and_then(Value::as_str) {
+            control.plan_instructions = text.into();
+        }
+        if let Some(text) = settings.get("goalInstructions").and_then(Value::as_str) {
+            control.goal_instructions = text.into();
+        }
+        if !first || settings.get("responseStyleEnabled") != Some(&Value::Bool(true)) {
+            return Ok(());
         }
         let preset = settings
             .get("responseStylePreset")
@@ -460,7 +509,8 @@ impl Application {
         } else {
             style_preset(preset)
         };
-        Ok(style.map(str::to_owned))
+        control.response_style = style.map(str::to_owned);
+        Ok(())
     }
 
     pub fn default_delivery(&self) -> Result<Delivery> {

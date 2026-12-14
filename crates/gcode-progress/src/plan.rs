@@ -3,22 +3,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
-const PLAN_PROMPT: &str = r#"[PLAN MODE ACTIVE]
-You are in plan mode - a read-only exploration mode for safe code analysis.
-
-Restrictions:
-- Built-in edit and write tools are disabled
-- Other currently active tools remain available
-- Use only read-only commands with the bash tool
-
-Create a detailed numbered plan under a "Plan:" header:
-
-Plan:
-1. First step description
-2. Second step description
-...
-
-Do NOT attempt to make changes - just describe what you would do."#;
+pub const PLAN_INSTRUCTIONS: &str =
+    "Explore the relevant code and create a detailed plan before making changes.";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -107,16 +93,20 @@ impl Progress {
     }
 
     pub fn prompt(&self) -> Option<String> {
-        self.prompt_for_tools(true)
+        self.prompt_for_tools(true, PLAN_INSTRUCTIONS)
     }
 
-    pub fn prompt_for_tools(&self, available: bool) -> Option<String> {
+    pub fn prompt_for_tools(&self, available: bool, instructions: &str) -> Option<String> {
         match self.mode {
             PlanMode::Normal => None,
-            PlanMode::Explore if !available => Some(
-                "[PLAN MODE ACTIVE]\nCreate a detailed numbered plan under a \"Plan:\" header:\n\nPlan:\n1. First step description\n2. Second step description\n...\n\nDo NOT attempt to make changes - just describe what you would do.".into(),
-            ),
-            PlanMode::Explore => Some(PLAN_PROMPT.into()),
+            PlanMode::Explore => {
+                let tools = if available {
+                    "Built-in edit and write tools are disabled. Use only read-only commands with the bash tool.\n"
+                } else {
+                    ""
+                };
+                Some(format!("[PLAN MODE ACTIVE]\n{instructions}\n\n{tools}Do NOT attempt to make changes. Return numbered steps under a \"Plan:\" header:\nPlan:\n1. First step description\n2. Second step description"))
+            }
             PlanMode::Execute => {
                 let remaining = self
                     .steps

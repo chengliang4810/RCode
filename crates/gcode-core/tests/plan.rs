@@ -1,7 +1,7 @@
 mod common;
 use common::{receive, respond, Project};
 use gcode_coding_agent::Event;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{io, sync::Arc, time::Duration};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -82,7 +82,7 @@ async fn plan_turn(
     listener: &std::net::TcpListener,
     mut payload: serde_json::Value,
     allow_changes: bool,
-) -> io::Result<String> {
+) -> io::Result<(String, String)> {
     payload["id"] = json!(gcode_sessions::new_message_id()?);
     let endpoint = if payload.get("name").is_some() {
         "command"
@@ -130,7 +130,10 @@ async fn plan_turn(
         tokio::time::timeout(Duration::from_secs(8), recv.recv()).await?,
         Some((None, false))
     );
-    Ok(user["content"].to_string())
+    Ok((
+        user["content"].to_string(),
+        body["messages"][0]["content"].as_str().unwrap().to_owned(),
+    ))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -272,12 +275,41 @@ async fn explicit_plan_and_confirmation_survive_structured_skill_expansion() -> 
     let app = Arc::new(app);
     let id = app.sessions.create(&dir.0)?.header().id.clone();
     app.skill_request("POST","/api/config/skills/review",&json!({"scope":"user","description":"Code review","instructions":"Review the current files."})).unwrap()?;
+    let route = "/api/config/commands/plan/instructions";
+    let default = app.skill_request("GET", route, &Value::Null).unwrap()?;
+    assert_eq!(default["overridden"], false);
+    for bad in [json!("   "), json!(123), json!("x".repeat(20_001))] {
+        assert!(app
+            .skill_request("PUT", route, &json!({"text":bad}))
+            .unwrap()
+            .is_err());
+    }
+    let saved = app
+        .skill_request("PUT", route, &json!({"text":"先列出待验证的假设"}))
+        .unwrap()?;
+    assert_eq!(saved["overridden"], true);
+    assert_eq!(
+        app.skill_request("GET", route, &Value::Null).unwrap()?,
+        saved
+    );
     let with_skill = |text: &str| json!({"text":text,"skills":[{"id":"review"}]});
-    let request = plan_turn(&app, &id, &listener, with_skill("/plan 检查项目"), false).await?;
+    let (request, system) =
+        plan_turn(&app, &id, &listener, with_skill("/plan 检查项目"), false).await?;
     assert!(request.contains("Review the current files."));
     assert!(request.contains("检查项目"));
-    let request = plan_turn(&app, &id, &listener, with_skill("/plan confirm"), true).await?;
+    assert!(!request.contains("先列出待验证的假设"));
+    assert!(system.contains("先列出待验证的假设"));
+    assert!(system.contains("Plan:"));
+    assert!(!system.contains(gcode_progress::PLAN_INSTRUCTIONS));
+    assert_eq!(
+        app.skill_request("DELETE", route, &Value::Null).unwrap()?,
+        default
+    );
+    let (request, system) =
+        plan_turn(&app, &id, &listener, with_skill("/plan confirm"), true).await?;
     assert!(request.contains("Review the current files."));
+    assert!(!system.contains("先列出待验证的假设"));
+    assert!(system.contains("[DONE:n]"));
     assert_eq!(
         std::fs::read_to_string(dir.0.join("approved.txt"))?,
         "approved"
@@ -304,7 +336,7 @@ async fn expanded_template_cannot_confirm_plan_on_behalf_of_user() -> io::Result
         false,
     )
     .await?;
-    let expanded = plan_turn(
+    let (expanded, _) = plan_turn(
         &app,
         &id,
         &listener,

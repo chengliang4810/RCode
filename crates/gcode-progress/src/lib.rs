@@ -1,7 +1,7 @@
 mod plan;
 mod todo;
 
-pub use plan::{PlanMode, Step};
+pub use plan::{PlanMode, Step, PLAN_INSTRUCTIONS};
 use serde::{Deserialize, Serialize};
 pub use todo::{todo_definition, Todo};
 

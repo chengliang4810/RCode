@@ -4,6 +4,8 @@ export function createHost() {
   const scope = settingsEngineFixtureScope('settings-ui-fixture');
   let attempts = 0;
   let firstBody;
+  const instructions = new Map();
+  let rejectSystemWrite = true;
   let savedTemplate = 'Original review template';
   let magicAttempts = 0;
   let magicResets = 0;
@@ -53,7 +55,17 @@ export function createHost() {
       } else throw new Error('Unexpected Magic prompt method');
       return { status: 200, body: { version: 1, overrides: { ...magicOverrides } } };
     }
-    if (input.path === '/api/command?location%5Bdirectory%5D=%2Fnative%2Fproject' && input.method === 'GET') return { status: 200, body: { data: [{ name: 'review', description: attempts ? `Read-back save attempts: ${attempts}` : 'Review a change', template: savedTemplate }] } };
+    const system = /^\/api\/config\/commands\/(plan|goal)\/instructions$/.exec(input.path);
+    if (system) {
+      const id = system[1];
+      if (input.method === 'PUT') {
+        if (rejectSystemWrite) { rejectSystemWrite = false; return { status: 409, body: { error: 'System command conflict' } }; }
+        instructions.set(id, input.body.text);
+      } else if (input.method === 'DELETE') instructions.delete(id);
+      else if (input.method !== 'GET') throw new Error('Unexpected command mutation');
+      return { status: 200, body: { text: instructions.get(id) ?? 'Default ' + id, overridden: instructions.has(id) } };
+    }
+    if (input.path === '/api/command?location%5Bdirectory%5D=%2Fnative%2Fproject' && input.method === 'GET') return { status: 200, body: { data: [{ name: 'plan', isBuiltIn: true }, { name: 'goal', isBuiltIn: true }, { name: 'review', description: attempts ? `Read-back save attempts: ${attempts}` : 'Review a change', template: savedTemplate }] } };
     if (input.path === '/api/config/commands/review?directory=%2Fnative%2Fproject' && input.method === 'PATCH') {
       if (Object.keys(input.body).join(',') !== 'template' || typeof input.body.template !== 'string' || !input.body.template.includes('Native edited review')) throw new Error('Command editor did not send its native draft');
       attempts++;

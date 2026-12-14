@@ -266,6 +266,12 @@ impl Application {
         {
             return None;
         }
+        if let Some(name) = base
+            .strip_prefix("config/commands/")
+            .and_then(|tail| tail.strip_suffix("/instructions"))
+        {
+            return Some(self.command_instructions(name, method, body));
+        }
         let dir = url::form_urlencoded::parse(q.as_bytes())
             .find(|(k, v)| {
                 matches!(k.as_ref(), "directory" | "location[directory]") && !v.is_empty()

@@ -6,13 +6,13 @@ pub mod file_actions;
 pub mod generate;
 pub mod runtime_log;
 pub use gcode_ai::settings::speech_vault;
+mod checked_file;
 pub mod mcp;
 pub mod prompt;
 pub mod realtime;
 mod roles;
 pub mod schedule_api;
 pub mod session_layout;
-mod checked_file;
 pub mod settings;
 pub mod skills;
 pub mod transfer;
@@ -262,7 +262,8 @@ impl Application {
             .map(|input| input.session_selection.clone());
         let mut role = None;
         if let Some(job) = dispatch {
-            let scheduled = self.resolve_role(&s.session.header().cwd, s.session.selected_agent())?;
+            let scheduled =
+                self.resolve_role(&s.session.header().cwd, s.session.selected_agent())?;
             if matches!(job.task.session, SessionPolicy::Continue(_)) {
                 session_selection = Some(self.session_model(&s.session).await?);
             }
@@ -338,11 +339,10 @@ impl Application {
         let (provider, model_id, level) = session_selection
             .unwrap_or_else(|| (s.connection.clone(), s.model.clone(), s.effort.clone()));
         drop(settings);
-        if dispatch.is_none() && !s.session.branch().iter().any(|entry| {
+        let first = dispatch.is_none() && !s.session.branch().iter().any(|entry| {
             matches!(&entry.body, Body::Message { message } if message["role"] == "user")
-        }) {
-            control.response_style = self.response_style()?;
-        }
+        });
+        self.configure_prompts(&mut control, first)?;
         if let Some(input) = initial {
             control.initial_id = Some(input.id);
             control.initial_goal = input.goal;
