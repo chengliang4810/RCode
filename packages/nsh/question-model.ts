@@ -11,7 +11,6 @@ export const questionScope = (request: Pick<QuestionRequest, 'sessionID' | 'id'>
 const pickStrings = <K extends string>(row: Row, keys: readonly K[]) =>
   Object.fromEntries(keys.flatMap(k => typeof row[k] === 'string' ? [[k, row[k] as string]] : [])) as Partial<Record<K, string>>;
 
-/** Mirrors Web `questionRequestFromFormProperties`: only official question-tool forms become question cards. */
 export function questionFromForm(form: Row): QuestionRequest | null {
   if (!isQuestionForm(form)) return null;
   const id = text(form.id), sessionID = text(form.sessionID);
@@ -22,7 +21,8 @@ export function questionFromForm(form: Row): QuestionRequest | null {
     const options = list(field.options).map(o => pickStrings(o, ['label', 'value', 'description']));
     return [{ key, ...(field.custom === false ? { custom: false } : {}), ...pickStrings(field, ['type', 'title', 'description']), ...(options.length ? { options } : {}) }];
   });
-  return questionRequestFromForm({ id, sessionID, title: typeof form.title === 'string' ? form.title : undefined, ...(fields.length ? { fields } : {}), metadata: record(form.metadata) });
+  if (!fields.length || fields.length !== list(form.fields).length) return null;
+  return questionRequestFromForm({ id, sessionID, fields, metadata: record(form.metadata) });
 }
 
 export const activeQuestionIndex = (draft: QuestionDraft, count: number) =>
@@ -72,5 +72,4 @@ export const answerDisplay = (draft: QuestionDraft, index: number): string =>
 export const isRecommended = (label: string) => /\(recommended\)/i.test(label);
 /** The card shows a localized badge for the marker; the submitted answer keeps the original label. */
 export const optionTitle = (label: string) => label.replace(/\s*\(recommended\)/i, '').trim() || label;
-export const isQuestionRequestNotFound = (error: unknown): boolean =>
-  record(error).status === 404 || /Question(?:\.)?NotFoundError|Question request not found/i.test(error instanceof Error ? error.message : typeof error === 'string' ? error : '');
+export const isQuestionRequestNotFound = (error: unknown): boolean => record(error).status === 404;

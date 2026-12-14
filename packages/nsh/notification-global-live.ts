@@ -28,13 +28,11 @@ export function notificationGlobalAuthority(event: RuntimeEvent): NotificationGl
   if (type === 'session.execution.succeeded' || type === 'session.execution.failed') {
     return notificationIdentifier(event.id) ? sessionAuth(type === 'session.execution.succeeded' ? 'completion' : 'error', eventSessionID(event), event.id, directory) : null;
   }
-  if (type === 'question.asked' || type === 'form.created') {
-    // Host runtime.js readNotificationEventFields accepts legacy questions and v2 data.form.
-    const form = type === 'form.created' ? record(body.form ?? body) : {};
-    if ((type === 'form.created' && (!Array.isArray(form.fields) || !form.fields.length)) || (type === 'question.asked' && (!Array.isArray(body.questions) || !body.questions.length))) return null;
-    const reqFields = [body.id, body.requestID, body.requestId, form.id];
-    const reqID = reqFields.some(v => v !== undefined) ? uniqueIdentifier(...reqFields) : uniqueIdentifier(event.id);
-    return sessionAuth('question', uniqueIdentifier(body.sessionID, body.sessionId, form.sessionID), reqID, directory);
+  if (type === 'form.created') {
+    const form = record(body.form);
+    if (record(form.metadata).kind !== 'question' || !Array.isArray(form.fields) || !form.fields.length) return null;
+    if (!notificationIdentifier(form.id) || !notificationIdentifier(form.sessionID)) return null;
+    return sessionAuth('question', uniqueIdentifier(body.sessionID, form.sessionID), form.id, directory);
   }
   if (type === 'rpc.gcode.goal.changed') {
     // Reuse the production Goal.State decoder; updatedAt or an SSE replay is not a new Goal.

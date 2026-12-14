@@ -32,7 +32,7 @@ export type QuestionScope = {
   onAnswerFocusChange?: (focused: boolean) => void;
 };
 
-// Drafts outlive the card, like Web's questionDraftStore: remounting the transcript must not lose answers.
+// Remounting the transcript must not lose pending answers.
 const drafts = signal<Record<string, QuestionDraft>>({});
 const draftOf = (scope: string) => drafts()[scope] ?? EMPTY_QUESTION_DRAFT;
 const patchDraft = (scope: string, update: (draft: QuestionDraft) => QuestionDraft) => drafts.set({ ...drafts(), [scope]: update(draftOf(scope)) });

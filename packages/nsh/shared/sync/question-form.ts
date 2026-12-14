@@ -3,8 +3,7 @@ import type { QuestionRequest } from "../types/question"
 export type QuestionForm = {
   id: string
   sessionID: string
-  title?: string
-  fields?: ReadonlyArray<{
+  fields: ReadonlyArray<{
     key: string
     type?: string
     custom?: boolean
@@ -38,17 +37,13 @@ function toolCallFromQuestionLike(item: QuestionForm): QuestionRequest["tool"] |
 
 function questionsFromFormFields(item: QuestionForm): QuestionRequest["questions"] {
   const fields = item.fields
-  if (!fields || fields.length === 0) {
-    const title = typeof item.title === "string" && item.title.length > 0 ? item.title : "Form"
-    return [{ question: title, header: title, options: [] }]
-  }
   return fields.map((field) => {
     const header = (typeof field.title === "string" && field.title.length > 0)
       ? field.title
       : field.key
     const question = (typeof field.description === "string" && field.description.length > 0)
       ? field.description
-      : (typeof item.title === "string" && item.title.length > 0 ? item.title : header)
+      : header
     const options = (field.options ?? []).map((option) => ({
       label: option.label || option.value || "",
       description: typeof option.description === "string" ? option.description : "",

@@ -86,9 +86,9 @@ describe('question draft rules (Web QuestionCard)', () => {
     expect(answerDisplay(draft, 0)).toBe('SQLite');
     expect(buildAnswers(request.questions, draft)[0]).toEqual(['SQLite (Recommended)']);
   });
-  it('recognizes stale requests like Web', () => {
+  it('recognizes stale question requests', () => {
     expect(isQuestionRequestNotFound({ status: 404 })).toBe(true);
-    expect(isQuestionRequestNotFound(new Error('Question request not found'))).toBe(true);
+    expect(isQuestionRequestNotFound(new Error('Question request not found'))).toBe(false);
     expect(isQuestionRequestNotFound(new Error('boom'))).toBe(false);
   });
 });
@@ -100,8 +100,9 @@ describe('question tool transcript row', () => {
     const asking = nativeToolDetails(tool({ status: 'running', input }));
     expect(nativeToolDescription(asking, '/repo')).toBe('Asked 1 question');
     expect(nativeQuestionBody(asking)).toEqual({ kind: 'questions', items: [{ header: 'Platform', question: 'Which platform?', options: ['iOS', 'Android'] }] });
-    const answered = nativeToolDetails(tool({ status: 'completed', input, output: 'User has answered your questions: "Which platform?"="iOS". You can now continue with the user\'s answers in mind.' }));
-    expect(nativeQuestionBody(answered)).toEqual({ kind: 'answers', items: [{ question: 'Which platform?', answer: 'iOS' }] });
+    const answered = nativeToolDetails(tool({ status: 'completed', input, output: JSON.stringify({ answers: [['iOS', 'Android']] }) }));
+    expect(nativeQuestionBody(answered)).toEqual({ kind: 'answers', items: [{ question: 'Which platform?', answer: 'iOS, Android' }] });
+    expect(nativeQuestionBody(nativeToolDetails(tool({ status: 'completed', input, output: '{"cancelled":true}' })))).toEqual({ kind: 'cancelled' });
     expect(nativeQuestionBody(nativeToolDetails(tool({ status: 'pending', input: {} })))).toEqual({ kind: 'awaiting' });
     expect(nativeQuestionBody(nativeToolDetails(tool({ status: 'error', input, error: 'x' })))).toBeNull();
     expect(nativeQuestionBody(nativeToolDetails({ id: 'b', name: 'bash', state: { status: 'completed', input: {} } }))).toBeNull();

@@ -5,27 +5,27 @@ import { notificationGlobalAuthority } from './notification-global-live';
 const parsed = (type: string, data: Row, id?: string) => runtimeEventFrom({ key: 'global', data: JSON.stringify({ payload: { type, data, ...(id ? { id } : {}), location: { directory: '/project' } } }) })!;
 const goal = { id: 'goal-a', objective: 'private objective', status: 'complete', reason: 'private reason', rounds: 1, maxRounds: 50, boot: 'boot-a', updatedAt: 10 };
 
-it('uses actual parsed legacy/v2 question and ignores obsolete permission requests, without requiring an SSE ID', () => {
-  const legacy = notificationGlobalAuthority(parsed('question.asked', { sessionID: 'session-a', id: 'request-a', questions: [{ header: 'Private', question: 'Private' }] }));
-  expect(legacy).toMatchObject({ domain: 'session', kind: 'question', id: 'session-a', directory: '/project' });
-  const form = notificationGlobalAuthority(parsed('form.created', { form: { sessionID: 'session-a', id: 'request-a', fields: [{ key: 'answer', type: 'string' }] } }));
-  expect(form).toEqual(legacy);
-  const permission = notificationGlobalAuthority(parsed('permission.asked', { sessionID: 'session-a', id: 'request-a', action: 'edit', message: 'Private' }));
-  expect(permission).toBeNull();
-  expect(JSON.stringify([legacy, form, permission])).not.toMatch(/Private|fields|questions|action|message/);
-  expect(notificationGlobalAuthority(parsed('question.asked', { sessionID: 'session-a', questions: [{}] }, 'stable-event'))).not.toBeNull();
+const created = (sessionID: string, id: string) => parsed('form.created', {
+  sessionID, form: { sessionID, id, metadata: { kind: 'question' }, fields: [{ key: 'q1', type: 'text', description: 'Private' }] },
+});
+
+it('uses only live question forms without retaining sensitive text or requiring an SSE ID', () => {
+  const form = notificationGlobalAuthority(created('session-a', 'request-a'));
+  expect(form).toMatchObject({ domain: 'session', kind: 'question', id: 'session-a', directory: '/project' });
+  expect(JSON.stringify(form)).not.toMatch(/Private|fields|questions|action|message/);
+  expect(notificationGlobalAuthority(parsed('permission.asked', { sessionID: 'session-a', id: 'request-a', action: 'edit' }))).toBeNull();
+  expect(notificationGlobalAuthority(parsed('question.asked', { sessionID: 'a', id: 'q', questions: [{}] }))).toBeNull();
 });
 
 it('rejects conflicting identities and malformed/missing authority rather than using any first field or a timestamp', () => {
-  for (const body of [
-    { id: 'q', sessionID: 'a', sessionId: 'b', questions: [{}] },
-    { id: 'q', requestID: 'other', sessionID: 'a', questions: [{}] },
-    { id: 'https://invalid', sessionID: 'a', questions: [{}] },
-    { sessionID: 'a', questions: [{}] },
-    { id: 'q', sessionID: 'a', questions: [] },
-  ]) expect(notificationGlobalAuthority(parsed('question.asked', body))).toBeNull();
-  expect(notificationGlobalAuthority(parsed('form.created', { sessionID: 'a', form: { sessionID: 'b', id: 'q', fields: [{}] } }))).toBeNull();
-  expect(notificationGlobalAuthority(parsed('question.asked', { questions: [{}], sessionID: 'a', requestID: 'https://invalid' }, 'otherwise-valid'))).toBeNull();
+  const value = { sessionID: 'a', id: 'q', metadata: { kind: 'question' }, fields: [{}] };
+  for (const form of [
+    { ...value, sessionID: 'b' },
+    { ...value, metadata: {} },
+    { ...value, id: 'https://invalid' },
+    { ...value, id: undefined },
+    { ...value, fields: [] },
+  ]) expect(notificationGlobalAuthority(parsed('form.created', { sessionID: 'a', form }, 'stable-event'))).toBeNull();
   for (const type of ['form.replied', 'form.cancelled', 'permission.replied', 'question.replied', 'session.idle', 'session.status']) {
     expect(notificationGlobalAuthority(parsed(type, { id: 'q', sessionID: 'a', status: 'complete', questions: [{}] }, 'event'))).toBeNull();
   }
@@ -65,12 +65,12 @@ it('recognizes public bubble completion and explicit contact end while ignoring 
 });
 
 it('uses injective bounded safe IDs and does not adapt run tips or notification tags lacking unique run/turn authority', () => {
-  const first = notificationGlobalAuthority(parsed('question.asked', { questions: [{}], sessionID: 'a_b', id: 'c' }));
-  const second = notificationGlobalAuthority(parsed('question.asked', { questions: [{}], sessionID: 'a', id: 'b_c' }));
+  const first = notificationGlobalAuthority(created('a_b', 'c'));
+  const second = notificationGlobalAuthority(created('a', 'b_c'));
   expect(first?.eventID).not.toBe(second?.eventID);
-  const maximum = notificationGlobalAuthority(parsed('question.asked', { questions: [{}], sessionID: 'a'.repeat(128), id: 'b'.repeat(128) }));
+  const maximum = notificationGlobalAuthority(created('a'.repeat(128), 'b'.repeat(128)));
   expect(maximum?.eventID.length).toBeGreaterThan(128); expect(maximum?.eventID.length).toBeLessThanOrEqual(384);
-  expect(notificationGlobalAuthority(parsed('question.asked', { questions: [{}], sessionID: 'a'.repeat(129), id: 'b' }))).toBeNull();
+  expect(notificationGlobalAuthority(created('a'.repeat(129), 'b'))).toBeNull();
   const terminal: RuntimeEvent = parsed('session.execution.succeeded', { sessionID: 'session-a' }, 'event-a');
   expect(notificationGlobalAuthority(terminal)).toMatchObject({ kind: 'completion' });
   expect(notificationGlobalAuthority({ ...terminal, id: undefined })).toBeNull();
