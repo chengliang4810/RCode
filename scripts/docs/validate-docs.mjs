@@ -35,7 +35,7 @@ function routeFromFile(filePath) {
 }
 
 function hasFrontmatterKey(content, key) {
-  const hit = /^---\n([\s\S]*?)\n---\n/m.exec(content)
+  const hit = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/m.exec(content)
   if (!hit) return false
   return new RegExp(`^${key}:\\s*.+$`, "m").test(hit[1])
 }

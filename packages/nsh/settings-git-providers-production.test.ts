@@ -16,7 +16,7 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const flush = async () => { for (let i = 0; i < 100; i++) await Promise.resolve(); };
 type Node = { type: string | ((props: Record<string, any>) => Node); props: Record<string, any>; children: any[] };
 // Inert native boundary; evaluate production JSX attributes lazily as NSH does.
-function fixture(kind: 'git' | 'providers', options?: { desktop?: boolean }) {
+function fixture(options?: { desktop?: boolean }) {
   let observer: (() => void) | null = null;
   const pending = new Set<() => void>();
   function signal<T>(initial: T) {
@@ -30,13 +30,12 @@ function fixture(kind: 'git' | 'providers', options?: { desktop?: boolean }) {
   const untracked = <T>(work: () => T) => { const prior = observer; observer = null; try { return work(); } finally { observer = prior; } };
   const active = signal(true), generation = signal(1), foreground = signal(true);
   const connection = signal({ id: 'synthetic', url: 'https://synthetic.invalid', authorizationID: 'synthetic' });
-  let identities: model.Row[] = [], providers: model.Row[] = [], preferences: model.Row = {};
+  let providers: model.Row[] = [], preferences: model.Row = {};
   const calls: Array<{ path: string; method: string; body: any }> = [];
   let respond: ((path: string, method: string, body: any) => Promise<unknown>) | null = null;
   const request = async (path: string, method = 'GET', body?: unknown): Promise<unknown> => {
     calls.push({ path, method, body });
     if (respond) { const result = await respond(path, method, body); if (result !== undefined) return result; }
-    if (path === '/api/git/identities' && method === 'GET') return identities;
     if (path === '/api/config/settings') { if (method === 'PUT') preferences = { ...preferences, ...body as object }; return preferences; }
     if (path.startsWith('/api/config/catalog/providers')) return { schemaVersion: 1, providers };
     if (path === '/api/config/providers/custom') { const b = body as any; providers = [...providers, { ...b.config, id: b.providerId || 'generated' }]; return { providerId: b.providerId || 'generated' }; }
@@ -104,15 +103,14 @@ function fixture(kind: 'git' | 'providers', options?: { desktop?: boolean }) {
   modules['./appearance-colors'] = modules.nsh;
   modules['./glass-surface'] = { hasMacGlass: () => false };
   const controls = evaluate('settings-controls.tsx');
-  for (const name of ['SettingsInput', 'SettingsChoice', 'SettingsToggle', 'SettingsGroup', 'SettingsFeedback', 'SettingsActionHeader', 'SettingsField', 'SettingsRow', 'SettingsSelect', 'SettingsTextInput', 'SettingsToggleRow']) controls[name] = name;
+  for (const name of ['SettingsInput', 'SettingsChoice', 'SettingsToggle', 'SettingsGroup', 'SettingsFeedback', 'SettingsActionHeader', 'SettingsField', 'SettingsRow', 'SettingsFormField', 'SettingsSelect', 'SettingsTextInput', 'SettingsToggleRow']) controls[name] = name;
   controls.SettingsInputRow = (props: Node['props']) => ({ type: 'SettingsRow', props, children: [{ type: 'SettingsTextInput', props: Object.create(props, { accessibilityLabel: { get: () => props.accessibilityLabel ?? props.label } }), children: [] }] });
   controls.SettingsSelectRow = (props: Node['props']) => ({ type: 'SettingsRow', props, children: [{ type: 'SettingsSelect', props: Object.create(props, { label: { get: () => props.selectLabel ?? props.label } }), children: [] }] });
   modules['./settings-controls'] = controls;
-  modules['./settings-git-fields'] = evaluate('settings-git-fields.tsx');
-  const Page = evaluate(`settings-${kind}.tsx`)[kind === 'git' ? 'SettingsGit' : 'SettingsProviders'];
-  const pages: Node[] = [], backs: string[] = [];
+  const Page = evaluate('settings-providers.tsx').SettingsProviders;
+  const pages: Node[] = [], backs: string[] = [], opened: model.Row[] = [];
   const open = (route: model.Row = {}) => {
-    const tree = Page({ ...route, get active() { return active(); }, onBack: () => backs.push('back'), onOpen() {} });
+    const tree = Page({ ...route, get active() { return active(); }, onBack: () => backs.push('back'), onOpen(route: model.Row) { opened.push(route); } });
     pages.push(tree);
     return tree;
   };
@@ -125,34 +123,15 @@ function fixture(kind: 'git' | 'providers', options?: { desktop?: boolean }) {
     return [value, ...nodes(value.props.actions), ...value.children.flatMap(nodes)];
   }
   const find = (tree: Node, id: string) => { const node = nodes(tree).find(item => item.props.testID === id); if (!node) throw new Error('Missing production control ' + id); return node; };
-  return { open, active, generation, foreground, connection, calls, backs, find, nodes, setResponse: (next: typeof respond) => { respond = next; },
+  return { open, opened, active, generation, foreground, connection, calls, backs, find, nodes, setResponse: (next: typeof respond) => { respond = next; },
     setPreferences: (next: model.Row) => { preferences = next; },
-    setIdentities: (next: model.Row[]) => { identities = next; }, setProviders: (next: model.Row[]) => { providers = next; },
+    setProviders: (next: model.Row[]) => { providers = next; },
     press: (tree: Node, id: string) => find(tree, id).props.onPress(), change: (tree: Node, id: string, value: unknown) => find(tree, id).props.onChange(value),
   };
 }
 
-it('Git preferences retain Host values and write independently of the default identity', async () => {
-  const f = fixture('git');
-  f.setIdentities([{ id: 'one', name: 'First profile' }, { id: 'two', name: 'Second profile' }]);
-  f.setPreferences({ defaultGitIdentityId: 'one', gitChangesViewMode: 'tree', gitmojiEnabled: true, filesViewShowGitignored: true });
-  const page = f.open(); await flush();
-  const group = f.nodes(page).find(node => node.props.label === 'settings.gcode.git.title')!;
-  const view = f.nodes(group).find(node => node.type === 'SettingsSelect')!;
-  expect(view.props.value).toBe('tree');
-  view.props.onChange('flat');
-  expect(group.props.actions).toBeUndefined(); await flush();
-  expect(f.calls.filter(call => call.method === 'PUT')).toEqual([{
-    path: '/api/config/settings', method: 'PUT', body: { gitChangesViewMode: 'flat' },
-  }]);
-  const rows = f.nodes(page);
-  expect(rows.filter(node => node.type === 'SettingsSelect')).toHaveLength(1);
-  expect(f.nodes(f.find(page, 'settings-git-identity-one')).some(node => node.children.includes('settings.gitIdentities.page.badge.default'))).toBe(true);
-  expect(f.nodes(f.find(page, 'settings-git-identity-two')).some(node => node.children.includes('settings.gitIdentities.page.badge.default'))).toBe(false);
-});
-
 it('Provider model sheet guards every native dismissal channel while save is pending', async () => {
-  const f = fixture('providers'); f.setProviders([{ id: 'fixture', name: 'Fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, reasoning: true, input: { text: true, image: true } }, limit: { context: 32000, output: 4000 } } } }]);
+  const f = fixture(); f.setProviders([{ id: 'fixture', name: 'Fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, reasoning: true, input: { text: true, image: true } }, limit: { context: 32000, output: 4000 } } } }]);
   const page = f.open({ entity: 'fixture' }); await flush();
   f.press(page, 'settings-provider-edit-coder');
   let finish!: (value: unknown) => void; f.setResponse(async () => new Promise(resolve => { finish = resolve; }));
@@ -164,7 +143,7 @@ it('Provider model sheet guards every native dismissal channel while save is pen
 });
 
 it('Provider model rows expose real catalog capabilities and bulk add preserves other providers', async () => {
-  const f = fixture('providers'); f.setProviders([{ id: 'fixture', name: 'Fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, reasoning: true, input: { image: true } }, limit: { context: 32000, output: 4000 } } } }]);
+  const f = fixture(); f.setProviders([{ id: 'fixture', name: 'Fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, reasoning: true, input: { image: true } }, limit: { context: 32000, output: 4000 } } } }]);
   f.setPreferences({ hiddenModels: [{ providerID: 'fixture', modelID: 'coder' }, { providerID: 'other', modelID: 'keep' }] });
   const page = f.open({ entity: 'fixture' }); await flush();
   const pageNodes = f.nodes(page);
@@ -178,7 +157,7 @@ it('Provider model rows expose real catalog capabilities and bulk add preserves 
 });
 
 it('Provider create ACK publishes catalog revision and repeated Done never repeats POST', async () => {
-  const f = fixture('providers'), parent = f.open(), page = f.open({ create: true }); await flush();
+  const f = fixture(), parent = f.open(), page = f.open({ create: true }); await flush();
   f.change(page, 'settings-provider-name', 'Created'); f.change(page, 'settings-provider-url', 'https://provider.example.invalid/v1');
   f.press(page, 'settings-provider-add-model'); f.change(page, 'settings-provider-model-id', 'coder'); f.press(page, 'settings-provider-model-save'); await flush();
   f.press(page, 'settings-provider-save'); await flush();
@@ -187,7 +166,7 @@ it('Provider create ACK publishes catalog revision and repeated Done never repea
 });
 
 it('Provider unknown create adopts only its stable ID on restored GET, never replays POST', async () => {
-  const f = fixture('providers'), page = f.open({ create: true }); await flush();
+  const f = fixture(), page = f.open({ create: true }); await flush();
   f.change(page, 'settings-provider-name', 'Created'); f.change(page, 'settings-provider-url', 'https://provider.example.invalid/v1');
   f.press(page, 'settings-provider-add-model'); f.change(page, 'settings-provider-model-id', 'coder'); f.press(page, 'settings-provider-model-save'); await flush();
   let saved: any;
@@ -198,7 +177,7 @@ it('Provider unknown create adopts only its stable ID on restored GET, never rep
 });
 
 it('Provider catalog model edits retain unknown submission; retry reads, never sends a second PUT', async () => {
-  const f = fixture('providers'); const original = { id: 'fixture', name: 'Fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, input: { text: true } } } } };
+  const f = fixture(); const original = { id: 'fixture', name: 'Fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, input: { text: true } } } } };
   f.setProviders([original]); const page = f.open({ entity: 'fixture' }); await flush();
   f.press(page, 'settings-provider-edit-coder'); f.change(page, 'settings-model-name', 'Edited');
   f.setResponse(async (_path, method) => { if (method === 'PUT') throw new Error('Lost model ACK'); throw new Error('Failed read'); });
@@ -209,7 +188,7 @@ it('Provider catalog model edits retain unknown submission; retry reads, never s
 });
 
 it('Provider retained parent queues revision refresh behind an old read and refreshes again on returning to top', async () => {
-  const f = fixture('providers'); let release!: (value: unknown) => void; let first = true;
+  const f = fixture(); let release!: (value: unknown) => void; let first = true;
   f.setResponse(async resource => {
     if (first && resource.startsWith('/api/config/catalog/providers')) { first = false; return new Promise(resolve => { release = resolve; }); }
   });
@@ -222,7 +201,7 @@ it('Provider retained parent queues revision refresh behind an old read and refr
 });
 
 it('unknown model visibility PUT retries only GET even when user requests the opposite action', async () => {
-  const f = fixture('providers'); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
+  const f = fixture(); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
   const page = f.open({ entity: 'fixture' }); await flush();
   f.setResponse(async (resource, method, body) => { if (resource === '/api/config/settings' && method === 'PUT') { f.setPreferences(body); throw new Error('Lost visibility ACK'); } });
   f.press(page, 'settings-provider-toggle-coder'); await flush(); f.press(page, 'settings-provider-add-all'); await flush();
@@ -230,7 +209,7 @@ it('unknown model visibility PUT retries only GET even when user requests the op
 });
 
 it('acknowledged model edit waits for matching catalog, preserves the submission through stale reads and retries GET only', async () => {
-  const f = fixture('providers'); const original = { id: 'fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, input: { text: true } } } } };
+  const f = fixture(); const original = { id: 'fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, input: { text: true } } } } };
   f.setProviders([original]); const page = f.open({ entity: 'fixture' }); await flush();
   f.press(page, 'settings-provider-edit-coder'); f.change(page, 'settings-model-name', 'Edited');
   f.setResponse(async (_resource, method) => method === 'PUT' ? { providerId: 'fixture', modelId: 'coder' } : undefined);
@@ -242,39 +221,37 @@ it('acknowledged model edit waits for matching catalog, preserves the submission
   expect(f.calls.filter(call => call.method === 'PUT')).toHaveLength(1);
 });
 
-it.each(['git', 'providers'] as const)('%s old production callbacks cannot dispatch after Host A → B → A', async kind => {
-  const f = fixture(kind), page = f.open({ create: true }); await flush();
-  const callback = kind === 'git'
-    ? f.nodes(page).find(node => node.type === 'SettingsSelect')!.props.onChange
-    : f.find(page, 'settings-provider-save').props.onPress;
+it('Provider old production callbacks cannot dispatch after Host A → B → A', async () => {
+  const f = fixture(), page = f.open({ create: true }); await flush();
+  const callback = f.find(page, 'settings-provider-save').props.onPress;
   f.connection.set({ id: 'other', url: 'https://other.invalid', authorizationID: 'other' }); await flush();
   f.connection.set({ id: 'synthetic', url: 'https://synthetic.invalid', authorizationID: 'synthetic' }); f.generation.set(2); await flush();
-  const count = f.calls.length; callback('tree'); await flush(); expect(f.calls).toHaveLength(count); expect(f.backs).toHaveLength(0);
+  const count = f.calls.length; callback(); await flush(); expect(f.calls).toHaveLength(count); expect(f.backs).toHaveLength(0);
 });
 
 it('fifty model filter updates perform no network or model writes', async () => {
-  const f = fixture('providers'); f.setProviders([{ id: 'fixture', models: Object.fromEntries(Array.from({ length: 500 }, (_, index) => ['model-' + index, { name: 'Model ' + index, capabilities: { toolcall: true } }])) }]);
+  const f = fixture(); f.setProviders([{ id: 'fixture', models: Object.fromEntries(Array.from({ length: 500 }, (_, index) => ['model-' + index, { name: 'Model ' + index, capabilities: { toolcall: true } }])) }]);
   const page = f.open({ entity: 'fixture' }); await flush(); const count = f.calls.length;
   for (let i = 0; i < 50; i++) { f.change(page, 'settings-provider-filter', 'model-' + i); f.nodes(page); }
   await flush(); expect(f.calls).toHaveLength(count);
 });
 
 it.each([false, true])('Provider recovery only clears its in-memory key when the captured stable ID is found (matched=%s)', async matched => {
-  const f = fixture('providers'), page = f.open({ create: true }); await flush();
+  const f = fixture(), page = f.open({ create: true }); await flush();
   f.change(page, 'settings-provider-name', 'Created'); f.change(page, 'settings-provider-url', 'https://provider.example.invalid/v1');
   const key = () => f.nodes(page).find(node => node.props.accessibilityLabel === 'settings.voice.page.field.apiKey' || node.props.title === 'settings.voice.page.field.apiKey')!;
   key().props.onChange('synthetic-key'); f.press(page, 'settings-provider-add-model'); f.change(page, 'settings-provider-model-id', 'coder'); f.press(page, 'settings-provider-model-save'); await flush();
   let submitted: any;
   f.setResponse(async (_path, method, body) => { if (method === 'POST') { submitted = body; throw new Error('Lost ACK'); } });
   f.press(page, 'settings-provider-save'); await flush();
-  expect(Object.keys(submitted).sort()).toEqual(['apiKey', 'config', 'directory', 'providerId']); expect(submitted.providerId).toMatch(/^custom-[a-z0-9-]+$/);
+  expect(Object.keys(submitted).sort()).toEqual(['apiKey', 'config', 'providerId']); expect(submitted.providerId).toMatch(/^custom-[a-z0-9-]+$/);
   f.setProviders([{ ...submitted.config, id: matched ? submitted.providerId : 'another-provider' }]); f.setResponse(null); f.generation.set(2); await flush();
   expect(key().props.value).toBe(matched ? '' : 'synthetic-key'); f.press(page, 'settings-provider-save'); await flush();
   expect(f.backs).toHaveLength(matched ? 1 : 0); expect(f.calls.filter(call => call.path === '/api/config/providers/custom' && call.method === 'POST')).toHaveLength(1);
 });
 
 it('model names longer than the Host limit are rejected locally with zero PUT and remain editable', async () => {
-  const f = fixture('providers'); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
+  const f = fixture(); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
   const page = f.open({ entity: 'fixture' }); await flush(); f.press(page, 'settings-provider-edit-coder');
   f.change(page, 'settings-model-name', 'x'.repeat(1025)); f.press(page, 'settings-provider-model-save'); await flush();
   expect(f.calls.filter(call => call.method === 'PUT')).toHaveLength(0);
@@ -283,7 +260,7 @@ it('model names longer than the Host limit are rejected locally with zero PUT an
 });
 
 it.each(['code', 'current-wire'] as const)('explicit model validation rejection (%s) releases only the rejected attempt and allows one corrected PUT', async shape => {
-  const f = fixture('providers'); const original = { id: 'fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, input: { text: true } } } } };
+  const f = fixture(); const original = { id: 'fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, input: { text: true } } } } };
   f.setProviders([original]); const page = f.open({ entity: 'fixture' }); await flush(); f.press(page, 'settings-provider-edit-coder');
   f.change(page, 'settings-model-name', 'Rejected draft');
   f.setResponse(async (_resource, method) => { if (method === 'PUT') throw shape === 'code' ? Object.assign(new Error('INVALID_MODEL'), { status: 400, code: 'INVALID_MODEL' }) : Object.assign(new Error('HTTP 400: Unable to save provider model'), { status: 400 }); });
@@ -301,7 +278,7 @@ it.each(['code', 'current-wire'] as const)('explicit model validation rejection 
 });
 
 it.each(['generic-400', 'invalid-model-500', 'network'] as const)('model %s failures retain the unknown submission and retry only GET', async shape => {
-  const f = fixture('providers'); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
+  const f = fixture(); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
   const page = f.open({ entity: 'fixture' }); await flush(); f.press(page, 'settings-provider-edit-coder'); f.change(page, 'settings-model-name', 'Unknown draft');
   f.setResponse(async (_resource, method) => { if (method === 'PUT') throw shape === 'generic-400' ? Object.assign(new Error('Other rejection'), { status: 400 }) : shape === 'invalid-model-500' ? Object.assign(new Error('INVALID_MODEL'), { status: 500, code: 'INVALID_MODEL' }) : new Error('Network lost ACK'); });
   f.press(page, 'settings-provider-model-save'); await flush();
@@ -311,23 +288,23 @@ it.each(['generic-400', 'invalid-model-500', 'network'] as const)('model %s fail
 });
 
 it('visibility preflight GET failure submits no PUT; explicit retry removes and adds through real settings PUTs', async () => {
-  const f = fixture('providers'); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
+  const f = fixture(); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
   f.setPreferences({ hiddenModels: [{ providerID: 'other', modelID: 'keep' }] });
   const page = f.open({ entity: 'fixture' }); await flush();
   f.setResponse(async (resource, method) => { if (resource === '/api/config/settings' && method === 'GET') throw Object.assign(new Error('HTTP 500: Failed to read settings'), { status: 500 }); });
   f.press(page, 'settings-provider-toggle-coder'); await flush();
   expect(f.calls.filter(call => call.method === 'PUT')).toHaveLength(0);
-  expect(f.find(page, 'settings-provider-toggle-coder').children[0].children).toContain('−');
+  expect(f.find(page, 'settings-provider-toggle-coder').props.accessibilityLabel).toBe('settings.providers.custom.removeModel');
   f.setResponse(null); f.press(page, 'settings-provider-toggle-coder'); await flush();
-  expect(f.find(page, 'settings-provider-toggle-coder').children[0].children).toContain('+');
+  expect(f.find(page, 'settings-provider-toggle-coder').props.accessibilityLabel).toBe('settings.providers.custom.addModel');
   expect(f.calls.filter(call => call.method === 'PUT').map(call => call.body)).toEqual([{ hiddenModels: [{ providerID: 'other', modelID: 'keep' }, { providerID: 'fixture', modelID: 'coder' }] }]);
   f.press(page, 'settings-provider-toggle-coder'); await flush();
-  expect(f.find(page, 'settings-provider-toggle-coder').children[0].children).toContain('−');
+  expect(f.find(page, 'settings-provider-toggle-coder').props.accessibilityLabel).toBe('settings.providers.custom.removeModel');
   expect(f.calls.filter(call => call.method === 'PUT').at(-1)?.body).toEqual({ hiddenModels: [{ providerID: 'other', modelID: 'keep' }] });
 });
 
 it.each(['visibility', 'model'] as const)('synthetic %s 409 with no committed value cannot certify a second PUT', async surface => {
-  const f = fixture('providers'); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
+  const f = fixture(); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
   const page = f.open({ entity: 'fixture' }); await flush();
   if (surface === 'model') { f.press(page, 'settings-provider-edit-coder'); f.change(page, 'settings-model-name', 'Unconfirmed'); }
   f.setResponse(async (_resource, method) => { if (method === 'PUT') throw Object.assign(new Error(surface === 'model' ? 'HTTP 409: Fixture model conflict' : 'HTTP 409: Fixture visibility conflict'), { status: 409 }); });
@@ -339,11 +316,11 @@ it.each(['visibility', 'model'] as const)('synthetic %s 409 with no committed va
   if (surface === 'model') {
     expect(f.find(page, 'settings-model-name').props.disabled).toBe(true);
     expect(f.find(page, 'settings-model-name').props.value).toBe('Unconfirmed');
-  } else expect(f.find(page, 'settings-provider-toggle-coder').children[0].children).toContain('−');
+  } else expect(f.find(page, 'settings-provider-toggle-coder').props.accessibilityLabel).toBe('settings.providers.custom.removeModel');
 });
 
 it('Desktop Providers view aligns with Electron: logo list, connection details card, inline model toolbar and custom form', async () => {
-  const f = fixture('providers', { desktop: true });
+  const f = fixture({ desktop: true });
   f.setProviders([
     {
       id: 'example-auto', name: 'Example Auto', integrationID: 'example-auto',
@@ -366,7 +343,7 @@ it('Desktop Providers view aligns with Electron: logo list, connection details c
   const list = f.open(); await flush();
   expect(f.find(list, 'settings-provider-add')).toBeTruthy();
   expect(f.find(list, 'settings-provider-search')).toBeTruthy();
-  expect(f.find(list, 'settings-provider-custom-entry')).toBeTruthy();
+  expect(f.nodes(list).some(node => node.props.testID === 'settings-provider-custom-entry')).toBe(false);
   expect(f.find(list, 'settings-provider-item-example-auto')).toBeTruthy();
   expect(f.nodes(list).some(node => node.type === 'NativeProviderLogo' && node.props.providerID === 'example-auto')).toBe(true);
 
@@ -391,12 +368,17 @@ it('Desktop Providers view aligns with Electron: logo list, connection details c
   expect(detailTexts).toContain('400K');
   expect(detailTexts).toContain('128K');
 
-  const choices = f.open({ entity: '__add__' }); await flush();
-  expect(f.find(choices, 'settings-provider-url')).toBeTruthy();
+  f.press(list, 'settings-provider-add');
+  expect(f.opened[0]).toEqual({ page: 'providers', create: true });
+  const choices = f.open(f.opened[0]); await flush();
+  expect(f.find(choices, 'settings-provider-name').props.placeholder).toBe('settings.providers.custom.nameHint');
+  expect(f.find(choices, 'settings-provider-url').props.placeholder).toBe('https://example.com');
+  expect(f.find(choices, 'settings-provider-key').props.placeholder).toBe('settings.providers.custom.keyHint');
+  expect(f.find(choices, 'settings-provider-key').props.masked).toBe(true);
 });
 
 it('Mobile Providers view renders header add button, pill search, logo list grouped by user/project, connect screen, and detail identity/connection details/cap', async () => {
-  const f = fixture('providers');
+  const f = fixture();
   const manyModels: Record<string, model.Row> = {};
   for (let i = 0; i < 105; i++) manyModels[`m-${String(i).padStart(3, '0')}`] = { name: `Model ${i}` };
   f.setProviders([
@@ -417,7 +399,7 @@ it('Mobile Providers view renders header add button, pill search, logo list grou
   const list = f.open(); await flush();
   expect(f.find(list, 'settings-provider-add')).toBeTruthy();
   expect(f.find(list, 'settings-provider-search')).toBeTruthy();
-  expect(f.find(list, 'settings-provider-custom-entry')).toBeTruthy();
+  expect(f.nodes(list).some(node => node.props.testID === 'settings-provider-custom-entry')).toBe(false);
   const listNodes = f.nodes(list);
   const groupLabels = listNodes.filter(node => node.type === 'SettingsGroup' && node.props.label).map(node => node.props.label);
   expect(groupLabels).toEqual([
@@ -431,8 +413,13 @@ it('Mobile Providers view renders header add button, pill search, logo list grou
   expect(deepseekTexts).toContain('settings.providers.page.auth.apiKeyLabel');
   expect(deepseekTexts).toContain('2');
 
-  const choices = f.open({ entity: '__add__' }); await flush();
-  expect(f.find(choices, 'settings-provider-url')).toBeTruthy();
+  f.press(list, 'settings-provider-add');
+  expect(f.opened[0]).toEqual({ page: 'providers', create: true });
+  const choices = f.open(f.opened[0]); await flush();
+  expect(f.find(choices, 'settings-provider-name').props.placeholder).toBe('settings.providers.custom.nameHint');
+  expect(f.find(choices, 'settings-provider-url').props.placeholder).toBe('https://example.com');
+  expect(f.find(choices, 'settings-provider-key').props.placeholder).toBe('settings.providers.custom.keyHint');
+  expect(f.find(choices, 'settings-provider-key').props.masked).toBe(true);
 
   // 3. Mobile detail: identity header, connection details, added-first order & 100-model cap
   const detail = f.open({ entity: 'openai' }); await flush();
@@ -450,4 +437,35 @@ it('Mobile Providers view renders header add button, pill search, logo list grou
   expect(detailNodes.some(node => node.type === 'NativeModelLogo' && node.props.modelID === 'm-001')).toBe(true);
   const detailTexts = detailNodes.flatMap(node => node.children).filter(v => typeof v === 'string').join('\n');
   expect(detailTexts).toContain('settings.providers.models.limit');
+});
+
+for (const desktop of [false, true]) {
+  it('hides provider search until a provider exists, desktop=' + desktop, async () => {
+    const f = fixture({ desktop });
+    f.setProviders([]);
+    const list = f.open({ directory: '/example' });
+    await flush();
+    expect(f.nodes(list).some(node => node.props.testID === 'settings-provider-search')).toBe(false);
+    expect(f.find(list, 'settings-provider-add')).toBeTruthy();
+    expect(f.calls.some(call => call.path.includes('directory'))).toBe(false);
+  });
+}
+
+it('adapts provider fields to desktop pane width and masks credentials again on clear', async () => {
+  const f = fixture({ desktop: true });
+  const page = f.open({ create: true }); await flush();
+  const fields = () => f.nodes(page).filter(node => node.type === 'SettingsFormField');
+  expect(fields().map(field => field.props.stacked)).toEqual([false, false, false, false]);
+  for (const width of [390, 620]) {
+    f.find(page, 'settings-provider-form').props.onLayout({ bounds: { size: { width } } });
+    expect(fields().every(field => field.props.stacked === (width === 390))).toBe(true);
+  }
+  const key = () => f.find(page, 'settings-provider-key');
+  f.change(page, 'settings-provider-key', 'fixture');
+  f.press(page, 'settings-provider-toggle-key');
+  expect(key().props.masked).toBe(false);
+  f.change(page, 'settings-provider-key', '');
+  expect(key().props.masked).toBe(true);
+  f.change(page, 'settings-provider-url', 'https://example.com/custom#');
+  expect(f.find(page, 'settings-provider-sync').props.disabled).toBe(true);
 });

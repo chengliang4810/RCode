@@ -9,8 +9,8 @@ import { NativeSheet as Sheet } from './native-sheet';
 import { effectiveLocale, t } from './i18n';
 import { record, text, type Row } from './model';
 import type { SettingsCallbacks, SettingsRoute } from './settings';
-import { confirmDiscardChanges, confirmSettingsAction, createStore, createTimeout, SettingsActionButton, SettingsConfirmButton, SettingsEditorSheetHeader, SettingsFeedback, SettingsGroup, SettingsHeaderIconButton, SettingsInputRow, SettingsPageActions, SettingsRow, SettingsSelectRow, SettingsTextInput, SettingsToggleRow, SettingsValue, settingsCanvasStyle, settingsPageContent, settingsPageLifetime, settingsPalette, settingsSearchSurfaceStyle, settingsType, useSettingsInvalidation, type SettingsOperation } from './settings-controls';
-import { readSettingsCollection, scopedSettingsPath, settingsObject, settingsProviderModelsPatch, settingsRows } from './settings-protocol';
+import { confirmSettingsAction, createStore, createTimeout, SettingsActionButton, SettingsConfirmButton, SettingsEditorSheetHeader, SettingsFeedback, SettingsGroup, SettingsHeaderIconButton, SettingsInputRow, SettingsPageActions, SettingsRow, SettingsFormField, SettingsSelect, SettingsTextInput, SettingsToggleRow, SettingsValue, settingsCanvasStyle, settingsPageContent, settingsPageLifetime, settingsPalette, settingsSearchSurfaceStyle, settingsType, useSettingsInvalidation, type SettingsOperation } from './settings-controls';
+import { readSettingsCollection, settingsObject, settingsProviderModelsPatch, settingsRows } from './settings-protocol';
 import { customProviderProtocols, resolveCustomProviderURL } from './shared/contracts/custom-provider-protocol';
 import { createProviderRemoval, providerRemovalBlock, ProviderRemovalError, type ProviderRemovalSnapshot } from './settings-provider-removal';
 import {
@@ -37,8 +37,6 @@ type ProviderSourceEntry = {
   files?: Array<{ scope?: string; path?: string }>;
   origin?: string;
 };
-const ADD_PROVIDER_ENTITY = '__add__';
-const CUSTOM_PROVIDER_SELECTION = '__custom__';
 const MAX_VISIBLE_MODELS = 100;
 
 const newModel = (): ModelDraft => ({ id: '', name: '', context: '', output: '', tools: true, vision: false });
@@ -97,11 +95,12 @@ function formatConfiguredSource(source: ProviderSourceEntry | undefined, loading
 
 export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { directory?: string; active?: boolean; selectedEntity?: string; onSetupConnected?: () => void }) {
   const isDesktop = () => { try { return platform?.desktop === true; } catch { return false; } };
-  const isCreating = () => !!props.create || props.entity === ADD_PROVIDER_ENTITY || !!props.onSetupConnected;
-  const isDetailMode = () => !!props.entity && props.entity !== ADD_PROVIDER_ENTITY;
+  const isCreating = () => !!props.create || !!props.onSetupConnected;
+  const isDetailMode = () => !!props.entity;
   const isListMode = () => !props.entity && !isCreating();
   const state = settingsPageLifetime();
   const [s, setS] = createStore({
+    compactForm: !isDesktop(), revealKey: false, showURL: false,
     providers: [] as Row[], providerName: '', baseURL: '', apiKey: '', protocol: customProviderProtocols[0].package,
     models: [] as ModelDraft[], editing: false, edit: null as ModelDraft | null, editingID: null as string | null,
     savedProvider: '', modelSaved: false, hiddenModels: [] as Row[], filter: '', providerSearch: '', removedModel: '',
@@ -113,34 +112,29 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
   const creationID = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   let creationAttempted = false;
   const initOp = state.operation();
-  const removal = createProviderRemoval(initOp?.request ?? (async () => { throw new Error('Runtime changed'); }), { providerID: isDetailMode() ? (props.entity || '') : '', directory: props.directory, current: initOp?.current ?? (() => false) });
+  const removal = createProviderRemoval(initOp?.request ?? (async () => { throw new Error('Runtime changed'); }), { providerID: isDetailMode() ? (props.entity || '') : '', current: initOp?.current ?? (() => false) });
   state.observeOperation(op => { removal.replaceLane(op); if (op) void load(op); });
-  const publishCatalog = useSettingsInvalidation({ key: ['settings-providers', state.identityKey, props.directory || ''], enabled: () => isListMode(), active: () => props.active === true, refreshOnActivate: true, busy: state.busy, current: state.current, onRefresh: () => { void load(); } });
+  const publishCatalog = useSettingsInvalidation({ key: ['settings-providers', state.identityKey], enabled: () => isListMode(), active: () => props.active === true, refreshOnActivate: true, busy: state.busy, current: state.current, onRefresh: () => { void load(); } });
   const currentProvider = () => isDetailMode() ? s.providers().find(i => i.id === props.entity) : undefined;
   const detailLocked = () => state.busy() || s.removalStarted(), creationLocked = () => state.busy() || creationAttempted || !!s.savedProvider();
   const createLocked = () => state.busy() || creationAttempted, modelLocked = () => state.busy() || !!s.pendingModel();
   const changeCreation = (work: () => void) => { if (state.current() && !creationLocked()) work(); };
   const run = (work: (op: SettingsOperation) => Promise<void>, op: SettingsOperation | null = state.operation()) => op?.current() ? state.perform(work, op) : Promise.resolve();
   cleanup(() => setS('apiKey', ''));
+  if (isCreating()) effect(() => {
+    if (props.active === false) setS('revealKey', false);
+  });
 
-  if (isDesktop() && props.onCollectionDirectory) {
-    const scopeSwitchLocked = () => state.busy() || s.removalStarted() || s.pendingModel() || s.pendingVisibility() || creationAttempted && !s.savedProvider();
-    const dirty = () => Boolean(s.edit() || isCreating() && !s.savedProvider());
-    const changeDirectory = async (directory?: string) => {
-      const op = state.operation();
-      if (directory === props.directory || !op?.current() || scopeSwitchLocked()) return;
-      if (dirty() && !(await confirmDiscardChanges({ current: op.current }))) return;
-      if (op.current() && !scopeSwitchLocked()) props.onCollectionDirectory?.(directory, { page: 'providers', directory });
-    };
+  if (isDesktop() && props.onCollectionNavigation) {
     effect(() => {
-      const canSwitch = !scopeSwitchLocked();
-      untracked(() => props.onCollectionNavigation?.({ blocked: !canSwitch, back: props.onBack, changeDirectory: canSwitch ? next => { void changeDirectory(next); } : undefined }));
+      const blocked = !!state.busy() || s.removalStarted() || !!s.pendingModel() || !!s.pendingVisibility() || creationAttempted && !s.savedProvider();
+      untracked(() => props.onCollectionNavigation?.({ blocked, back: props.onBack }));
     });
   }
 
   async function loadSourcesQuiet(op: SettingsOperation) {
     try {
-      const raw = await op.request(scopedSettingsPath('/api/config/providers/sources', props.directory));
+      const raw = await op.request('/api/config/providers/sources');
       if (!op.current()) return;
       setS({ sources: parseSourcesMap(raw), sourcesLoaded: true, sourcesFailed: false });
     } catch {
@@ -170,7 +164,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
   }
   const load = (operation: SettingsOperation | null = state.operation()) => isDetailMode() && removal.started() ? run(loadRemoval, operation) : run(async op => {
     if (isCreating() && !creationAttempted) { state.ready.set(true); return; }
-    const rows = await readSettingsCollection(op.request, 'providers', props.directory);
+    const rows = await readSettingsCollection(op.request, 'providers');
     const prefs = isDetailMode() ? settingsObject(await op.request('/api/config/settings')) : {};
     if (!op.current()) return;
     adoptVisibility(prefs); setS('hiddenModels', prefs.hiddenModels === undefined ? [] : settingsRows(prefs.hiddenModels));
@@ -238,7 +232,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
   function adoptCreation(rows: Row[]) {
     if (!creationAttempted || s.savedProvider()) return;
     if (!rows.some(r => r.id === creationID)) throw new Error(t('settings.providers.custom.refreshFailed'));
-    setS({ savedProvider: creationID, apiKey: '' }); publishCatalog(); state.notice.set(t('settings.agents.page.toast.savedNextRequest'));
+    setS({ savedProvider: creationID, apiKey: '', revealKey: false }); publishCatalog(); state.notice.set(t('settings.agents.page.toast.savedNextRequest'));
   }
   function adoptModel(rows: Row[]) {
     const pending = s.pendingModel(); if (!pending) return;
@@ -266,6 +260,12 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
   }, operation);
 
   const endpoint = () => resolveCustomProviderURL(s.baseURL(), s.protocol());
+  const requestURL = () => endpoint()?.requestURL.split('?')[0] ?? '';
+  const requestPath = () => requestURL().replace(/^https?:\/\/[^/]+/i, '') || '/';
+  const modelActions = () => <View class="flex-row flex-wrap items-center justify-end gap-2">
+    <SettingsActionButton compact primary icon="refresh" testID="settings-provider-sync" label={t('settings.providers.custom.fetchModels')} disabled={creationLocked() || !endpoint()?.modelsURL} onPress={() => { void fetchModels(); }} />
+    <SettingsActionButton compact icon="add" testID="settings-provider-add-model" label={t('gitView.pr.actions.add')} accessibilityLabel={t('settings.providers.custom.addModel')} disabled={createLocked()} onPress={() => { if (state.current() && !createLocked()) setS({ editingID: null, editing: true, edit: newModel(), revealKey: false }); }} />
+  </View>;
   const lookupTimer = createTimeout();
   let lookupVersion = 0;
   const editValue = <K extends keyof ModelDraft>(key: K, next: ModelDraft[K]) => {
@@ -292,7 +292,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     }, 250);
   };
   const saveModel = (operation: SettingsOperation | null = state.operation()) => removal.started() ? Promise.resolve() : run(async op => {
-    if (s.pendingModel()) { const refreshed = await readSettingsCollection(op.request, 'providers', props.directory); if (op.current()) { adoptModel(refreshed); setS('providers', refreshed); } return; }
+    if (s.pendingModel()) { const refreshed = await readSettingsCollection(op.request, 'providers'); if (op.current()) { adoptModel(refreshed); setS('providers', refreshed); } return; }
     const model = s.edit(); if (!model) return;
     const badNum = (v: string) => !!v && (!Number.isSafeInteger(Number(v)) || Number(v) < 1);
     if (!model.id.trim() || /\s/.test(model.id) || model.name.length > 1024 || badNum(model.context) || badNum(model.output) || (model.context && model.output && Number(model.output) > Number(model.context))) throw new Error(t('settings.providers.custom.invalidModel'));
@@ -301,7 +301,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
       const targetId = s.editingID() || model.id, orig = record(record(currentProvider()?.models)[targetId]);
       setS({ pendingModel: { draft: { ...model }, id: targetId }, modelSaved: true });
       let receipt: Row;
-      try { receipt = await op.transaction('/api/config/providers/model', 'PUT', { directory: props.directory, providerId: props.entity, modelId: s.editingID(), name: model.name, tools: model.tools, vision: model.vision, inputModalities: modelInput(orig), context: model.context ? Number(model.context) : null, output: model.output ? Number(model.output) : null }); }
+      try { receipt = await op.transaction('/api/config/providers/model', 'PUT', { providerId: props.entity, modelId: s.editingID(), name: model.name, tools: model.tools, vision: model.vision, inputModalities: modelInput(orig), context: model.context ? Number(model.context) : null, output: model.output ? Number(model.output) : null }); }
       catch (error) {
         const rej = record(error);
         // This route maps its pre-write INVALID_MODEL to this exact HTTP response.
@@ -311,14 +311,14 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
       if (!op.current()) return;
       if (receipt.providerId !== props.entity || receipt.modelId !== targetId) throw new Error(t('settings.providers.custom.refreshFailed'));
       setS('modelSaved', true); state.notice.set(t('settings.agents.page.toast.savedNextRequest'));
-      const refreshed = await readSettingsCollection(op.request, 'providers', props.directory);
+      const refreshed = await readSettingsCollection(op.request, 'providers');
       if (op.current()) { adoptModel(refreshed); setS('providers', refreshed); }
     } else setS({ models: s.editingID() ? s.models().map(i => i.id === s.editingID() ? model : i) : [...s.models(), model], editing: false, edit: null, editingID: null });
   }, operation);
 
   const saveProvider = (operation: SettingsOperation | null = state.operation()) => run(async op => {
     if (s.savedProvider()) { props.onBack(); return; }
-    if (creationAttempted) { const refreshed = await readSettingsCollection(op.request, 'providers', props.directory); if (op.current()) { adoptCreation(refreshed); setS('providers', refreshed); } return; }
+    if (creationAttempted) { const refreshed = await readSettingsCollection(op.request, 'providers'); if (op.current()) { adoptCreation(refreshed); setS('providers', refreshed); } return; }
     const resolved = endpoint(), list = s.models();
     if (!resolved || !s.providerName().trim()) throw new Error(t('settings.providers.custom.saveFailed'));
     if (!list.length) throw new Error(t('settings.providers.custom.modelsEmpty'));
@@ -326,11 +326,11 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     const config = { name: s.providerName().trim(), package: s.protocol(), settings: { baseURL: resolved.baseURL }, models: Object.fromEntries(list.map(m => [m.id.trim(), modelConfig(m)])) };
     creationAttempted = true;
     let result: Row;
-    try { result = await op.transaction('/api/config/providers/custom', 'POST', { providerId: creationID, config, ...(s.apiKey().trim() ? { apiKey: s.apiKey().trim() } : {}), directory: props.directory }); }
+    try { result = await op.transaction('/api/config/providers/custom', 'POST', { providerId: creationID, config, ...(s.apiKey().trim() ? { apiKey: s.apiKey().trim() } : {}) }); }
     catch (error) { if (op.current() && (error instanceof Error && error.message === 'scope_required' || (error && typeof error === 'object' && 'status' in error && error.status === 400))) creationAttempted = false; throw error; }
     if (!op.current()) return;
     if (result.providerId !== creationID) throw new Error(t('settings.providers.custom.refreshFailed'));
-    setS({ savedProvider: creationID, apiKey: '' }); publishCatalog();
+    setS({ savedProvider: creationID, apiKey: '', revealKey: false }); publishCatalog();
     if (props.onSetupConnected) { props.onSetupConnected(); return; }
     if (!s.savedProvider()) throw new Error(t('settings.providers.custom.refreshFailed'));
     state.notice.set(t('settings.agents.page.toast.savedNextRequest'));
@@ -371,7 +371,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
           testID={`settings-provider-item-${id()}`}
           class="w-full active:bg-accent"
           accessibilityLabel={name()}
-          onPress={() => props.onOpen({ page: 'providers', entity: id(), directory: props.directory })}
+          onPress={() => props.onOpen({ page: 'providers', entity: id() })}
         >
           <View class="flex-row items-center min-w-0" style={{ ...nativeDensity().settings.row, ...nativeDensity().settings.rowColumns }}>
             <NativeProviderLogo providerID={id()} size={28} />
@@ -485,9 +485,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
             accessibilityLabel={t(added() ? 'settings.providers.custom.removeModel' : 'settings.providers.custom.addModel')}
             onPress={() => { void setAdded([id()], !added()); }}
           >
-            <Text style={{ fontSize: 16, lineHeight: 18, fontWeight: '600', color: added() ? mp().label : mp().accent }}>
-              {added() ? '−' : '+'}
-            </Text>
+            <Icon name={added() ? 'subtract' : 'add'} size={16} color={added() ? mp().label : mp().accent} />
           </Button>
         </View>
       </SettingsRow>
@@ -503,7 +501,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     return (
       <Button
         testID={`settings-provider-item-${id()}`}
-        onPress={() => props.onOpen({ page: 'providers', entity: id(), directory: props.directory })}
+        onPress={() => props.onOpen({ page: 'providers', entity: id() })}
         style={{
           flexDirection: 'row',
           alignItems: 'center',
@@ -631,7 +629,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
           testID="settings-provider-add"
           placement={props.registerHeader ? 'navigation' : 'sheet'}
           accessibilityLabel={t('settings.providers.sidebar.actions.connectProviderAria')}
-          onPress={() => props.onOpen({ page: 'providers', entity: ADD_PROVIDER_ENTITY, directory: props.directory })}
+          onPress={() => props.onOpen({ page: 'providers', create: true })}
         >
           <Icon name="add" size={isDesktop() ? 15 : 20} color={isDesktop() ? p().foreground : undefined} />
         </SettingsHeaderIconButton>
@@ -662,56 +660,37 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
 
     {/* List view (left master column on desktop, main list on mobile) */}
     <If when={isListMode() && !isDesktop()}>
-      <View class="flex-row items-center" style={settingsSearchSurfaceStyle(s.searchFocused())}>
-        <Icon name="search" size={16} color={mp().value} />
-        <Input
-          testID="settings-provider-search"
-          class="flex-1 min-w-0 bg-transparent text-foreground android:placeholder:text-foreground/70"
-          style={{ ...settingsType('label'), height: 44, paddingHorizontal: 0, paddingVertical: 0, borderWidth: 0, color: mp().label, placeholderColor: platform.os === 'android' ? undefined : mp().value }}
-          value={s.providerSearch()}
-          placeholder={t('settings.providers.page.connect.searchProvidersPlaceholder')}
-          accessibilityLabel={t('settings.providers.page.connect.searchProvidersPlaceholder')}
-          autoCapitalize="none"
-          autoCorrect={false}
-          returnKeyType="search"
-          onFocus={() => setS('searchFocused', true)}
-          onBlur={() => setS('searchFocused', false)}
-          onChange={e => setS('providerSearch', e.value)}
-        />
-        <If when={s.providerSearch().length > 0}>
-          <Button
-            testID="settings-provider-search-clear"
-            class="items-center justify-center rounded-full"
-            style={{ width: 22, height: 22, backgroundColor: isDark() ? 'rgba(118, 118, 128, 0.28)' : 'rgba(120, 120, 128, 0.14)' }}
-            hitSlop={8}
-            accessibilityLabel={t('settings.view.search.clear')}
-            onPress={() => setS('providerSearch', '')}
-          >
-            <Icon name="close" size={12} color={mp().secondaryLabel} />
-          </Button>
-        </If>
-      </View>
-      <SettingsGroup>
-        <SettingsRow layout="flush">
-          <Button
-            testID="settings-provider-custom-entry"
-            class="w-full active:bg-accent"
-            accessibilityLabel={t('settings.providers.custom.title')}
-            onPress={() => props.onOpen({ page: 'providers', create: true, directory: props.directory })}
-          >
-            <View class="flex-row items-center min-w-0" style={{ ...nativeDensity().settings.row, ...nativeDensity().settings.rowColumns }}>
-              <View accessible={false} class="shrink-0 items-center justify-center" style={{ width: 28, height: 28, borderRadius: 8, backgroundColor: mp().inset }}>
-                <Icon name="add" size={16} color={mp().label} />
-              </View>
-              <View class="flex-1 min-w-0" style={{ gap: nativeDensity().settings.rowCopy.gap }}>
-                <Text style={{ ...settingsType('label'), color: mp().label, numberOfLines: 1 }}>{t('settings.providers.custom.title')}</Text>
-                <Text style={{ ...settingsType('helper'), color: mp().secondaryLabel, numberOfLines: 1 }}>{t('settings.providers.custom.description')}</Text>
-              </View>
-              <Icon name="arrow-right-s" size={16} color={mp().chevron} />
-            </View>
-          </Button>
-        </SettingsRow>
-      </SettingsGroup>
+      <If when={s.providers().length > 0}>
+        <View class="flex-row items-center" style={settingsSearchSurfaceStyle(s.searchFocused())}>
+          <Icon name="search" size={16} color={mp().value} />
+          <Input
+            testID="settings-provider-search"
+            class="flex-1 min-w-0 bg-transparent text-foreground android:placeholder:text-foreground/70"
+            style={{ ...settingsType('label'), height: 44, paddingHorizontal: 0, paddingVertical: 0, borderWidth: 0, color: mp().label, placeholderColor: platform.os === 'android' ? undefined : mp().value }}
+            value={s.providerSearch()}
+            placeholder={t('settings.providers.page.connect.searchProvidersPlaceholder')}
+            accessibilityLabel={t('settings.providers.page.connect.searchProvidersPlaceholder')}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+            onFocus={() => setS('searchFocused', true)}
+            onBlur={() => setS('searchFocused', false)}
+            onChange={e => setS('providerSearch', e.value)}
+          />
+          <If when={s.providerSearch().length > 0}>
+            <Button
+              testID="settings-provider-search-clear"
+              class="items-center justify-center rounded-full"
+              style={{ width: 22, height: 22, backgroundColor: isDark() ? 'rgba(118, 118, 128, 0.28)' : 'rgba(120, 120, 128, 0.14)' }}
+              hitSlop={8}
+              accessibilityLabel={t('settings.view.search.clear')}
+              onPress={() => setS('providerSearch', '')}
+            >
+              <Icon name="close" size={12} color={mp().secondaryLabel} />
+            </Button>
+          </If>
+        </View>
+      </If>
       <If when={state.ready()}>
         <If when={userProviders().length > 0}>
           <SettingsGroup label={t(projectProviders().length > 0 ? 'settings.providers.sidebar.section.userProviders' : 'settings.page.providers.title')}>
@@ -724,7 +703,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
           </SettingsGroup>
         </If>
         <If when={!visibleProviders().length}>
-          <SettingsGroup label={t('settings.page.providers.title')}>
+          <SettingsGroup label={t(s.providers().length ? 'settings.page.providers.title' : 'settings.providers.sidebar.empty.title')}>
             <SettingsRow description={t(s.providers().length ? 'settings.providers.page.connect.noProvidersFound' : 'settings.providers.sidebar.empty.description')} />
           </SettingsGroup>
         </If>
@@ -732,53 +711,29 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     </If>
     <If when={isListMode() && isDesktop()}>
       <View style={{ gap: 10 }}>
-          <View class="flex-row items-center" style={{ height: 32, borderRadius: 8, borderWidth: 0.5, borderColor: desktopGlassDividerColor(), backgroundColor: desktopGlassInsetFill(), paddingHorizontal: 8, gap: 6 }}>
-            <Icon name="search" size={14} color={p().mutedForeground} />
-            <Input
-              testID="settings-provider-search"
-              accessibilityLabel={t('settings.providers.page.connect.searchProvidersPlaceholder')}
-              placeholder={t('settings.providers.page.connect.searchProvidersPlaceholder')}
-              value={s.providerSearch()}
-              onChange={e => setS('providerSearch', e.value)}
-              style={{ flex: 1, fontSize: 13, color: p().foreground }}
-            />
-            <If when={s.providerSearch().length > 0}>
-              <Button
-                accessibilityLabel={t('settings.view.search.clear')}
-                onPress={() => setS('providerSearch', '')}
-                style={{ ...desktopIconButtonStyle('ghost', 'sm'), width: 20, height: 20, borderRadius: 6 }}
-                hoverStyle={desktopIconButtonHoverStyle('ghost')}
-              >
-                <Icon name="close" size={12} color={p().mutedForeground} />
-              </Button>
-            </If>
-          </View>
-
-          <Button
-            testID="settings-provider-custom-entry"
-            onPress={() => props.onOpen({ page: 'providers', create: true, directory: props.directory })}
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 10,
-              paddingHorizontal: 8,
-              paddingVertical: 7,
-              minHeight: 40,
-              borderRadius: 10,
-              backgroundColor: props.selectedEntity === CUSTOM_PROVIDER_SELECTION ? desktopGlassActiveFill() : 'transparent',
-            }}
-            hoverStyle={{ backgroundColor: props.selectedEntity === CUSTOM_PROVIDER_SELECTION ? desktopGlassActiveFill() : desktopGlassHoverFill() }}
-            activeStyle={DESKTOP_BUTTON_ACTIVE_STYLE}
-          >
-            <View style={{ width: 24, height: 24, borderRadius: 7, borderWidth: 1, borderColor: p().border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <Icon name="add" size={14} color={p().foreground} />
+          <If when={s.providers().length > 0}>
+            <View class="flex-row items-center" style={{ height: 32, borderRadius: 8, borderWidth: 0.5, borderColor: desktopGlassDividerColor(), backgroundColor: desktopGlassInsetFill(), paddingHorizontal: 8, gap: 6 }}>
+              <Icon name="search" size={14} color={p().mutedForeground} />
+              <Input
+                testID="settings-provider-search"
+                accessibilityLabel={t('settings.providers.page.connect.searchProvidersPlaceholder')}
+                placeholder={t('settings.providers.page.connect.searchProvidersPlaceholder')}
+                value={s.providerSearch()}
+                onChange={e => setS('providerSearch', e.value)}
+                style={{ flex: 1, fontSize: 13, color: p().foreground }}
+              />
+              <If when={s.providerSearch().length > 0}>
+                <Button
+                  accessibilityLabel={t('settings.view.search.clear')}
+                  onPress={() => setS('providerSearch', '')}
+                  style={{ ...desktopIconButtonStyle('ghost', 'sm'), width: 20, height: 20, borderRadius: 6 }}
+                  hoverStyle={desktopIconButtonHoverStyle('ghost')}
+                >
+                  <Icon name="close" size={12} color={p().mutedForeground} />
+                </Button>
+              </If>
             </View>
-            <Text style={{ flex: 1, fontSize: 13, fontWeight: props.selectedEntity === CUSTOM_PROVIDER_SELECTION ? '500' : '400', color: p().foreground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
-              {t('settings.providers.custom.title')}
-            </Text>
-            <Icon name="arrow-right-s" size={15} color={p().mutedForeground} />
-          </Button>
-
+          </If>
           <If when={state.ready()}>
             <If when={s.providers().length === 0}>
               <View style={{ paddingVertical: 28, paddingHorizontal: 12, alignItems: 'center', gap: 6 }}>
@@ -803,7 +758,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
                 <Each of={projectProviders()} key={item => text(item.id)}>{item => renderDesktopSidebarRow(item)}</Each>
               </View>
             </If>
-            <If when={s.providerSearch().trim().length > 0 && !visibleProviders().length}>
+            <If when={s.providers().length > 0 && s.providerSearch().trim().length > 0 && !visibleProviders().length}>
               <Text style={{ fontSize: 12, color: p().mutedForeground, paddingHorizontal: 8, paddingVertical: 8 }}>
                 {t('settings.providers.page.connect.noProvidersFound')}
               </Text>
@@ -814,39 +769,66 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
 
     {/* Custom provider creation */}
     <If when={isCreating() && !s.editing()}>
-      <SettingsGroup label={t('settings.providers.custom.title')}>
-        <SettingsSelectRow label={t('settings.providers.custom.protocol')} value={s.protocol()} items={customProviderProtocols.map(i => ({ value: i.package, title: i.label }))} disabled={creationLocked()} onChange={next => changeCreation(() => setS('protocol', next))} />
-        <SettingsInputRow testID="settings-provider-name" label={t('settings.providers.custom.name')} accessibilityLabel={t('settings.providers.custom.name')} value={s.providerName()} disabled={creationLocked()} separated onChange={next => changeCreation(() => setS('providerName', next))} />
-        <SettingsInputRow testID="settings-provider-url" label={t('settings.providers.custom.baseURL')} accessibilityLabel={t('settings.providers.custom.baseURL')} description={endpoint() ? t(!s.baseURL().endsWith('#') ? 'settings.providers.custom.urlAuto' : 'settings.providers.custom.urlExact', { url: endpoint()?.requestURL.split('?')[0] || '' }) : undefined} value={s.baseURL()} disabled={creationLocked()} separated onChange={next => changeCreation(() => setS('baseURL', next))} />
-        <SettingsInputRow label={t('settings.voice.page.field.apiKey')} accessibilityLabel={t('settings.voice.page.field.apiKey')} value={s.apiKey()} masked disabled={creationLocked()} separated onChange={next => changeCreation(() => setS('apiKey', next))} />
+      <SettingsGroup label={t('settings.providers.custom.connection')}>
+        <View testID="settings-provider-form" class="w-full min-w-0" style={{ padding: s.compactForm() ? 14 : 20, gap: 16 }}
+          onLayout={event => {
+            const width = event.bounds.size.width;
+            const compact = !isDesktop() || width < 480;
+            if (width > 0 && compact !== s.compactForm()) setS('compactForm', compact);
+          }}>
+          <SettingsFormField stacked={s.compactForm()} label={t('settings.providers.custom.name')}>
+            <SettingsTextInput form testID="settings-provider-name" placeholder={t('settings.providers.custom.nameHint')} accessibilityLabel={t('settings.providers.custom.name')} value={s.providerName()} autoCapitalize="none" autoCorrect={false} disabled={creationLocked()} onChange={next => changeCreation(() => setS('providerName', next))} />
+          </SettingsFormField>
+          <SettingsFormField stacked={s.compactForm()} label={t('settings.providers.custom.protocol')}>
+            <SettingsSelect form testID="settings-provider-protocol" label={t('settings.providers.custom.protocol')} value={s.protocol()} items={customProviderProtocols.map(i => ({ value: i.package, title: i.label }))} disabled={creationLocked()} onChange={next => changeCreation(() => setS('protocol', next))} />
+          </SettingsFormField>
+          <SettingsFormField stacked={s.compactForm()} label={t('settings.providers.custom.baseURL')}>
+            <SettingsTextInput form testID="settings-provider-url" placeholder="https://example.com" accessibilityLabel={t('settings.providers.custom.baseURL')} value={s.baseURL()} autoCapitalize="none" autoCorrect={false} disabled={creationLocked()} onChange={next => changeCreation(() => setS('baseURL', next))} />
+            <If when={!!endpoint()}>
+              <Button testID="settings-provider-url-info" class="flex-row items-center min-w-0 active:opacity-70" style={{ gap: 6, minHeight: 32 }}
+                accessibilityLabel={t('settings.providers.custom.urlRules')} accessibilityDescription={t('settings.providers.custom.urlExact', { url: requestPath() })} onPress={() => setS('showURL', !s.showURL())}>
+                <Text class="shrink min-w-0" style={{ ...settingsType('helper'), color: mp().secondaryLabel, numberOfLines: 1, textOverflow: 'ellipsis' }}>{t('settings.providers.custom.urlExact', { url: requestPath() })}</Text>
+                <Icon name="information" size={15} color={mp().secondaryLabel} />
+              </Button>
+              <If when={s.showURL()}>
+                <Text testID="settings-provider-url-details" style={{ ...settingsType('helper'), color: mp().secondaryLabel }}>{t('settings.providers.custom.urlAuto', { url: requestURL() })}</Text>
+              </If>
+            </If>
+          </SettingsFormField>
+          <SettingsFormField stacked={s.compactForm()} label={t('settings.voice.page.field.apiKey')}>
+            <View class="w-full justify-center">
+              <SettingsTextInput form testID="settings-provider-key" placeholder={t('settings.providers.custom.keyHint')} accessibilityLabel={t('settings.voice.page.field.apiKey')} value={s.apiKey()} masked={!s.revealKey()} inputStyle={{ paddingRight: 42 }} autoCapitalize="none" autoCorrect={false} disabled={creationLocked()} onChange={next => changeCreation(() => setS({ apiKey: next, revealKey: !!next && s.revealKey() }))} />
+              <Button testID="settings-provider-toggle-key" accessibilityLabel={t('settings.providers.custom.toggleKey')} class="absolute right-0 items-center justify-center active:opacity-70 disabled:opacity-40" style={{ width: 38, height: 36 }}
+                disabled={!s.apiKey()} onPress={() => setS('revealKey', !s.revealKey())}>
+                <Icon name={s.revealKey() ? 'eye-off' : 'eye'} size={17} color={mp().secondaryLabel} />
+              </Button>
+            </View>
+          </SettingsFormField>
+        </View>
       </SettingsGroup>
-      <SettingsGroup
-        label={t('settings.providers.custom.modelsCount', { count: s.models().length })}
-        actions={isDesktop() ? (
-          <View class="flex-row items-center" style={{ gap: 6 }}>
-            <SettingsActionButton compact label={t('settings.providers.custom.fetchModels')} disabled={creationLocked() || !endpoint()?.modelsURL} onPress={() => { void fetchModels(); }} />
-            <SettingsActionButton compact testID="settings-provider-add-model" label={t('settings.providers.custom.addModel')} disabled={createLocked()} onPress={() => { if (state.current() && !createLocked()) setS({ editingID: null, editing: true, edit: newModel() }); }} />
-          </View>
-        ) : undefined}
-      >
-        <If when={!isDesktop()}>
-          <SettingsRow layout="stacked"><View class="flex-row flex-wrap justify-end gap-2">
-            <SettingsActionButton compact label={t('settings.providers.custom.fetchModels')} disabled={creationLocked() || !endpoint()?.modelsURL} onPress={() => { void fetchModels(); }} />
-            <SettingsActionButton compact testID="settings-provider-add-model" label={t('settings.providers.custom.addModel')} disabled={createLocked()} onPress={() => { if (state.current() && !createLocked()) setS({ editingID: null, editing: true, edit: newModel() }); }} />
-          </View></SettingsRow>
+      <SettingsGroup label={t('chat.unifiedControls.model.title')} count={s.models().length} actions={s.compactForm() ? undefined : modelActions()}>
+        <If when={s.compactForm()}>
+          <SettingsRow layout="stacked">{modelActions()}</SettingsRow>
         </If>
-        <Each of={s.models()} key={m => m.id}>{(m, i) => <SettingsRow separated={isDesktop() ? i() > 0 : true} layout="flush" dividerInset={isDesktop() ? 0 : nativeDensity().settings.navigationDividerInset}>
+        <Each of={s.models()} key={m => m.id}>{(m, i) => <SettingsRow separated={s.compactForm() || i() > 0} layout="flush" dividerInset={isDesktop() ? 0 : nativeDensity().settings.navigationDividerInset}>
           <View class="flex-row items-center min-w-0" style={{ ...nativeDensity().settings.row, ...nativeDensity().settings.rowColumns }}>
             <NativeModelLogo modelID={m().id} size={22} />
             <Button class="flex-1 min-w-0 items-start" style={{ gap: nativeDensity().settings.rowCopy.gap }} disabled={createLocked()} onPress={() => { if (state.current() && !createLocked()) setS({ editingID: m().id, editing: true, edit: { ...m() } }); }}>
               <Text style={{ ...settingsType('label'), color: mp().label, numberOfLines: 1, textOverflow: 'ellipsis' }}>{m().name || m().id}</Text>
               <If when={!!m().name}><Text style={{ ...settingsType('helper'), color: mp().secondaryLabel, fontFamily: 'monospace', numberOfLines: 1, textOverflow: 'ellipsis' }}>{m().id}</Text></If>
             </Button>
-            <SettingsActionButton compact label="−" accessibilityLabel={t('settings.providers.custom.removeModel')} disabled={createLocked()} onPress={() => { if (state.current() && !createLocked()) setS('models', s.models().filter(item => item.id !== m().id)); }} />
+            <Button class="size-8 shrink-0 rounded-full items-center justify-center active:opacity-70 disabled:opacity-40"
+              style={{ backgroundColor: mp().inset }} accessibilityLabel={t('settings.providers.custom.removeModel')}
+              disabled={createLocked()} onPress={() => { if (state.current() && !createLocked()) setS('models', s.models().filter(item => item.id !== m().id)); }}>
+              <Icon name="subtract" size={16} color={mp().label} />
+            </Button>
           </View>
         </SettingsRow>}</Each>
         <If when={!s.models().length}>
-          <SettingsRow separated={!isDesktop()} description={t('settings.providers.custom.modelsEmpty')} />
+          <View class="items-center" style={{ padding: 24, gap: 5 }}>
+            <Text style={{ ...settingsType('label'), color: mp().label, textAlign: 'center' }}>{t('settings.providers.custom.noModels')}</Text>
+            <Text style={{ ...settingsType('helper'), color: mp().secondaryLabel, textAlign: 'center' }}>{t(s.baseURL().endsWith('#') ? 'settings.providers.custom.modelsEmpty' : 'settings.providers.custom.syncHint')}</Text>
+          </View>
         </If>
       </SettingsGroup>
     </If>
