@@ -55,7 +55,7 @@ test.skipIf(!enabled)('native desktop synthetic frame enables controls; keyboard
     'await app.press("id:remote-desktop-rotate");',
     'expect(app.shows("id:remote-desktop-keyboard-footer")).toBe(false);',
     'await app.press("id:fixture-inspect");',
-    'await app.waitFor("text:\\"opens\\":1");',
+    'await app.waitUntil(() => app.texts().some(value => value.startsWith("{") && JSON.parse(value).opens === 1));',
     'expect(app.texts().join("\\n")).toMatch(/\\"inputs\\":[1-9]/);',
   ]);
 }, 75_000);
@@ -68,10 +68,10 @@ test.skipIf(!enabled)('native desktop hide/resume releases the owner and Host ch
     'await app.waitFor("id:remote-desktop-controls-live");',
     'expect(app.enabled("id:remote-desktop-keyboard")).toBe(true);',
     'await app.press("id:fixture-host");',
-    'await app.waitFor("text:The connected instance changed");',
+    'await app.waitFor("text:The connected instance changed. Close this view and open it again.");',
     'await app.press("id:fixture-inspect");',
-    'await app.waitFor("text:\\"opens\\":2");',
-    'expect(app.texts().join("\\n")).toContain("\\"closes\\":2");',
+    'await app.waitUntil(() => app.texts().some(value => value.startsWith("{") && JSON.parse(value).opens === 2));',
+    'expect(JSON.parse(app.texts().find(value => value.startsWith("{"))).closes).toBe(2);',
   ]);
 }, 75_000);
 
