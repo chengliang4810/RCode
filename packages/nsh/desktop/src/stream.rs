@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -68,18 +68,6 @@ impl SseParser {
             }
         }
     }
-}
-
-fn shared_sse_agent() -> &'static ureq::Agent {
-    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .build();
-        config.into()
-    })
 }
 
 fn is_urgent_sse_payload(data: &str) -> bool {
@@ -263,7 +251,13 @@ pub fn spawn_event_stream(
                 let (status_tx, status_rx) = tokio::sync::oneshot::channel::<Result<u16, String>>();
 
                 let reader_handle = tokio::task::spawn_blocking(move || {
-                    let agent = shared_sse_agent();
+                    let agent = match crate::runtime_http::SSE.agent(&full_url) {
+                        Ok(agent) => agent,
+                        Err(error) => {
+                            let _ = status_tx.send(Err(error));
+                            return;
+                        }
+                    };
                     let mut req = agent.get(&full_url).header("Accept", "text/event-stream");
                     if !token.is_empty() {
                         req = req.header("Authorization", &format!("Bearer {token}"));
