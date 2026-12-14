@@ -18,7 +18,7 @@ import type { SettingsCallbacks, SettingsRoute } from './settings';
 import { SettingsPageActions, SettingsSheetLoading, settingsPageContent } from './settings-controls';
 import {
   createUsageInsightsController, formatInsightsCompact, formatInsightsCompactOrbCurrency,
-  formatInsightsCurrency, formatInsightsDelta, formatInsightsShare,
+  formatInsightsCurrency, formatInsightsDelta, formatInsightsShare, usagePeakCost,
   resolveScrubSlotIndex, resolveHeatmapGridCell, resolveHeatmapWeekDay, summarizeSeriesShares,
   type UsageSeriesShare,
 } from './usage-insights-core';
@@ -162,13 +162,13 @@ function SpendBarPlot(props: { buckets: () => UsageAnalyticsBucket[]; series: ()
 
 const YEAR_GAP = 2.5, YEAR_CELL = 11, ZOOM_CELL = 11, ZOOM_GAP = 3.5;
 /** Full-year blue-dot activity grid drawn on one Canvas; a tap resolves to the day under the pointer. */
-function YearHeatmap(props: { cells: () => UsageAnalyticsHeatmapCell[]; activeDays: () => number; streak: () => number; formatCost: (usd: number) => string }) {
+function YearHeatmap(props: { cells: () => UsageAnalyticsHeatmapCell[]; activeDays: () => number; streak: () => number; formatCost: (usd: number, unpricedCalls?: number) => string }) {
   const [hm, setHm] = createStore({ mode: 'year' as 'year' | 'zoom', selectedDate: null as string | null, width: 0 });
   let zoomScroll: ScrollRef | undefined;
   const weeks = computed(() => buildHeatmapWeeks(props.cells())), columns = computed(() => Math.max(1, weeks().length));
   const yearWindow = computed(() => { const count = Math.min(columns(), Math.max(1, Math.floor((hm.width() + YEAR_GAP) / (YEAR_CELL + YEAR_GAP)))); return { start: columns() - count, count }; });
   const yearCell = computed(() => Math.min(YEAR_CELL * 1.3, Math.max(2, (hm.width() - YEAR_GAP * (yearWindow().count - 1)) / yearWindow().count)));
-  const zoomWidth = computed(() => columns() * (ZOOM_CELL + ZOOM_GAP) - ZOOM_GAP), peak = computed(() => props.cells().reduce((m, c) => Math.max(m, c.costUsd), 0));
+  const zoomWidth = computed(() => columns() * (ZOOM_CELL + ZOOM_GAP) - ZOOM_GAP), peak = computed(() => usagePeakCost(props.cells()));
   const selected = computed(() => (hm.selectedDate() ? props.cells().find((c) => c.date === hm.selectedDate()) ?? null : null));
   const monthFmt = computed(() => new Intl.DateTimeFormat(intlLocale(), { month: 'short', timeZone: 'UTC' })), dayFmt = computed(() => new Intl.DateTimeFormat(intlLocale(), { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }));
   const monthMarks = (step: number, limit: number, spacing: number, start = 0, count = Infinity) => {
@@ -217,10 +217,10 @@ function YearHeatmap(props: { cells: () => UsageAnalyticsHeatmapCell[]; activeDa
     </View>
     <View class="flex-row items-center justify-between" style={{ borderTopWidth: 0.5, borderTopColor: u().sep, paddingTop: 10, gap: 8 }}>
       <If when={selected()} else={<>
-        <Text style={txt(11.5, u().l2, { flex: 1, minWidth: 0, ...TABULAR })}>{t('usageInsights.heatmap.peak')} {props.formatCost(peak())}</Text>
+        <Text style={txt(11.5, u().l2, { flex: 1, minWidth: 0, ...TABULAR })}>{t('usageInsights.heatmap.peak')} {props.formatCost(peak().costUsd, peak().unpricedCalls)}</Text>
         <View class="flex-row items-center" style={{ gap: 4, flexShrink: 0 }}><Text style={txt(11, u().l3)}>{t('usageInsights.heatmap.less')}</Text><Each of={[0, 1, 2, 3, 4] as const} key={l => l}>{(l) => <View style={{ width: 9, height: 9, borderRadius: 2.5, backgroundColor: u().hm[l()] }} />}</Each><Text style={txt(11, u().l3)}>{t('usageInsights.heatmap.more')}</Text></View>
       </>}>
-        {(cell) => <Text testID="usage-insights-heatmap-day" style={txt(11.5, u().l2, { flex: 1, minWidth: 0, ...TABULAR, ...ONE_LINE })}><Text style={{ color: u().l1, fontWeight: '600' }}>{dayFmt().format(new Date(`${cell().date}T00:00:00Z`))}</Text>{' · '}{props.formatCost(cell().costUsd)}{' · '}{cell().sessions} {t('usageInsights.units.sessions')}</Text>}
+        {(cell) => <Text testID="usage-insights-heatmap-day" style={txt(11.5, u().l2, { flex: 1, minWidth: 0, ...TABULAR, ...ONE_LINE })}><Text style={{ color: u().l1, fontWeight: '600' }}>{dayFmt().format(new Date(`${cell().date}T00:00:00Z`))}</Text>{' · '}{props.formatCost(cell().costUsd, cell().unpricedCalls)}{' · '}{cell().sessions} {t('usageInsights.units.sessions')}</Text>}
       </If>
     </View>
   </View>;

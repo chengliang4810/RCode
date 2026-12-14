@@ -448,7 +448,7 @@ function AppleBarPlot(props: {
   groupBy: () => UsageAnalyticsGroupBy;
   modelProviders: () => ReadonlyMap<string, string>;
   metric: 'cost' | 'sessions';
-  formatValue: (val: number) => string;
+  formatValue: (val: number, unpricedCalls?: number) => string;
   describeBucket: (bucket: UsageAnalyticsBucket) => string;
   emptyLabel: string;
   currentSuffix: string;
@@ -483,7 +483,11 @@ function AppleBarPlot(props: {
     let grand = 0;
     const totals = props.series().map((s) => {
       let sum = 0;
-      for (const b of buckets) sum += readSeriesValue(b, s.key, props.metric);
+      let unpricedCalls = 0;
+      for (const b of buckets) {
+        sum += readSeriesValue(b, s.key, props.metric);
+        if (props.metric === 'cost') unpricedCalls += b.breakdown?.[s.key]?.unpricedCalls ?? 0;
+      }
       grand += sum;
       return {
         key: s.key,
@@ -495,6 +499,7 @@ function AppleBarPlot(props: {
           dimension: dim,
         }),
         total: sum,
+        unpricedCalls,
       };
     });
     return totals.map(item => ({
@@ -666,7 +671,7 @@ function AppleBarPlot(props: {
                 >
                   <View style={{ width: 8, height: 8, borderRadius: 2.5, backgroundColor: item().color, flexShrink: 0 }} />
                   <Text style={txt(11.5, u().l1, { maxWidth: 140, ...ELLIPSIS })}>{item().label}</Text>
-                  <Text style={txt(11.5, u().l1, { fontWeight: '600', ...TABULAR })}>{props.formatValue(item().total)}</Text>
+                  <Text style={txt(11.5, u().l1, { fontWeight: '600', ...TABULAR })}>{props.formatValue(item().total, item().unpricedCalls)}</Text>
                   <Text style={txt(11, u().l2, TABULAR)}>{formatInsightsShare(item().share)}</Text>
                 </Button>
               );
@@ -743,7 +748,7 @@ function AppleBarPlot(props: {
                     <If when={isGrouped() && inspected() !== null}>
                       {() => {
                         const rows = legend()
-                          .filter(it => (!solo() || it.key === solo()) && readSeriesValue(inspected()!, it.key, props.metric) > 0)
+                          .filter(it => (!solo() || it.key === solo()) && (readSeriesValue(inspected()!, it.key, props.metric) > 0 || (props.metric === 'cost' && (inspected()!.breakdown?.[it.key]?.unpricedCalls ?? 0) > 0)))
                           .slice(0, 4);
                         return (
                           <If when={rows.length > 0}>
@@ -756,7 +761,7 @@ function AppleBarPlot(props: {
                                       <Text style={txt(11.5, u().tipFg, ELLIPSIS)}>{r().label}</Text>
                                     </View>
                                     <Text style={txt(11.5, u().tipFg, { fontWeight: '600', ...TABULAR })}>
-                                      {props.formatValue(readSeriesValue(inspected()!, r().key, props.metric))}
+                                      {props.formatValue(readSeriesValue(inspected()!, r().key, props.metric), inspected()!.breakdown?.[r().key]?.unpricedCalls)}
                                     </Text>
                                   </View>
                                 )}
@@ -1226,7 +1231,7 @@ function AppleActivityHeatmap(props: {
             >
               <Text style={txt(12, u().tipSub, TABULAR)}>{hm.hovered()?.cell.date ?? ''}</Text>
               <Text style={txt(13, u().tipFg, { fontWeight: '600', ...TABULAR })}>
-                {formatInsightsCurrency(hm.hovered()?.cell.costUsd ?? 0, props.currency())}
+                {formatInsightsCurrency(hm.hovered()?.cell.costUsd ?? 0, props.currency(), hm.hovered()?.cell.unpricedCalls)}
               </Text>
               <Text style={txt(11.5, u().tipSub, TABULAR)}>
                 {`${formatInsightsCompact(hm.hovered()?.cell.totalTokens ?? 0)} ${t('usageInsights.units.tokens')} · ${formatInt(hm.hovered()?.cell.sessions ?? 0)} ${t('usageInsights.units.sessions')}`}

@@ -131,7 +131,7 @@ export function UsageDockBar(props: { active: boolean; selected: boolean; onSele
   const dark = () => colorScheme() === 'dark';
   void loadUsageCurrencyPreference();
   const visual = computed<OrbVisualPalette>(() => ORB_PALETTES[resolveUsageOrbTone(orb.summary()?.costUsd, Boolean(orb.summary()?.hasAnalytics))][dark() ? 'dark' : 'light']);
-  const orbLabel = computed(() => (orb.summary()?.hasAnalytics ? formatInsightsCompactOrbCurrency(orb.summary()!.costUsd, usageDisplayCurrency()) : t('usageInsights.title')));
+  const orbLabel = computed(() => (orb.summary()?.hasAnalytics ? formatInsightsCompactOrbCurrency(orb.summary()!.costUsd, usageDisplayCurrency(), orb.summary()!.unpricedCalls) : t('usageInsights.title')));
 
   // Pop the spend label smoothly whenever live spend arrives or crosses to a new formatted value/tier.
   let lastAnimatedLabel = untracked(orbLabel);

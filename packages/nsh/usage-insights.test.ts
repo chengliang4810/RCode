@@ -44,6 +44,7 @@ import {
   resolveUsageOrbTone,
   summarizeSeriesShares,
   summarizeUsageHero,
+  usagePeakCost,
 } from './usage-insights-core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -267,6 +268,37 @@ describe('NSH usage-insights core & Settings entry', () => {
     } finally { controller.dispose(); vi.useRealTimers(); }
   });
 
+  it('preserves missing prices in daily totals, peak comparisons and the usage orb', () => {
+    const incomplete = { costUsd: 0, unpricedCalls: 1 };
+    const unknown = usagePeakCost([incomplete]);
+    expect(formatInsightsCurrency(unknown.costUsd, 'USD', unknown.unpricedCalls)).toBe('—');
+    const peak = usagePeakCost([{ costUsd: 10 }, incomplete, { costUsd: 4 }]);
+    expect(formatInsightsCurrency(peak.costUsd, 'USD', peak.unpricedCalls)).toBe('≥$10.00');
+    const today = makeAnalytics(0);
+    today.meta.range = 'today';
+    today.meta.startTs = new Date().setHours(0, 0, 0, 0);
+    today.summary.unpricedCalls = 1;
+    const hero = summarizeUsageHero('today-unpriced', today)!;
+    expect(formatInsightsCompactOrbCurrency(hero.costUsd, 'USD', hero.unpricedCalls)).toBe('—');
+    expect(formatInsightsCompactOrbCurrency(12, 'USD', 1)).toBe('≥$12');
+    expect(formatInsightsCompactOrbCurrency(0, 'USD', 0)).toBe('$0');
+    expect(formatInsightsCompactOrbCurrency(0.00004, 'USD', 1)).toBe('>$0');
+    expect(formatInsightsCurrency(0.00004, 'USD', 1)).toBe('>$0');
+    expect(formatInsightsCurrency(0.00004, 'USD')).toBe('<$0.0001');
+    expect(formatInsightsCurrency(0.016, 'USD', 1)).toBe('≥$0.01');
+    expect(formatInsightsCurrency(0.016, 'USD')).toBe('$0.02');
+    expect(formatInsightsCurrency(0.29, 'USD', 1)).toBe('≥$0.29');
+    expect(formatInsightsCurrency(0.016, 'CNY', 1)).toBe('≥¥0.11');
+    expect(formatInsightsCurrency(0.00999, 'USD', 1)).toBe('≥$0.0099');
+    expect(formatInsightsCurrency(112.99, 'USD', 1)).toBe('≥$112.9');
+    expect(formatInsightsCompactOrbCurrency(0.016, 'USD', 1)).toBe('>$0');
+    expect(formatInsightsCompactOrbCurrency(0.09, 'USD', 1)).toBe('>$0');
+    expect(formatInsightsCompactOrbCurrency(0.99, 'USD', 1)).toBe('≥$0.9');
+    expect(formatInsightsCompactOrbCurrency(999.9, 'USD', 1)).toBe('≥$999');
+    expect(formatInsightsCompactOrbCurrency(1999, 'USD', 1)).toBe('≥$1.9K');
+    expect(formatInsightsCompactOrbCurrency(1_999_999, 'USD', 1)).toBe('≥$1.9M');
+  });
+
   it('keeps the local-day orb amount when refreshing rolling 24h details', async () => {
     const identityKey = 'rolling-test', today = makeAnalytics(12), rolling = makeAnalytics(240);
     today.meta.range = 'today';
@@ -288,11 +320,14 @@ describe('NSH usage-insights core & Settings entry', () => {
     const data = makeAnalytics(422);
     data.meta = { ...data.meta, range: '24h', bucketGranularity: 'hour', startTs: midnight - 20 * hour, endTs: midnight + 4 * hour, generatedAt: Date.now() };
     data.buckets = Array.from({ length: 24 }, (_, i) => ({ ...data.buckets[0], ts: data.meta.startTs + i * hour, totalCostUsd: i < 20 ? 18.65 : [9, 12, 24, 4][i - 20], totalTokens: 100 }));
+    data.buckets[19].unpricedCalls = 7;
+    data.buckets[20].unpricedCalls = 1;
+    data.buckets[23].unpricedCalls = 2;
     const controller = createUsageInsightsController({ identityKey: id, current: () => true, send: async () => data });
     try {
       controller.setRange('24h');
       await controller.fetchAnalytics(true);
-      expect(readCachedUsageHeroSummary(id)).toMatchObject({ costUsd: 49, totalTokens: 400 });
+      expect(readCachedUsageHeroSummary(id)).toMatchObject({ costUsd: 49, totalTokens: 400, unpricedCalls: 3 });
       controller.setProvider('filtered');
       data.buckets[23].totalCostUsd = 0;
       await controller.fetchAnalytics(true);

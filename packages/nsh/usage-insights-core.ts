@@ -16,7 +16,7 @@ export type UsageInsightsState = {
   analytics: UsageAnalyticsResponse | null; analyticsLoading: boolean; analyticsRefreshing: boolean;
   analyticsError: boolean;
 };
-export type UsageHeroSummary = { identityKey: string; startTs: number; generatedAt: number; fetchedAt: number; hasAnalytics: boolean; costUsd: number; totalTokens: number };
+export type UsageHeroSummary = { identityKey: string; startTs: number; generatedAt: number; fetchedAt: number; hasAnalytics: boolean; unpricedCalls?: number; costUsd: number; totalTokens: number };
 export interface UsageInsightsCache {
   readAnalytics(requestKey: string): UsageAnalyticsResponse | null; writeAnalytics(requestKey: string, analytics: UsageAnalyticsResponse): void;
 }
@@ -34,15 +34,42 @@ export const localeDefaultUsageCurrency = (activeLocale: string): UsageAnalytics
 export const resolveUsageDisplayCurrency = (activeLocale: string, pref: UsageAnalyticsCurrency | null | undefined): UsageAnalyticsCurrency =>
   (pref === 'USD' || pref === 'CNY' ? pref : localeDefaultUsageCurrency(activeLocale));
 
+export function usagePeakCost(cells: readonly { costUsd: number; unpricedCalls?: number }[]) {
+  let costUsd = 0, unpricedCalls = 0;
+  for (const cell of cells) {
+    costUsd = Math.max(costUsd, cell.costUsd);
+    unpricedCalls += cell.unpricedCalls ?? 0;
+  }
+  return { costUsd, unpricedCalls };
+}
+
+function lowerBound(amount: number, digits: number): string {
+  const rounded = amount.toFixed(digits);
+  if (Number(rounded) <= amount) return rounded;
+  const factor = 10 ** digits;
+  return (Math.floor(amount * factor) / factor).toFixed(digits);
+}
+
 export function formatInsightsCurrency(usd: number, currency: UsageAnalyticsCurrency, unpricedCalls = 0): string {
-  if (unpricedCalls > 0) return usd > 0 ? '≥' + formatInsightsCurrency(usd, currency) : '—';
   const { amount, sym } = currencyScale(usd, currency);
-  return amount === 0 ? `${sym}0.00` : amount >= 1000 ? `${sym}${Math.round(amount).toLocaleString()}` : `${sym}${amount.toFixed(amount >= 100 ? 1 : amount >= 0.01 ? 2 : 4)}`;
+  if (amount > 0 && amount < 0.0001) return unpricedCalls > 0 ? `>${sym}0` : `<${sym}0.0001`;
+  if (amount === 0) return unpricedCalls > 0 ? '—' : `${sym}0.00`;
+  const digits = amount >= 100 ? 1 : amount >= 0.01 ? 2 : 4;
+  if (unpricedCalls > 0) return `≥${sym}${amount >= 1000 ? Math.floor(amount).toLocaleString() : lowerBound(amount, digits)}`;
+  return amount >= 1000 ? `${sym}${Math.round(amount).toLocaleString()}` : `${sym}${amount.toFixed(digits)}`;
 }
 
 /** Ultra-compact spend label (<=5 chars) sized cleanly for the 62pt circular Usage Tab orb. */
-export function formatInsightsCompactOrbCurrency(usd: number, currency: UsageAnalyticsCurrency): string {
+export function formatInsightsCompactOrbCurrency(usd: number, currency: UsageAnalyticsCurrency, unpricedCalls = 0): string {
   const { amount, sym } = currencyScale(usd, currency, true), trim = (v: number) => v.toFixed(1).replace(/\.0$/, '');
+  if (amount > 0 && amount < 0.05) return unpricedCalls > 0 ? `>${sym}0` : `<${sym}0.1`;
+  if (unpricedCalls > 0) {
+    if (amount === 0) return '—';
+    if (amount < 0.1) return `>${sym}0`;
+    const [unit, suffix] = amount >= 1e6 ? [1e6, 'M'] as const : amount >= 1000 ? [1000, 'K'] as const : [1, ''] as const;
+    const value = amount / unit;
+    return `≥${sym}${lowerBound(value, value < 10 ? 1 : 0).replace(/\.0$/, '')}${suffix}`;
+  }
   return amount >= 1e6 ? `${sym}${trim(amount / 1e6)}M` : amount >= 9_950 ? `${sym}${Math.round(amount / 1000)}K`
     : amount >= 999.5 ? `${sym}${trim(amount / 1000)}K` : amount >= 9.95 ? `${sym}${Math.round(amount)}` : amount >= 0.05 ? `${sym}${trim(amount)}` : `${sym}0`;
 }
@@ -273,21 +300,22 @@ function todayFromUsageBuckets(identityKey: string, { meta, buckets }: UsageAnal
   const hourly = meta.bucketGranularity === 'hour', hour = 3_600_000;
   const count = hourly ? Math.floor((meta.generatedAt - startTs) / hour) + 1 : 1;
   if (count > buckets.length) return null;
-  let costUsd = 0, totalTokens = 0;
+  let costUsd = 0, totalTokens = 0, unpricedCalls = 0;
   for (let i = 0; i < count; i++) {
     const bucket = buckets[buckets.length - count + i];
     if (bucket?.ts !== startTs + i * hour || !fin(bucket.totalCostUsd) || !fin(bucket.totalTokens)) return null;
     costUsd += bucket.totalCostUsd;
+    unpricedCalls += bucket.unpricedCalls ?? 0;
     totalTokens += bucket.totalTokens;
   }
-  return { identityKey, startTs, generatedAt: meta.generatedAt, fetchedAt, hasAnalytics: true, costUsd, totalTokens };
+  return { identityKey, startTs, generatedAt: meta.generatedAt, fetchedAt, hasAnalytics: true, costUsd, totalTokens, unpricedCalls };
 }
 
 /** Extract a compact, truthful today (since local midnight) spend summary for the circular Usage Tab orb. */
 export function summarizeUsageHero(identityKey: string, analytics: UsageAnalyticsResponse | null, fetchedAt = Date.now()): UsageHeroSummary | null {
   if (analytics?.meta?.range !== 'today' || analytics.meta.startTs !== new Date().setHours(0, 0, 0, 0)
     || !Number.isFinite(analytics.summary?.costUsd)) return null;
-  return { identityKey, startTs: analytics.meta.startTs, generatedAt: analytics.meta.generatedAt, fetchedAt, hasAnalytics: true, costUsd: analytics.summary.costUsd, totalTokens: analytics.summary.totalTokens };
+  return { identityKey, startTs: analytics.meta.startTs, generatedAt: analytics.meta.generatedAt, fetchedAt, hasAnalytics: true, unpricedCalls: analytics.summary.unpricedCalls, costUsd: analytics.summary.costUsd, totalTokens: analytics.summary.totalTokens };
 }
 export function readCachedUsageHeroSummary(identityKey: string | null): UsageHeroSummary | null {
   const summary = identityKey ? heroClient.getQueryData<UsageHeroSummary>([identityKey]) : null;
@@ -301,4 +329,4 @@ export function publishUsageHeroSummary(summary: UsageHeroSummary): void {
   for (const listener of usageHeroListeners) listener(summary);
 }
 export function subscribeUsageHeroSummary(listener: (summary: UsageHeroSummary) => void): () => void { usageHeroListeners.add(listener); return () => { usageHeroListeners.delete(listener); }; }
-
+
