@@ -528,6 +528,8 @@ impl CoreHost {
                 | "/api/provider"
                 | "/api/config/providers/sources"
                 | "/api/config/providers/custom"
+                | "/api/config/providers/custom/read"
+                | "/api/config/providers/custom/export"
                 | "/api/config/providers/custom/models"
                 | "/api/config/providers/model"
         ) && !(method == "DELETE" && route.starts_with("/api/config/providers/custom/"))

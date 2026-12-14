@@ -86,6 +86,10 @@ pub enum Credential<'a> {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {
+    #[serde(default)]
+    logo: String,
+    #[serde(default)]
+    revision: String,
     connection: Connection,
     credential: Option<String>,
 }
@@ -347,7 +351,7 @@ impl ModelStore {
     pub fn has_key(&self, id: &str) -> bool {
         self.entries.get(id).is_some_and(|e| e.credential.is_some())
     }
-    fn read_key(&self, c: &Connection) -> Result<String> {
+    pub(crate) fn read_key(&self, c: &Connection) -> Result<String> {
         let Some(k) = self.entries.get(&c.id).and_then(|e| e.credential.as_ref()) else {
             return Ok(String::new());
         };
@@ -430,7 +434,26 @@ impl ModelStore {
             })
             .collect())
     }
-    pub fn save(&mut self, mut connection: Connection, credential: Credential<'_>) -> Result<()> {
+    pub(crate) fn presentation(&self, id: &str) -> Option<(&str, &str)> {
+        self.entries
+            .get(id)
+            .map(|e| (e.logo.as_str(), e.revision.as_str()))
+    }
+
+    pub fn save(&mut self, connection: Connection, credential: Credential<'_>) -> Result<()> {
+        let logo = self
+            .presentation(&connection.id)
+            .map_or("", |p| p.0)
+            .to_owned();
+        self.save_config(connection, credential, logo)
+    }
+
+    pub(crate) fn save_config(
+        &mut self,
+        mut connection: Connection,
+        credential: Credential<'_>,
+        logo: String,
+    ) -> Result<()> {
         connection.base_url = crate::client::normalize(connection.protocol, &connection.base_url)?;
         self.draft_client(&connection, credential)?;
         let id = connection.id.clone();
@@ -454,6 +477,8 @@ impl ModelStore {
         self.commit(
             id,
             Some(Entry {
+                logo,
+                revision: unique(),
                 connection,
                 credential: reference,
             }),
