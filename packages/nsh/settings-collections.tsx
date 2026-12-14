@@ -188,9 +188,13 @@ export function SettingsCollection(props: Props) {
       if (!(op.current() && current())) return;
       setS({ committed: true });
       invalidate();
+      if (domain === 'mcp' && result.reloadFailed === true) {
+        state.error.set(t(creating ? 'settings.mcp.page.toast.serverCreatedReloadFailed' : 'settings.mcp.page.toast.savedReloadFailed'));
+        return;
+      }
       const success: I18nKey = domain === 'commands' ? 'settings.commands.page.toast.updated' : domain === 'skills.installed' ? 'settings.skills.page.toast.skillUpdated'
         : domain === 'mcp' ? 'settings.mcp.page.toast.savedReloading' : 'settings.agents.page.toast.savedNextRequest';
-      state.notice.set(t(result.requiresManualRestart ? 'settings.agents.page.toast.savedManualRestart' : result.reloadFailed ? ('settings.mcp.page.toast.savedReloadFailed') : success));
+      state.notice.set(t(result.requiresManualRestart ? 'settings.agents.page.toast.savedManualRestart' : success));
     }, operation);
   }
 

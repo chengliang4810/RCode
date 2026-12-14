@@ -74,6 +74,8 @@ test('production MCP JSON parse/cancel never writes or connects; reviewed import
     'await app.waitUntil(() => !app.shows("id:mcp-import-source"));',
     'await app.press("id:collections-fixture-audit");', 'await app.waitUntil(() => app.texts().some(text => text.includes("\\"mcpWrites\\":0")));',
     'await app.waitUntil(() => app.enabled("label:Save"));', 'await app.press("label:Save");', 'await app.waitFor("label:Done");',
+    'await app.waitFor("role:alert >> text:MCP server created, but GCode reload failed.");',
+    'expect(app.shows("label:Save")).toBe(false);',
     'await app.press("id:collections-fixture-audit");', 'await app.waitUntil(() => app.texts().some(text => text.includes("\\"mcpWrites\\":1")));',
   ]);
 }, 75_000);
