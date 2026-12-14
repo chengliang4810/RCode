@@ -2,12 +2,14 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     io,
-    path::{Path, PathBuf},
+    path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 
 mod files;
+mod paths;
 mod picture;
+mod read;
 mod search;
 mod shell;
 mod undo;
@@ -163,18 +165,6 @@ enum Request {
     },
 }
 
-fn resolve(cwd: &Path, path: &str) -> io::Result<PathBuf> {
-    if path.is_empty() {
-        return Err(invalid("empty path"));
-    }
-    if path == "~" || path.starts_with("~/") {
-        return std::env::home_dir()
-            .map(|dir| dir.join(path.get(2..).unwrap_or_default()))
-            .ok_or_else(|| invalid("home unavailable"));
-    }
-    Ok(cwd.join(path))
-}
-
 fn check(cancelled: &AtomicBool) -> io::Result<()> {
     if cancelled.load(Ordering::Acquire) {
         Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
@@ -193,26 +183,26 @@ fn run(
     turn: Option<&TurnChanges>,
 ) -> io::Result<Value> {
     check(cancelled)?;
-    let dir = |path: Option<String>| resolve(cwd, path.as_deref().unwrap_or("."));
+    let dir = |path: Option<String>| paths::existing(cwd, path.as_deref().unwrap_or("."));
     match request {
         Request::Read {
             path,
             offset,
             limit,
-        } => files::read(
-            &resolve(cwd, &path)?,
+        } => read::read(
+            &paths::existing(cwd, &path)?,
             offset.unwrap_or(1),
-            limit.unwrap_or(MAX_LINES).min(MAX_LINES),
+            limit,
             cancelled,
         ),
         Request::Write { path, content } => files::update(
-            resolve(cwd, &path)?,
+            paths::resolve(cwd, &path)?,
             files::Change::Write(content),
             cancelled,
             turn,
         ),
         Request::Edit { path, edits } => files::update(
-            resolve(cwd, &path)?,
+            paths::existing(cwd, &path)?,
             files::Change::Edit(edits),
             cancelled,
             turn,

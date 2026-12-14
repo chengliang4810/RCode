@@ -1,66 +1,14 @@
-use super::{check, invalid, picture, Edit, MAX_BYTES};
+use super::{check, invalid, Edit};
 use serde_json::{json, Value};
 use std::{
     fs::{self, File},
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex, RwLock,
     },
 };
-
-pub fn read(path: &Path, offset: usize, limit: usize, stop: &AtomicBool) -> io::Result<Value> {
-    if offset == 0 || limit == 0 {
-        return Err(invalid("offset and limit start at 1"));
-    }
-    let mut reader = BufReader::new(File::open(path)?);
-    if picture::is_image(reader.fill_buf()?) {
-        return picture::read(reader, stop);
-    }
-    for i in 1..offset {
-        check(stop)?;
-        if reader.skip_until(b'\n')? == 0 {
-            return Err(invalid(format!("offset exceeds file length ({i})")));
-        }
-    }
-    let mut bytes = Vec::new();
-    let mut count = 0;
-    let mut split = false;
-    while count < limit {
-        check(stop)?;
-        let size = reader
-            .by_ref()
-            .take((MAX_BYTES + 1 - bytes.len()) as u64)
-            .read_until(b'\n', &mut bytes)?;
-        if size == 0 {
-            break;
-        }
-        if bytes.len() > MAX_BYTES {
-            bytes.truncate(bytes.len() - size);
-            if count == 0 {
-                return Err(invalid(
-                    "line exceeds 50 KiB; read a slice with the command tool",
-                ));
-            }
-            split = true;
-            break;
-        }
-        count += 1;
-    }
-    if offset > 1 && count == 0 {
-        return Err(invalid("offset exceeds file length"));
-    }
-    if bytes.contains(&0) {
-        return Err(invalid("binary file"));
-    }
-    let mut text = String::from_utf8(bytes).map_err(invalid)?;
-    let more = split || !reader.fill_buf()?.is_empty();
-    if more {
-        text.push_str(&format!("\n[Continue with offset={}]", offset + count))
-    }
-    Ok(json!({"text":text,"details":{"truncated":more,"lines":count}}))
-}
 
 pub enum Change {
     Write(String),
@@ -175,16 +123,80 @@ pub(crate) fn write_checked(
     Ok(())
 }
 
+fn fold(c: char) -> char {
+    match c {
+        '\u{2018}'..='\u{201b}' => '\'',
+        '\u{201c}'..='\u{201f}' => '"',
+        '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+        '\u{ff01}'..='\u{ff5e}' => (c as u32 - 0xfee0) as u8 as char,
+        c if super::paths::unicode_space(c) => ' ',
+        _ => c,
+    }
+}
+
+fn folded_chars(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    let mut pos = 0;
+    text.split_inclusive('\n').flat_map(move |line| {
+        let start = pos;
+        pos += line.len();
+        let end = line.trim_end().len();
+        line.char_indices()
+            .filter(move |(i, c)| *i < end || *c == '\n')
+            .map(move |(i, c)| (start + i, fold(c)))
+    })
+}
+
+fn folded(text: &str) -> String {
+    folded_chars(text).map(|(_, c)| c).collect()
+}
+
+fn unique(text: &str, pattern: &str) -> io::Result<Option<usize>> {
+    let start = text.find(pattern);
+    if start.is_some() && start != text.rfind(pattern) {
+        return Err(invalid("oldText is not unique"));
+    }
+    Ok(start)
+}
+
+fn locate(content: &str, old: &str, cache: &mut Option<String>) -> io::Result<(usize, usize)> {
+    if let Some(start) = unique(content, old)? {
+        return Ok((start, start + old.len()));
+    }
+    let pattern = folded(old);
+    if pattern.trim().is_empty() {
+        return Err(invalid("oldText not found"));
+    }
+    let normalized = cache.get_or_insert_with(|| folded(content));
+    let start = unique(normalized, &pattern)?.ok_or_else(|| invalid("oldText not found"))?;
+    // Locate original byte boundaries so normalization never rewrites unrelated text.
+    let mut pos = 0;
+    let mut from = None;
+    for (index, c) in folded_chars(content) {
+        if pos == start {
+            let crlf = c == '\n' && content[..index].ends_with('\r');
+            from = Some(index - usize::from(crlf));
+        }
+        pos += c.len_utf8();
+        if pos == start + pattern.len() {
+            let end = index + content[index..].chars().next().unwrap().len_utf8();
+            return Ok((from.ok_or_else(|| invalid("invalid edit span"))?, end));
+        }
+    }
+    Err(invalid("invalid edit span"))
+}
+
 fn replace(mut content: String, edits: Vec<Edit>) -> io::Result<(String, Value)> {
     if edits.is_empty() {
         return Err(invalid("empty edits"));
     }
     let mut changes = Vec::new();
     let mut details = Vec::new();
+    let mut cache = None;
+    let crlf = content.contains("\r\n");
     for e in edits {
         let normalize = |s: &str| {
             let lf = s.replace("\r\n", "\n");
-            if content.contains("\r\n") {
+            if crlf {
                 lf.replace('\n', "\r\n")
             } else {
                 lf
@@ -195,15 +207,14 @@ fn replace(mut content: String, edits: Vec<Edit>) -> io::Result<(String, Value)>
         if old.is_empty() || old == new {
             return Err(invalid("empty or unchanged edit"));
         }
-        let start = content
-            .find(&old)
-            .ok_or_else(|| invalid("oldText not found"))?;
-        if content.rfind(&old) != Some(start) {
-            return Err(invalid("oldText is not unique"));
+        let (start, end) = locate(&content, &old, &mut cache)?;
+        let matched = &content[start..end];
+        if matched == new {
+            return Err(invalid("unchanged edit"));
         }
         let line = content[..start].bytes().filter(|b| *b == b'\n').count() + 1;
-        details.push(json!({"line":line,"oldText":old,"newText":new}));
-        changes.push((start, start + old.len(), new));
+        details.push(json!({"line":line,"oldText":matched,"newText":new}));
+        changes.push((start, end, new));
     }
     changes.sort_unstable_by_key(|c| c.0);
     if changes.windows(2).any(|pair| pair[0].1 > pair[1].0) {

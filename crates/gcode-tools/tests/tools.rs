@@ -93,7 +93,147 @@ fn edit_matches_original_atomically_and_preserves_crlf() {
     let result = p
         .run("read", json!({"path":path,"offset":2,"limit":2}))
         .unwrap();
-    assert_eq!(result["text"], "x\r\ny\r\n\n[Continue with offset=4]");
+    assert_eq!(
+        result["text"],
+        "x\r\ny\r\n\n[2 more lines in file. Use offset=4 to continue.]"
+    );
+}
+
+#[test]
+fn read_counts_selected_lines_and_returns_a_safe_continuation() {
+    let p = Project::open();
+    let path = p.0.join("a");
+    let read = |offset: usize, limit: usize| {
+        p.run("read", json!({"path":"a","offset":offset,"limit":limit}))
+    };
+    fs::write(&path, "a\nb\n").unwrap();
+    assert_eq!(read(3, 1).unwrap()["text"], "");
+    assert!(read(4, 1)
+        .unwrap_err()
+        .contains("Offset 4 is beyond end of file (3 lines total)"));
+    fs::write(&path, "x\n".repeat(2001)).unwrap();
+    let result = read(1, 3000).unwrap();
+    assert_eq!(result["details"]["truncation"]["truncatedBy"], "lines");
+    assert_eq!(result["details"]["truncation"]["outputLines"], 2000);
+    assert!(result["text"]
+        .as_str()
+        .unwrap()
+        .ends_with("[Showing lines 1-2000 of 2002. Use offset=2001 to continue.]"));
+    assert_eq!(read(2001, 2).unwrap()["text"], "x\n");
+    let full = "a".repeat(51200);
+    fs::write(&path, format!("{full}\nsecond\n{full}b\nlast")).unwrap();
+    assert_eq!(
+        read(1, 1).unwrap()["text"],
+        format!("{full}\n\n[3 more lines in file. Use offset=2 to continue.]")
+    );
+    let truncated = read(1, 2).unwrap();
+    assert_eq!(truncated["details"]["truncation"]["outputBytes"], 51200);
+    assert!(truncated["text"]
+        .as_str()
+        .unwrap()
+        .ends_with("[Showing lines 1-1 of 4 (50.0KB limit). Use offset=2 to continue.]"));
+    let large = read(3, 1).unwrap();
+    assert_eq!(
+        large["details"]["truncation"]["firstLineExceedsLimit"],
+        true
+    );
+    assert_eq!(large["details"]["truncation"]["totalBytes"], 51201);
+    assert!(large["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("[Line 3 is 50.0KB, exceeds 50.0KB limit."));
+    assert_eq!(read(4, 1).unwrap()["text"], "last");
+}
+
+#[test]
+fn fuzzy_edits_use_unique_original_spans_and_prefer_exact_matches() {
+    let p = Project::open();
+    let path = p.0.join("a");
+    let edit = |edits: Value| p.run("edit", json!({"path":"a","edits":edits}));
+    fs::write(&path, "前文“原样”  \r\n‘A’—Ｂ\u{a0}C  \r\nnext\r\n尾部  ").unwrap();
+    let result = edit(json!([{"oldText":"'A'-B C\nnext","newText":"new\nline"}])).unwrap();
+    assert_eq!(
+        result["details"]["edits"][0]["oldText"],
+        "‘A’—Ｂ\u{a0}C  \r\nnext"
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "前文“原样”  \r\nnew\r\nline\r\n尾部  "
+    );
+    fs::write(&path, "“old” \"old\"").unwrap();
+    edit(json!([{"oldText":"\"old\"","newText":"done"}])).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "“old” done");
+    fs::write(&path, "before\r\n“old”\r\n").unwrap();
+    edit(json!([{"oldText":"\n\"old\"","newText":"\nnew"}])).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "before\r\nnew\r\n");
+    for (original, edits) in [
+        (
+            "abc “old” „old‟",
+            json!([{"oldText":"abc","newText":"def"},{"oldText":"\"old\"","newText":"bad"}]),
+        ),
+        (
+            "a—b",
+            json!([{"oldText":"a-","newText":"bad"},{"oldText":"—b","newText":"bad"}]),
+        ),
+        ("–––", json!([{"oldText":"--","newText":"bad"}])),
+        ("“old”", json!([{"oldText":"\"old\"","newText":"“old”"}])),
+    ] {
+        fs::write(&path, original).unwrap();
+        assert!(edit(edits).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+}
+
+#[test]
+fn local_file_urls_round_trip_and_reject_remote_or_ambiguous_paths() {
+    let p = Project::open();
+    let folder = p.0.to_str().unwrap().replace('\\', "/").replace(' ', "%20");
+    let url = format!(
+        "file:///{}/a%20%23%2520.txt",
+        folder.trim_start_matches('/')
+    );
+    p.run("write", json!({"path":url,"content":"test"}))
+        .unwrap();
+    assert_eq!(p.run("read", json!({"path":url})).unwrap()["text"], "test");
+    p.run("edit",json!({"path":url.replace("file:///","file://localhost/"),"edits":[{"oldText":"test","newText":"done"}]})).unwrap();
+    assert_eq!(fs::read_to_string(p.0.join("a #%20.txt")).unwrap(), "done");
+    assert_eq!(
+        p.run("read", json!({"path":url.replace("/a%20","/a%E2%80%AF")}))
+            .unwrap()["text"],
+        "done"
+    );
+    fs::write(p.0.join("a\u{202f}#%20.txt"), "exact").unwrap();
+    assert_eq!(
+        p.run("read", json!({"path":url.replace("/a%20","/a%E2%80%AF")}))
+            .unwrap()["text"],
+        "exact"
+    );
+    let directory = url.rsplit_once('/').unwrap().0;
+    for (tool, args) in [
+        ("ls", json!({"path":directory})),
+        ("find", json!({"path":directory,"pattern":"*.txt"})),
+        ("grep", json!({"path":directory,"pattern":"done"})),
+    ] {
+        assert!(p.run(tool, args).unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .contains("a #%20.txt"));
+    }
+    for path in [
+        "file://host/share/a",
+        "file:////host/share/a",
+        "file:///a%2Fb",
+        "file:///a%5Cb",
+        "file:///a%ZZ",
+        "file:///a%00",
+        "file:///a?query",
+        "file:///a#fragment",
+    ] {
+        assert!(p
+            .run("read", json!({"path":path}))
+            .unwrap_err()
+            .contains("file URL"));
+    }
 }
 
 #[test]
@@ -159,7 +299,9 @@ fn read_detects_image_bytes_and_resizes() {
     assert_eq!(output["details"]["scaleX"], 2.0);
     let data = STANDARD.encode(fs::read(p.0.join("file")).unwrap());
     assert_eq!(gcode_tools::inline_image(&data).unwrap(), output);
-    let bytes = STANDARD.decode(output["image"]["data"].as_str().unwrap()).unwrap();
+    let bytes = STANDARD
+        .decode(output["image"]["data"].as_str().unwrap())
+        .unwrap();
     let decoded = image::load_from_memory(&bytes).unwrap();
     assert_eq!(decoded.width(), 2048);
     assert_eq!(decoded.to_rgba8().get_pixel(0, 0).0[3], 0);
