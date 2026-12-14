@@ -282,6 +282,7 @@ impl Repository {
             if !valid_id(client) || !cwd.is_dir() {
                 return Err(invalid("invalid session ID or directory"));
             }
+            let _authority = self.storage.retention_guard()?;
             let dir = self.storage.directory()?;
             guard = std::fs::File::options()
                 .create(true)
@@ -296,6 +297,7 @@ impl Repository {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e),
             }
+            self.ensure_new_owner(client)?;
             Session::write_new(&dir, &cwd, None, Some(client))?
         } else {
             if body.get("id").is_some() {

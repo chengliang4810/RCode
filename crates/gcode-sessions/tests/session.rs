@@ -2495,10 +2495,14 @@ fn interrupted_segmented_retention_recovers_on_both_sides_of_commit() -> Result<
                 "id":id,"directory":scratch.0,"action":"delete","status":"uncertain"
             }))?,
         )?;
+        let owner = scratch.0.join("snapshots").join(&id);
+        let staged_owner = owner.with_file_name(format!(".{op}.retiring"));
+        fs::create_dir_all(staged_owner.join("turn-m-changes"))?;
+        fs::write(staged_owner.join("turn-m-changes/changes.json"), "recover")?;
         let pending = journal.join("removal.json");
         fs::write(
             &pending,
-            serde_json::to_vec(&json!({"op":op,"paths":[head,tail]}))?,
+            serde_json::to_vec(&json!({"op":op,"paths":[head,tail],"snapshots":[owner]}))?,
         )?;
         let staged = |p: &std::path::Path| p.with_extension(format!("{op}.retiring"));
         fs::rename(&tail, staged(&tail))?;
@@ -2509,6 +2513,15 @@ fn interrupted_segmented_retention_recovers_on_both_sides_of_commit() -> Result<
             let repo = Repository::open(&scratch.0)?;
             repo.resume(&survivor)?;
             assert!(!pending.exists() && !staged(&head).exists() && !staged(&tail).exists());
+            assert!(!staged_owner.exists());
+            if committed {
+                assert!(!owner.exists());
+            } else {
+                assert_eq!(
+                    fs::read_to_string(owner.join("turn-m-changes/changes.json"))?,
+                    "recover"
+                );
+            }
             let receipt = repo.retention_receipt(&op)?.unwrap().value();
             if committed {
                 assert_eq!(receipt["status"], "completed");
@@ -2549,5 +2562,103 @@ fn damaged_removal_journal_blocks_retention_only() -> Result<()> {
         )
         .is_err());
     assert_eq!(fs::read_to_string(journal.join("removal.json"))?, "{");
+    Ok(())
+}
+
+#[test]
+fn retention_cleans_only_owned_snapshots_and_replay_preserves_new_owner() -> Result<()> {
+    use gcode_sessions::retention::{Action, Policy};
+    let scratch = Scratch::create()?;
+    let repo = Repository::open(&scratch.0)?;
+    let mut session = repo.create(&scratch.0)?;
+    let id = session.header().id.clone();
+    session.append_message(json!({"role":"user","content":"first"}))?;
+    repo.set_data_dir(&scratch.0.join("other"))?;
+    session.append_message(json!({"role":"user","content":"second"}))?;
+    drop(session);
+    let project = scratch.0.join("project");
+    fs::create_dir(&project)?;
+    let roots = repo.data_roots();
+    for (i, root) in roots.iter().enumerate() {
+        let owner = root.join("snapshots").join(&id);
+        let name = format!("m{i}");
+        let turn = gcode_tools::TurnChanges::open(&owner, &name)?;
+        turn.execute(
+            &project,
+            "write",
+            &json!({"path":format!("file{i}"),"content":"keep"}),
+            &false.into(),
+            |_| {},
+        )
+        .unwrap();
+        if i == 1 {
+            fs::write(owner.join("turn-m1-changes/changes.json"), "{")?;
+        }
+    }
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    for _ in 0..5 {
+        repo.create(&project)?;
+    }
+    let policy = Policy {
+        action: Action::Delete,
+        days: 1,
+    };
+    let now = chrono::Utc::now().timestamp_millis() + 172_800_000;
+    let plan = repo.retention_plan(policy, now, &Default::default())?;
+    let [candidate] = plan.candidates() else {
+        panic!("expected one candidate")
+    };
+    assert_eq!(candidate.id, id);
+    let run = |op: &str| {
+        repo.apply_retention(&op.repeat(64), &plan, candidate, now, &Default::default())
+            .map(|v| v.value()["status"].clone())
+    };
+    let owner = roots[0].join("snapshots").join(&id);
+    let foreign = owner.join("unrelated.txt");
+    fs::write(&foreign, "keep")?;
+    assert_eq!(run("a")?, "failed");
+    assert_eq!(fs::read_to_string(&foreign)?, "keep");
+    fs::remove_file(foreign)?;
+    let outside = project.join("changes.json");
+    fs::write(&outside, "survivor")?;
+    let link = owner.join("turn-danger-changes");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&project, &link)?;
+    #[cfg(windows)]
+    {
+        let status=std::process::Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:GCODE_TEST_LINK -Target $env:GCODE_TEST_TARGET | Out-Null"]).env("GCODE_TEST_LINK",&link).env("GCODE_TEST_TARGET",&project).status()?;
+        assert!(status.success());
+    }
+    assert_eq!(run("b")?, "failed");
+    assert_eq!(fs::read_to_string(&outside)?, "survivor");
+    #[cfg(windows)]
+    fs::remove_dir(&link)?;
+    #[cfg(unix)]
+    fs::remove_file(&link)?;
+    assert_eq!(run("c")?, "completed");
+    assert!(repo.resolve(&id).is_err());
+    for (i, root) in roots.iter().enumerate() {
+        assert!(!root.join("snapshots").join(&id).exists());
+        assert_eq!(
+            fs::read_to_string(project.join(format!("file{i}")))?,
+            "keep"
+        );
+    }
+    let create = json!({"id":id,"location":{"directory":scratch.0}});
+    fs::create_dir(&owner)?;
+    assert!(repo
+        .route("POST", "/api/session", &create)
+        .unwrap()
+        .is_err());
+    fs::remove_dir(&owner)?;
+    assert_eq!(
+        repo.route("POST", "/api/session", &create).unwrap()?["id"],
+        id
+    );
+    fs::create_dir(&owner)?;
+    fs::write(owner.join("survivor"), "new")?;
+    assert_eq!(run("c")?, "completed");
+    repo.resume(&id)?;
+    assert_eq!(fs::read_to_string(owner.join("survivor"))?, "new");
     Ok(())
 }

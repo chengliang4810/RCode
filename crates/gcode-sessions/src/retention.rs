@@ -15,6 +15,8 @@ use std::{
     time::SystemTime,
 };
 
+mod snapshots;
+
 const DAY: i64 = 86_400_000;
 const KEEP: usize = 5;
 pub(super) type Stamp = (PathBuf, u64, SystemTime);
@@ -222,6 +224,16 @@ impl Repository {
         if !catalog.errors.is_empty() || catalog.items.len() != catalog.total {
             return Err(invalid("incomplete session catalog"));
         }
+        if cfg!(windows) && policy.action == Action::Delete {
+            let mut ids = HashSet::new();
+            if catalog
+                .items
+                .iter()
+                .any(|row| !ids.insert(row.id.to_ascii_lowercase()))
+            {
+                return Err(invalid("ambiguous session snapshot owner"));
+            }
+        }
         let mut excluded = protected.clone();
         excluded.extend(self.pinned_sessions()?);
         let mut parents = HashMap::new();
@@ -405,6 +417,22 @@ impl Repository {
         Ok(authority)
     }
 
+    pub(super) fn ensure_new_owner(&self, id: &str) -> Result<()> {
+        snapshots::vacant(&self.data_roots(), id)?;
+        let pending = self.pending_removal();
+        if pending.try_exists()? {
+            let removal: Removal = serde_json::from_slice(&fs::read(pending)?)?;
+            if removal
+                .paths
+                .iter()
+                .any(|p| key(p).is_some_and(|(other, _)| other.eq_ignore_ascii_case(id)))
+            {
+                return Err(invalid("session removal unresolved"));
+            }
+        }
+        Ok(())
+    }
+
     fn pending_removal(&self) -> PathBuf {
         self.config_dir().join("session-retention/removal.json")
     }
@@ -414,6 +442,10 @@ impl Repository {
         let removal = Removal {
             op: op.to_owned(),
             paths: paths.to_vec(),
+            snapshots: match snapshots::prepare(&self.data_roots(), &intent.id, op) {
+                Ok(paths) => paths,
+                Err(_) => return intent.persist(&self.receipt_path(op)?, Status::Failed),
+            },
         };
         for path in paths {
             if removal.staging(path).try_exists()? {
@@ -421,6 +453,9 @@ impl Repository {
             }
         }
         save(&pending, &serde_json::to_vec(&removal)?)?;
+        if snapshots::stage(&removal.snapshots, op).is_err() {
+            return removal.finish(self, intent);
+        }
         // Rename the head last. Until then the segment count prevents readers from loading an incomplete chain.
         for file in paths.iter().rev() {
             if fs::rename(file, removal.staging(file)).is_err() {
@@ -471,6 +506,7 @@ impl Repository {
 struct Removal {
     op: String,
     paths: Vec<PathBuf>,
+    snapshots: Vec<PathBuf>,
 }
 
 impl Removal {
@@ -487,6 +523,13 @@ impl Removal {
                     return Err(invalid("session segment reappeared"));
                 }
             }
+            snapshots::finish(
+                &repo.data_roots(),
+                &intent.id,
+                &self.snapshots,
+                &self.op,
+                true,
+            )?;
             for path in self.paths.iter().rev() {
                 let staged = self.staging(path);
                 if staged.try_exists()? {
@@ -510,6 +553,13 @@ impl Removal {
                     return Err(invalid("missing session segment"));
                 }
             }
+            snapshots::finish(
+                &repo.data_roots(),
+                &intent.id,
+                &self.snapshots,
+                &self.op,
+                false,
+            )?;
             Status::Failed
         };
         let receipt = intent.persist(&repo.receipt_path(&self.op)?, status)?;
