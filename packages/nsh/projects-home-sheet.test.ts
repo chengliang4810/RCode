@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 const root = path.dirname(fileURLToPath(import.meta.url));
 type Node = { type: string; props: Record<string, any> };
 const signal = <T>(initial: T) => { let value = initial; return Object.assign(() => value, { set(next: T) { value = next; } }); };
-function mount(kind: 'edit' | 'directory' | 'worktrees' | 'new-worktree') {
+function mount(kind: 'edit' | 'directory' | 'worktrees' | 'new-worktree', os: 'ios' | 'android' = 'ios') {
   const nodes: Node[] = [];
   const signals: Array<() => unknown> = [];
   let generation = 1;
@@ -16,7 +16,9 @@ function mount(kind: 'edit' | 'directory' | 'worktrees' | 'new-worktree') {
   const props = { intent: kind === 'directory' ? { kind } : { kind, project }, active: true, onReplace: vi.fn(), onClosed: vi.fn(), navigation: { onNewSession: vi.fn(), onOpenChat: vi.fn(), onOpenFiles: vi.fn(), onOpenChanges: vi.fn(), onWorktreeCreated: vi.fn() } };
   const source = ts.createSourceFile('projects-home-sheet.tsx', readFileSync(path.join(root, 'projects-home-sheet.tsx'), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const declaration = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'ProjectsHomeSheet')!.getText(source).replace(/^export /, '');
-  const context = vm.createContext({ props, platform: { os: 'ios' }, signal: <T>(initial: T) => { const value = signal(initial); signals.push(value); return value; }, effect: (work: () => void) => work(), untracked: (work: () => void) => work(), epoch: () => generation, app: { connection: () => ({ id: 'host' }) }, t: (key: string) => key,
+  const picker = ts.createSourceFile('model-picker-presentation.tsx', readFileSync(path.join(root, 'model-picker-presentation.tsx'), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const sheet = picker.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'createModelPickerSheet')!.getText(picker).replace(/^export /, '');
+  const context = vm.createContext({ props, platform: { os }, signal: <T>(initial: T) => { const value = signal(initial); signals.push(value); return value; }, effect: (work: () => void) => work(), untracked: (work: () => void) => work(), epoch: () => generation, app: { connection: () => ({ id: 'host' }) }, t: (key: string) => key,
     React: { createElement(type: any, values: Record<string, unknown>, ...children: unknown[]) {
       const attributes = { ...values, children: children.length === 1 ? children[0] : children };
       if (typeof type === 'function') return type(attributes);
@@ -30,11 +32,17 @@ function mount(kind: 'edit' | 'directory' | 'worktrees' | 'new-worktree') {
     SettingsEditorSheetHeader: ({ closeTestID, onClose }: any) => { nodes.push({ type: 'Button', props: { testID: closeTestID, onPress: onClose } }); },
     nativeDensity: () => ({ scale: 1 }), nativeChatTextStyle: () => ({ fontSize: 13 }), windowSize: () => ({ width: 402, height: 874 }),
   });
-  vm.runInContext(ts.transpileModule(`${declaration}\nProjectsHomeSheet(props);`, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2023 } }).outputText, context);
+  vm.runInContext(ts.transpileModule(`${sheet}\n${declaration}\nProjectsHomeSheet(props);`, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2023 } }).outputText, context);
   return { props, nodes, project, retire: () => { generation++; }, isOpen: () => signals[0](), node: (type: string) => nodes.find(node => node.type === type)!, close: () => nodes.filter(node => node.props.testID === 'projects-home-options-close').at(-1)!.props.onPress() };
 }
 
 describe('homepage sheet production boundary (presentation completion is simulated, not UIKit evidence)', () => {
+  it('opens Android worktree creation at the full detent with a native action footer', () => {
+    const f = mount('new-worktree', 'android');
+    expect(f.node('Sheet').props.detents).toEqual([.98]);
+    expect(f.node('Worktrees').props.worktreeSheet.native).toBe(true);
+  });
+
   it.each(['header', 'cancel'] as const)('allows local %s dismissal after suspend retires the operation epoch', action => {
     const f = mount('new-worktree');
     f.retire();

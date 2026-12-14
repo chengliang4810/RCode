@@ -1,4 +1,4 @@
-import { effect, keyboardFrame, platform, signal, Text, untracked, View } from 'nsh';
+import { effect, platform, signal, Text, untracked, View } from 'nsh';
 import { Button, createNavStack, NavStack } from 'nsh/base';
 import { createModelPickerSheet } from './model-picker-presentation';
 import { NativeSheet } from './native-sheet';
@@ -29,10 +29,7 @@ export function ProjectsHomeSheet(props: {
   const replace = (intent: ProjectHomeSheetIntent) => { if (current() && open() && !guard().blocked) { guard.set({ blocked: false, back: () => {} }); props.onReplace(intent); } };
   const isNew = () => props.intent.kind === 'new-worktree', title = () => t(titleKeys[props.intent.kind]), s = () => nativeDensity().scale;
   const worktreeSheet = platform.os === 'android' ? createModelPickerSheet(requestClose, true) : undefined;
-  const editing = () => worktreeSheet && isNew() && keyboardFrame().height > 0;
-  return <NativeSheet testID="projects-home-options-sheet" open={open()} detents={isNew() ? [.72, .98] : [.98]} viewportDetents={isNew()} popupStyle={isNew() ? { paddingTop: 32 * s() } : undefined}
-    detent={worktreeSheet && isNew() ? editing() ? { fraction: .98 } : worktreeSheet.detent() : undefined}
-    onDetentChange={event => { if (isNew() && !editing()) worktreeSheet?.onDetentChange(event); }}
+  return <NativeSheet testID="projects-home-options-sheet" open={open()} detents={isNew() && platform.os !== 'android' ? [.72, .98] : [.98]} viewportDetents={isNew()} popupStyle={isNew() ? { paddingTop: 32 * s() } : undefined}
     footer={worktreeSheet && isNew() ? <Each of={worktreeSheet.footer() ? [worktreeSheet.footer()!] : []}>{entry => entry().render()}</Each> : undefined} footerClass="bg-background"
     closeOnSwipe={!guard().blocked} closeOnBackdropPress={!guard().blocked} closeOnEscape={!guard().blocked}
     onOpenChange={e => { if (!e.open && !guard().blocked) close(); }} onClose={() => { const next = afterClose; afterClose = undefined; props.onClosed(); if (current()) next?.(); }} popupClass="bg-background">
