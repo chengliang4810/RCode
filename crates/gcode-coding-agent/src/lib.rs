@@ -59,6 +59,8 @@ pub struct Control {
     pub response_style: Option<String>,
     pub contact_parts: Option<serde_json::Value>,
     pub initial_goal: Option<goal::Goal>,
+    pub allow_goal_creation: bool,
+    goal_edits: Mutex<Option<tokio::sync::mpsc::Sender<goal::EditRequest>>>,
     pub inbox: Mutex<Queue>,
     pub initial_id: Option<String>,
     pub agent: String,
@@ -82,6 +84,8 @@ impl Control {
             response_style: None,
             contact_parts: None,
             initial_goal: None,
+            allow_goal_creation: false,
+            goal_edits: Mutex::new(None),
             inbox: Mutex::new(Queue {
                 current_images: false,
                 follow_up_images: false,

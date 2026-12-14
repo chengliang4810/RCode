@@ -57,7 +57,9 @@ impl<'a> Run<'a> {
             && self.profile.mode == gcode_agent::delegation::Mode::Execute
         {
             for tool in self.mcp.iter().flat_map(|client| client.tools()) {
-                if tool.name == "update_goal" || available.iter().any(|t| t.name == tool.name) {
+                if matches!(tool.name.as_str(), "update_goal" | "create_goal")
+                    || available.iter().any(|t| t.name == tool.name)
+                {
                     return Err(Error::other("duplicate MCP tool name"));
                 }
                 available.push(tool.clone());
@@ -182,17 +184,40 @@ impl<'a> Run<'a> {
             save(self.session, self.progress)?;
         }
         req.messages.push(input);
+        // Only the run owns the writable session. Serialize edits on that same branch.
+        let (editor, mut edits) = tokio::sync::mpsc::channel(1);
+        *self
+            .control
+            .goal_edits
+            .lock()
+            .map_err(|_| Error::other("goal editor unavailable"))? = Some(editor);
+        let can_create = self.control.allow_goal_creation
+            && !self.control.is_child()
+            && objective.is_none()
+            && !goal::load(self.session)?.is_some_and(|g| g.status != goal::Status::Complete);
         let mut remaining = self.control.step_limit;
         loop {
             check()?;
             let final_step = remaining == Some(1);
-            req.tools.retain(|tool| tool.name != "update_goal");
+            while let Ok(edit) = edits.try_recv() {
+                edit.persist(objective, self.session, &mut emit);
+            }
+            req.tools
+                .retain(|tool| !matches!(tool.name.as_str(), "update_goal" | "create_goal"));
             let active = objective
                 .as_ref()
                 .filter(|g| g.status == goal::Status::Active);
             let disabled = !self.client.supports_tools();
             if active.is_some() && !final_step && !disabled {
                 req.tools.push(goal::definition());
+            } else if can_create
+                && objective.is_none()
+                && !final_step
+                && !disabled
+                && self.progress.mode() == gcode_progress::PlanMode::Normal
+                && self.profile.mode == gcode_agent::delegation::Mode::Execute
+            {
+                req.tools.push(goal::create_definition());
             }
             let saved_tools = final_step.then(|| std::mem::take(&mut req.tools));
             let skills = req
@@ -304,15 +329,26 @@ impl<'a> Run<'a> {
                 .with_retry(tokio::time::sleep)
                 .track_interrupted_usage();
             let mut partial = String::new();
-            let response = tokio::select! {
-                biased;
-                _ = self.control.notify.notified() => Err(Error::new(std::io::ErrorKind::Interrupted, "cancelled")),
-                response = inference.stream(&req, |delta| {
+            let mut edited = false;
+            let response = {
+                let sink = Mutex::new(&mut emit);
+                let stream = inference.stream(&req, |delta| {
                     if let gcode_ai::Delta::Text(text) = &delta {
                         partial.push_str(text);
                     }
-                    emit(Event::Stream(delta));
-                }) => response.map_err(Error::other),
+                    sink.lock().unwrap_or_else(|e| e.into_inner())(Event::Stream(delta));
+                });
+                tokio::pin!(stream);
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = self.control.notify.notified() => break Err(Error::new(std::io::ErrorKind::Interrupted, "cancelled")),
+                        Some(edit) = edits.recv() => {
+                            edited |= edit.persist(objective, self.session, &mut |event| sink.lock().unwrap_or_else(|e| e.into_inner())(event));
+                        }
+                        response = &mut stream => break response.map_err(Error::other),
+                    }
+                }
             };
             let reply = match response {
                 Ok(reply) => reply,
@@ -467,8 +503,11 @@ impl<'a> Run<'a> {
                 }
                 let todo = call.name == "todo";
                 emit(Event::ToolStarted(call.clone()));
-                let result = if call.name == "update_goal" {
-                    goal::apply(objective, call, self.session, &mut emit)?
+                let result = if matches!(call.name.as_str(), "update_goal" | "create_goal") {
+                    while let Ok(edit) = edits.try_recv() {
+                        edited |= edit.persist(objective, self.session, &mut emit);
+                    }
+                    goal::apply(objective, call, edited, self.session, &mut emit)?
                 } else if call.name == "subagent" {
                     delegate::execute(
                         delegate::Parent {
@@ -519,7 +558,9 @@ impl<'a> Run<'a> {
                     .as_mut()
                     .filter(|g| g.status == goal::Status::Active)
                 {
-                    current.advance(&text);
+                    if !edited {
+                        current.advance(&text);
+                    }
                     if disabled && current.status == goal::Status::Active {
                         current.pause("tools_unavailable");
                     } else if final_step && current.status == goal::Status::Active {

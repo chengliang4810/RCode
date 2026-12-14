@@ -212,9 +212,19 @@ async fn goal_pause_resume_retains_identity_then_stalls() -> io::Result<()> {
     let paused = wait(rx, true).await?;
     assert_eq!(paused["status"], "paused");
     assert_eq!(paused, get(&app, &id).await?);
+    edit_objective(&app, &id, &paused, "检查新的交付条件").await?;
+    let edited = get(&app, &id).await?;
+    assert_eq!(edited["status"], "paused");
+    assert_eq!(edited["id"], paused["id"]);
+    assert_eq!(edited["objective"], "检查新的交付条件");
+    assert!(edit_objective(&app, &id, &paused, "stale").await.is_err());
     let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
         for _ in 0..4 {
-            let (stream, _) = receive(&listener)?;
+            let (stream, request) = receive(&listener)?;
+            assert!(request["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("检查新的交付条件"));
             respond(stream, json!({"content":"正在处理"}))?;
         }
         Ok(())
@@ -270,5 +280,90 @@ async fn interrupted_goal_cannot_cancel_a_regular_prompt_after_restart() -> io::
     respond(socket, json!({"content":"完成"}))?;
     wait(rx, false).await?;
     assert_eq!(get(&app, &id).await?, interrupted);
+    Ok(())
+}
+
+async fn edit_objective(
+    app: &Arc<Application>,
+    sid: &str,
+    current: &Value,
+    objective: &str,
+) -> io::Result<()> {
+    command_body(app, sid, json!({"name":"goal","text":"","edit":{
+        "id":current["id"],"boot":current["boot"],"previous":current["objective"],"objective":objective
+    }})).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agent_creates_goal_and_live_edit_invalidates_old_completion() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let app = Arc::new(app);
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let (tx, rx) = mpsc::unbounded_channel();
+    app.prompt(
+        "POST",
+        &format!("/api/session/{id}/prompt"),
+        &json!({"id":"msg_create_goal","text":"Create a goal to check A"}),
+        move |_, event| {
+            let _ = tx.send(event);
+        },
+    )
+    .await
+    .unwrap()?;
+    let (socket, request) = receive(&listener)?;
+    let has = |req: &Value, name: &str| {
+        req["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["function"]["name"] == name)
+    };
+    assert!(has(&request, "create_goal"));
+    assert!(!has(&request, "update_goal"));
+    let tool = |id: &str, name: &str, args: Value| json!({"tool_calls":[{"index":0,"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}}]});
+    respond(
+        socket,
+        tool("create1", "create_goal", json!({"objective":"check A"})),
+    )?;
+    let (socket, request) = receive(&listener)?;
+    assert!(has(&request, "update_goal"));
+    assert!(!has(&request, "create_goal"));
+    let original = get(&app, &id).await?;
+    assert_eq!(original["status"], "active");
+    assert_eq!(original["objective"], "check A");
+    assert!(edit_objective(&app, &id, &original, "   ").await.is_err());
+    edit_objective(&app, &id, &original, "check B").await?;
+    assert_eq!(get(&app, &id).await?["objective"], "check B");
+    respond(
+        socket,
+        tool(
+            "old",
+            "update_goal",
+            json!({"status":"complete","reason":"verified A"}),
+        ),
+    )?;
+    let (socket, request) = receive(&listener)?;
+    assert!(request["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("Active user goal: check B"));
+    assert_eq!(get(&app, &id).await?["status"], "active");
+    respond(
+        socket,
+        tool(
+            "new",
+            "update_goal",
+            json!({"status":"complete","reason":"verified B"}),
+        ),
+    )?;
+    let (socket, request) = receive(&listener)?;
+    assert!(!has(&request, "update_goal"));
+    respond(socket, json!({"content":"verified B"}))?;
+    let done = wait(rx, false).await?;
+    assert_eq!(done["id"], original["id"]);
+    assert_eq!(done["reason"], "verified B");
+    assert_eq!(done["objective"], "check B");
+    assert!(edit_objective(&app, &id, &done, "check C").await.is_err());
     Ok(())
 }

@@ -345,6 +345,7 @@ impl Application {
         self.configure_prompts(&mut control, first)?;
         if let Some(input) = initial {
             control.initial_id = Some(input.id);
+            control.allow_goal_creation = input.role.is_some() && dispatch.is_none();
             control.initial_goal = input.goal;
             control.contact_parts = input.parts;
             role = input.role;

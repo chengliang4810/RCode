@@ -350,6 +350,21 @@ impl Application {
         body: &Value,
         emit: impl Fn(String, Event) + Send + Sync + 'static,
     ) -> Result<Value> {
+        if let Some(change) = body.get("edit") {
+            let edit: goal::Edit = serde_json::from_value(change.clone())?;
+            if let Some(control) = self.running(sid)? {
+                control.edit_goal(edit).await?;
+            } else {
+                let mut session = self.sessions.resume(sid)?;
+                let mut current =
+                    goal::load(&session)?.ok_or_else(|| Error::other("missing goal"))?;
+                current.reconcile_execution(None);
+                edit.apply(&mut current, &mut session, &mut |event| {
+                    emit(sid.into(), event)
+                })?;
+            }
+            return Ok(Value::Null);
+        }
         let text = body["text"]
             .as_str()
             .ok_or_else(|| Error::other("missing goal objective"))?;
