@@ -237,6 +237,48 @@ fn local_file_urls_round_trip_and_reject_remote_or_ambiguous_paths() {
 }
 
 #[test]
+fn mixed_endings_preserve_original_boundaries_and_reject_ambiguous_spans() {
+    let p = Project::open();
+    let path = p.0.join("mixed");
+    let edit = |edits: Value| p.run("edit", json!({"path":"mixed","edits":edits}));
+    fs::write(&path, "aaa\r\nbbb\nccc").unwrap();
+    let output = edit(json!([{"oldText":"bbb\nccc","newText":"x\ny"}])).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "aaa\r\nx\ny");
+    assert_eq!(
+        output["details"]["edits"][0],
+        json!({"line":2,"oldText":"bbb\nccc","newText":"x\ny"})
+    );
+    fs::write(&path, "\u{feff}头\r\n甲\r\n乙\n丙\n“丁”\r\n尾部\n").unwrap();
+    edit(json!([
+        {"oldText":"丙\n\"丁\"","newText":"3\r\n4"},
+        {"oldText":"甲\n乙","newText":"1\n2"}
+    ]))
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "\u{feff}头\r\n1\r\n2\n3\n4\r\n尾部\n"
+    );
+    fs::write(&path, "a\r\nb\nc\r\nend").unwrap();
+    edit(json!([{"oldText":"a\nb\nc","newText":"x\ny\nz"}])).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "x\r\ny\r\nz\r\nend");
+    for (src, edits) in [
+        ("a\r\nb\na\nb", json!([{"oldText":"a\nb","newText":"x"}])),
+        (
+            "“a”\r\nb\n“a”\nb",
+            json!([{"oldText":"\"a\"\nb","newText":"x"}]),
+        ),
+        (
+            "a\r\nb\nc",
+            json!([{"oldText":"a\nb","newText":"x"},{"oldText":"b\nc","newText":"y"}]),
+        ),
+    ] {
+        fs::write(&path, src).unwrap();
+        assert!(edit(edits).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), src);
+    }
+}
+
+#[test]
 fn concurrent_edits_are_serialized() {
     let p = Project::open();
     fs::write(p.0.join("a"), "first second").unwrap();

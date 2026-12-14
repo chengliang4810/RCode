@@ -173,8 +173,7 @@ fn locate(content: &str, old: &str, cache: &mut Option<String>) -> io::Result<(u
     let mut from = None;
     for (index, c) in folded_chars(content) {
         if pos == start {
-            let crlf = c == '\n' && content[..index].ends_with('\r');
-            from = Some(index - usize::from(crlf));
+            from = Some(index);
         }
         pos += c.len_utf8();
         if pos == start + pattern.len() {
@@ -185,6 +184,41 @@ fn locate(content: &str, old: &str, cache: &mut Option<String>) -> io::Result<(u
     Err(invalid("invalid edit span"))
 }
 
+fn normalize_lines(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('\r') {
+        return text.into();
+    }
+    let mut result = String::with_capacity(text.len());
+    let mut source = text.split_inclusive('\r').peekable();
+    while let Some(piece) = source.next() {
+        if let Some(prefix) = piece.strip_suffix('\r') {
+            result.push_str(prefix);
+            if !source.peek().is_some_and(|next| next.starts_with('\n')) {
+                result.push('\n');
+            }
+        } else {
+            result.push_str(piece);
+        }
+    }
+    result.into()
+}
+
+fn line_ending(content: &str, offset: usize) -> &'static str {
+    let next = content[offset..].find(['\r', '\n']).map(|i| offset + i);
+    let Some(i) = next.or_else(|| content[..offset].rfind(['\r', '\n'])) else {
+        return "\n";
+    };
+    if content[i..].starts_with("\r\n")
+        || content[i..].starts_with('\n') && content[..i].ends_with('\r')
+    {
+        "\r\n"
+    } else if content[i..].starts_with('\r') {
+        "\r"
+    } else {
+        "\n"
+    }
+}
+
 fn replace(mut content: String, edits: Vec<Edit>) -> io::Result<(String, Value)> {
     if edits.is_empty() {
         return Err(invalid("empty edits"));
@@ -192,27 +226,30 @@ fn replace(mut content: String, edits: Vec<Edit>) -> io::Result<(String, Value)>
     let mut changes = Vec::new();
     let mut details = Vec::new();
     let mut cache = None;
-    let crlf = content.contains("\r\n");
+    let normalized = normalize_lines(&content);
+    let has_crlf = content.len() != normalized.len();
     for e in edits {
-        let normalize = |s: &str| {
-            let lf = s.replace("\r\n", "\n");
-            if crlf {
-                lf.replace('\n', "\r\n")
-            } else {
-                lf
-            }
-        };
-        let old = normalize(&e.old_text);
-        let new = normalize(&e.new_text);
+        let old = normalize_lines(&e.old_text);
+        let new = normalize_lines(&e.new_text);
         if old.is_empty() || old == new {
             return Err(invalid("empty or unchanged edit"));
         }
-        let (start, end) = locate(&content, &old, &mut cache)?;
+        let (mut start, mut end) = locate(&normalized, &old, &mut cache)?;
+        let line = normalized[..start].bytes().filter(|b| *b == b'\n').count() + 1;
+        if has_crlf {
+            for (at, _) in content.match_indices("\r\n") {
+                if at >= end {
+                    break;
+                }
+                start += usize::from(at < start);
+                end += 1;
+            }
+        }
+        let new = new.replace('\n', line_ending(&content, start));
         let matched = &content[start..end];
         if matched == new {
             return Err(invalid("unchanged edit"));
         }
-        let line = content[..start].bytes().filter(|b| *b == b'\n').count() + 1;
         details.push(json!({"line":line,"oldText":matched,"newText":new}));
         changes.push((start, end, new));
     }
