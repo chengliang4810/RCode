@@ -1476,6 +1476,8 @@ export const dict = {
   'chat.goal.action.clear': 'Supprimer l\'objectif',
   'chat.goal.chip.label': 'Objectif',
   'chat.goal.action.cancel': 'Annuler',
+  'chat.goal.action.edit': "Modifier l’objectif",
+  'chat.goal.dialog.editHint': "Les modifications prennent effet au prochain tour. Un objectif en pause reste en pause.",
   'chat.goal.action.save': 'Enregistrer l\'objectif',
   'chat.goal.action.start': 'Lancer l\'objectif',
   'chat.goal.toast.actionFailed': 'Échec de la mise à jour de l\'objectif',

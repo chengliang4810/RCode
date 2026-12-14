@@ -2750,6 +2750,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.goal.action.clear': 'Usuń cel',
   'chat.goal.chip.label': 'Cel',
   'chat.goal.action.cancel': 'Anuluj',
+  'chat.goal.action.edit': "Edytuj cel",
+  'chat.goal.dialog.editHint': "Zmiany obowiązują od następnej rundy. Wstrzymane cele trzeba wznowić ręcznie.",
   'chat.goal.action.save': 'Zapisz cel',
   'chat.goal.action.start': 'Rozpocznij cel',
   'chat.goal.toast.actionFailed': 'Nie udało się zaktualizować celu',

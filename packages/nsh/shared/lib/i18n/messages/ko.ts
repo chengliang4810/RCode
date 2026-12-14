@@ -1735,6 +1735,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.goal.action.clear': '목표 제거',
   'chat.goal.chip.label': '목표',
   'chat.goal.action.cancel': '취소',
+  'chat.goal.action.edit': "목표 편집",
+  'chat.goal.dialog.editHint': "변경 사항은 다음 라운드부터 적용됩니다. 일시 중지된 목표는 직접 재개하세요.",
   'chat.goal.action.save': '목표 저장',
   'chat.goal.action.start': '목표 시작',
   'chat.goal.toast.actionFailed': '목표 업데이트에 실패했습니다',

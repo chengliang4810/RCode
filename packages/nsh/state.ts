@@ -39,7 +39,7 @@ import { sessionIndexOwner, sessionIndexReader } from './session-index-read';
 import type { NativeHistoryPresentation } from './history-presentation';
 import { hasEnoughInitialContext, isAuthoredUser } from './history-context';
 import { createActivityMaterializer, materializedActivityMessage } from './transcript-materialization';
-import { createGoalController, createGoalTransport, planGoalSubmission, type GoalArmSnapshot, type GoalCommandResult } from './chat-goal-model';
+import { createGoalController, createGoalTransport, planGoalSubmission, type GoalArmSnapshot, type GoalCommandResult, type NativeGoal } from './chat-goal-model';
 import { createTasksProjection, type NativeTask } from './chat-tasks-model';
 import { buildSessionWorkspaceMetadataPatch } from './shared/lib/workspacePaths';
 import { createProjectsAttentionSource, isProjectsAttentionEvent, projectsAttention } from './projects-attention';
@@ -1440,7 +1440,11 @@ export function createChat(target: ChatTarget, dependencies: {
   const goal = {
     state: goalState,
     controller: {
-      scope: goalCore.scope, refresh: goalCore.refresh, setArmed: goalCore.setArmed, captureArm: goalCore.captureArm, clear: () => goalControl('clear'),
+      scope: goalCore.scope, refresh: goalCore.refresh,
+      edit: (base: NativeGoal, value: string) =>
+        !pub.active() || !foreground() || !isSession || pub.sending() || historyBusy() || pendingSend() || queueEdit()
+          ? Promise.resolve<GoalCommandResult>('blocked') : goalCore.edit(base, value),
+      setArmed: goalCore.setArmed, captureArm: goalCore.captureArm, clear: () => goalControl('clear'),
       toggle: () => !goalCore.state().goal || goalCore.state().goal?.status === 'complete' ? Promise.resolve<GoalCommandResult>('blocked') : goalControl(goalCore.state().goal?.status === 'active' ? 'pause' : 'resume'),
     },
     /** Observe once from the primary Chat; no new effect, socket or safety poll. */

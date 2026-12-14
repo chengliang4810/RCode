@@ -5,7 +5,7 @@ type SessionGoalStatus = 'active' | 'paused' | 'complete';
 /** Exact Goal.State wire leaves; Effect/SDK runtimes cannot run in QuickJS. */
 export type NativeGoal = { id: string; objective: string; status: SessionGoalStatus; reason?: string; rounds: number; maxRounds: number; stalls?: number; boot: string; updatedAt: number };
 export type GoalScope = Readonly<{ sessionID: string; directory: string }>;
-export type GoalCommand = { id?: string; name: 'goal'; text: string; delivery?: 'queue' | 'steer'; files?: Array<{ uri: string; name?: string }>; agents?: Array<{ name: string }>; skills?: Array<{ id: string }> };
+export type GoalCommand = { id?: string; name: 'goal'; text: string; edit?: { id: string; boot: string; previous: string; objective: string }; delivery?: 'queue' | 'steer'; files?: Array<{ uri: string; name?: string }>; agents?: Array<{ name: string }>; skills?: Array<{ id: string }> };
 export type GoalTransport = { get: (scope: GoalScope) => Promise<unknown>; command: (scope: GoalScope, command: GoalCommand) => Promise<unknown> };
 export type GoalRequest = (path: string, method: string, body: unknown) => Promise<unknown>;
 export type GoalSubmission = { kind: 'ordinary' } | { kind: 'invalid'; reason: 'empty' | 'limit' } | { kind: 'command'; command: GoalCommand };
@@ -92,6 +92,14 @@ export function createGoalController(scope: GoalScope, transport: GoalTransport,
     scope: identity, state: () => state, refresh, event, cancel, command, captureArm, invalidateRead,
     retire() { cancel(); armVersion++; update({ goal: null, resolved: false, readError: false, actionError: false, armed: false, objectiveOverride: null }); },
     setArmed(armed: boolean, objectiveOverride: string | null = null) { armVersion++; update({ armed, objectiveOverride: armed ? objectiveOverride : null }); },
+    edit: (base: NativeGoal, value: string) => {
+      const objective = value.trim(), currentGoal = state.goal;
+      if (!currentGoal || currentGoal.status === 'complete' || currentGoal.id !== base.id || currentGoal.boot !== base.boot
+        || currentGoal.objective !== base.objective || !objective || objective.length > SESSION_GOAL_OBJECTIVE_CHAR_LIMIT) {
+        return Promise.resolve<GoalCommandResult>('blocked');
+      }
+      return command({ name: 'goal', text: '', edit: { id: base.id, boot: base.boot, previous: base.objective, objective } });
+    },
     toggle: () => !state.goal || state.goal.status === 'complete' ? Promise.resolve<GoalCommandResult>('blocked') : command({ name: 'goal', text: state.goal.status === 'active' ? 'pause' : 'resume' }),
     clear: () => command({ name: 'goal', text: 'clear' }),
   };

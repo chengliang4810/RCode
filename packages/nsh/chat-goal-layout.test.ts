@@ -52,6 +52,9 @@ function fixture(geometry = { width: 402, height: 874, top: 59, bottom: 34, keyb
   const host = createHost(), saved = host.call('connection.list');
   const requests: Array<{ path: string; method: string; body: unknown }> = [];
   const transport = goalModel.createGoalTransport(async (path, method, body) => {
+    // This isolated panel fixture bypasses state.send, which assigns IDs to message-producing commands.
+    const command = body as goalModel.GoalCommand | undefined;
+    if (command?.name === 'goal' && !['', 'pause', 'clear'].includes(command.text)) body = { ...command, id: 'msg_fixture' };
     requests.push({ path, method, body });
     const response = host.call('runtime.request', { path, method, body, expectedHost: saved.runtimeScope });
     if (response.status >= 400) throw Object.assign(new Error('Synthetic Goal HTTP failure'), { status: response.status });
@@ -93,6 +96,7 @@ test.each([
     expect(f.nodes(scroll).some(node => node.type === 'Text' && node.children.includes('Synthetic existing Goal'))).toBe(true);
     expect(f.nodes(scroll).some(node => node.type === 'Text' && node.children.includes('GOAL_FIXTURE pause=0 resume=0 clear=0 objective=0 prompt=0 selection=0 faults=0'))).toBe(true);
     expect(f.find(panel, 'chat-goal-panel-toggle').props.disabled).toBe(false);
+    expect(f.find(panel, 'chat-goal-panel-edit').props.disabled).toBe(false);
     expect(f.find(panel, 'chat-goal-panel-clear').props.disabled).toBe(false);
   } finally { f.dispose(); }
 });
@@ -110,9 +114,19 @@ test('production Goal row/details and panel callbacks preserve exact pause/resum
     (f.find(f.panel(close), 'chat-goal-panel-clear').props.onPress as () => void)(); await settle();
     expect(f.owner.state().goal).toBeNull(); expect(close).toHaveBeenCalledTimes(3);
     expect(f.audit()).toBe('GOAL_FIXTURE pause=1 resume=1 clear=1 objective=0 prompt=0 selection=0 faults=0');
-    expect(f.requests.filter(request => request.path.includes('/command?')).map(request => request.body)).toEqual([{ name: 'goal', text: 'pause' }, { name: 'goal', text: 'resume' }, { name: 'goal', text: 'clear' }]);
+    expect(f.requests.filter(request => request.path.includes('/command?')).map(request => request.body)).toEqual([{ name: 'goal', text: 'pause' }, { name: 'goal', text: 'resume', id: 'msg_fixture' }, { name: 'goal', text: 'clear' }]);
     expect(f.requests.filter(request => request.path.includes('/gcode.goal/get?'))).toHaveLength(4);
     expect(f.requests.some(request => /\/(prompt|inbox|model|agent)\?/.test(request.path))).toBe(false);
+  } finally { f.dispose(); }
+});
+
+test('editing updates the displayed objective without creating a message', async () => {
+  const f = fixture();
+  try {
+    await f.owner.controller.refresh();
+    expect(await f.owner.controller.edit(f.owner.state().goal!, 'Updated goal')).toBe('acknowledged');
+    expect(f.nodes(f.panel()).some(node => node.type === 'Text' && node.children.includes('Updated goal'))).toBe(true);
+    expect(f.audit()).toContain('objective=0 prompt=0 selection=0 faults=0');
   } finally { f.dispose(); }
 });
 
@@ -126,7 +140,7 @@ test('production Goal panel retains typed Goal command audit in Scroll and close
     const panel = f.panel(), scroll = f.find(panel, 'chat-goal-panel');
     expect(f.nodes(scroll).some(node => node.type === 'Text' && node.children.includes('Synthetic busy Goal objective'))).toBe(true);
     expect(f.nodes(scroll).some(node => node.type === 'Text' && node.children.includes('GOAL_FIXTURE pause=0 resume=0 clear=0 objective=1 prompt=0 selection=0 faults=0'))).toBe(true);
-    expect(f.requests.filter(request => request.path.includes('/command?')).map(request => request.body)).toEqual([{ name: 'goal', text: 'Synthetic busy Goal objective', delivery: 'queue' }]);
+    expect(f.requests.filter(request => request.path.includes('/command?')).map(request => request.body)).toEqual([{ name: 'goal', text: 'Synthetic busy Goal objective', delivery: 'queue', id: 'msg_fixture' }]);
     for (const closed of [f.panel(() => {}, false), f.panel(() => {}, true, false)]) {
       expect(closed.props.open).toBe(false); expect(f.nodes(closed).filter(node => node.props.testID === 'chat-goal-panel')).toHaveLength(0);
     }
@@ -150,6 +164,7 @@ test('desktop Goal row, chip, and modal card align with desktop Liquid Glass geo
     const modalCard = f.desktopModalCard();
     expect(modalCard.props.style).toMatchObject({ borderRadius: 20, borderCurve: 'continuous', glassEffect: 'regular' });
     expect(f.find(modalCard, 'chat-goal-panel-toggle').props.disabled).toBe(false);
+    expect(f.find(modalCard, 'chat-goal-panel-edit').props.disabled).toBe(false);
     expect(f.find(modalCard, 'chat-goal-panel-clear').props.disabled).toBe(false);
   } finally { f.dispose(); }
 });

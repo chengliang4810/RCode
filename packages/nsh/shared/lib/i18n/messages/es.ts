@@ -1721,6 +1721,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.goal.action.clear": "Eliminar objetivo",
   "chat.goal.chip.label": "Objetivo",
   "chat.goal.action.cancel": "Cancelar",
+  'chat.goal.action.edit': "Editar objetivo",
+  'chat.goal.dialog.editHint': "Los cambios se aplican en la siguiente ronda. Los objetivos en pausa no se reanudan automáticamente.",
   "chat.goal.action.save": "Guardar objetivo",
   "chat.goal.action.start": "Iniciar objetivo",
   "chat.goal.toast.actionFailed": "No se pudo actualizar el objetivo",

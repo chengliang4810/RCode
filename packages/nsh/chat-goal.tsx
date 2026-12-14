@@ -1,13 +1,13 @@
 import { cleanup, computed, keyboardFrame, platform, reduceMotion, safeArea, signal, Scroll, Text, View, type ViewStyle } from 'nsh';
 import { colorScheme, token } from './appearance-colors';
-import { Button } from 'nsh/base';
+import { Button, Input } from 'nsh/base';
 import { navigationIconActionClass } from './navigation-actions';
 import { NativeSheet as Sheet } from './native-sheet';
 import { sessionGoalStatusLabelKey } from './shared/lib/sessionGoalPresentation';
 import type { I18nKey } from './shared/lib/i18n/messages/en';
 import { Icon } from './Icon';
 import { t } from './i18n';
-import { createGoalController, SESSION_GOAL_OBJECTIVE_CHAR_LIMIT, type GoalController, type GoalScope, type GoalState, type GoalTransport } from './chat-goal-model';
+import { createGoalController, SESSION_GOAL_OBJECTIVE_CHAR_LIMIT, type GoalController, type GoalScope, type GoalState, type GoalTransport, type NativeGoal } from './chat-goal-model';
 import { nativeAppearance, nativeChatTextStyle } from './appearance';
 import {
   desktopColorWithAlpha,
@@ -63,7 +63,7 @@ export function createNativeGoalOwner(scope: GoalScope, transport: GoalTransport
   cleanup(controller.cancel);
   return { controller, state: computed(() => { revision(); return controller.state(); }) };
 }
-export type NativeGoalOwner = { state: () => GoalState; controller: Pick<GoalController, 'scope' | 'refresh' | 'setArmed' | 'captureArm' | 'toggle' | 'clear'> };
+export type NativeGoalOwner = { state: () => GoalState; controller: Pick<GoalController, 'scope' | 'refresh' | 'setArmed' | 'captureArm' | 'toggle' | 'clear' | 'edit'> };
 
 export function NativeGoalChip(props: { owner: NativeGoalOwner; enabled: boolean; draftOpen?: boolean }) {
   const state = props.owner.state;
@@ -145,10 +145,40 @@ export const NativeGoalObjectiveCounter = (props: { armed: boolean; length: numb
   );
 };
 
+function GoalEditor(props: { owner: NativeGoalOwner; base: NativeGoal; done: () => void }) {
+  const base = props.base, draft = signal(base.objective), failed = signal(false);
+  const busy = () => props.owner.state().busy;
+  const invalid = () => !draft().trim() || draft().trim().length > SESSION_GOAL_OBJECTIVE_CHAR_LIMIT;
+  const save = async () => {
+    if (busy() || invalid()) return;
+    failed.set(false);
+    const result = await props.owner.controller.edit(base, draft());
+    if (result === 'acknowledged') props.done();
+    else if (result !== 'stale') failed.set(true);
+  };
+  const action = platform?.desktop ? 'h-8 px-3 rounded-lg' : 'min-h-12 px-4 rounded-xl';
+  return <View class="gap-3 px-4 py-3">
+    <Input testID="chat-goal-edit-text" class="text-foreground bg-secondary rounded-xl px-3 py-2" multiline autoFocus
+      style={{ height: platform?.desktop ? 132 : 164, fontSize: platform?.desktop ? 14 : 17 }}
+      accessibilityLabel={t('chat.goal.dialog.objectiveLabel')} value={draft()} readonly={busy()}
+      onChange={e => { draft.set(e.value); failed.set(false); }} />
+    <View class="flex-row gap-2">
+      <Text class="flex-1 text-sm text-muted-foreground">{t('chat.goal.dialog.editHint')}</Text>
+      <Text class={invalid() ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>{draft().trim().length}/{SESSION_GOAL_OBJECTIVE_CHAR_LIMIT}</Text>
+    </View>
+    <If when={failed()}><Text class="text-sm text-destructive">{t('chat.goal.toast.actionFailed')}</Text></If>
+    <View class="flex-row justify-end gap-2">
+      <Button testID="chat-goal-edit-cancel" class={action + ' items-center justify-center bg-secondary disabled:opacity-40'} disabled={busy()} onPress={props.done}><Text class="text-foreground">{t('chat.goal.action.cancel')}</Text></Button>
+      <Button testID="chat-goal-edit-save" class={action + ' items-center justify-center bg-primary disabled:opacity-40'} disabled={busy() || invalid() || draft().trim() === base.objective} onPress={() => { void save(); }}><Text class="text-primary-foreground">{t('chat.goal.action.save')}</Text></Button>
+    </View>
+  </View>;
+}
+
 export function DesktopGoalPanelCard(props: { owner: NativeGoalOwner; onClose: () => void; notification?: ToastMessage | null }) {
   const state = props.owner.state, goal = () => state().goal;
   const p = () => desktopPalette();
   const curve = platform?.os === 'macos' ? { borderCurve: 'continuous' as const } : {};
+  const editing = signal<NativeGoal | null>(null);
   const tone = () => desktopGoalToneColor(goal()?.status);
   const pillBorder = () => colorScheme() === 'dark' ? 'rgba(255, 255, 255, 0.10)' : 'rgba(15, 23, 42, 0.06)';
   const run = async (operation: () => Promise<string>) => { if (await operation() === 'acknowledged') props.onClose(); };
@@ -213,7 +243,8 @@ export function DesktopGoalPanelCard(props: { owner: NativeGoalOwner; onClose: (
         </Button>
       </View>
 
-      <If when={!!goal()}>
+      <If when={!!editing() && !!goal()}><GoalEditor owner={props.owner} base={editing()!} done={() => editing.set(null)} /></If>
+      <If when={!!goal() && !editing()}>
         <Scroll testID="chat-goal-panel" style={{ maxHeight: 280 }}>
           <View style={{ paddingHorizontal: 18, paddingVertical: 14, gap: 12 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -271,6 +302,9 @@ export function DesktopGoalPanelCard(props: { owner: NativeGoalOwner; onClose: (
           }}
         >
           <If when={goal()?.status !== 'complete'}>
+            <Button testID="chat-goal-panel-edit" class="h-8 px-3 justify-center rounded-lg bg-secondary disabled:opacity-40" disabled={state().busy} onPress={() => editing.set(goal())}>
+              <Text class="text-foreground" style={{ fontSize: 13 }}>{t('chat.goal.action.edit')}</Text>
+            </Button>
             <Button
               testID="chat-goal-panel-toggle"
               class="disabled:opacity-40"
@@ -454,13 +488,17 @@ export function NativeGoalRow(props: { owner: NativeGoalOwner; enabled: boolean;
 
 export function NativeGoalPanel(props: { owner: NativeGoalOwner; open: boolean; active: boolean; onClose: () => void; notification?: ToastMessage | null }) {
   const state = props.owner.state, goal = () => state().goal;
+  const editing = signal<NativeGoal | null>(null);
+  const close = () => { editing.set(null); props.onClose(); };
   const run = async (operation: () => Promise<string>) => { if (await operation() === 'acknowledged') props.onClose(); };
-  return <Sheet open={props.open && props.active} detents={[.98]} viewportDetents closeOnSwipe onOpenChange={e => { if (!e.open) props.onClose(); }} popupClass="bg-background rounded-t-3xl" backdropClass="bg-background/50">
+  return <Sheet open={props.open && props.active} detents={[.98]} viewportDetents closeOnSwipe onOpenChange={e => { if (!e.open) close(); }} popupClass="bg-background rounded-t-3xl" backdropClass="bg-background/50">
     <If when={props.open && props.active}><View class="flex-1 px-5 pt-3 gap-4">
-      <View class="flex-row items-center gap-2"><Text class="flex-1 text-2xl font-semibold text-foreground">{t('chat.goal.dialog.titleManage')}</Text><Button testID="chat-goal-panel-close" class={navigationIconActionClass('sheet')} accessibilityLabel={t('mobile.surface.closeAria')} onPress={props.onClose}><Icon name="close" size={18} /></Button></View>
-      <If when={!!goal()}>
+      <View class="flex-row items-center gap-2"><Text class="flex-1 text-2xl font-semibold text-foreground">{t('chat.goal.dialog.titleManage')}</Text><Button testID="chat-goal-panel-close" class={navigationIconActionClass('sheet')} accessibilityLabel={t('mobile.surface.closeAria')} onPress={close}><Icon name="close" size={18} /></Button></View>
+      <If when={!!editing() && !!goal()}><Scroll class="flex-1" keyboardShouldPersistTaps="handled"><GoalEditor owner={props.owner} base={editing()!} done={() => editing.set(null)} /></Scroll></If>
+      <If when={!!goal() && !editing()}>
         <Scroll testID="chat-goal-panel" class="flex-1" contentClass="gap-4 pb-2">
           <View selectable><Text class="text-foreground" style={{ fontSize: 17, lineHeight: 26 }}>{goal()?.objective}</Text></View>
+          <If when={goal()?.status !== 'complete'}><Button testID="chat-goal-panel-edit" class={action} style={{ minHeight: 48, paddingHorizontal: 16 }} disabled={state().busy} onPress={() => editing.set(goal())}><Text class="text-foreground" style={{ fontSize: 17 }}>{t('chat.goal.action.edit')}</Text></Button></If>
           <If when={!!goal()?.reason}><View selectable><Text class="text-sm text-muted-foreground">{goal()?.reason}</Text></View></If>
         </Scroll>
         <Text class="text-sm text-muted-foreground">{goal() ? statusLabel(goal()!.status) : ''} · {goal()?.rounds}/{goal()?.maxRounds}</Text>

@@ -1721,6 +1721,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.goal.action.clear": "Видалити ціль",
   "chat.goal.chip.label": "Ціль",
   "chat.goal.action.cancel": "Скасувати",
+  'chat.goal.action.edit': "Змінити ціль",
+  'chat.goal.dialog.editHint': "Зміни діють з наступного раунду. Призупинені цілі потрібно відновити вручну.",
   "chat.goal.action.save": "Зберегти ціль",
   "chat.goal.action.start": "Розпочати ціль",
   "chat.goal.toast.actionFailed": "Не вдалося оновити ціль",

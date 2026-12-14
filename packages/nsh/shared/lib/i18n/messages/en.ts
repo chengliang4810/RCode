@@ -1734,6 +1734,8 @@ export const dict = {
   'chat.goal.action.clear': 'Remove goal',
   'chat.goal.chip.label': 'Goal',
   'chat.goal.action.cancel': 'Cancel',
+  'chat.goal.action.edit': "Edit goal",
+  'chat.goal.dialog.editHint': "Changes apply next round. Paused goals stay paused until resumed.",
   'chat.goal.action.save': 'Save goal',
   'chat.goal.action.start': 'Start goal',
   'chat.goal.toast.actionFailed': 'Goal update failed',

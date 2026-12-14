@@ -40,6 +40,17 @@ describe('native Goal transport and submission boundary', () => {
 });
 
 describe('page-owned native Goal controller', () => {
+  it.each(['active', 'paused'] as const)('edits a %s goal without reinterpreting control words or overwriting newer edits', async status => {
+    const base = { ...goal, status }, next = { ...base, objective: 'clear' };
+    const command = vi.fn(), owner = createGoalController(scope, { get: async () => next, command });
+    owner.event(changed(base));
+    for (const value of [' ', 'x'.repeat(4001)]) expect(await owner.edit(base, value)).toBe('blocked');
+    expect(await owner.edit(base, ' clear ')).toBe('acknowledged');
+    expect(command).toHaveBeenCalledWith(scope, { name: 'goal', text: '', edit: { id: goal.id, boot: goal.boot, previous: goal.objective, objective: 'clear' } });
+    expect(owner.state().goal).toEqual(next);
+    expect(await owner.edit(base, 'obsolete')).toBe('blocked');
+    expect(command).toHaveBeenCalledTimes(1);
+  });
   it('coalesces reads, preserves prior authority on failure, then accepts explicit null', async () => {
     const pending = deferred<unknown>();
     const get = vi.fn<GoalTransport['get']>().mockImplementationOnce(() => pending.promise).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(null);

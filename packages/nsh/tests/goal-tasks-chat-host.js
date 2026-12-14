@@ -115,9 +115,13 @@ export function createHost(options = {}, player) {
     if (method === 'POST' && path === `${session}/command?${scope}`) {
       if (!body || body.name !== 'goal') return reject('non-native Goal command');
       const keys = Object.keys(body).sort().join(',');
-      const needsID = !['pause', 'clear'].includes(body.text);
+      const needsID = !body.edit && !['pause', 'clear'].includes(body.text);
       if (needsID && !/^msg_[a-zA-Z0-9_-]+$/.test(body.id ?? '')) return reject('missing Goal message ID');
-      if (['pause', 'resume', 'clear'].includes(body.text)) {
+      if (body.edit) {
+        const { id, boot, previous, objective } = body.edit;
+        if (keys !== 'edit,name,text' || body.text !== '' || !goal || goal.id !== id || goal.boot !== boot || goal.objective !== previous || !objective.trim()) return reject('invalid Goal edit');
+        goal = { ...goal, objective };
+      } else if (['pause', 'resume', 'clear'].includes(body.text)) {
         if (keys !== (needsID ? 'id,name,text' : 'name,text')) return reject('panel command carries delivery/resources');
         if (options.failGoalCommand) return { status: 503, body: {} };
         if (body.text === 'pause' && goal?.status === 'active') { pauses++; goal = { ...goal, status: 'paused' }; }
