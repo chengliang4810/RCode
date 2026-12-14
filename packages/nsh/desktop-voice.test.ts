@@ -830,7 +830,7 @@ describe('desktop-voice', () => {
         return null;
       };
 
-      // Footer variant (Session / New Session composer): both 24x24 rounded-6, 18px icon, 1.5 stroke, foreground color, 6% foreground hover wash
+      // Footer variant (Session / New Session composer): both 24x24 rounded-6, 18px icon, shared stroke, foreground color, 6% foreground hover wash
       const attachFooter = env.voice.DesktopComposerAttachButton({ testID: 'attach', onPress: () => {} });
       const attachIcon = findNode(attachFooter, v => v.type === 'Icon')!;
       const dictationFooter = env.voice.DesktopDictationButton({ testID: 'mic', dictation });
@@ -841,12 +841,11 @@ describe('desktop-voice', () => {
       expect(dictationBtn.props.style).toMatchObject({ width: 24, height: 24, borderRadius: 6 });
       expect(attachFooter.props.hoverStyle).toEqual({ backgroundColor: '#DEDEDE@0.06' });
       expect(dictationBtn.props.hoverStyle).toEqual({ backgroundColor: '#DEDEDE@0.06' });
-      expect(attachIcon.props).toMatchObject({ name: 'attachment-2', size: 18, strokeWidth: 1.5, color: '#DEDEDE' });
+      expect(attachIcon.props).toMatchObject({ name: 'attachment-2', size: 18, color: '#DEDEDE' });
       expect(micIcon.props).toMatchObject({
         kind: 'mic',
         active: false,
         size: 18,
-        strokeWidth: 1.5,
         color: '#DEDEDE',
         activeFill: '#3BCC80',
         activeColor: '#191C22',

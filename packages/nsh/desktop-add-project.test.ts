@@ -143,7 +143,6 @@ beforeAll(() => {
       desktopOpenShortcutsHelp: noop,
       desktopResetZoom: noop,
       desktopState: {},
-      desktopToggleBottomTerminal: noop,
       desktopToggleContextPanel: noop,
       desktopToggleSidebar: noop,
       desktopZoomIn: noop,

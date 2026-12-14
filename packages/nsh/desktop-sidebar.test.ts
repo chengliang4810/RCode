@@ -43,15 +43,14 @@ function extractPartitionHelpers(): {
 const { partitionDesktopTaskSessions, selectVisibleProjectSessions } = extractPartitionHelpers();
 
 describe('desktop sidebar task partitioning and worktree ownership', () => {
-  it('orders active tasks by pending requests then activityUpdatedAt, keeps live tasks active even when settledAt is set, and moves archived/settled tasks to settled shelf', () => {
+  it('orders active tasks by pending requests then updated, keeps live tasks active even when settledAt is set, and moves archived/settled tasks to settled shelf', () => {
     const sessions: Session[] = [
       {
         id: 's_running_older_updated',
-        title: 'Running task with newer activityUpdatedAt',
+        title: 'Running task with newer updated',
         directory: '/worktrees/wt1',
-        updated: 100,
+        updated: 900,
         settledAt: 150,
-        metadata: { gcode: { titleRefresh: { activityUpdatedAt: 900 } } },
       },
       {
         id: 's_idle_newer_updated',
@@ -271,8 +270,8 @@ describe('desktop sidebar footer parity with Electron SidebarFooter & DeviceConn
     expect(desktopConnectedDeviceIcon(undefined)).toBe('device-desktop');
   });
 
-  it('uses Electron footer icon set, 1.5px stroke width, and 18px devices-connected trigger instead of server', () => {
-    expect(sidebarSource).toContain('const DESKTOP_FOOTER_ICON_STROKE = 1.5;');
+  it('uses shared stroke weight and an 18px devices-connected trigger', () => {
+    expect(sidebarSource).not.toContain('strokeWidth=');
     expect(sidebarSource).toContain('name="devices-connected"');
     expect(sidebarSource).toContain('size={18}');
     expect(sidebarSource).toContain('icon="settings-3"');
@@ -302,7 +301,7 @@ function extractHoverActionMaskHelpers(): {
   }) => { maskImage?: string; clipPath?: string; paddingRight?: number };
 } {
   const start = sidebarSource.indexOf('const DESKTOP_HOVER_ACTION_BTN_SIZE = 20;');
-  const end = sidebarSource.indexOf('\nconst DESKTOP_FOOTER_ICON_STROKE = 1.5;', start);
+  const end = sidebarSource.indexOf('\nexport type DesktopConnectedDevice =', start);
   if (start < 0 || end < 0) throw new Error('Hover action mask helper not found');
   const snippet = sidebarSource.slice(start, end);
   const compiled = ts.transpileModule(snippet, {
@@ -614,32 +613,6 @@ describe('desktop sidebar project tree always-visible fold boundary', () => {
   });
 });
 
-describe('smart-title generation shimmer parity across NSH desktop and mobile surfaces', () => {
-  it('uses shared createSessionTitleGeneratingSignal and NativeShimmerText with high-contrast highlight on settled rows and remote/mobile surfaces', () => {
-    const titlebarSource = readFileSync(path.join(root, 'desktop-titlebar.tsx'), 'utf8');
-    const taskCardSource = readFileSync(path.join(root, 'projects-task-card.tsx'), 'utf8');
-    const projectsSource = readFileSync(path.join(root, 'projects.tsx'), 'utf8');
-
-    // Desktop sidebar reuses shared helper and settled rows highlight with sidebarInk (not muted titleColor).
-    expect(sidebarSource).toContain("from './session-title-generation'");
-    const settledIdx = sidebarSource.indexOf('testID={`desktop-settled-session-${sessionId()}`}');
-    expect(settledIdx).toBeGreaterThan(-1);
-    const settledBlock = sidebarSource.slice(settledIdx, settledIdx + 1000);
-    expect(settledBlock).toContain('shimmerBaseColor={p().sidebarMutedForeground}');
-    expect(settledBlock).toContain('highlightColor={p().sidebarInk}');
-
-    expect(titlebarSource).toContain("from './session-title-generation'");
-    expect(rowsSource).toContain("from './session-title-generation'");
-    expect(rowsSource).toContain('<NativeShimmerText');
-
-    expect(taskCardSource).toContain('titleGenerating?: boolean');
-    expect(taskCardSource).toContain('<NativeShimmerText');
-    expect(projectsSource).toContain("from './session-title-generation'");
-    expect(projectsSource).toContain('<NativeShimmerText');
-    expect(projectsSource).toContain('titleGenerating={titleGenerating()}');
-  });
-});
-
 describe('cross-device task session order persistence and desktop pool sync', () => {
   it('persists __tasks__ drag reorder via commitSessionOrder and keys reset on connectionIdentity', () => {
     expect(readFileSync(path.join(root, 'desktop-sidebar-model.ts'), 'utf8')).toContain('orderTaskSessions(combined, input.sessionOrder');
@@ -668,7 +641,7 @@ describe('project context menu and Liquid Glass project settings parity', () => 
 
 
     const settingsWindowSource = readFileSync(path.join(root, 'desktop-settings-window.tsx'), 'utf8');
-    expect(settingsWindowSource).toContain("page() === 'projects' ? undefined : props.route().directory");
+    expect(settingsWindowSource).toContain("page() === 'projects' || page() === 'providers' ? undefined : props.route().directory");
 
     const projectSettingsSource = readFileSync(path.join(root, 'settings-projects.tsx'), 'utf8');
     expect(projectSettingsSource).toContain('committed: !isDesktop()');

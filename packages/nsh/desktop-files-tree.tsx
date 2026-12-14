@@ -845,7 +845,7 @@ export function DesktopFilesTreePane(props: { directory: string }) {
             activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
             onPress={refreshRoot}
           >
-            <Text style={{ fontSize: 12, color: p().foreground }}>{t('chat.questionDelegate.retry')}</Text>
+            <Text style={{ fontSize: 12, color: p().foreground }}>{t('common.actionRetry')}</Text>
           </Button>
         </View>
       </If>

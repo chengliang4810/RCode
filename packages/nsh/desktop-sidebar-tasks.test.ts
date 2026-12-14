@@ -85,6 +85,24 @@ function loadSidebarFunction<T extends (...args: never[]) => unknown>(
   return (exportsObj[name] ?? sandbox[name]) as T;
 }
 
+describe('desktop sidebar running duration', () => {
+  const format = loadSidebarFunction<(elapsedMs: number) => string>('formatDesktopRunElapsed');
+  const delay = loadSidebarFunction<(elapsedMs: number) => number>('desktopRunElapsedRefreshMs');
+
+  it.each([
+    [9_911, '9s', 89, '10s'],
+    [59_999, '59s', 1, '1m'],
+    [60_000, '1m', 60_000, '2m'],
+    [91_500, '1m', 28_500, '2m'],
+    [3_599_600, '59m', 400, '1h'],
+    [3_600_000, '1h', 60_000, '1h1m'],
+  ] as const)('refreshes at the next visible change from %i ms', (elapsed, before, wait, after) => {
+    expect(format(elapsed)).toBe(before);
+    expect(delay(elapsed)).toBe(wait);
+    expect(format(elapsed + wait)).toBe(after);
+  });
+});
+
 const formatDesktopTaskBranchLabel = loadSidebarFunction<
   (branch: string, projectLabel?: string) => string
 >('formatDesktopTaskBranchLabel');

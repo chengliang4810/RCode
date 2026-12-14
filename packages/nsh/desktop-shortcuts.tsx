@@ -33,11 +33,6 @@ export type DesktopShortcutCommand =
   | 'toggle-dictation'
   | 'toggle-prompt-navigator'
   | 'toggle-terminal'
-  | 'open-new-terminal'
-  | 'new-terminal-tab'
-  | 'close-terminal-tab'
-  | 'previous-terminal-tab'
-  | 'next-terminal-tab'
   | 'move-session-up'
   | 'move-session-down';
 
@@ -138,8 +133,8 @@ export function setDesktopTerminalFocused(focused: boolean, windowId?: string, o
   const key = windowId ?? '';
   const next = new Map(prev);
   if (focused) {
-    if (prev.get(key) === (owner ?? 'bottom')) return;
-    next.set(key, owner ?? 'bottom');
+    if (prev.get(key) === (owner ?? key)) return;
+    next.set(key, owner ?? key);
   } else if (windowId) {
     if (!prev.has(key) || (owner && prev.get(key) !== owner)) return;
     next.delete(key);
@@ -320,7 +315,7 @@ export function DesktopKbd(props: {
           </Text>
         )}
       >
-        <Icon name={iconName()!} size={10} strokeWidth={1.9} color={inkColor()} />
+        <Icon name={iconName()!} size={10} color={inkColor()} />
       </If>
     </View>
   );

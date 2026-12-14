@@ -1037,7 +1037,6 @@ describe('desktopHostPool multi-active HostRuntime pool', () => {
     const inflight = localRt.refresh();
     await flushMicrotasks(24);
 
-    const deadline = Date.now() + 60_000;
     hoisted.rt.host.emit('runtime.event', {
       key: 'global:local',
       expectedHost: { hostID: 'local', lease: 'lease-local-1' },
@@ -1045,29 +1044,29 @@ describe('desktopHostPool multi-active HostRuntime pool', () => {
         type: 'gcode:session-metadata',
         properties: {
           sessionID: 'ses-local-1',
-          metadata: { gcode: { titleRefresh: { isGenerating: true, generationExpiresAt: deadline } } },
+          metadata: { gcode: { workspaceId: 'workspace-a' } },
         },
       }),
     });
 
     expect(localRt.sessions().find(s => s.id === 'ses-local-1')?.metadata).toMatchObject({
-      gcode: { titleRefresh: { isGenerating: true, generationExpiresAt: deadline } },
+      gcode: { workspaceId: 'workspace-a' },
     });
 
     // When the stale in-flight session-index response completes, live metadata must remain intact.
     releaseIndexFetch?.();
     await inflight;
     expect(localRt.sessions().find(s => s.id === 'ses-local-1')?.metadata).toMatchObject({
-      gcode: { titleRefresh: { isGenerating: true, generationExpiresAt: deadline } },
+      gcode: { workspaceId: 'workspace-a' },
     });
 
-    // Completion events update the title and clear isGenerating immediately.
+    // The rename and workspace change both arrive before the next refresh.
     hoisted.rt.host.emit('runtime.event', {
       key: 'global:local',
       expectedHost: { hostID: 'local', lease: 'lease-local-1' },
       data: JSON.stringify({
         type: 'session.renamed',
-        properties: { sessionID: 'ses-local-1', title: 'AI 摘要完成' },
+        properties: { sessionID: 'ses-local-1', title: '手动改名' },
       }),
     });
     hoisted.rt.host.emit('runtime.event', {
@@ -1075,13 +1074,13 @@ describe('desktopHostPool multi-active HostRuntime pool', () => {
       expectedHost: { hostID: 'local', lease: 'lease-local-1' },
       data: JSON.stringify({
         type: 'gcode:session-metadata',
-        properties: { sessionID: 'ses-local-1', metadata: { gcode: { titleRefresh: {} } } },
+        properties: { sessionID: 'ses-local-1', metadata: { gcode: { workspaceId: 'workspace-b' } } },
       }),
     });
 
     const settled = localRt.sessions().find(s => s.id === 'ses-local-1');
-    expect(settled?.title).toBe('AI 摘要完成');
-    expect((settled?.metadata?.gcode as { titleRefresh?: { isGenerating?: unknown } } | undefined)?.titleRefresh?.isGenerating).toBeUndefined();
+    expect(settled?.title).toBe('手动改名');
+    expect(settled?.metadata?.gcode).toMatchObject({ workspaceId: 'workspace-b' });
 
     blockNextIndex = true;
     const stale = localRt.refresh();

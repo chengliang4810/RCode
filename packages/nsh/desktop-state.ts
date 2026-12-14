@@ -124,7 +124,6 @@ type PersistedDesktopSessionWorkspace = {
   activeContextTabId?: string | null;
   rightSidebarOpen: boolean;
   rightSidebarTab: DesktopRightSidebarTab;
-  bottomTerminalOpen: boolean;
   touchedAt?: number;
 };
 
@@ -141,8 +140,6 @@ type PersistedDesktopLayout = {
   rightSidebarOpen?: boolean;
   rightSidebarTab?: DesktopRightSidebarTab;
   rightSidebarWidth?: number;
-  bottomTerminalOpen?: boolean;
-  bottomTerminalHeight?: number;
   workStatusPanelEnabled?: boolean;
   promptNavigatorEnabled?: boolean;
   collapsedProjects?: string[];
@@ -341,7 +338,7 @@ function serializeSessionWorkspaceSnapshots(
     const tabs = sanitizePersistedContextTabs(snap.contextTabs);
     const activeTabId = resolvePersistedActiveContextTabId(tabs, snap.activeContextTabId);
     const contextPanelOpen = snap.contextPanelOpen && (tabs.length > 0 || snap.rightSidebarOpen);
-    if (!contextPanelOpen && tabs.length === 0 && !snap.rightSidebarOpen && !snap.bottomTerminalOpen) {
+    if (!contextPanelOpen && tabs.length === 0 && !snap.rightSidebarOpen) {
       continue;
     }
     result[scopeKey] = {
@@ -351,7 +348,6 @@ function serializeSessionWorkspaceSnapshots(
       activeContextTabId: activeTabId,
       rightSidebarOpen: snap.rightSidebarOpen,
       rightSidebarTab: snap.rightSidebarTab,
-      bottomTerminalOpen: snap.bottomTerminalOpen,
       touchedAt: snap.touchedAt,
     };
     count++;
@@ -378,7 +374,6 @@ function hydrateSessionWorkspaceSnapshots(
       typeof row.contextPanelWidth === 'number'
         ? clamp(row.contextPanelWidth, DESKTOP_GEOMETRY.contextPanelMinWidth, DESKTOP_GEOMETRY.contextPanelMaxWidth)
         : fallbackWidth;
-    const bottomTerminalOpen = row.bottomTerminalOpen === true;
     const touchedAt =
       typeof row.touchedAt === 'number' && Number.isFinite(row.touchedAt) ? row.touchedAt : 0;
     entries.push([
@@ -392,8 +387,6 @@ function hydrateSessionWorkspaceSnapshots(
         rightSidebarOpen,
         rightSidebarTab,
         latestTurnChanges: null,
-        bottomTerminalOpen,
-        bottomTerminalExpanded: false,
         touchedAt,
       },
     ]);
@@ -523,9 +516,6 @@ function createDefaultDesktopStateFields(inherited?: PersistedDesktopLayout) {
     gitRevalidateRevision: 0,
 
     // Bottom Terminal Dock
-    bottomTerminalOpen: false,
-    bottomTerminalExpanded: false,
-    bottomTerminalHeight: inherited?.bottomTerminalHeight ?? (DESKTOP_GEOMETRY.bottomTerminalDefaultHeight as number),
 
     // Work-status column / overlay (aligned with Electron WorkStatusPanel)
     workStatusPanelEnabled: inherited?.workStatusPanelEnabled ?? true,
@@ -581,8 +571,6 @@ export type DesktopSessionWorkspaceSnapshot = Readonly<{
   rightSidebarOpen: boolean;
   rightSidebarTab: DesktopRightSidebarTab;
   latestTurnChanges: Extract<ChangesSource, { kind: 'turn' }> | null;
-  bottomTerminalOpen: boolean;
-  bottomTerminalExpanded: boolean;
   touchedAt: number;
 }>;
 
@@ -615,8 +603,6 @@ function captureSessionWorkspaceSnapshot(s: DesktopStateFields): DesktopSessionW
     rightSidebarOpen: s.rightSidebarOpen,
     rightSidebarTab: s.rightSidebarTab,
     latestTurnChanges: s.latestTurnChanges,
-    bottomTerminalOpen: s.bottomTerminalOpen,
-    bottomTerminalExpanded: s.bottomTerminalExpanded,
     touchedAt: Date.now(),
   };
 }
@@ -669,8 +655,6 @@ function buildSessionWorkspaceSwitchPatch(
       rightSidebarOpen: nextSnapshot.rightSidebarOpen,
       rightSidebarTab: nextSnapshot.rightSidebarTab,
       latestTurnChanges: nextSnapshot.latestTurnChanges,
-      bottomTerminalOpen: nextSnapshot.bottomTerminalOpen,
-      bottomTerminalExpanded: nextSnapshot.bottomTerminalExpanded,
     };
   }
 
@@ -681,8 +665,6 @@ function buildSessionWorkspaceSwitchPatch(
     activeContextTabId: null,
     rightSidebarOpen: false,
     latestTurnChanges: null,
-    bottomTerminalOpen: false,
-    bottomTerminalExpanded: false,
   };
 }
 
@@ -825,7 +807,6 @@ function inheritedLayoutFromMain(): PersistedDesktopLayout | undefined {
     rightSidebarOpen: s.rightSidebarOpen,
     rightSidebarTab: s.rightSidebarTab,
     rightSidebarWidth: s.rightSidebarWidth,
-    bottomTerminalHeight: s.bottomTerminalHeight,
     workStatusPanelEnabled: s.workStatusPanelEnabled,
     promptNavigatorEnabled: s.promptNavigatorEnabled,
     zoomFactor: s.zoomFactor,
@@ -915,8 +896,6 @@ export function createDesktopWindowState(
       rightSidebarOpen: s.rightSidebarOpen,
       rightSidebarTab: s.rightSidebarTab,
       rightSidebarWidth: s.rightSidebarWidth,
-      bottomTerminalOpen: s.bottomTerminalOpen,
-      bottomTerminalHeight: s.bottomTerminalHeight,
       workStatusPanelEnabled: s.workStatusPanelEnabled,
       promptNavigatorEnabled: s.promptNavigatorEnabled,
       collapsedProjects: [...untracked(collapsedMirror.keySet.values)],
@@ -1031,12 +1010,8 @@ export function createDesktopWindowState(
           patch.contextPanelOpen = false;
           patch.contextPanelExpanded = false;
         }
-        if (typeof data.bottomTerminalOpen === 'boolean') patch.bottomTerminalOpen = data.bottomTerminalOpen;
         if (typeof data.workStatusPanelEnabled === 'boolean') patch.workStatusPanelEnabled = data.workStatusPanelEnabled;
         if (typeof data.promptNavigatorEnabled === 'boolean') patch.promptNavigatorEnabled = data.promptNavigatorEnabled;
-        if (typeof data.bottomTerminalHeight === 'number') {
-          patch.bottomTerminalHeight = clamp(data.bottomTerminalHeight, DESKTOP_GEOMETRY.bottomTerminalMinHeight, DESKTOP_GEOMETRY.bottomTerminalMaxHeight);
-        }
         if (Array.isArray(data.collapsedProjects)) {
           patch.collapsedProjects = new Set(data.collapsedProjects.filter((v): v is string => typeof v === 'string'));
         }
@@ -1255,7 +1230,6 @@ function createWindowActions(win: DesktopWindowState) {
     desktopSetLastDraftTarget: bind(desktopSetLastDraftTarget),
     desktopSetNavPreviewChat: bind(desktopSetNavPreviewChat),
     desktopSetPromptNavigatorPanelOpen: bind(desktopSetPromptNavigatorPanelOpen),
-    desktopToggleBottomTerminal: bind(desktopToggleBottomTerminal),
     desktopToggleBrowserTab: bind(desktopToggleBrowserTab),
     desktopToggleContextPanel: bind(desktopToggleContextPanel),
     desktopToggleContextUsageTab: bind(desktopToggleContextUsageTab),
@@ -2165,23 +2139,11 @@ export function desktopToggleContextPanel() {
   const next = !s.contextPanelOpen;
   setDesktopState({
     contextPanelOpen: next,
-    ...(!next
-      ? { contextPanelExpanded: false }
-      : s.contextTabs.length === 0 && !s.rightSidebarOpen
-        ? { rightSidebarOpen: true }
-        : {}),
+    ...(!next ? { contextPanelExpanded: false } : {}),
   });
   schedulePersistDesktopLayout();
 }
 
-export function desktopToggleBottomTerminal() {
-  const next = !untracked(desktopState.bottomTerminalOpen);
-  setDesktopState({
-    bottomTerminalOpen: next,
-    ...(!next ? { bottomTerminalExpanded: false } : { activeMainTab: 'chat' }),
-  });
-  schedulePersistDesktopLayout();
-}
 
 export function desktopWorkStatusFits(viewportWidth: number): boolean {
   if (desktopState.contextPanelOpen()) return false;
@@ -2397,8 +2359,6 @@ export function desktopResetForHostSwitch() {
     contextTabs: [],
     activeContextTabId: null,
     latestTurnChanges: null,
-    bottomTerminalOpen: false,
-    bottomTerminalExpanded: false,
     selectedAssistantId: null,
     selectedScheduleTask: null,
     editingScheduleTask: null,

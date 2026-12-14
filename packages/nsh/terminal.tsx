@@ -1,5 +1,7 @@
 import { cleanup, computed, Scroll, effect, host, lifecycle, signal, untracked, View, Text, type Accessor } from 'nsh';
 import { Button, Terminal, type TerminalRef } from 'nsh/base';
+import { Icon } from './Icon';
+import { token } from './appearance-colors';
 import { t } from './i18n';
 import { createTerminalInputQueue } from './terminal-input';
 import { runtimeScopeFrom, sameRuntimeScope } from './runtime-scope';
@@ -121,10 +123,10 @@ export function NativeTerminalPage(props: {
             <Button selected={item().id === activeId()} onPress={() => controller.selectTab(item().id)}>
               <Text class="text-foreground">{item().label || t('layout.mainTab.terminal') + ' ' + (index() + 1)}</Text>
             </Button>
-            <Button accessibilityLabel={t('terminalView.tabs.closeTabTitle')} onPress={() => void controller.closeTab(item().id)}><Text class="text-muted-foreground">×</Text></Button>
+            <Button accessibilityLabel={t('terminalView.tabs.closeTabTitle')} onPress={() => void controller.closeTab(item().id)}><Icon name="close" size={16} color={token('muted-foreground')} /></Button>
           </View>}
         </Each>
-        <Button accessibilityLabel={t('terminalView.tabs.newTabTitle')} onPress={() => controller.createTab()}><Text class="text-foreground">＋</Text></Button>
+        <Button accessibilityLabel={t('terminalView.tabs.newTabTitle')} onPress={() => controller.createTab()}><Icon name="add" size={16} /></Button>
         <If when={!!tab()?.previewUrl}><Button onPress={() => void controller.openPreview(tab()!.id)}><Text class="text-foreground">{t('terminalView.preview.open')}</Text></Button></If>
         <If when={!!message()}><Button onPress={() => { error.set(''); controller.retry(); void controller.flushPersistence(); }}><Text class="text-foreground">{t('terminalView.actions.retry')}</Text></Button></If>
         <If when={tab()?.phase === 'failed' || tab()?.phase === 'exited'}><Button onPress={() => void controller.restart()}><Text class="text-foreground">{t('terminalView.actions.hardRestart')}</Text></Button></If>

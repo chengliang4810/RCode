@@ -16,7 +16,6 @@ import gcodeDark from './shared/lib/theme/themes/gcode-2-dark.json';
 import gcodeLight from './shared/lib/theme/themes/gcode-2-light.json';
 import { createStore, createTimeout } from './kit';
 import { mobilePressActiveStyle, mobilePressTransition } from './mobile-press-motion';
-import { NativeShimmerText } from './text-motion';
 
 export type TaskRailAction = { id: 'read' | 'pin' | 'settle' | 'restore'; label: I18nKey; accessibilityLabel?: I18nKey; icon: IconName; disabled?: boolean; fullSwipe?: boolean; destructive?: boolean };
 const inset = 18, bodyInset = inset + 54, actionSize = 36, railActionWidth = 64, rubberBand = 56, meta = { fontSize: 11, lineHeight: 14, numberOfLines: 1 } as const, noActions: readonly TaskRailAction[] = [];
@@ -47,7 +46,7 @@ function TaskRunningStatus(props: { startedAt?: number; observedRunningAt?: numb
 
 /** Full-width flat task row; only this row's transform changes while panning. */
 export function ProjectsTaskCard(props: {
-  id: string; identity: string; title: string; titleGenerating?: boolean; project?: string; projectIcon?: string; projectColor?: string;
+  id: string; identity: string; title: string; project?: string; projectIcon?: string; projectColor?: string;
   projectMark?: Parameters<typeof NativeProjectIcon>[0]['project']; branch?: string; branchState?: 'loading' | 'no-git' | null; pathLabel?: string; multiPath?: boolean;
   activity: string; startedAt?: number; observedRunningAt?: number; indicator: MobileSessionIndicator; unread: boolean; pinned: boolean;
   current: boolean; selected?: boolean; revealed?: string | null; actions?: readonly TaskRailAction[];
@@ -147,15 +146,9 @@ export function ProjectsTaskCard(props: {
           </If>
         </View>
         <View style={{ marginTop: 4 }}>
-          <NativeShimmerText
-            active={props.titleGenerating === true}
-            text={props.title}
+          <Text
             class={`text-foreground ${props.unread ? 'font-medium' : 'font-normal'}`}
-            shimmerBaseColor={muted()}
-            highlightColor={String(token('foreground'))}
-            style={{ width: '100%', fontSize: 14, lineHeight: 20, letterSpacing: -.14, numberOfLines: 2, color: token('foreground') }}
-            current={() => props.current}
-          />
+            style={{ width: '100%', fontSize: 14, lineHeight: 20, letterSpacing: -.14, numberOfLines: 2, color: token('foreground') }}>{props.title}</Text>
         </View>
         <View class="flex-row items-center" style={{ marginTop: 6, height: 14, gap: 4 }}>
           <If when={props.branch || props.branchState === 'loading'} else={<If when={props.pathLabel} else={<View class="flex-1" />}><Icon name="folder-open" size={12} color={muted()} /><Text testID={`projects-task-path-${props.id}`} class="flex-1 text-muted-foreground" style={meta}>{props.pathLabel}</Text></If>}>

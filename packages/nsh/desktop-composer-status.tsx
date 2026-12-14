@@ -121,7 +121,7 @@ function DesktopComposerStatusScope(context: { options: Props; directory: string
   const props = context.options;
   const p = () => desktopPalette();
   const popovers = props.popovers;
-  const [ui, setUi] = createStore({ sheet: null as Extract<ChangesSource, { kind: 'workspace' }> | null });
+  const [ui, setUi] = createStore({ sheet: null as Extract<ChangesSource, { kind: 'workspace' }> | null, width: 0 });
   const changesOpen = () => popovers.opened() === 'changes' && props.active;
   const tasksOpen = () => popovers.opened() === 'tasks' && props.active;
   const changes = createDesktopComposerChanges({
@@ -135,6 +135,15 @@ function DesktopComposerStatusScope(context: { options: Props; directory: string
   });
   const tasks = computed(() => summarizeTasks(props.todos, props.liveWorking));
   const activeTask = () => tasks().visible[tasks().activeIndex]?.content ?? '';
+  const inset = () => props.trayOpen ? STATUS_ROW_TRAY_PADDING_HORIZONTAL : STATUS_ROW_PADDING_HORIZONTAL;
+  // The composer can be a narrow split pane inside a wide window. Keep both
+  // triggers mounted and move secondary text into their existing popovers.
+  const compact = () => ui.width() > 0 && ui.width() - inset() * 2 < 408 && changes.summary().count > 0 && tasks().show;
+  const countStyle = () => ({
+    flexShrink: 0, fontSize: 11, color: p().mutedForeground,
+    fontVariant: ['tabular-nums'] as ['tabular-nums'], textAlign: 'right' as const,
+    minWidth: String(tasks().total).length * 14 + 5,
+  });
   const fileCount = () => {
     const count = changes.summary().count;
     return t(count === 1 ? 'chat.pendingChanges.fileCountSingle' : 'chat.pendingChanges.fileCountPlural', { count });
@@ -183,18 +192,19 @@ function DesktopComposerStatusScope(context: { options: Props; directory: string
       <If when={changes.summary().count > 0 || tasks().show}>
         <View
           testID="desktop-composer-status-row"
+          onLayout={event => setUi('width', event.bounds.size.width)}
           style={{
             width: '100%',
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 8,
-            paddingHorizontal: props.trayOpen ? STATUS_ROW_TRAY_PADDING_HORIZONTAL : STATUS_ROW_PADDING_HORIZONTAL,
+            paddingHorizontal: inset(),
             paddingBottom: 6,
             pointerEvents: 'box-none',
           }}
         >
-          <View style={{ minWidth: 0, flexShrink: 1, flexDirection: 'row' }}>
+          <View style={{ minWidth: 0, flexShrink: 1, maxWidth: compact() ? '52%' : '100%', flexDirection: 'row' }}>
             <If when={changes.summary().count > 0}>
               <StatusPopover
                 open={changesOpen()}
@@ -217,8 +227,8 @@ function DesktopComposerStatusScope(context: { options: Props; directory: string
                     activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
                   >
                     <Icon name="file-edit" size={13} color={p().mutedForeground} />
-                    <Text style={{ flexShrink: 0, fontSize: 12, color: p().foreground }}>{fileCount()}</Text>
-                    <ChangeStats insertions={changes.summary().insertions} deletions={changes.summary().deletions} />
+                    <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 12, fontVariant: ['tabular-nums'], color: p().foreground, numberOfLines: 1 }}>{compact() ? changes.summary().count : fileCount()}</Text>
+                    <If when={!compact()}><ChangeStats insertions={changes.summary().insertions} deletions={changes.summary().deletions} /></If>
                     <Icon name={changesOpen() ? 'arrow-up-s' : 'arrow-down-s'} size={13} color={p().mutedForeground} />
                   </View>
                 }
@@ -252,7 +262,7 @@ function DesktopComposerStatusScope(context: { options: Props; directory: string
                         hoverStyle={{ backgroundColor: desktopGlassHoverFill() }}
                         onPress={changes.retry}
                       >
-                        <Text style={{ fontSize: 11, color: p().foreground }}>{t('chat.questionDelegate.retry')}</Text>
+                        <Text style={{ fontSize: 11, color: p().foreground }}>{t('common.actionRetry')}</Text>
                       </Button>
                     </View>
                   </If>
@@ -302,14 +312,14 @@ function DesktopComposerStatusScope(context: { options: Props; directory: string
                     activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
                   >
                     <NativeTaskProgress completed={tasks().completed} total={tasks().total} spinning={tasks().spinning} active={props.active} size={14} color={p().foreground} />
-                    <NativeShimmerText
+                    <If when={!compact()}><NativeShimmerText
                       active={tasks().spinning && props.active}
                       text={activeTask() || t('chat.statusRow.tasksTitle')}
                       shimmerBaseColor={p().mutedForeground}
                       highlightColor={p().foreground}
                       style={{ flexShrink: 1, minWidth: 0, maxWidth: 240, fontSize: 12, color: p().foreground, numberOfLines: 1, textOverflow: 'ellipsis' }}
-                    />
-                    <Text style={{ flexShrink: 0, fontSize: 11, color: p().mutedForeground }}>{`${tasks().completed}/${tasks().total}`}</Text>
+                    /></If>
+                    <Text style={countStyle()}>{`${tasks().completed}/${tasks().total}`}</Text>
                     <Icon name={tasksOpen() ? 'arrow-up-s' : 'arrow-down-s'} size={13} color={p().mutedForeground} />
                   </View>
                 }
@@ -318,7 +328,7 @@ function DesktopComposerStatusScope(context: { options: Props; directory: string
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 6 }}>
                     <NativeTaskProgress completed={tasks().completed} total={tasks().total} spinning={tasks().spinning} active={props.active} size={14} color={p().foreground} />
                     <Text style={{ flex: 1, minWidth: 0, fontSize: 12, fontWeight: '600', color: p().foreground }}>{t('chat.workStatus.todos.title')}</Text>
-                    <Text style={{ fontSize: 11, color: p().mutedForeground }}>{`${tasks().completed}/${tasks().total}`}</Text>
+                    <Text style={countStyle()}>{`${tasks().completed}/${tasks().total}`}</Text>
                   </View>
                   <NativeTaskList summary={tasks()} maximumHeight={maximumTasksHeight()} />
                 </View>

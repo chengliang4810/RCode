@@ -17,7 +17,6 @@ function renderWorkStatus(options: {
   active?: boolean;
   fits?: boolean;
   overlayOpen?: boolean;
-  bottomTerminalExpanded?: boolean;
   subagents?: readonly { key: string; sessionID?: string; label: string; seed: string; phase: 'working' | 'done' }[];
   todos?: readonly NativeTask[];
   sharedQueryCache?: Map<string, unknown>;
@@ -55,7 +54,6 @@ function renderWorkStatus(options: {
   const busy = signal(options.busy ?? false);
   const active = signal(options.active ?? true);
   const workStatusOverlayOpen = signal(options.overlayOpen ?? false);
-  const bottomTerminalExpanded = signal(options.bottomTerminalExpanded ?? false);
   const messages = signal<readonly unknown[]>([]);
   const subagents = signal<readonly { key: string; sessionID?: string; label: string; seed: string; phase: 'working' | 'done' }[]>(options.subagents ?? []);
   const todos = signal<readonly NativeTask[]>(options.todos ?? []);
@@ -218,7 +216,6 @@ function renderWorkStatus(options: {
       desktopState: {
         workStatusPanelEnabled: () => true,
         workStatusOverlayOpen,
-        bottomTerminalExpanded,
         gitStatusRevision,
       },
       desktopWorkStatusFits: () => options.fits ?? true,
@@ -347,7 +344,6 @@ function renderWorkStatus(options: {
     setBusy: (next: boolean) => busy.set(next),
     setActive: (next: boolean) => active.set(next),
     setOverlayOpen: (next: boolean) => workStatusOverlayOpen.set(next),
-    setBottomTerminalExpanded: (next: boolean) => bottomTerminalExpanded.set(next),
     setMessages: (next: readonly unknown[]) => messages.set(next),
     setSubagents: (next: readonly { key: string; sessionID?: string; label: string; seed: string; phase: 'working' | 'done' }[]) => subagents.set(next),
     setTodos: (next: readonly NativeTask[]) => todos.set(next),

@@ -444,8 +444,8 @@ export function DesktopWorkStatusPanel(props: {
               <If when={dirSnapshot().gitFailed === true}>
                 <Button
                   testID="desktop-work-status-git-retry"
-                  accessibilityLabel={`${t('gitView.toast.refreshRepositoryFailed')} · ${t('chat.questionDelegate.retry')}`}
-                  tooltip={t('chat.questionDelegate.retry')}
+                  accessibilityLabel={`${t('gitView.toast.refreshRepositoryFailed')} · ${t('common.actionRetry')}`}
+                  tooltip={t('common.actionRetry')}
                   style={{ ...rowStyle(), ...DESKTOP_BTN_TRANSITION }}
                   hoverStyle={{ backgroundColor: hoverBg() }}
                   disabled={dirStatusQuery.isFetching()}

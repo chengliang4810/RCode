@@ -1,35 +1,25 @@
-import { batch, cleanup, computed, effect, host, Scroll, Text, untracked, View } from 'nsh';
+import { cleanup, computed, effect, host, Text, untracked, View } from 'nsh';
 import { Button, Terminal, type TerminalRef } from 'nsh/base';
-import { Icon } from './Icon';
 import { t } from './i18n';
-import { createActive, createDebouncedCallback, createKeySet, createStore, createTimeout } from './kit';
+import { createActive, createDebouncedCallback, createStore, createTimeout } from './kit';
 import { record, text } from './model';
 import { app } from './state';
 import { nativeAppearance } from './appearance';
 import {
   DESKTOP_BTN_TRANSITION,
-  DESKTOP_CLOSE_ACTIVE_STYLE,
-  DESKTOP_ICON_SPRING_ACTIVE_STYLE,
   DESKTOP_SOLID_ACTIVE_STYLE,
   DesktopSpinner,
-  desktopCloseButtonHoverStyle,
-  desktopIconSpringHoverStyle,
-  desktopSpringTransition,
 } from './desktop-motion';
 import {
   desktopRevalidateGitStatus,
-  desktopTerminalScopeKey,
   useDesktopWindowState,
   useDesktopWindowActions,
 } from './desktop-state';
 import {
-  desktopElevatedPaneStyle,
   desktopPalette,
 } from './desktop-theme';
 import {
-  isDesktopTerminalFocused,
   setDesktopTerminalFocused,
-  subscribeDesktopShortcutCommand,
 } from './desktop-shortcuts';
 
 type DesktopTerminalTab = {
@@ -53,19 +43,16 @@ function pathBasename(value: string): string {
 }
 
 /**
- * Electron-aligned Bottom Terminal Dock powered by NSH 0.8.0's native Rust `Terminal` (vte):
+ * Workbench terminal powered by NSH 0.8.0's native Rust `Terminal` (vte):
  * - Interactive PTY tabs use the desktop host locally and authenticated WS v2 on paired hosts.
  */
-export function DesktopTerminalDock(props?: { sidebar?: { id: string; directory: string; selected: () => boolean } }) {
-  const sidebar = props?.sidebar;
-  const focusOwner = sidebar?.id ?? 'bottom';
-  const isOpen = () => sidebar ? sidebar.selected() : desktopState.bottomTerminalOpen();
+export function DesktopTerminalDock(props: { sidebar: { id: string; directory: string; selected: () => boolean } }) {
+  const sidebar = props.sidebar;
+  const focusOwner = sidebar.id;
+  const isOpen = () => sidebar.selected();
   const {
-    desktopCurrentDirectory,
     desktopShowToast,
     desktopState,
-    desktopToggleBottomTerminal,
-    schedulePersistDesktopLayout,
   } = useDesktopWindowActions();
   const p = () => desktopPalette();
   const ownerWindowId = useDesktopWindowState().windowId;
@@ -76,7 +63,6 @@ export function DesktopTerminalDock(props?: { sidebar?: { id: string; directory:
     tabs: [],
     activeIdByScope: {},
   });
-  const hoveredTabs = createKeySet<string>();
   const alive = createActive(undefined, false);
   const focusTimer = createTimeout();
   const connectTimer = createTimeout();
@@ -184,9 +170,9 @@ export function DesktopTerminalDock(props?: { sidebar?: { id: string; directory:
     }
   }
 
-  const directory = computed(() => sidebar?.directory ?? desktopCurrentDirectory(app.projects()));
+  const directory = computed(() => sidebar.directory);
   const scopeKey = computed(() =>
-    sidebar?.id ?? desktopTerminalScopeKey(desktopState.activeChat(), desktopState.draftDirectory()),
+    sidebar.id,
   );
   const currentTabs = computed(() => {
     const scope = scopeKey();
@@ -432,64 +418,6 @@ export function DesktopTerminalDock(props?: { sidebar?: { id: string; directory:
     await connectTab(tab.id, tab.directory || directory() || '.');
   }
 
-  function closeTerminalDock() {
-    endFocusReclaim();
-    focusTimer.clear();
-    setDesktopTerminalFocused(false, ownerWindowId, focusOwner);
-    batch(() => {
-      desktopState.bottomTerminalOpen.set(false);
-      desktopState.bottomTerminalExpanded.set(false);
-    });
-    schedulePersistDesktopLayout();
-  }
-
-  async function closeTab(tab: DesktopTerminalTab) {
-    const tabScope = tab.scopeKey;
-    const isCurrentScope = tabScope === untracked(scopeKey);
-    const currentScopeActiveId = untracked(dock.activeIdByScope)[tabScope] ?? (isCurrentScope ? untracked(activeId) : null);
-    const wasActive = currentScopeActiveId === tab.id;
-    const wasFocused = isCurrentScope && untracked(() => isDesktopTerminalFocused(ownerWindowId));
-    refs.delete(tab.id);
-    pendingBuffers.delete(tab.id);
-    lastSizeByTab.delete(tab.id);
-    hoveredTabs.delete(tab.id);
-    if (pendingConnects.delete(tab.id)) scheduleNextPendingConnect();
-    pendingResizes.delete(tab.id);
-    const remaining = untracked(dock.tabs).filter(item => item.id !== tab.id);
-    const scopeRemaining = remaining.filter(item => item.scopeKey === tabScope);
-    const nextScopeActiveId = wasActive ? (scopeRemaining.at(-1)?.id ?? null) : currentScopeActiveId;
-    if (scopeRemaining.length > 0 && wasActive && wasFocused) {
-      beginFocusReclaim();
-    }
-    setDock(prev => {
-      const nextMap = { ...prev.activeIdByScope };
-      if (scopeRemaining.length === 0) {
-        delete nextMap[tabScope];
-      } else if (wasActive) {
-        nextMap[tabScope] = nextScopeActiveId;
-      }
-      return {
-        ...prev,
-        tabs: remaining,
-        activeIdByScope: nextMap,
-      };
-    });
-    if (tab.kind === 'pty' && tab.sessionId && host.available()) {
-      void host
-        .call('terminal.close', {
-          expectedHost: app.runtimeScope(),
-          sessionId: tab.sessionId,
-        })
-        .catch(() => {});
-    }
-    if (scopeRemaining.length === 0) {
-      if (isCurrentScope) closeTerminalDock();
-    } else if (isCurrentScope && wasActive && wasFocused && nextScopeActiveId) {
-      refs.get(nextScopeActiveId)?.focus();
-      scheduleFocusTab(nextScopeActiveId, tabScope, 16);
-    }
-  }
-
   function scheduleResize(tabId: string, sessionId: string | null, cols: number, rows: number, force = false) {
     const prev = lastSizeByTab.get(tabId);
     if (!force && prev && prev.cols === cols && prev.rows === rows) return;
@@ -518,7 +446,6 @@ export function DesktopTerminalDock(props?: { sidebar?: { id: string; directory:
         detachAllTabs();
         setDock.reset();
         scopeTabSeq.clear();
-        hoveredTabs.clear();
         refs.clear();
         pendingBuffers.clear();
       });
@@ -531,7 +458,6 @@ export function DesktopTerminalDock(props?: { sidebar?: { id: string; directory:
   effect(() => {
     const open = isOpen();
     const visible = desktopState.activeMainTab() === 'chat';
-    const expanded = !sidebar && desktopState.bottomTerminalExpanded();
     const scope = scopeKey();
     const curId = activeId();
     const scopeChanged = scope !== prevTerminalScope;
@@ -548,9 +474,7 @@ export function DesktopTerminalDock(props?: { sidebar?: { id: string; directory:
       });
       return;
     }
-    if (expanded) {
-      suppressAutoFocusScope = null;
-    } else if (scopeChanged) {
+    if (scopeChanged) {
       // Restoring a session's open terminal must not steal focus from the newly active session's composer.
       suppressAutoFocusScope = scope;
       endFocusReclaim();
@@ -567,79 +491,23 @@ export function DesktopTerminalDock(props?: { sidebar?: { id: string; directory:
     });
   });
 
-  if (!sidebar) cleanup(
-    subscribeDesktopShortcutCommand((cmd, targetWindowId) => {
-      if (!alive()) return;
-      if (targetWindowId && targetWindowId !== ownerWindowId) return;
-      if (cmd === 'open-new-terminal') {
-        suppressAutoFocusScope = null;
-        const targetScope = untracked(scopeKey);
-        void spawnTab(targetScope);
-        if (!isOpen()) {
-          batch(() => {
-            desktopState.bottomTerminalOpen.set(true);
-            desktopState.activeMainTab.set('chat');
-          });
-          schedulePersistDesktopLayout();
-        }
-        return;
-      }
-      if (!isOpen()) return;
-      if (cmd === 'close-terminal-tab') {
-        const current = untracked(activeTab);
-        if (current) {
-          void closeTab(current);
-        } else {
-          closeTerminalDock();
-        }
-        return;
-      }
-      if (cmd === 'new-terminal-tab') {
-        suppressAutoFocusScope = null;
-        void spawnTab();
-        return;
-      }
-      if (cmd === 'previous-terminal-tab' || cmd === 'next-terminal-tab') {
-        suppressAutoFocusScope = null;
-        const scope = untracked(scopeKey);
-        const list = untracked(currentTabs);
-        if (list.length <= 1) return;
-        const idx = list.findIndex(item => item.id === untracked(activeId));
-        const delta = cmd === 'next-terminal-tab' ? 1 : -1;
-        const nextTab = list[((idx >= 0 ? idx : 0) + delta + list.length) % list.length];
-        if (nextTab) {
-          beginFocusReclaim();
-          setDesktopTerminalFocused(true, ownerWindowId, focusOwner);
-          setActiveIdForScope(scope, nextTab.id);
-          refs.get(nextTab.id)?.focus();
-          scheduleFocusTab(nextTab.id, scope, 16);
-        }
-      }
-    }),
-  );
-
   cleanup(() => {
     endFocusReclaim();
     setDesktopTerminalFocused(false, ownerWindowId, focusOwner);
     clearScheduledWork();
-    if (sidebar) {
-      for (const tab of untracked(dock.tabs)) {
-        if (tab.sessionId && host.available()) {
-          void host.call('terminal.close', { expectedHost: app.runtimeScope(), sessionId: tab.sessionId }).catch(() => {});
-        }
+    for (const tab of untracked(dock.tabs)) {
+      if (tab.sessionId && host.available()) {
+        void host.call('terminal.close', { expectedHost: app.runtimeScope(), sessionId: tab.sessionId }).catch(() => {});
       }
-    } else {
-      detachAllTabs();
     }
     scopeTabSeq.clear();
-    hoveredTabs.clear();
     refs.clear();
     pendingBuffers.clear();
   });
 
   return (
     <View
-      testID={sidebar ? 'desktop-sidebar-terminal' : 'desktop-terminal-dock'}
+      testID="desktop-sidebar-terminal"
       onPressDown={() => {
         suppressAutoFocusScope = null;
         endFocusReclaim();
@@ -661,216 +529,16 @@ export function DesktopTerminalDock(props?: { sidebar?: { id: string; directory:
       style={{
         flex: 1,
         backgroundColor: p().background,
-        ...(!sidebar ? { paddingHorizontal: 8, paddingBottom: 8, paddingTop: 4 } : {}),
         flexDirection: 'column',
       }}
     >
       <View
         style={{
           flex: 1,
-          ...(sidebar ? {} : typeof desktopElevatedPaneStyle === 'function'
-            ? desktopElevatedPaneStyle(14)
-            : { borderRadius: 14, backgroundColor: p().card }),
           overflow: 'hidden',
           flexDirection: 'column',
         }}
       >
-      <If when={!sidebar}>
-      <View
-        style={{
-          height: 36,
-          flexShrink: 0,
-          paddingHorizontal: 12,
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-        }}
-      >
-        <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-          <Scroll
-            horizontal
-            style={{ flexShrink: 1, minWidth: 0 }}
-            contentStyle={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <Each of={currentTabs()} key={tab => tab.id}>
-                {tabAccessor => {
-                  const tab = () => tabAccessor();
-                  const selected = () => activeTab()?.id === tab().id;
-                  const connecting = () =>
-                    tab().kind === 'pty' && (tab().status === 'connecting' || tab().status === 'reconnecting');
-                  return (
-                    <View
-                      onMouseEnter={() => hoveredTabs.add(tab().id)}
-                      onMouseLeave={() => hoveredTabs.delete(tab().id)}
-                      style={{
-                        height: 26,
-                        maxWidth: 210,
-                        flexShrink: 0,
-                        overflow: 'hidden',
-                        paddingLeft: 4,
-                        paddingRight: 4,
-                        borderRadius: 6,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 4,
-                        backgroundColor: selected()
-                          ? p().selection
-                          : hoveredTabs.has(tab().id)
-                            ? p().hover
-                            : 'transparent',
-                        ...DESKTOP_BTN_TRANSITION,
-                      }}
-                    >
-                      <Button
-                        testID={`desktop-terminal-tab-${tab().id}`}
-                        style={{
-                          height: 24,
-                          flexShrink: 1,
-                          minWidth: 0,
-                          paddingHorizontal: 4,
-                          backgroundColor: 'transparent',
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 5,
-                          ...DESKTOP_BTN_TRANSITION,
-                        }}
-                        hoverStyle={{ backgroundColor: 'transparent' }}
-                        activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
-                        onPress={() => {
-                          suppressAutoFocusScope = null;
-                          beginFocusReclaim();
-                          setDesktopTerminalFocused(true, ownerWindowId, focusOwner);
-                          const current = tab();
-                          setActiveIdForScope(current.scopeKey, current.id);
-                          refs.get(current.id)?.focus();
-                          scheduleFocusTab(current.id, current.scopeKey, 16);
-                        }}
-                      >
-                            <If
-                              when={connecting()}
-                              else={
-                                <Icon
-                                  name="terminal-box"
-                                  size={12}
-                                  color={selected() ? p().foreground : p().mutedForeground}
-                                />
-                              }
-                            >
-                              <DesktopSpinner
-                                size={12}
-                                color={selected() ? p().foreground : p().mutedForeground}
-                              />
-                            </If>
-                        <Text
-                          style={{
-                            fontSize: 12,
-                            color: selected() ? p().foreground : p().mutedForeground,
-                            flexShrink: 1,
-                            minWidth: 0,
-                            maxWidth: 145,
-                            numberOfLines: 1,
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          {tab().title}
-                        </Text>
-                      </Button>
-                      <Button
-                        accessibilityLabel={t('terminalView.tabs.closeTabTitle')}
-                        style={{
-                          width: 16,
-                          height: 16,
-                          flexShrink: 0,
-                          borderRadius: 4,
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          ...DESKTOP_BTN_TRANSITION,
-                        }}
-                        hoverStyle={{ backgroundColor: p().hover }}
-                        activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
-                        onPress={() => { void closeTab(tab()); }}
-                      >
-                        <Icon name="close" size={11} color={p().mutedForeground} />
-                      </Button>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
-          </Scroll>
-
-          <Button
-            testID="desktop-terminal-new-tab"
-            accessibilityLabel={t('terminalView.tabs.newTabTitle')}
-            style={{
-              width: 26,
-              height: 26,
-              flexShrink: 0,
-              borderRadius: 6,
-              alignItems: 'center',
-              justifyContent: 'center',
-              ...desktopSpringTransition(),
-            }}
-            hoverStyle={desktopIconSpringHoverStyle()}
-            activeStyle={DESKTOP_ICON_SPRING_ACTIVE_STYLE}
-            onPress={() => {
-              suppressAutoFocusScope = null;
-              void spawnTab();
-            }}
-          >
-            <Icon name="add" size={14} color={p().mutedForeground} />
-          </Button>
-        </View>
-
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-          <Button
-            accessibilityLabel={
-              desktopState.bottomTerminalExpanded()
-                ? t('terminalView.bottomDock.restoreAria')
-                : t('terminalView.bottomDock.expandAria')
-            }
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: 6,
-              alignItems: 'center',
-              justifyContent: 'center',
-              ...desktopSpringTransition(),
-            }}
-            hoverStyle={desktopIconSpringHoverStyle()}
-            activeStyle={DESKTOP_ICON_SPRING_ACTIVE_STYLE}
-            onPress={() => {
-              desktopState.bottomTerminalExpanded.set(!desktopState.bottomTerminalExpanded());
-            }}
-          >
-            <Icon
-              name={desktopState.bottomTerminalExpanded() ? 'fullscreen-exit' : 'fullscreen'}
-              size={15}
-              color={p().mutedForeground}
-            />
-          </Button>
-          <Button
-            testID="desktop-terminal-close"
-            accessibilityLabel={t('terminalView.bottomDock.closeAria')}
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: 7,
-              alignItems: 'center',
-              justifyContent: 'center',
-              ...desktopSpringTransition(),
-            }}
-            hoverStyle={desktopCloseButtonHoverStyle(false)}
-            activeStyle={DESKTOP_CLOSE_ACTIVE_STYLE}
-            onPress={desktopToggleBottomTerminal}
-          >
-            <Icon name="close" size={15} color={p().mutedForeground} />
-          </Button>
-        </View>
-      </View>
-      </If>
 
       {/* Active Terminal Viewport */}
       <View
@@ -933,16 +601,19 @@ export function DesktopTerminalDock(props?: { sidebar?: { id: string; directory:
                       borderWidth: 1,
                       borderColor: p().border,
                       flexDirection: 'row',
+                      flexWrap: 'wrap',
+                      gap: 8,
                       alignItems: 'center',
                       justifyContent: 'space-between',
                     }}
                   >
-                    <Text style={{ fontSize: 12, color: p().mutedForeground }}>
+                    <Text style={{ maxWidth: '100%', fontSize: 12, color: p().mutedForeground }}>
                       {t('terminalView.error.sessionEnded')}
                     </Text>
                     <Button
                       style={{
-                        height: 24,
+                        minHeight: 24,
+                        maxWidth: '100%',
                         paddingHorizontal: 10,
                         borderRadius: 6,
                         backgroundColor: p().buttonSolid,
@@ -963,8 +634,8 @@ export function DesktopTerminalDock(props?: { sidebar?: { id: string; directory:
 
                 {/* PTY Error State */}
                 <If when={tab().status === 'error'}>
-                  <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                    <Text style={{ fontSize: 13, color: p().error }}>{tab().error || t('terminalView.error.startSessionFailed')}</Text>
+                  <View style={{ flex: 1, minWidth: 0, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                    <Text style={{ maxWidth: '100%', fontSize: 13, textAlign: 'center', color: p().error }}>{tab().error || t('terminalView.error.startSessionFailed')}</Text>
                     <Button
                       style={{
                         height: 30,
