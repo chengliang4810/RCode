@@ -40,6 +40,12 @@ export function stageWindowsInput(env, args = []) {
   function inject(file, anchor, code) {
     replace(file, anchor, code + '\n' + anchor);
   }
+  // A control key cannot own printable text already waiting in the window queue.
+  inject('keymap.rs', '    let found = match found {', `    if keystroke.is_some_and(|stroke| !matches!(stroke.key, Key::Char(_))) {
+        return found.consumed();
+    }`);
+  inject('window.rs', '    /// A private, untranslated captured key down consumed by an app',
+    readFileSync(path.join(here, 'keymap_test.rs'), 'utf8'));
   // Keep Win32 hit testing, Snap Layouts and native hover states on the same grid as the toolbar.
   const sprite = readFileSync(path.join(desktop, '../shared/components/icon/sprite.ts'), 'utf8');
   const palette = readFileSync(path.join(desktop, '../desktop-theme.ts'), 'utf8');

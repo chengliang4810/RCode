@@ -95,7 +95,7 @@ Windows 桌面宿主通过 `scripts/build-desktop.mjs` 构建。脚本从 Cargo 
 
 Windows 上可在 `packages/nsh` 运行以下检查。
 
-- `node scripts/build-desktop.mjs --test-input` 验证真实 RichEdit 绘制、逻辑文本、选区和装饰移除。
+- `node scripts/build-desktop.mjs --test-input` 在生成的 Windows 工作区验证真实 RichEdit 绘制、逻辑文本、选区和装饰移除，并检查控制键与文本连续输入时的字符完整性。
 - `node scripts/build-desktop.mjs --test-popover` 通过 Direct2D 像素回读检查弹层内的背景模糊和弹层外的清晰边缘。
 
 ```sh

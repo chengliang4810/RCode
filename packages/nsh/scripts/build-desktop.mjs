@@ -90,7 +90,18 @@ if (!prebuilt && process.platform === 'win32') {
   sdkArgs.push(...stageWindowsInput(env, sdkArgs));
   if (args.has('--test-input') || args.has('--test-popover')) {
     const filter = args.has('--test-popover') ? 'gcode_popover_' : 'gcode_inline_';
-    execFileSync('cargo', ['test', ...sdkArgs, '-p', 'nsh-platform-windows', '--lib', filter], { cwd: desktopDir, env, stdio: 'inherit' });
+    const target = path.join(desktopDir, 'target');
+    const staged = path.join(target, 'windows-input');
+    const packages = JSON.parse(execFileSync('cargo', ['metadata', '--no-deps', '--format-version=1'], { cwd: desktopDir, env })).packages;
+    const platform = packages.find(pkg => pkg.name === 'gcode-nsh-desktop')?.dependencies.find(dep => dep.name === 'nsh-platform-windows');
+    if (!platform) throw new Error('Missing desktop Windows platform dependency');
+    // Cargo only resolves test-only dependencies for workspace members.
+    cpSync(path.join(desktopDir, 'Cargo.lock'), path.join(staged, 'Cargo.lock'));
+    execFileSync('cargo', [
+      'test', '--manifest-path', path.join(staged, 'Cargo.toml'), '--target-dir', target, ...sdkArgs,
+      '-p', platform.name, '--lib', ...(platform.uses_default_features ? [] : ['--no-default-features']),
+      '--features', platform.features.join(','), filter,
+    ], { cwd: desktopDir, env, stdio: 'inherit' });
     process.exit(0);
   }
 }
