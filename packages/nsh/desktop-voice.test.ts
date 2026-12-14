@@ -377,13 +377,13 @@ describe('desktop-voice', () => {
   });
 
   describe('desktopVoiceInputPlaceholder', () => {
-    it('matches Electron zh-CN placeholder with and without ASR', () => {
+    it('shows zh-CN message hints without shell mode with and without ASR', () => {
       const { voice } = loadDesktopVoice({ locale: 'zh-CN' });
       expect(voice.desktopVoiceInputPlaceholder(false)).toBe(
-        '输入消息，@ 添加引用，/ 选择命令，! 运行 Shell',
+        '输入消息，@ 添加引用，/ 选择命令',
       );
       expect(voice.desktopVoiceInputPlaceholder(true)).toBe(
-        '输入消息，@ 添加引用，/ 选择命令，! 运行 Shell，按住鼠标语音输入文字',
+        '输入消息，@ 添加引用，/ 选择命令，按住鼠标语音输入文字',
       );
       expect(voice.desktopVoiceInputPlaceholder(true, true)).toBe(
         zhCN['chat.dictation.recordingPlaceholder'],
