@@ -70,36 +70,3 @@ export function flipPlan(previous: string, next: string, active: boolean, playin
   return playing ? 'defer' : 'flip';
 }
 
-/**
- * Reads Electron-aligned smart-title generation metadata from a session row
- * (`metadata.gcode.titleRefresh`: `isGenerating === true` + unexpired `generationExpiresAt`).
- */
-export function readSessionTitleGeneration(metadata: Record<string, unknown> | undefined): {
-  active: boolean;
-  expiresAt: number;
-} {
-  const gcode = metadata?.gcode;
-  const refresh =
-    gcode && typeof gcode === 'object' && !Array.isArray(gcode)
-      ? (gcode as Record<string, unknown>).titleRefresh
-      : undefined;
-  const rec =
-    refresh && typeof refresh === 'object' && !Array.isArray(refresh)
-      ? (refresh as Record<string, unknown>)
-      : undefined;
-  const active = rec?.isGenerating === true;
-  const rawExpires = rec?.generationExpiresAt;
-  const expiresAt =
-    typeof rawExpires === 'number' && Number.isFinite(rawExpires) && rawExpires > 0
-      ? rawExpires
-      : 0;
-  return { active, expiresAt };
-}
-
-export function isSessionTitleGeneratingAt(
-  metadata: Record<string, unknown> | undefined,
-  now = Date.now(),
-): boolean {
-  const { active, expiresAt } = readSessionTitleGeneration(metadata);
-  return active && expiresAt > now;
-}

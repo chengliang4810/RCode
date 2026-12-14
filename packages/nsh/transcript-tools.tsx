@@ -126,6 +126,8 @@ export function NativeToolRow(props: NativeToolRowProps) {
   const rowStyle = nativeToolLabelStyle, palette = nativeToolPaletteTokens, failed = () => ['error', 'failed'].includes(details().status);
   const taskBusy = () => { const d = details(); return d.task && !failed() && (active() || !!d.sessionID && props.childExecuting?.(d.sessionID) === true); };
   const grouped = () => props.agentGroup === true && details().task, titleColor = () => grouped() ? palette()?.description : palette()?.title, descriptionColor = () => grouped() ? palette()?.title : palette()?.description;
+  const titleStyle = () => ({ ...rowStyle(), color: failed() ? palette()?.error : titleColor(),
+    maxWidth: '50%' as const, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: 'ellipsis' as const });
   const icon = () => toolIconSpec(details().name), skillName = computed(() => details().name === 'skill' ? getSkillNameFromToolPart(props.tool) : null), hasSkillOutput = () => details().name === 'skill' && details().status === 'completed' && !!details().output.trim();
   const filePath = () => { const d = details(); return d.name === 'skill' || isTodo() ? '' : d.path || (d.files.length === 1 ? d.files[0].path : ''); };
   const descriptionText = () => skillName() || nativeToolDescription(details(), props.target.directory);
@@ -196,8 +198,7 @@ export function NativeToolRow(props: NativeToolRowProps) {
       <View class="flex-row items-center gap-1">
         <Button testID={details().task && details().sessionID ? `tool-session-${details().sessionID}` : `tool-expand-${toolID()}`} class={multi().length > 0 ? 'min-h-6 w-full min-w-0 flex-row flex-wrap flex-1 items-center rounded-lg py-0.5' : 'min-h-6 min-w-0 flex-row flex-1 items-center gap-1.5 rounded-lg py-0.5'} activeStyle={{ backgroundColor: `color-mix(in srgb, ${token('foreground')} 5%, transparent)` }} style={multi().length > 0 ? { columnGap: 8, rowGap: 2 } : undefined} hitSlop={8} disabled={!current()} onPress={mainPress} accessibilityLabel={title()}>
           <View class="items-center justify-center" style={{ width: desktop ? 14 : 16, height: desktop ? 24 : 16 }}><If when={details().task && !!(details().agent || details().sessionID)} else={<If when={active()} else={<If when={isTodo() && details().todos.length > 0} else={<Icon name={icon().name} size={icon().size} color={failed() ? palette()?.error : palette()?.icon} />}><NativeTaskProgress completed={todoDone()} total={details().todos.length} active={current()} size={14} color={palette()?.icon} /></If>}><NativeToolOrb current={current} color={palette()?.icon} /></If>}><NativeAgentAvatar name={details().sessionID || details().agent} size={14} /></If></View>
-          <If when={active() || taskBusy()} else={<NativeCharacterFadeText class={failed() ? 'text-destructive font-medium' : 'text-muted-foreground font-medium'} style={{ ...rowStyle(), color: failed() ? palette()?.error : titleColor(), flexShrink: 0 }} text={title()} current={current} />}><NativeShimmerText testID={details().task && details().sessionID ? `tool-session-working-${details().sessionID}` : undefined} class="text-muted-foreground font-medium" active text={title()} shimmerBaseColor={titleColor()} highlightColor={palette()?.foreground} style={{ ...rowStyle(), color: titleColor(), flexShrink: 0 }} current={current} /></If>
-          <If when={(shell() || codeExec()) && !!durationText()}><Text testID={`tool-duration-${toolID()}`} class="text-muted-foreground" style={{ ...rowStyle(), color: palette()?.mutedForeground ?? token('muted-foreground'), opacity: .8, fontVariant: ['tabular-nums'], flexShrink: 0 }}>{durationText()}</Text></If>
+          <If when={active() || taskBusy()} else={<NativeCharacterFadeText class={failed() ? 'text-destructive font-medium' : 'text-muted-foreground font-medium'} style={titleStyle()} text={title()} current={current} />}><NativeShimmerText testID={details().task && details().sessionID ? `tool-session-working-${details().sessionID}` : undefined} class="text-muted-foreground font-medium" active text={title()} shimmerBaseColor={titleColor()} highlightColor={palette()?.foreground} style={titleStyle()} current={current} /></If>
           <If when={multi().length > 0} else={
             <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
               <If when={!!filePath()}><NativeFileTypeIcon path={filePath()} isDirectory={/[\\/]$/.test(filePath())} size={13} /></If>
@@ -207,6 +208,14 @@ export function NativeToolRow(props: NativeToolRowProps) {
             </View>
           }>
             <Each of={multi()} key={entry => entry.path}>{entry => <View class="flex-row items-center gap-1" style={{ maxWidth: '100%', flexShrink: 1, minWidth: 0 }}><NativeFileTypeIcon path={entry().path} size={13} /><Text class="text-muted-foreground" style={{ ...rowStyle(), color: palette()?.description, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: 'ellipsis-middle' }}>{entry().name}</Text><NativeDiffCounts added={entry().added} removed={entry().removed} showZero slashColor={palette()?.description} /></View>}</Each>
+          </If>
+          {/* A stable trailing time column keeps the command start and disclosure aligned across ticks. */}
+          <If when={(shell() || codeExec()) && !!durationText()}>
+            <Text testID={`tool-duration-${toolID()}`} class="text-muted-foreground"
+              style={{ ...rowStyle(), color: palette()?.mutedForeground ?? token('muted-foreground'), opacity: .8,
+                fontVariant: ['tabular-nums'], width: Math.ceil(rowStyle().fontSize * 5.5), flexShrink: 0, textAlign: 'right', numberOfLines: 1 }}>
+              {durationText()}
+            </Text>
           </If>
           <If when={!navigation()}><NativeToolChevron expanded={sheetInspector() ? false : expanded()} /></If>
         </Button>

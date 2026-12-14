@@ -456,9 +456,22 @@ describe('production native tool projection', () => {
       state: { status: 'completed', input: { description: 'Search calendar tools', code: 'return 1;' } },
     }), '/fixture')).toBe('Search calendar tools');
 
+    for (const status of ['running', 'completed']) {
+      const plugin = renderRow({ id: 'plugin', name: 'mcp__example__very_long_plugin_name', state: { status, input: {} } });
+      const title = plugin.all.find(n => n.type === 'NativeCharacterFadeText' || n.type === 'NativeShimmerText');
+      expect(title?.props.style).toMatchObject({ minWidth: 0, maxWidth: '50%', flexShrink: 1, numberOfLines: 1, textOverflow: 'ellipsis' });
+    }
+
     const execRow = renderRow(execTool, true);
     expect((execRow.fadeTexts[0]?.props.style as Record<string, unknown>)?.textOverflow).toBe('ellipsis');
     expect(execRow.texts.find(t => t.props.testID === 'tool-duration-t8')?.children.join('')).toBe('3.2s');
+    for (const ms of [800, 10_000, 61_000, 6_125_000]) {
+      const row = renderRow({ id: 'timed', name: 'bash', state: { status: 'completed', input: { command: 'pwd' }, time: { start: 1, end: 1 + ms } } });
+      const time = row.texts.find(t => t.props.testID === 'tool-duration-timed')!;
+      expect(time.props.style).toMatchObject({ width: 72, textAlign: 'right', numberOfLines: 1, flexShrink: 0, fontVariant: ['tabular-nums'] });
+      expect(row.all.indexOf(time)).toBeGreaterThan(row.all.indexOf(row.fadeTexts[0]!));
+      expect(row.all.indexOf(time)).toBeLessThan(row.all.findIndex(n => n.type === exports.NativeToolChevron));
+    }
     // Execute tool must open the NativeSheet inspector instead of expanding inline.
     expect(execRow.all.some(n => n.type === 'Scroll')).toBe(false);
     const execChevron = execRow.all.find(n => n.type === exports.NativeToolChevron);

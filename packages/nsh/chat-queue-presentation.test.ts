@@ -27,7 +27,7 @@ const compaction = signal(false);
 const pending = { id: 'pending', delivery: 'queue', payload: { text: 'Long queue preview '.repeat(25) + '\\r\\nSecond authored line' } };
 const pendingInboxAdmission = signal(null);
 language.set('en');
-const goal = { id:'goal', objective:'A very long first Goal line which must truncate before actions\\nFull second Goal line', status:'active', rounds:1, maxRounds:50 };
+const goal = { id:'goal', objective:'A very long first Goal line which must truncate before actions\\nFull second Goal line', status:'active', rounds:1 };
 const owner = {state:()=>({goal, busy:false, readError:null, actionError:null}),controller:{scope:{sessionID:'fixture'},toggle:async()=> 'acknowledged'}};
 const chat = {inbox,pendingInboxAdmission,queueError:error,active:()=>true,queueBusy:()=>'',sending:()=>false,compactionBarrier:compaction,editInbox:async()=>true,steerInbox:async()=>true,cancelInbox:async()=>true};
 mount(() => <View class="flex-1 p-3">

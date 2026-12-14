@@ -954,6 +954,7 @@ function DesktopContextWindowCard(props: {
             <Text
               style={{
                 fontSize: 28,
+                fontVariant: ['tabular-nums'],
                 lineHeight: 31,
                 fontWeight: '600',
                 letterSpacing: -0.6,
@@ -994,10 +995,11 @@ function DesktopContextWindowCard(props: {
             >
               {t('contextSidebar.window.cache.title').toUpperCase()}
             </Text>
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: 6 }}>
               <Text
                 style={{
                   fontSize: 28,
+                  fontVariant: ['tabular-nums'],
                   lineHeight: 31,
                   fontWeight: '600',
                   letterSpacing: -0.6,
@@ -1502,7 +1504,8 @@ function DesktopContextWindowCard(props: {
                   </If>
                   <Text
                     style={{
-                      minWidth: 44,
+                      width: 52,
+                      fontVariant: ['tabular-nums'],
                       textAlign: 'right',
                       fontSize: 11.5,
                       fontWeight: '500',
@@ -1887,7 +1890,7 @@ export function DesktopContextUsagePane(props: {
               }}
             >
               <Text style={{ fontSize: 11.5, fontWeight: '500', color: p().foreground }}>
-                {t('chat.questionDelegate.retry')}
+                {t('common.actionRetry')}
               </Text>
             </Button>
           </View>
