@@ -291,12 +291,8 @@ impl<'a> Run<'a> {
                 .take_delivery(session, turn, Checkpoint::BeforeInference)?
                 .map(|(item, _)| item))
         };
-        let initial = take_steering(self.session, &turn)?;
-        let mut received_input = initial.is_some();
-        if let Some(item) = initial {
-            req.messages
-                .push(item.deliver(self.session, objective, &mut emit)?);
-        }
+        let mut received_input = false;
+        let mut previous_hooks = None;
         loop {
             check()?;
             let final_step = remaining == Some(1);
@@ -372,10 +368,10 @@ impl<'a> Run<'a> {
                     _ => None,
                 })
                 .unwrap_or_default();
-            let hooks = self
+            let mut hooks = self
                 .context
                 .hooks
-                .run(
+                .run_with_previous(
                     &HookInput {
                         session_id: &self.session.header().id,
                         prompt,
@@ -383,15 +379,16 @@ impl<'a> Run<'a> {
                         ponytail,
                     },
                     &self.control.stopped,
+                    previous_hooks.take(),
                 )
                 .await;
             events.clear();
             if let Some(report) = &self.control.hook_failure {
-                for failure in hooks.failures {
+                for failure in hooks.failures.drain(..) {
                     report(failure);
                 }
             }
-            for error in hooks.errors {
+            for error in hooks.errors.drain(..) {
                 emit(Event::HookError(error));
             }
             check()?;
@@ -402,19 +399,17 @@ impl<'a> Run<'a> {
                 take_steering(self.session, &turn)?
             };
             if let Some(item) = late {
-                let changed_goal = item.goal.is_some();
                 req.messages
                     .push(item.deliver(self.session, objective, &mut emit)?);
                 check()?;
-                if changed_goal {
-                    if let Some(tools) = saved_tools {
-                        req.tools = tools;
-                    }
-                    events.push(HookEvent::Submitted);
-                    refresh_memory = true;
-                    received_input = true;
-                    continue;
+                if let Some(tools) = saved_tools {
+                    req.tools = tools;
                 }
+                previous_hooks = Some(hooks);
+                events.push(HookEvent::Submitted);
+                refresh_memory = true;
+                received_input = true;
+                continue;
             }
             let active = objective
                 .as_ref()

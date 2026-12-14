@@ -73,6 +73,7 @@ pub struct HookOutput {
     pub errors: Vec<String>,
     pub failures: Vec<HookFailure>,
     pub cancelled: bool,
+    event_text: std::ops::Range<usize>,
 }
 
 impl HookOutput {
@@ -316,10 +317,20 @@ impl HookRegistry {
     }
 
     pub async fn run(&self, input: &HookInput<'_>, cancel: &AtomicBool) -> HookOutput {
+        self.run_with_previous(input, cancel, None).await
+    }
+
+    pub async fn run_with_previous(
+        &self,
+        input: &HookInput<'_>,
+        cancel: &AtomicBool,
+        previous: Option<HookOutput>,
+    ) -> HookOutput {
         let mut output = HookOutput {
             errors: self.issues.clone(),
             ..HookOutput::default()
         };
+        let mut previous = previous.filter(|output| !output.cancelled);
         let mut seen = HashSet::new();
         if !self.issues.is_empty() {
             output.failure(HookEvent::Context, HookFailureKind::Configuration);
@@ -336,7 +347,22 @@ impl HookRegistry {
                 let result = process::run(&self.project, hook, event, input, cancel).await;
                 output.append(result, &hook.name, event);
             }
+            if event == HookEvent::Context {
+                output.event_text.start = output.context.len();
+                if let Some(prior) = previous.take() {
+                    output.append(
+                        prior
+                            .context
+                            .get(prior.event_text)
+                            .map(str::to_owned)
+                            .ok_or_else(|| invalid("invalid prior hook output")),
+                        "previous events",
+                        HookEvent::Submitted,
+                    );
+                }
+            }
         }
+        output.event_text.end = output.context.len();
         if cancel.load(Ordering::Acquire) {
             output.cancelled = true;
             return output;

@@ -57,7 +57,25 @@ async fn steering_during_context_preparation_precedes_inference() -> std::io::Re
         } else {
             ": >hook-started; while [ ! -e hook-release ]; do sleep 0.02; done; echo CONTEXT_READY"
         };
-        fs::write(directory.join(".gcode/hooks.json"),json!({"hooks":[{"name":"gate","events":["context"],"command":script,"timeout":"15s"}]}).to_string())?;
+        let submitted = if cfg!(windows) {
+            "$body = [Console]::In.ReadToEnd(); if ($body.Contains('msg_steer')) { 'CORRECTED' } elseif ($body.Contains('msg_first')) { 'ORIGINAL' } else { 'NEXT_INPUT' }"
+        } else {
+            "case $(cat) in *msg_steer*) echo CORRECTED;; *msg_first*) echo ORIGINAL;; *) echo NEXT_INPUT;; esac"
+        };
+        let started = if cfg!(windows) {
+            "if (Test-Path starts.txt) { exit 1 }; Set-Content starts.txt yes; echo SESSION_OPENED"
+        } else {
+            "test ! -e starts.txt || exit 1; touch starts.txt; echo SESSION_OPENED"
+        };
+        fs::write(
+            directory.join(".gcode/hooks.json"),
+            json!({"hooks":[
+                {"name":"gate","events":["context"],"command":script,"timeout":"15s"},
+                {"name":"submitted","events":["submitted"],"command":submitted},
+                {"name":"initial","events":["start"],"command":started}
+            ]})
+            .to_string(),
+        )?;
         let context = gcode_context::Catalog::load(&directory, &directory, true)?;
         let client = Client::new(Protocol::Chat, &format!("http://{addr}"), "").unwrap();
         let mut session = Session::create(&directory.join("history"), &directory)?;
@@ -92,6 +110,21 @@ async fn steering_during_context_preparation_precedes_inference() -> std::io::Re
             text: id.into(),
             images: vec![],
         };
+        let pending = |id: &str| Pending {
+            id: id.into(),
+            input: Some(user(id)),
+            goal: None,
+            payload: Value::Null,
+            source: None,
+        };
+        if plan {
+            control
+                .inbox
+                .lock()
+                .unwrap()
+                .pending
+                .enqueue(pending("msg_steer"), Some(Delivery::Steer));
+        }
         let mut events = Vec::new();
         let send = run.send(user("msg_first"), |event| match event {
             Event::Delivered(id) => events.push(id),
@@ -106,24 +139,27 @@ async fn steering_during_context_preparation_precedes_inference() -> std::io::Re
             {
                 let mut queue = control.inbox.lock().unwrap();
                 assert!(queue.accepting);
-                for (id, delivery) in [
-                    ("msg_queued", Delivery::FollowUp),
-                    ("msg_steer", Delivery::Steer),
-                ] {
-                    queue.pending.enqueue(
-                        Pending {
-                            id: id.into(),
-                            input: Some(user(id)),
-                            goal: None,
-                            payload: Value::Null,
-                            source: None,
-                        },
-                        Some(delivery),
-                    );
+                queue
+                    .pending
+                    .enqueue(pending("msg_queued"), Some(Delivery::FollowUp));
+                if !plan {
+                    queue
+                        .pending
+                        .enqueue(pending("msg_steer"), Some(Delivery::Steer));
+                }
+                if !stop {
+                    queue
+                        .pending
+                        .enqueue(pending("msg_second"), Some(Delivery::Steer));
                 }
             }
             if stop {
                 control.stop();
+            } else {
+                gcode_context::MemoryStore::open(&directory, &directory)
+                    .unwrap()
+                    .save(gcode_context::MemoryScope::Project, None, "UPDATED_MEMORY")
+                    .unwrap();
             }
             fs::write(directory.join("hook-release"), "go").unwrap();
         };
@@ -151,15 +187,40 @@ async fn steering_during_context_preparation_precedes_inference() -> std::io::Re
         if let Some(worker) = worker {
             assert_eq!(result?, "finished");
             let requests = worker.join().unwrap();
-            assert_eq!(requests.len(), 2);
+            assert_eq!(requests.len(), 3);
             let first = requests[0]["messages"].to_string();
-            assert!(first.contains("CONTEXT_READY"));
+            for mark in [
+                "CONTEXT_READY",
+                "SESSION_OPENED",
+                "ORIGINAL",
+                "CORRECTED",
+                "UPDATED_MEMORY",
+            ] {
+                assert_eq!(first.matches(mark).count(), 1, "{mark}");
+            }
+            for next in &requests[1..] {
+                let system = next["messages"][0]["content"].as_str().unwrap();
+                assert!(system.contains("NEXT_INPUT"));
+                assert!(!system.contains("SESSION_OPENED"));
+                assert!(!system.contains("CORRECTED"));
+            }
+            assert!(!first.contains("msg_second"));
+            assert!(requests[1]["messages"].to_string().contains("msg_second"));
+            assert!(!requests[1]["messages"].to_string().contains("msg_queued"));
             assert_eq!(first.matches("msg_first").count(), 1);
             assert_eq!(first.matches("msg_steer").count(), 1);
             assert!(!first.contains("msg_queued"));
             assert_eq!(
                 events,
-                ["msg_first", "msg_steer", "model", "msg_queued", "model"]
+                [
+                    "msg_first",
+                    "msg_steer",
+                    "model",
+                    "msg_second",
+                    "model",
+                    "msg_queued",
+                    "model"
+                ]
             );
             if plan {
                 for body in requests {
@@ -177,7 +238,7 @@ async fn steering_during_context_preparation_precedes_inference() -> std::io::Re
         }
         drop(session);
         let reopened = Session::open(&path)?;
-        for id in ["msg_first", "msg_steer", "msg_queued"] {
+        for id in ["msg_first", "msg_steer", "msg_second", "msg_queued"] {
             let entries = reopened
                 .entries()
                 .iter()
@@ -190,7 +251,11 @@ async fn steering_during_context_preparation_precedes_inference() -> std::io::Re
                 };
                 assert_eq!(
                     message["gcodeTurnId"],
-                    if id == "msg_queued" { id } else { "msg_first" }
+                    if matches!(id, "msg_queued" | "msg_second") {
+                        id
+                    } else {
+                        "msg_first"
+                    }
                 );
             }
         }
