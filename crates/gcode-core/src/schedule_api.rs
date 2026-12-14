@@ -24,13 +24,13 @@ pub(super) fn validate_effort(
     Ok(())
 }
 
-fn invalid() -> Error {
+pub(super) fn invalid() -> Error {
     Error::new(ErrorKind::InvalidInput, "invalid scheduled task")
 }
-fn missing() -> Error {
+pub(super) fn missing() -> Error {
     Error::new(ErrorKind::NotFound, "scheduled task not found")
 }
-fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+pub(super) fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
 }
 fn decode(value: &str) -> String {
@@ -169,7 +169,11 @@ fn template(source: &str, scope: &str) -> Result<(String, Option<Value>)> {
     Ok((prompt, query))
 }
 
-fn project_id<'a>(projects: &'a [Value], job: &'a Job) -> &'a str {
+pub(super) fn schedule_owner(row: &Value) -> Option<&str> {
+    row["execution"]["assistantID"].as_str()
+}
+
+pub(super) fn project_id<'a>(projects: &'a [Value], job: &'a Job) -> &'a str {
     job.presentation["projectId"].as_str().unwrap_or_else(|| {
         projects
             .iter()
@@ -195,7 +199,7 @@ fn bound_project<'a>(
         .ok_or_else(|| Error::new(ErrorKind::NotFound, "scheduled project removed or moved"))
 }
 
-fn task_row(s: &Scheduler, job: &Job) -> Value {
+pub(super) fn task_row(s: &Scheduler, job: &Job) -> Value {
     with_recent(
         job,
         s.runs().iter().rev().find(|r| r.task_id == job.task.id),
@@ -551,6 +555,53 @@ impl Application {
         ))
     }
 
+    pub(super) fn save_schedule(
+        &self,
+        s: &mut Scheduler,
+        settings: &Value,
+        scope: &str,
+        row: &Value,
+        method: &str,
+        assistant: Option<&str>,
+    ) -> Result<()> {
+        let projects = settings["projects"].as_array().ok_or_else(invalid)?;
+        let existing = s.jobs().get(text(row, "id"));
+        let owner = existing.and_then(|job| schedule_owner(&job.presentation));
+        if owner.zip(assistant).is_some_and(|(a, b)| a != b) {
+            return Err(missing());
+        }
+        let mut execution = row["execution"].clone();
+        if row.get("assistantID").is_some()
+            || row.get("assistantId").is_some()
+            || execution.get("assistantId").is_some()
+            || execution
+                .get("assistantID")
+                .is_some_and(|v| owner.is_none_or(|id| v != id))
+        {
+            return Err(invalid());
+        }
+        let (task, project_id) = self.scheduled_task(scope, projects, settings, row, existing)?;
+        if let Some(id) = owner.or(assistant) {
+            let fields = execution.as_object_mut().ok_or_else(invalid)?;
+            fields.insert("assistantID".into(), json!(id));
+            if fields.get("kind").is_none_or(|v| v != "script")
+                && !fields.contains_key("providerID")
+            {
+                let (provider, model) = task.model.split_once('/').ok_or_else(invalid)?;
+                fields.insert("providerID".into(), json!(provider));
+                fields.insert("modelID".into(), json!(model));
+            }
+        }
+        let presentation = json!({"projectId":scope,"boundProjectId":project_id,"execution":execution,"schedule":row["schedule"]});
+        if existing.is_some_and(|j| j.task == task && j.presentation == presentation) {
+            return Ok(());
+        }
+        if existing.is_some() && method == "POST" {
+            return Err(Error::new(ErrorKind::AlreadyExists, "task exists"));
+        }
+        s.save_presented(task, now(), presentation)
+    }
+
     pub fn schedule_route(&self, method: &str, path: &str, body: &Value) -> Option<Result<Value>> {
         let (path, params) = path.split_once('?').unwrap_or((path, ""));
         let segments = path.trim_matches('/').split('/').collect::<Vec<_>>();
@@ -652,15 +703,10 @@ impl Application {
                     s.set_enabled(&id, row["enabled"].as_bool().ok_or_else(invalid)?, now())?;
                 }
                 ("PATCH", [] | [_]) | ("PUT" | "POST", []) => {
-                    let (task, project_id) =
-                        self.scheduled_task(&scope, projects, &settings, row, existing)?;
-                    let presentation = json!({"projectId":scope,"boundProjectId":project_id,"execution":row["execution"],"schedule":row["schedule"]});
-                    if !existing.is_some_and(|j| j.task == task && j.presentation == presentation) {
-                        if existing.is_some() && method == "POST" {
-                            return Err(Error::new(ErrorKind::AlreadyExists, "task exists"));
-                        }
-                        s.save_presented(task, now(), presentation)?;
+                    if row["id"] != id {
+                        return Err(invalid());
                     }
+                    self.save_schedule(s, &settings, &scope, row, method, None)?;
                 }
                 _ => return Err(invalid()),
             }

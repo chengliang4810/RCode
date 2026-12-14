@@ -14,7 +14,10 @@ type Selection = (String, String, Option<String>);
 
 pub(super) enum Source<'a> {
     Coding,
-    Assistant(&'a gcode_sessions::Repository),
+    Assistant(
+        &'a gcode_sessions::Repository,
+        gcode_coding_agent::ScheduleTask,
+    ),
 }
 
 pub(super) struct Admission {
@@ -24,6 +27,7 @@ pub(super) struct Admission {
     pub id: String,
     pub goal: Option<Goal>,
     pub parts: Option<Value>,
+    pub schedule_task: Option<gcode_coding_agent::ScheduleTask>,
     pub source: Option<gcode_sessions::history::PromptSource>,
 }
 
@@ -435,9 +439,9 @@ impl Application {
             Some(v) if v == "queue" => Delivery::FollowUp,
             _ => return Err(Error::other("invalid delivery")),
         };
-        let (repository, coding) = match source {
-            Source::Coding => (&self.sessions, true),
-            Source::Assistant(repository) => (repository, false),
+        let (repository, coding, schedule_task) = match source {
+            Source::Coding => (&self.sessions, true, None),
+            Source::Assistant(repository, schedule) => (repository, false, Some(schedule)),
         };
         let required = match body.get("requireRunning") {
             None | Some(Value::Bool(false)) => None,
@@ -609,6 +613,7 @@ impl Application {
                         id,
                         goal,
                         parts: payload.get("contactParts").cloned(),
+                        schedule_task,
                         source,
                     }),
                     |event| {

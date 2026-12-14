@@ -123,8 +123,11 @@ impl<'a> Run<'a> {
         if self.progress.mode() != gcode_progress::PlanMode::Explore
             && self.profile.mode == gcode_agent::delegation::Mode::Execute
         {
+            if self.control.schedule_task.is_some() && !self.control.is_child() {
+                available.push(crate::schedule::definition());
+            }
             for tool in self.mcp.iter().flat_map(|client| client.tools()) {
-                if matches!(tool.name.as_str(), "goal" | "question")
+                if matches!(tool.name.as_str(), "goal" | "question" | "schedule_task")
                     || available.iter().any(|t| t.name == tool.name)
                 {
                     return Err(Error::other("duplicate MCP tool name"));
@@ -664,6 +667,8 @@ impl<'a> Run<'a> {
                         other => other,
                     };
                     goal::finish(change, objective, call.id, self.session, &mut emit)?
+                } else if call.name == "schedule_task" {
+                    crate::schedule::execute(self.control, call, &mut emit).await
                 } else if call.name == "question" {
                     crate::question::execute(
                         self.control,

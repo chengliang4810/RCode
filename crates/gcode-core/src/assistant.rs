@@ -408,10 +408,10 @@ impl Application {
         let rows = page["tasks"]
             .as_array()
             .ok_or_else(|| Error::other("missing task list"))?;
-        let tasks:Vec<_>=rows.iter().filter(|row|{
-            let exec=&row["task"]["execution"];
-            exec["assistantID"]==id || exec["assistantId"]==id
-        }).map(|row|json!({"assistantID":id,"projectID":row["projectId"],"taskID":row["task"]["id"],"task":row["task"]})).collect();
+        let tasks: Vec<_> = rows.iter()
+            .filter(|row| row["task"]["execution"]["assistantID"] == id)
+            .map(|row| json!({"assistantID":id,"projectID":row["projectId"],"taskID":row["task"]["id"],"task":row["task"]}))
+            .collect();
         Ok(json!({"assistantID":id,"tasks":tasks}))
     }
     pub fn published_reply(&self, id: &str, session: &str, turn: &str) -> Result<bool> {
@@ -560,17 +560,27 @@ impl Application {
                 _ => return Err(Error::other("unsupported contact part")),
             }
         }
-        let prompt = json!({"id":message_id,"text":chunks.join("\n"),"files":files,"contactParts":parts});
+        let prompt =
+            json!({"id":message_id,"text":chunks.join("\n"),"files":files,"contactParts":parts});
         let app = self.clone();
         let assistant = id.to_owned();
         let turn = Mutex::new(None::<String>);
+        let owner = Arc::downgrade(self);
+        let bot_id = id.to_owned();
+        let schedule: gcode_coding_agent::ScheduleTask = Arc::new(move |args| {
+            owner
+                .upgrade()
+                .ok_or_else(missing)?
+                .assistant_schedule(&bot_id, args)
+        });
         self.admit(
-            super::prompt::Source::Assistant(&self.contacts.sessions),
+            super::prompt::Source::Assistant(&self.contacts.sessions, schedule),
             sid,
             &prompt,
             None,
             move |session, event| {
                 let boundary = match event {
+                    Event::ScheduledTasksChanged(_) => return emit(session, event),
                     Event::Delivered(turn_id) => Some(turn_id),
                     Event::Finished { .. } => None,
                     _ => return,

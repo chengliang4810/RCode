@@ -474,3 +474,144 @@ async fn scheduled_script_distinguishes_connections_and_preserves_the_continued_
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn assistant_schedule_ownership_is_atomic_and_survives_editor_saves() -> Result<()> {
+    let (dir, app, _listener) = Project::open()?;
+    app.settings("PATCH", &json!({"projects":[{"id":"p","path":dir.0}]}))?;
+    let app = std::sync::Arc::new(app);
+    let mut ids = Vec::new();
+    for name in ["one", "two"] {
+        let bot = app
+            .assistant(
+                "POST",
+                "/api/gcode/assistants",
+                &json!({"name":name,"providerID":"connection","modelID":"vendor/model"}),
+                |_, _| {},
+            )
+            .await
+            .unwrap()?;
+        ids.push(bot["id"].as_str().unwrap().to_owned());
+    }
+    let create = json!({"action":"create","projectID":"p","name":"report","schedule":{"kind":"daily","times":["12:30"],"timezone":"UTC"},"prompt":"report"});
+    let saved = app.assistant_schedule(&ids[0], &create)?;
+    assert_eq!(saved["projectID"], "p");
+    assert_eq!(saved["taskID"], saved["task"]["id"]);
+    let incomplete = json!({"action":"update","taskID":saved["taskID"],"enabled":false});
+    let hint = app
+        .assistant_schedule(&ids[0], &incomplete)
+        .unwrap_err()
+        .to_string();
+    assert!(hint.contains(r#""projectID":"p""#));
+    let denied = app
+        .assistant_schedule(&ids[1], &incomplete)
+        .unwrap_err()
+        .to_string();
+    assert!(!denied.contains(r#""projectID":"p""#));
+    let task = &saved["task"];
+    assert_eq!(task["execution"]["assistantID"], ids[0]);
+    assert_eq!(task["execution"]["providerID"], "connection");
+    assert_eq!(task["execution"]["modelID"], "vendor/model");
+    let mut patch = json!({"action":"update","projectID":"p","taskID":task["id"]});
+    assert!(app.assistant_schedule(&ids[0], &patch).is_err());
+    patch["enabled"] = json!(false);
+    assert!(app.assistant_schedule(&ids[1], &patch).is_err());
+    let paused = app.assistant_schedule(&ids[0], &patch)?;
+    assert_eq!(paused["task"]["enabled"], false);
+    assert_eq!(paused["task"]["execution"], task["execution"]);
+    assert_eq!(paused["task"]["schedule"], task["schedule"]);
+    assert_eq!(
+        app.assistant_schedule(&ids[1], &json!({"action":"list"}))?["tasks"],
+        json!([])
+    );
+    let put = |row: &Value| {
+        app.schedule_route(
+            "PUT",
+            "/api/projects/p/scheduled-tasks",
+            &json!({"task":row}),
+        )
+        .unwrap()
+    };
+    let mut row = task.clone();
+    row["execution"]["assistantID"] = json!(ids[1]);
+    assert!(put(&row).is_err());
+    row["execution"]
+        .as_object_mut()
+        .unwrap()
+        .remove("assistantID");
+    row["name"] = json!("editor");
+    assert_eq!(put(&row)?["task"]["execution"]["assistantID"], ids[0]);
+    row["id"] = json!("shared");
+    row["execution"]["assistantId"] = json!(ids[0]);
+    assert!(put(&row).is_err());
+    row["execution"]
+        .as_object_mut()
+        .unwrap()
+        .remove("assistantId");
+    put(&row)?;
+    let list = json!({"action":"list"});
+    let exact = json!({"action":"list","projectID":"p","taskID":"shared"});
+    assert_eq!(app.assistant_schedule(&ids[1], &list)?["tasks"], json!([]));
+    assert_eq!(
+        app.assistant_schedule(&ids[0], &list)?["tasks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        app.assistant_schedule(&ids[1], &exact)?["tasks"][0]["task"]["id"],
+        "shared"
+    );
+    assert!(app
+        .assistant_schedule(&ids[1], &json!({"action":"list","taskID":"shared"}))
+        .is_err());
+    assert!(app
+        .assistant_schedule(
+            &ids[1],
+            &json!({"action":"list","projectID":"wrong","taskID":"shared"})
+        )
+        .is_err());
+    let claim = json!({"action":"update","projectID":"p","taskID":"shared","name":"claimed"});
+    let barrier = std::sync::Barrier::new(2);
+    let results = std::thread::scope(|scope| {
+        let run = |index: usize| {
+            barrier.wait();
+            app.assistant_schedule(&ids[index], &claim)
+        };
+        let first = scope.spawn(move || run(0));
+        let second = run(1);
+        [first.join().unwrap(), second]
+    });
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    let winner = results.iter().position(Result::is_ok).unwrap();
+    assert_eq!(
+        results[winner].as_ref().unwrap()["task"]["execution"]["assistantID"],
+        ids[winner]
+    );
+    assert!(app.assistant_schedule(&ids[1 - winner], &exact).is_err());
+    drop(app);
+    let reopened = gcode_core::Application::open(&dir.0)?;
+    let current = reopened
+        .schedule_route(
+            "GET",
+            "/api/projects/p/scheduled-tasks/shared",
+            &Value::Null,
+        )
+        .unwrap()?;
+    assert_eq!(current["task"]["execution"]["assistantID"], ids[winner]);
+    let mut script =
+        json!({"action":"update","projectID":"p","taskID":"shared","source":"invalid"});
+    assert!(reopened.assistant_schedule(&ids[winner], &script).is_err());
+    script["source"] = json!(
+        "await gcode.sessions.create({\n project: \"p\",\n prompt: `second`,\n wait: true,\n})"
+    );
+    let changed = reopened.assistant_schedule(&ids[winner], &script)?;
+    assert_eq!(changed["task"]["execution"]["source"], script["source"]);
+    assert_eq!(changed["task"]["execution"]["assistantID"], ids[winner]);
+    assert_eq!(changed["task"]["schedule"], current["task"]["schedule"]);
+    assert!(changed["task"]["execution"].get("prompt").is_none());
+    script["prompt"] = json!("ambiguous");
+    assert!(reopened.assistant_schedule(&ids[winner], &script).is_err());
+    Ok(())
+}

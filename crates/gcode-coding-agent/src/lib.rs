@@ -18,6 +18,8 @@ pub mod goal;
 pub mod ponytail;
 pub mod question;
 mod run;
+mod schedule;
+pub use schedule::ScheduleTask;
 
 pub fn attachment(path: &std::path::Path) -> std::io::Result<serde_json::Value> {
     let directory = path
@@ -56,6 +58,7 @@ pub struct Queue {
 pub const GOAL_INSTRUCTIONS: &str = "Continue working until this objective is verified. Do not declare success based on partial progress.";
 
 pub struct Control {
+    pub schedule_task: Option<ScheduleTask>,
     pub questions: Option<question::Questions>,
     pub hook_failure: Option<Arc<dyn Fn(gcode_context::hooks::HookFailure) + Send + Sync>>,
     pub plan_instructions: String,
@@ -81,6 +84,7 @@ impl Control {
     pub fn new(inbox: Inbox<Pending>) -> Self {
         Self {
             initial_id: None,
+            schedule_task: None,
             questions: None,
             hook_failure: None,
             agent: String::new(),
@@ -143,6 +147,7 @@ pub enum Event {
         started: bool,
     },
     AssistantsChanged(u64),
+    ScheduledTasksChanged(String),
     Goal(serde_json::Value),
     Delivered(String),
     Cancelled(String),

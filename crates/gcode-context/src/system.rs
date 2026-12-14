@@ -90,6 +90,11 @@ fn default_prompt<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
         if let Some(&(_, description, guidelines)) = TOOLS.get(tool_order(name)) {
             tools.push(format!("- {name}: {description}"));
             rules.extend_from_slice(guidelines);
+        } else if name == "schedule_task" {
+            tools.push(
+                "- schedule_task: List projects and manage scheduled tasks for this assistant"
+                    .into(),
+            );
         } else if name == "question" {
             tools.push("- question: Ask the user for a decision or clarification and wait for their response".into());
         } else if name == "goal" {

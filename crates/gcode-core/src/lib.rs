@@ -1,4 +1,5 @@
 pub mod assistant;
+mod assistant_schedule;
 pub mod changes;
 mod compact;
 pub mod driver;
@@ -342,6 +343,9 @@ impl Application {
             control.allow_goal_creation = input.parts.is_none() && dispatch.is_none();
             control.initial_goal = input.goal;
             control.contact_parts = input.parts;
+            if dispatch.is_none() {
+                control.schedule_task = input.schedule_task;
+            }
             control.prompt_source = input.source;
         }
         match self.child_roles(&s.session.header().cwd) {

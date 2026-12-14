@@ -37,6 +37,9 @@ impl Batch<'_> {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
+        if kind == "gcode:scheduled-tasks-changed" {
+            body["occurredAt"] = json!(created);
+        }
         body["sessionID"] = json!(self.session);
         self.events.push(json!({"type":kind,"created":created,"id":format!("evt_{created}_{sequence}"),"properties":body}));
     }
@@ -186,6 +189,10 @@ impl Realtime {
             Event::AssistantsChanged(revision) => {
                 batch.push("gcode:assistants-changed", json!({"revision":revision}))
             }
+            Event::ScheduledTasksChanged(project) => batch.push(
+                "gcode:scheduled-tasks-changed",
+                json!({"projectId":project}),
+            ),
             Event::Goal(goal) => batch.push("rpc.gcode.goal.changed", json!({"goal":goal})),
             Event::Delivered(id) => batch.push("session.inbox.delivered", json!({"inboxID":id})),
             Event::Cancelled(id) => batch.push("session.inbox.cancelled", json!({"inboxID":id})),
