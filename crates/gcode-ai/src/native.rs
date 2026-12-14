@@ -339,7 +339,7 @@ fn save_config(
             return Err(invalid());
         }
     }
-    store.save_config(connection, key, logo.to_owned())?;
+    store.save_config(connection, key, logo.to_owned(), Some(catalog))?;
     Ok(json!({"providerId":pid, "revision":store.presentation(pid).ok_or(Error::Missing)?.1}))
 }
 fn update_model(store: &mut ModelStore, body: &Value) -> Result<Value> {

@@ -445,7 +445,7 @@ impl ModelStore {
             .presentation(&connection.id)
             .map_or("", |p| p.0)
             .to_owned();
-        self.save_config(connection, credential, logo)
+        self.save_config(connection, credential, logo, None)
     }
 
     pub(crate) fn save_config(
@@ -453,10 +453,31 @@ impl ModelStore {
         mut connection: Connection,
         credential: Credential<'_>,
         logo: String,
+        catalog: Option<&Catalog>,
     ) -> Result<()> {
         connection.base_url = crate::client::normalize(connection.protocol, &connection.base_url)?;
         self.draft_client(&connection, credential)?;
         let id = connection.id.clone();
+        if let Some(previous) = self.entries.get(&id).map(|e| &e.connection) {
+            if crate::client::endpoints(previous.protocol, &previous.base_url)?.0
+                != crate::client::endpoints(connection.protocol, &connection.base_url)?.0
+            {
+                let saved: HashSet<_> = previous
+                    .models
+                    .iter()
+                    .filter(|m| catalog.is_some() || m.metadata.pricing.is_some())
+                    .map(|m| m.id.as_str())
+                    .collect();
+                let catalog = catalog.or(self.catalog.as_deref());
+                for model in &mut connection.models {
+                    if saved.contains(model.id.as_str()) {
+                        model.metadata.pricing = catalog
+                            .and_then(|c| c.lookup(&model.id, &connection.base_url))
+                            .and_then(|m| m.pricing);
+                    }
+                }
+            }
+        }
         let old = self.entries.get(&id).and_then(|e| e.credential.clone());
         let reference = match credential {
             Credential::Keep => old.clone(),

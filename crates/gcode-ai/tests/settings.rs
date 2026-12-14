@@ -536,3 +536,58 @@ async fn discovery_rejects_redirects_without_replaying_credentials() {
         assert_eq!(error.status, 502);
     }
 }
+
+#[tokio::test]
+async fn native_rebind_replaces_saved_rates_without_importing_old_cache_prices() {
+    use gcode_ai::native::{mutate, query};
+    use serde_json::json;
+    let dir = Directory::create();
+    let cache = dir.0.join("cache");
+    fs::create_dir(&cache).unwrap();
+    let data = json!({
+        "first":{"api":"https://first.example.com","models":{"m":{"id":"m","cost":{"input":5,"output":6,"cache_read":1}}}},
+        "second":{"api":"https://second.example.com","models":{"m":{"id":"m","cost":{"input":2,"output":3}}}},
+        "third":{"api":"https://third.example.com","models":{"m":{"id":"m"}}}
+    });
+    fs::write(cache.join("models-dev.json"), data.to_string()).unwrap();
+    let catalog = Catalog::open(&cache).unwrap();
+    let mut store = ModelStore::open(&dir.0).unwrap();
+    let route = "/api/config/providers/custom";
+    let id = json!({"providerId":"demo"});
+    let mut body = json!({"providerId":"demo","apiKey":"","config":{"name":"demo","package":"openai-completions","settings":{"baseURL":"https://first.example.com"},"models":{"m":{"name":"Test"}}}});
+    mutate(&mut store, &catalog, "POST", route, &body)
+        .unwrap()
+        .unwrap();
+    for (host, input, cache_read) in [
+        ("first", Some(5.), Some(1.)),
+        ("second", Some(2.), None),
+        ("third", None, None),
+    ] {
+        let draft = query(
+            &store,
+            &catalog,
+            "POST",
+            "/api/config/providers/custom/read",
+            &id,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        body["revision"] = draft["revision"].clone();
+        body["config"]["settings"]["baseURL"] = json!(format!("https://{host}.example.com/v1"));
+        body["config"]["models"]["m"] = if host == "third" {
+            json!({"name":"Renamed"})
+        } else {
+            json!({"preserve":true})
+        };
+        mutate(&mut store, &catalog, "PUT", route, &body)
+            .unwrap()
+            .unwrap();
+        drop(store);
+        store = ModelStore::open(&dir.0).unwrap();
+        let (_, model) = store.resolve("demo", "m").unwrap();
+        let price = serde_json::to_value(&model.metadata.pricing).unwrap();
+        assert_eq!(price["input"].as_f64(), input);
+        assert_eq!(price["cache_read"].as_f64(), cache_read);
+    }
+}
