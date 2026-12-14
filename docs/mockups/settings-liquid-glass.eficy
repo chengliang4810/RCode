@@ -191,12 +191,10 @@ const SETTINGS_ITEMS: readonly SettingItem[] = [
     gradient: ['#A855F7', '#7E22CE'],
     glassTint: '#9333EA',
     value: 'Haiku 4.5',
-    keywords: 'summary ai commit title prompt 智能摘要 标题 提交',
-    summary: '为自动生成会话标题与 Git Commit 信息指定轻量高速模型与提示词。',
+    keywords: 'summary ai commit 智能摘要 提交',
+    summary: '为生成 Git 提交信息选择摘要模型。',
     previewControls: [
       { label: '摘要模型', value: 'Claude Haiku 4.5', kind: 'value' },
-      { label: '自动生成会话标题', value: '', kind: 'toggle', checked: true },
-      { label: 'Git Commit 摘要提示词', value: '默认模板', kind: 'value' },
     ],
   },
   {

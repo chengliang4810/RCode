@@ -5,10 +5,8 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { createHost } from './tests/settings-outer-host.js';
-import { readSettingsModels } from './settings-defaults-core';
 import * as model from './model';
 import * as scopeCore from './runtime-scope';
-import { settingsObject } from './settings-protocol';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const source = (file: string) => readFileSync(path.join(directory, file), 'utf8');
@@ -28,14 +26,11 @@ function assertForwardBeforeFormOwner(basics: string, forward: number) {
 }
 
 describe('Settings public entrypoint and trigger structure (not an engine test)', () => {
-  it('preserves Appearance and Chat public Basics consumers by forwarding before creating the basic form', () => {
-    const basics = source('settings-basics.tsx');
-    const forward = basics.indexOf('return <SettingsPreferences {...props} />');
-    expect(forward).toBeGreaterThan(basics.indexOf('export function SettingsBasics('));
-    assertForwardBeforeFormOwner(basics, forward);
-    expect(basics.slice(basics.indexOf('export function SettingsBasics('), forward)).toContain("props.page === 'appearance'");
-    expect(basics.slice(basics.indexOf('export function SettingsBasics('), forward)).toContain("props.page === 'chat'");
-    expect(source('appearance-settings-test-app.tsx')).toContain('<SettingsBasics page="appearance"');
+  it('opens the subagent preference in General on desktop and mobile', () => {
+    for (const file of ['chat-page.tsx', 'desktop-chat.tsx']) {
+      expect(source(file)).toContain("page: 'general', target: 'chat.subagent-read-only-banner'");
+    }
+    expect(source('settings-general.tsx')).toContain('id="chat.subagent-read-only-banner"');
   });
   it('routes SettingsSelect test IDs to the pressable combobox', () => {
     const controls = source('settings-controls.tsx');
@@ -73,23 +68,6 @@ describe('Actual Settings outer fixture catalog wire (pure injected transport)',
     expect(snapshot.runtimeScope?.hostID).toBe(snapshot.selected);
     return { send: runtime.bindRequest(snapshot.runtimeScope), paths, host, runtime, snapshot };
   };
-  it('serves the Summary location-less catalog and accepts the selected real model without touching prompts', async () => {
-    const { send, paths } = await setup();
-    const before = settingsObject(await send('/api/config/settings'));
-    const models = await readSettingsModels(send, before);
-    expect(models.map(item => [item.providerID, item.modelID])).toEqual([['fixture', 'model']]);
-    expect(paths).toContain('/api/config/catalog/providers');
-    await send('/api/config/settings', 'PUT', { summaryModelMode: 'provider', summaryProviderID: 'fixture', summaryModelID: 'model' });
-    expect(await send('/api/config/settings')).toMatchObject({ summaryModelID: 'model', summaryCommitPrompt: 'Preserved prompt' });
-  });
-  it('reads scoped catalog variants without querying agents', async () => {
-    const { send, paths } = await setup();
-    const preferences = settingsObject(await send('/api/config/settings'));
-    const models = await readSettingsModels(send, preferences, '/fixture/project');
-    expect(models[0].model.variants).toEqual({ high: {} });
-    expect(paths).toContain('/api/config/catalog/providers?directory=%2Ffixture%2Fproject');
-    expect(paths.every(path => !path.startsWith('/api/agent'))).toBe(true);
-  });
   it('rejects reads before issuing a snapshot and rejects wrong captured scope for reads and writes', async () => {
     const unopened = createHost();
     expect(() => unopened.call('runtime.request', { path: '/api/config/settings', method: 'GET', expectedHost: { hostID: 'outer-settings-fixture', lease: 'synthetic-settings-lease-1' } })).toThrow('snapshot not issued');
@@ -97,7 +75,7 @@ describe('Actual Settings outer fixture catalog wire (pure injected transport)',
     const wrongLease = runtime.bindRequest({ ...snapshot.runtimeScope!, lease: 'wrong-synthetic-lease' });
     const wrongHost = runtime.bindRequest({ ...snapshot.runtimeScope!, hostID: 'other-synthetic-host' });
     await expect(wrongLease('/api/config/settings')).rejects.toThrow('Stale synthetic scope forwarding');
-    await expect(wrongHost('/api/config/settings', 'PUT', { summaryModelMode: 'provider', summaryProviderID: 'fixture', summaryModelID: 'model' })).rejects.toThrow('Stale synthetic scope forwarding');
+    await expect(wrongHost('/api/config/settings', 'PUT', { followUpBehavior: 'queue' })).rejects.toThrow('Stale synthetic scope forwarding');
     expect(host.call('settings.fixture.scopeAudit', {})).toMatchObject({ lists: 1, admitted: 0, rejected: 2, runtimeScope: snapshot.runtimeScope });
   });
 });

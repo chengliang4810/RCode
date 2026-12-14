@@ -18,8 +18,6 @@ export function nativePairingLink(url: string): string | undefined {
 export function deepLinkSettingsPage(section?: string): SettingsPageID | undefined {
   if (!section) return undefined;
   if (section === 'mcp') return 'mcp-servers';
-  if (section === 'appearance' || section === 'chat') return 'general';
-  if (section === 'sessions') return 'summary-ai';
   const page = section === 'skills' ? 'skills.installed' : section;
   const matched = SETTINGS_ENTRIES.find(entry => entry.page === page)?.page;
   return matched ? normalizeSettingsPage(matched) : undefined;

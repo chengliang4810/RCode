@@ -96,7 +96,7 @@ const NAV_PAGES: NavPageSpec[] = [
   { id: 'plugins', label: '插件', group: 'general', desc: '双栏布局（GCode 插件）：保留原完整插件管理——列表、安装、状态与 Options 配置', keywords: '插件 plugin gcode npm options 扩展' },
   { id: 'connections', label: '连接与设备', group: 'general', desc: '实例切换、移动配对、SSH 远端主机与远程桌面', keywords: '连接 实例 配对 二维码 ssh 远程桌面' },
   { id: 'providers', label: '提供商', group: 'ai', desc: '双栏布局：左侧提供商列表 + 右侧认证、API Key 与端点配置', keywords: '提供商 provider api key oauth anthropic google openai' },
-  { id: 'ai-summary', label: '默认与摘要', group: 'ai', desc: '全局默认模型与智能体、智能摘要模型及提示词', keywords: '默认 模型 摘要 summary 标题 commit 提示词' },
+  { id: 'ai-summary', label: '默认与摘要', group: 'ai', desc: '全局默认模型与智能体、摘要模型', keywords: '默认 模型 摘要 summary commit' },
   { id: 'behavior', label: '行为与提示词', group: 'ai', desc: '回复风格预设、全局 AGENTS.md 编辑与折叠魔法提示词', keywords: '行为 提示词 agents.md 回复风格 魔法提示词 behavior' },
   { id: 'agents', label: '智能体', group: 'ai', desc: '双栏布局：左侧 Agent 列表 + 右侧模型绑定、权限开关与 System Prompt', keywords: '智能体 agent 权限 build plan review' },
   { id: 'opencode', label: 'OpenCode', group: 'engine-system', badge: '引擎特性', desc: 'OpenCode 引擎专属配置：opencode.json(c) 全局配置与 MCP（未来可平行扩展其他引擎）', keywords: 'opencode 全局配置 json jsonc mcp 引擎' },
@@ -298,11 +298,7 @@ const providersList = signal([
 // AI & Summary
 const defaultModel = signal('claude-sonnet-4-5#high');
 const defaultAgent = signal('build');
-const summaryEnabled = signal(true);
 const summaryModel = signal('gemini-2.5-flash');
-const summaryPromptsOpen = signal(false);
-const titlePrompt = signal('用不超过 16 个字概括本次会话的核心任务与结论，不带标点。');
-const commitPrompt = signal('遵循 Conventional Commits，用简洁中文说明改动动机与范围。');
 const summaryTestMsg = signal<string | null>(null);
 
 // Behavior
@@ -1180,7 +1176,7 @@ const DetailColumn = component(() => {
 
         <SectionCard
           title="智能摘要"
-          subtitle="自动标题与 Commit 摘要模型及提示词"
+          subtitle="选择摘要模型并测试连接"
           action={
             <Button
               size="sm"
@@ -1192,9 +1188,6 @@ const DetailColumn = component(() => {
             </Button>
           }
         >
-          <RowItem label="自动生成会话标题与摘要">
-            <Toggle checked={summaryEnabled.value} onToggle={() => { summaryEnabled.value = !summaryEnabled.value; }} label="自动摘要" />
-          </RowItem>
           <RowItem label="摘要专用模型" desc="建议选低延迟小模型">
             <Select value={summaryModel.value} onValueChange={(v: string) => { summaryModel.value = v; }}>
               <SelectTrigger className="h-8 w-44 text-xs"><SelectValue /></SelectTrigger>
@@ -1206,28 +1199,6 @@ const DetailColumn = component(() => {
             </Select>
           </RowItem>
           {summaryTestMsg.value && <div className="py-2 text-xs text-emerald-400">{summaryTestMsg.value}</div>}
-          <div className="py-3">
-            <button
-              type="button"
-              onClick={() => { summaryPromptsOpen.value = !summaryPromptsOpen.value; }}
-              className="flex w-full items-center justify-between text-xs font-medium text-muted-foreground hover:text-foreground"
-            >
-              <span>自定义标题与 Commit 提示词模板</span>
-              {summaryPromptsOpen.value ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-            </button>
-            {summaryPromptsOpen.value && (
-              <div className="mt-3 space-y-3">
-                <div>
-                  <div className="mb-1 text-xs text-muted-foreground">会话标题生成 Prompt</div>
-                  <textarea value={titlePrompt.value} onChange={(e) => { titlePrompt.value = e.target.value; }} rows={2} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs" />
-                </div>
-                <div>
-                  <div className="mb-1 text-xs text-muted-foreground">Git Commit 摘要 Prompt</div>
-                  <textarea value={commitPrompt.value} onChange={(e) => { commitPrompt.value = e.target.value; }} rows={2} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs" />
-                </div>
-              </div>
-            )}
-          </div>
         </SectionCard>
       </div>
     );

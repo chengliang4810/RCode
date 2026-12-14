@@ -86,10 +86,10 @@ export function SettingsVoiceModels(props: { stt: boolean; selectedModel: string
     </If>
     <If when={!snapshot().languages && (snapshot().supported === true || !!snapshot().error)}>
       <If when={platform?.desktop === true} else={<SettingsField layout="stacked" description={t('settings.voice.nativeModels.hostStorage')} descriptionPlacement="outside">
-        <SettingsActionButton testID="voice-local-refresh" label={t('chat.questionDelegate.refreshStatus')} disabled={snapshot().loading || !!snapshot().pending || !(props.active ?? true)} onPress={() => { void manager.refresh(); }} />
+        <SettingsActionButton testID="voice-local-refresh" label={t('common.refreshSubmissionStatus')} disabled={snapshot().loading || !!snapshot().pending || !(props.active ?? true)} onPress={() => { void manager.refresh(); }} />
       </SettingsField>}>
         <SettingsGroup><SettingsRow description={t('settings.voice.nativeModels.hostStorage')}>
-          <SettingsActionButton compact icon="refresh" testID="voice-local-refresh" label={t('chat.questionDelegate.refreshStatus')} disabled={snapshot().loading || !!snapshot().pending || !(props.active ?? true)} onPress={() => { void manager.refresh(); }} />
+          <SettingsActionButton compact icon="refresh" testID="voice-local-refresh" label={t('common.refreshSubmissionStatus')} disabled={snapshot().loading || !!snapshot().pending || !(props.active ?? true)} onPress={() => { void manager.refresh(); }} />
         </SettingsRow></SettingsGroup>
       </If>
     </If>

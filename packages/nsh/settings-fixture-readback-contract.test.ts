@@ -49,7 +49,7 @@ it('command picker catalogs and preferences load through real controllers withou
   const picker = createFeaturePicker({ request: f.send, current: () => true, changed() {}, select() { throw new Error('Reading catalogs must not select a model'); }, close() {} });
   await picker.load();
   expect(picker.loaded()).toBe(true); expect(picker.error()).toBe('');
-  expect(picker.preferences()).toEqual({ favoriteModels: [], recentModels: [], hiddenModels: [], chatRenderMode: 'sorted', messageStreamTransport: 'sse', diffLayoutPreference: 'inline' });
+  expect(picker.preferences()).toEqual({ favoriteModels: [], recentModels: [], hiddenModels: [] });
   expect(await f.send('/fixture/commands/audit')).toEqual({ attempts: 0 });
   expect(h.call.mock.calls.filter(([name, input]) => name === 'runtime.request' && input.method !== 'GET')).toHaveLength(0);
   for (const [route, method, body] of [
@@ -73,7 +73,7 @@ it('notification audit uses a captured runtime scope; native status/configure re
   expect(f.host.call('notification.status', {})).toMatchObject({ authorization: 'denied' });
   const configuration = { hostID: 'outer-settings-fixture', enabled: true, language: 'en', mode: 'hidden-only', events: ['completion', 'error', 'question', 'schedule', 'assistant', 'goal'] };
   expect(f.host.call('notification.configure', configuration)).toEqual({ lease: 'outer-settings-memory-lease' });
-  expect(await f.send('/fixture/notifications/audit')).toEqual({ enabled: true, notificationMode: 'hidden-only', template: 'Preserved Web template', writes: 0, configurations: 1, authorization: 'denied' });
+  expect(await f.send('/fixture/notifications/audit')).toEqual({ enabled: true, notificationMode: 'hidden-only', writes: 0, configurations: 1, authorization: 'denied' });
   expect(() => f.host.call('runtime.request', { path: '/fixture/notifications/audit', method: 'GET' })).toThrow('Invalid synthetic scope payload');
   for (const name of ['notification.status', 'notification.openSettings']) expect(() => f.host.call(name, { expectedHost: f.scope })).toThrow('unexpected data');
   expect(() => f.host.call('notification.configure', { ...configuration, expectedHost: f.scope })).toThrow('Invalid synthetic notification configuration');
@@ -85,10 +85,10 @@ it('command audit counts exactly two actual PATCHes, rejects the first and round
   const f = fixture(commandHost), body = { template: 'Native edited review' };
   const route = '/api/config/commands/review?directory=%2Fnative%2Fproject';
   await expect(f.transaction(route, 'PATCH', body)).rejects.toThrow('HTTP 409: Settings revision conflict');
-  expect((await readSettingsCollection(f.send, 'commands', '/native/project'))[0].template).toBe('Original review template');
+  expect((await readSettingsCollection(f.send, 'commands', '/native/project')).find(row => row.name === 'review')?.template).toBe('Original review template');
   await f.transaction(route, 'PATCH', body);
   expect(await f.send('/fixture/commands/audit')).toEqual({ attempts: 2 });
-  expect((await readSettingsCollection(f.send, 'commands', '/native/project'))[0]).toMatchObject({ template: body.template, description: 'Read-back save attempts: 2' });
+  expect((await readSettingsCollection(f.send, 'commands', '/native/project')).find(row => row.name === 'review')).toMatchObject({ template: body.template, description: 'Read-back save attempts: 2' });
   expect(h.call.mock.calls.filter(([name, input]) => name === 'runtime.request' && input.method === 'PATCH')).toHaveLength(2);
   for (const request of [{ path: '/fixture/commands/audit?directory=%2Fother', method: 'GET' }, { path: '/fixture/commands/audit', method: 'POST' }, { path: '/fixture/commands/audit', method: 'GET', body: {} }]) {
     expect(() => f.host.call('runtime.request', { ...request, expectedHost: f.scope })).toThrow();
@@ -108,7 +108,7 @@ it('provider visibility preflight fails only after explicit arming, makes zero P
   expect(fresh).toEqual(original);
   const patch = settingsProviderModelsPatch(fresh, 'fixture', ['model'], false);
   const result = await f.transaction('/api/config/settings', 'PUT', patch);
-  expect(result).toMatchObject({ hiddenModels: [{ providerID: 'unrelated', modelID: 'preserved' }, { providerID: 'fixture', modelID: 'model' }], summaryCommitPrompt: 'Preserved prompt' });
+  expect(result).toMatchObject({ hiddenModels: [{ providerID: 'unrelated', modelID: 'preserved' }, { providerID: 'fixture', modelID: 'model' }] });
   expect(await f.send('/api/config/settings')).toEqual(result);
   expect(await readProviderRemovalSnapshot(f.send, 'fixture', '/fixture/project')).toMatchObject({ present: true, providerID: 'fixture', environment: false, files: ['/fixture/project/settings.json'] });
   expect(await f.send('/fixture/providers/audit')).toEqual({ visibilityAttempts: 1, modelAttempts: 0 });
@@ -121,7 +121,7 @@ it('provider visibility preflight fails only after explicit arming, makes zero P
 
 it('model exact INVALID_MODEL wire does not mutate catalog; second explicit PUT returns exact receipt and merged model', async () => {
   const f = fixture(outerHost), before = await readSettingsCollection(f.send, 'providers', '/fixture/project');
-  const body = { directory: '/fixture/project', providerId: 'fixture', modelId: 'model', name: ' Native model edit ', tools: true, vision: true, inputModalities: ['text'], context: 16000, output: 4000 };
+  const body = { providerId: 'fixture', modelId: 'model', name: ' Native model edit ', tools: true, vision: true, inputModalities: ['text'], context: 16000, output: 4000 };
   await expect(f.transaction('/api/config/providers/model', 'PUT', body)).rejects.toMatchObject({ status: 400, message: 'HTTP 400: Unable to save provider model' });
   expect(await f.send('/fixture/providers/audit')).toEqual({ visibilityAttempts: 0, modelAttempts: 1 });
   expect(await readSettingsCollection(f.send, 'providers', '/fixture/project')).toEqual(before);
@@ -133,7 +133,8 @@ it('model exact INVALID_MODEL wire does not mutate catalog; second explicit PUT 
   for (const invalid of [{ ...body, directory: '/other' }, { ...body, extra: true }, { ...body, output: 20000 }, { ...body, inputModalities: ['unknown'] }]) {
     await expect(f.transaction('/api/config/providers/model', 'PUT', invalid)).rejects.toThrow('payload');
   }
-  for (const route of ['/api/config/providers/sources?directory=%2Fother', '/api/config/providers/sources', '/api/provider?directory=%2Ffixture%2Fproject', '/api/integration?location%5Bdirectory%5D=%2Fother']) {
+  expect(await f.send('/api/config/providers/sources')).toMatchObject({ fixture: { files: [{ path: 'models.json', scope: 'user' }] } });
+  for (const route of ['/api/config/providers/sources?directory=%2Fother', '/api/provider?directory=%2Ffixture%2Fproject', '/api/integration?location%5Bdirectory%5D=%2Fother']) {
     await expect(f.send(route)).rejects.toThrow('Unexpected outer settings request');
   }
   expect(await f.send('/fixture/providers/audit')).toEqual({ visibilityAttempts: 0, modelAttempts: 3 });

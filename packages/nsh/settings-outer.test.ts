@@ -4,8 +4,8 @@ import path from 'node:path';
 import { expect, test } from 'vitest';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
-function nativeTest(steps: string[]) {
-  const result = runSettingsEngineFixture(directory, 'settings-outer-test-app.tsx', 'tests/settings-outer-native-host.js', steps, 35_000, ['notification.status', 'notification.openSettings', 'notification.configure', 'connection.select'], 'ios');
+function nativeTest(steps: string[], platform = 'ios') {
+  const result = runSettingsEngineFixture(directory, 'settings-outer-test-app.tsx', 'tests/settings-outer-native-host.js', steps, 35_000, ['notification.status', 'notification.openSettings', 'notification.configure', 'connection.select'], platform);
   expect(result.error, result.stdout + result.stderr).toBeUndefined();
   expect(result.status, result.stdout + result.stderr).toBe(0);
 }
@@ -14,7 +14,6 @@ const providerAudit = (visibilityAttempts: number, modelAttempts: number) => [
   `await app.waitUntil(() => app.texts().some(text => text.startsWith(${JSON.stringify(`{"visibilityAttempts":${visibilityAttempts},"modelAttempts":${modelAttempts},`)})));`,
 ];
 const providerSnapshot = 'JSON.parse(app.texts().find(text => text.startsWith("{\\"visibilityAttempts\\":")))';
-const preferenceAudit = ['await app.waitFor("id:settings-preferences-feedback", { state: "gone" });', ...providerAudit(0, 0)];
 
 test('project settings has a real list/editor, retains a failed draft and round-trips only its metadata', () => {
   nativeTest([
@@ -40,62 +39,42 @@ test('project settings has a real list/editor, retains a failed draft and round-
 
 test('behavior saves the global document alone and refreshes its revision for the next edit', () => {
   nativeTest([
-    'await app.press("text:Behavior");',
+    'await app.press("text:Personalization");',
     'const editor = "id:settings-behavior-prompt";',
     'await app.waitFor(editor);',
     'for (const edit of ["First edit", "Second edit"]) {',
     '  await app.type(editor, edit);',
     '  const draft = app.value(editor);',
-    '  await app.type("id:settings-basics-responseStyleCustomInstructions", "");',
-    '  await app.waitFor("text:Behavior saved successfully");',
+    '  await app.press("id:settings-basics-save");',
+    '  await app.waitFor("text:Personalization settings saved");',
     '  await app.back();',
-    '  await app.press("text:Behavior");',
+    '  await app.press("text:Personalization");',
     '  await app.waitFor(editor);',
     '  expect(app.value(editor)).toBe(draft.endsWith("\\n") ? draft : draft + "\\n");',
     '}',
   ]);
 }, 45_000);
 
-test('behavior retries only the failed stage and confirms the Host readback before clearing the draft', () => {
+test('personalization retries document readback without rewriting AGENTS.md', () => {
   nativeTest([
     'await app.setViewport(350, 560);',
-    'await app.waitFor("text:Behavior");',
-    'await app.press("text:Behavior");',
+    'await app.waitFor("text:Personalization");',
+    'await app.press("text:Personalization");',
     'await app.waitFor("id:settings-behavior-prompt");',
     'expect(app.shows("id:settings-basics-save")).toBe(false);',
     'const editor = app.layout("id:settings-behavior-prompt");',
-    'const preset = app.layout("id:settings-basics-responseStylePreset");',
-
     'expect(editor.height).toBeGreaterThanOrEqual(160);',
-    'expect(preset.width).toBeLessThanOrEqual(0.6 * (314 - 30));',
-    'await app.scroll("id:settings-basics-scroll", 280);',
-
-    'await app.scroll("id:settings-basics-scroll", -280);',
     'await app.type("id:settings-behavior-prompt", "\\nNative fixture rules\\n" + "Preserve this long instruction line.\\n".repeat(14));',
-    'await app.type("id:settings-basics-responseStyleCustomInstructions", "");',
-    'await app.waitFor("id:settings-behavior-retry");',
-    'await app.waitUntil(() => app.enabled("id:settings-behavior-retry"));',
-    'await app.press("id:settings-behavior-retry");',
-    'await app.waitFor("text:Behavior saved successfully");',
-    'await app.paste("id:settings-basics-responseStyleCustomInstructions", { text: "Native fixture response style" });',
-    'const instructions = app.value("id:settings-basics-responseStyleCustomInstructions");',
-    'expect(instructions).toBe("Native fixture response style");',
-    'const draft = app.value("id:settings-behavior-prompt");',
-    'await app.type("id:settings-behavior-prompt", "");',
-    'await app.waitFor("text:HTTP 409: Fixture behavior conflict");',
-    'expect(app.value("id:settings-behavior-prompt")).toBe(draft);',
     'await app.press("id:settings-basics-save");',
     'await app.waitFor("id:settings-behavior-retry");',
-    'expect(app.value("id:settings-behavior-prompt")).toBe(draft);',
-    'expect(app.texts().includes("Behavior saved successfully")).toBe(false);',
     'await app.waitUntil(() => app.enabled("id:settings-behavior-retry"));',
     'await app.press("id:settings-behavior-retry");',
-    'await app.waitFor("text:Behavior saved successfully");',
+    'await app.waitFor("text:Personalization settings saved");',
+    'const draft = app.value("id:settings-behavior-prompt");',
     'await app.back();',
-    'await app.press("text:Behavior");',
+    'await app.press("text:Personalization");',
     'await app.waitFor("id:settings-behavior-prompt");',
     'expect(app.value("id:settings-behavior-prompt")).toBe(draft.endsWith("\\n") ? draft : draft + "\\n");',
-    'expect(app.value("id:settings-basics-responseStyleCustomInstructions")).toBe(instructions);',
   ]);
 }, 45_000);
 
@@ -179,7 +158,7 @@ test('native notification permission and immediate saves preserve Web focus and 
     'await app.press("id:settings-outer-audit");',
     'await app.waitUntil(() => app.texts().some(text => text.includes("\\\"writes\\\":1")));',
     `const off = JSON.parse(app.texts().find(text => text.startsWith(${JSON.stringify('{"enabled":')})));`,
-    'expect(off).toEqual({enabled:false,notificationMode:"hidden-only",template:"Preserved Web template",writes:1,configurations:2,authorization:"denied"});',
+    'expect(off).toEqual({enabled:false,notificationMode:"hidden-only",writes:1,configurations:2,authorization:"denied"});',
     'await app.press("text:Notifications");',
     'await app.waitFor("text:Denied — enable notifications in iOS Settings.");',
     'await app.setViewport(390, 844);',
@@ -209,14 +188,14 @@ test('native notification permission and immediate saves preserve Web focus and 
     'await app.press("id:settings-outer-audit");',
     'await app.waitUntil(() => app.texts().some(text => text.includes("\\\"writes\\\":2")));',
     `const on = JSON.parse(app.texts().find(text => text.startsWith(${JSON.stringify('{"enabled":')})));`,
-    'expect(on).toEqual({enabled:true,notificationMode:"hidden-only",template:"Preserved Web template",writes:2,configurations:3,authorization:"authorized"});',
+    'expect(on).toEqual({enabled:true,notificationMode:"hidden-only",writes:2,configurations:3,authorization:"authorized"});',
   ]);
 }, 45_000);
 
 test('back from the native model editor dismisses only its Sheet and discards the unsaved edit', () => {
   nativeTest([
-    'await app.waitFor("text:Providers");',
-    'await app.press("text:Providers");',
+    'await app.waitFor("text:Custom providers");',
+    'await app.press("text:Custom providers");',
     'await app.waitFor("text:Fixture provider");',
     'await app.press("text:Fixture provider");',
     'await app.waitFor("text:Fixture model");',
@@ -234,32 +213,32 @@ test('back from the native model editor dismisses only its Sheet and discards th
 
 test('Provider model add/remove keeps its row on failure and round-trips the shared picker preference', () => {
   nativeTest([
-    'await app.waitFor("text:Providers");',
-    'await app.press("text:Providers");',
+    'await app.waitFor("text:Custom providers");',
+    'await app.press("text:Custom providers");',
     'await app.waitFor("text:Fixture provider");',
     'await app.press("text:Fixture provider");',
     'await app.waitFor("id:settings-provider-toggle-model");',
     'await app.waitUntil(() => app.enabled("id:settings-provider-toggle-model"));',
-    'expect(app.texts().includes("−")).toBe(true);',
+    'expect(app.accessibility("id:settings-provider-toggle-model").label).toBe("Remove model");',
     'await app.press("id:settings-provider-fixture-preflight");',
     'await app.waitFor("text:Visibility preflight armed");',
     'await app.press("id:settings-provider-toggle-model");',
     'await app.waitFor("text:HTTP 500: Failed to read settings");',
-    'expect(app.texts().includes("−")).toBe(true);',
+    'expect(app.accessibility("id:settings-provider-toggle-model").label).toBe("Remove model");',
     ...providerAudit(0, 0),
     `expect(${providerSnapshot}.hiddenModels).toEqual([{providerID:"unrelated",modelID:"preserved"}]);`,
     'await app.press("id:settings-provider-toggle-model");',
     'await app.waitFor("text:Removed model");',
-    'expect(app.texts().includes("+")).toBe(true);',
+    'expect(app.accessibility("id:settings-provider-toggle-model").label).toBe("Add model");',
     ...providerAudit(1, 0),
     `expect(${providerSnapshot}.hiddenModels).toEqual([{providerID:"unrelated",modelID:"preserved"},{providerID:"fixture",modelID:"model"}]);`,
     'await app.back();',
     'await app.press("text:Fixture provider");',
     'await app.waitFor("id:settings-provider-toggle-model");',
-    'expect(app.texts().includes("+")).toBe(true);',
+    'expect(app.accessibility("id:settings-provider-toggle-model").label).toBe("Add model");',
     'await app.press("id:settings-provider-toggle-model");',
     'await app.waitFor("text:Models · 1 added");',
-    'expect(app.texts().includes("−")).toBe(true);',
+    'expect(app.accessibility("id:settings-provider-toggle-model").label).toBe("Remove model");',
     ...providerAudit(2, 0),
     `expect(${providerSnapshot}.hiddenModels).toEqual([{providerID:"unrelated",modelID:"preserved"}]);`,
   ]);
@@ -267,8 +246,8 @@ test('Provider model add/remove keeps its row on failure and round-trips the sha
 
 test('model Sheet shows a rejected save in place, preserves the draft and refreshes its catalog after retry', () => {
   nativeTest([
-    'await app.waitFor("text:Providers");',
-    'await app.press("text:Providers");',
+    'await app.waitFor("text:Custom providers");',
+    'await app.press("text:Custom providers");',
     'await app.waitFor("text:Fixture provider");',
     'await app.press("text:Fixture provider");',
     'await app.waitFor("text:Fixture model");',
@@ -295,96 +274,6 @@ test('model Sheet shows a rejected save in place, preserves the draft and refres
     'await app.press("text:" + draft);',
     'await app.waitFor("id:settings-model-name");',
     'expect(app.value("id:settings-model-name")).toBe(draft);',
-  ]);
-}, 45_000);
-
-test('Summary AI model edits enable provider mode without rewriting its unrelated prompt', () => {
-  nativeTest([
-    'await app.waitFor("id:settings-nav-summary-ai");',
-    'await app.press("id:settings-nav-summary-ai");',
-    'await app.waitFor("id:settings-summary-model");',
-    'await app.waitUntil(() => app.enabled("id:settings-summary-model"));',
-    'expect(app.shows("id:settings-defaults-agent")).toBe(false);',
-    'expect(app.shows("id:settings-defaults-model")).toBe(false);',
-    'await app.press("id:settings-summary-model");',
-    'await app.waitFor("text:Fixture model");',
-    'await app.press("text:Fixture model");',
-    'await app.waitFor("text:Saved");',
-    'await app.press("text:Test connection");',
-    'await app.waitFor("text:Model connection succeeded");',
-    'await app.back();',
-    'await app.press("id:settings-nav-summary-ai");',
-    'await app.waitFor("id:settings-summary-model");',
-    'await app.waitFor("text:Fixture model");',
-    'expect(app.value("id:settings-basics-summaryCommitPrompt")).toBe("Preserved prompt");',
-  ]);
-}, 45_000);
-
-test('Appearance keeps an unconfirmed font draft across explicit GET retry and reopen without replay or treating equal GET as ACK', () => {
-  nativeTest([
-    'await app.waitFor("id:fixture-appearance");',
-    'await app.press("id:fixture-appearance");',
-    'await app.waitFor("id:settings-basics-fontSize");',
-    'await app.clear("id:settings-basics-fontSize");',
-    'await app.type("id:settings-basics-fontSize", "125");',
-    'await app.type("id:settings-basics-codeFontSize", "");',
-    'await app.waitFor("id:settings-preferences-feedback");',
-    'expect(app.value("id:settings-basics-fontSize")).toBe("125");',
-    ...preferenceAudit,
-    `expect(${providerSnapshot}.preferenceAttempts).toBe(1);`,
-    `expect(${providerSnapshot}.fontSize).toBe(125);`,
-    `const beforeRetry = ${providerSnapshot}.preferenceReads;`,
-    'await app.press("id:settings-preferences-save");',
-    ...preferenceAudit,
-    `expect(${providerSnapshot}.preferenceReads).toBeGreaterThan(beforeRetry);`,
-    `expect(${providerSnapshot}.preferenceAttempts).toBe(1);`,
-    'expect(app.accessibility("id:settings-preferences-save").label).toBe("Retry");',
-    'expect(app.texts().includes("Saved")).toBe(false);',
-    'await app.press("id:settings-preferences-save");',
-    ...preferenceAudit,
-    `expect(${providerSnapshot}.preferenceAttempts).toBe(1);`,
-    'expect(app.accessibility("id:settings-preferences-save").label).toBe("Retry");',
-    'await app.back();',
-    'await app.press("id:fixture-appearance");',
-    'await app.waitFor("id:settings-preferences-feedback");',
-    'expect(app.value("id:settings-basics-fontSize")).toBe("125");',
-    ...preferenceAudit,
-    `expect(${providerSnapshot}.preferenceAttempts).toBe(1);`,
-    'expect(app.texts().includes("Saved")).toBe(false);',
-  ]);
-}, 45_000);
-
-test('Appearance confirms an acknowledged font write after explicit GET retry and reopens the confirmed Host value without replay', () => {
-  nativeTest([
-    'await app.waitFor("id:fixture-appearance");',
-    'await app.press("id:fixture-appearance");',
-    'await app.waitFor("id:settings-basics-fontSize");',
-    ...preferenceAudit,
-    `const beforeSave = ${providerSnapshot}.preferenceReads;`,
-    'await app.clear("id:settings-basics-fontSize");',
-    'await app.type("id:settings-basics-fontSize", "150");',
-    'await app.type("id:settings-basics-codeFontSize", "");',
-    'await app.waitFor("id:settings-preferences-feedback");',
-    'expect(app.value("id:settings-basics-fontSize")).toBe("150");',
-    'expect(app.shows("id:settings-preferences-unknown")).toBe(false);',
-    'expect(app.texts().includes("Saved")).toBe(false);',
-    ...preferenceAudit,
-    `expect(${providerSnapshot}.preferenceAttempts).toBe(1);`,
-    `expect(${providerSnapshot}.preferenceConfirmationReads).toBe(0);`,
-    'await app.press("id:settings-preferences-save");',
-    'await app.waitUntil(() => app.accessibility("id:settings-preferences-save").label === "Saved");',
-    ...preferenceAudit,
-    `expect(${providerSnapshot}.preferenceAttempts).toBe(1);`,
-    `expect(${providerSnapshot}.preferenceReads).toBeGreaterThan(beforeSave);`,
-    `expect(${providerSnapshot}.preferenceConfirmationReads).toBeGreaterThan(0);`,
-    `expect(${providerSnapshot}.fontSize).toBe(150);`,
-    'expect(app.shows("id:settings-preferences-unknown")).toBe(false);',
-    'await app.back();',
-    'await app.press("id:fixture-appearance");',
-    'await app.waitFor("id:settings-basics-fontSize");',
-    'expect(app.value("id:settings-basics-fontSize")).toBe("150");',
-    ...preferenceAudit,
-    `expect(${providerSnapshot}.preferenceAttempts).toBe(1);`,
   ]);
 }, 45_000);
 
@@ -445,32 +334,14 @@ test('Settings search shows the localized reasoning description and opens its Ge
 
 test('Settings hardware arrows wrap and Enter opens the selected measured target', () => {
   nativeTest([
-    'await app.type("id:settings-search", "summary");',
-    'await app.waitFor("id:settings-search-summary-ai.configuration");',
+    'await app.type("id:settings-search", "AGENTS.md");',
+    'await app.waitFor("id:settings-search-behavior.system-prompt");',
     'await app.keyboard.press("up");',
     'await app.keyboard.press("down");',
-    'await app.keyboard.press("up");',
     'await app.keyboard.press("enter");',
-    'await app.waitFor("id:settings-target-summary-ai.title-prompt");',
+    'await app.waitFor("id:settings-target-behavior.system-prompt");',
     'await app.back();',
-    'expect(app.value("id:settings-search")).toBe("summary");',
-    'await app.clear("id:settings-search");',
-    'await app.type("id:settings-search", "summary");',
-    'await app.keyboard.press("down");',
-    'await app.keyboard.press("down");',
-    'await app.keyboard.press("down");',
-    'await app.keyboard.press("down");',
-    'await app.keyboard.press("enter");',
-    'await app.waitFor("id:settings-target-summary-ai.test-connection");',
-    'await app.press("text:Test connection");',
-    'await app.waitFor("text:Model test failed (model_not_found). Check the provider connection, credentials, and model availability.");',
-    'await app.back();',
-    'await app.clear("id:settings-search");',
-    'await app.type("id:settings-search", "model");',
-    'await app.waitFor("id:settings-search-agents.model");',
-    'await app.keyboard.press("up");',
-    'await app.keyboard.press("enter");',
-    'await app.waitFor("id:settings-target-summary-ai.configuration");',
+    'expect(app.value("id:settings-search")).toBe("AGENTS.md");',
   ]);
 }, 45_000);
 
@@ -491,4 +362,54 @@ test('Archived sessions opens the project and preview, then retries restore by v
     'await app.waitFor("text:Back to projects");',
     'expect(app.shows("text:Archived fixture transcript")).toBe(false);',
   ]);
+}, 45_000);
+
+test('custom provider form uses aligned full-width controls at mobile width', () => {
+  nativeTest([
+    'await app.setViewport(320, 950);',
+    'await app.press("text:Custom providers");',
+    'await app.waitFor("id:settings-provider-add");',
+    'await app.press("id:settings-provider-add");',
+    'await app.waitFor("id:settings-provider-name");',
+    'const name = app.layout("id:settings-provider-name");',
+    'expect(name.width).toBeGreaterThan(235);',
+    'for (const id of ["protocol", "url", "key"]) {',
+    '  const field = app.layout("id:settings-provider-" + id);',
+    '  expect(Math.abs(field.x - name.x)).toBeLessThan(1);',
+    '  expect(Math.abs(field.width - name.width)).toBeLessThan(1);',
+    '}',
+    'await app.type("id:settings-provider-url", "https://example.com?private=hidden");',
+    'await app.press("id:settings-provider-url-info");',
+    'await app.waitFor("id:settings-provider-url-details");',
+    'expect(app.texts().some(text => text.includes("https://example.com/v1/chat/completions"))).toBe(true);',
+    'expect(app.texts().some(text => text.includes("Request URL") && text.includes("private="))).toBe(false);',
+    'await app.type("id:settings-provider-key", "fixture");',
+    'await app.press("id:settings-provider-toggle-key");',
+    'expect(app.value("id:settings-provider-key")).toBe("fixture");',
+    'await app.press("id:settings-provider-toggle-key");',
+    'expect(app.shows("id:settings-provider-add-model")).toBe(true);',
+  ]);
+}, 45_000);
+
+test('desktop provider form reflows without losing its draft', () => {
+  nativeTest([
+    'await app.setViewport(800, 900);',
+    'await app.press("text:Custom providers");',
+    'await app.waitFor("id:settings-provider-add");',
+    'await app.press("id:settings-provider-add");',
+    'await app.waitFor("id:settings-provider-name");',
+    'const layout = id => app.layout("id:settings-provider-" + id);',
+    'const wide = layout("name");',
+    'expect(wide.width).toBeGreaterThan(320);',
+    'expect(wide.x - layout("form").x).toBeGreaterThan(120);',
+    'for (const id of ["protocol", "url", "key"]) {',
+    '  expect(Math.abs(layout(id).x - wide.x)).toBeLessThan(1);',
+    '  expect(Math.abs(layout(id).width - wide.width)).toBeLessThan(1);',
+    '}',
+    'await app.type("id:settings-provider-name", "Test provider");',
+    'await app.setViewport(410, 900);',
+    'await app.waitUntil(() => layout("name").x - layout("form").x < 24);',
+    'expect(app.value("id:settings-provider-name")).toBe("Test provider");',
+    'expect(app.shows("id:settings-provider-sync")).toBe(true);',
+  ], 'macos');
 }, 45_000);

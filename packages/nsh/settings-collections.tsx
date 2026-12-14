@@ -63,7 +63,7 @@ export function SettingsCollection(props: Props) {
     const system = systemCommands.find(item => '/' + item.name === (props.entity ?? props.target));
     if (system) return <SystemCommandEditor {...props} command={system} />;
     const command = commandPromptEntries.find(item => item.entity === (props.entity ?? props.target));
-    if (command) return <MagicPromptsEditor entry={command} registerHeader={props.registerHeader} />;
+    if (command) return <MagicPromptsEditor entry={command} />;
   }
   if (props.page === 'providers') return <SettingsProviders {...props} />;
   const isDesktop = () => platform?.desktop === true;

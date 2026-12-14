@@ -27,14 +27,13 @@ describe('Native Settings field search (streamlined 3-group layout)', () => {
     expect(ids.has('chat.follow-up-behavior')).toBe(true);
     expect(ids.has('chat.reasoning-traces')).toBe(true);
     expect(ids.has('chat.subagent-read-only-banner')).toBe(true);
-    expect(ids.has('chat.question-auto-delegate')).toBe(true);
+    expect(ids.has('chat.question-auto-delegate')).toBe(false);
     expect(ids.has('notifications.nativeNotificationsEnabled')).toBe(true);
     expect(ids.has('notifications.notifyOnPermission')).toBe(false);
     expect(ids.has('voice.sttProvider')).toBe(true);
     expect(ids.has('voice.voiceProvider')).toBe(false);
     expect(ids.has('sessions.default-model')).toBe(false);
-    expect(ids.has('summary-ai.configuration')).toBe(true);
-    expect(ids.has('behavior.system-prompt')).toBe(true);
+    expect([...ids].filter(id => id.startsWith('behavior.'))).toEqual(['behavior.system-prompt']);
     expect(ids.has('mcp-servers.mcp')).toBe(true);
     expect(ids.has('about.clear-cache')).toBe(true);
 
@@ -46,13 +45,13 @@ describe('Native Settings field search (streamlined 3-group layout)', () => {
     expect(ids.has('git.github-account')).toBe(false);
     for (const id of ['/plan', '/goal']) expect(searchSettingsFields(id, t)).toContainEqual(expect.objectContaining({ page: 'commands', id }));
     expect(searchSettingsFields('/debug', t)).toMatchObject([{ page: 'commands', id: '/debug' }]);
-    expect(searchSettingsFields('内置提示词', t)).toMatchObject([{ page: 'behavior', id: 'behavior.builtin-prompts' }]);
+    expect(searchSettingsFields('内置提示词', t)).toEqual([]);
     expect(ids.has('commands.name')).toBe(false);
     expect(ids.has('skills.basic-information')).toBe(false);
   });
 
-  it('routes General, Defaults & Summary, MCP, and About queries to the right pages', () => {
-    expect(searchSettingsFields('git commit', t).map(item => item.id)).toEqual(['summary-ai.commit-prompt']);
+  it('routes General, Personalization, MCP, and About queries to the right pages', () => {
+    expect(searchSettingsFields('git commit', t).map(item => item.id)).toEqual([]);
     expect(searchSettingsFields('default model', t)).toEqual([]);
     expect(searchSettingsFields('AGENTS.md', t).map(item => item.page)).toContain('behavior');
     expect(searchSettingsFields('clear cache', t).map(item => item.page)).toContain('about');

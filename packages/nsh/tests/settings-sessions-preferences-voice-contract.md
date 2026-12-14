@@ -1,21 +1,13 @@
-# Sessions / device Chat preferences
+# 设备聊天偏好与语音
 
-本组源码不修改 application、Swift、共享 Settings 路由、Git/Provider 或 collections 生产模块。`SettingsBasics` 已挂载独立 Sessions 与声音目录；以下 root/Swift 合同仍须 main 实装，不能把桥接未完成计为端到端完成。
+通用页通过 `chat.subagent-read-only-banner` 定位子会话输入开关。旧会话设置页已移除，原生认证桥独立保留。
 
 ## Review 集合与独立 oracle
 
 | 生产 owner | Oracle / 回归 |
 | --- | --- |
-| `settings-sessions-core.ts` / `settings-sessions.tsx` | `settings-sessions-core.test.ts`：规范路径、一次 PUT/POST、ACK 后读失败只 GET、未知 reload 不伪装成功、browser membership、exact encoded passkey delete、取消晚到 ceremony、换 lane 不借新 sender、注册未知结果按 exact credential ID 回读 |
 | `settings-preferences-device-core.ts` / `settings-preferences-device.ts` | `settings-preferences-device-core.test.ts`：缺键默认、false round-trip、串行合并、写失败保留 consumer、损坏数据不覆盖 prior |
-| `settings-preferences.tsx` | `settings-preferences-production.test.ts` 运行实际字段与 Save 回调，验证三个本地字段都进入设备 Storage、零 Host PUT；既有 `settings-preferences-core.test.ts` 继续拒绝本地字段 Host patch |
 | `settings-voice-catalog-core.ts` / `settings-voice-catalog.tsx` / `settings-basics-core.ts` | `settings-voice-catalog-core.test.ts`：真实 say route、原生 name→identifier 唯一映射、未知/重复名字拒绝；既有 Voice confirm production / operation recovery 继续验证真实原 scope、ACK/unknown journal 和音频取消 |
-
-main 应用不同输入独立复核：先把 CLI 写 ACK 后的 GET 拒绝，再恢复，所有请求中必须仍只有一次 PUT、一次 reload POST；reload POST 丢 ACK 后，配置 GET 即使相等也不能证明 reload 已完成。Browser 空目录必须无选择器，HTTP/解析失败必须保 prior；不存在的 provider 不能写 selection。Passkey 列表读取不依赖系统注册是否可用；取消后迟到的 attestation 不能触发 verify。
-
-这些是纯生产回调与协议测试，不是 UIKit/系统认证/真实网络证据。原有 Voice VM 只把新增的独立叶子作为 inert JSX 装载，原 controller、captureHostOperation、bindRequest、scope/ACK 断言不替换。raw fixture 仅补 `NativeSelect` 叶子装载。collections VM 装入真实 `settings-collection-operations` 与 `prepareCollectionSearchTarget`，其它新表单叶子保持 inert。Provider 生产代码归对应 owner；本 VM 保留严格 POST keys 并捕获稳定 providerId，同 ID 清 key、不同 ID 保 unknown/key 的两分支都执行。
-
-本次 focused 验证：上述纯测试加两个 raw fixture、既有 Voice confirm 与 operation recovery，共 10 文件 / 117 测试通过；生产 Settings dependency graph 使用生成的 NSH declarations 进行 TypeScript noEmit，0 diagnostics；四个变更设置 TSX 的 settings design audit 通过。未运行 engine、device、真实 Host、系统认证、付费合成、Git 或依赖安装。整包串行测试和新增源文件的 `bun run dead-code` 由 main 的全包验证阶段统一执行。
 
 ## main：设备偏好 root 接线
 
@@ -48,16 +40,3 @@ main 应用不同输入独立复核：先把 CLI 写 ACK 后的 GET 拒绝，再
 
 注册 verify 丢 ACK 后只按系统已生成的 exact credential ID GET 列表核验，不再 options/register/verify。删除丢 ACK 后只 GET 核验该 ID 缺席。全登出丢 ACK 无可用 durable receipt，明确未确认并禁止盲目重播。CLI reload 同样没有 durable operation receipt，未知状态不可仅凭 settings GET 宣称已重载。
 
-## Search 与 UIKit 验收
-
-main 在共享 `settings-search-core.ts` 加 Sessions 静态条目：`sessions.opencode-binary`（CLI 路径）、`sessions.opencode-update-notifications`（升级通知）、`sessions.browser-provider`（仅实际目录非空才有控件）。Passkey 为动态列表，不把每个 credential 编入搜索；区块在 Sessions 保持可见。Voice `voice.sayVoice` / `voice.browserVoice` 已通过 `settingsBasicSections` 自动索引；对应 `SettingsTarget` 可展示 dormant provider 字段，不自动改变 voiceProvider。
-
-可定位 UIKit IDs：
-
-- `settings-sessions-cli-path`、`settings-sessions-cli-save`、`settings-sessions-update-notifications`。
-- `settings-sessions-browser`（复用 NativeSelect 系统 Sheet）、`settings-sessions-retry-cli/browser/passkeys`。
-- `settings-sessions-passkey-add`（注册中变取消）、`settings-sessions-passkey-delete-${id}`、`settings-sessions-auth-reset`（系统 destructive confirmation）。
-- `settings-preference-allowPromptingSubagentSessions`、`settings-preference-collapsibleUserMessages`、`settings-preference-persistChatDraft`、`settings-preferences-save`。
-- `settings-voice-catalog`、`settings-voice-catalog-retry`，以及原有 `settings-voice-preview` / recognition cancel controls。
-
-UIKit 待验：长路径输入与键盘、长 credential label/时间及可滚动列表、NativeSelect 拖关与恢复、后台取消系统注册、真实 RP 注册/删除/全登出、重复/缺失/新增原生 voice、say 不可用与目录刷新失败、取消声音测试释放同一音频 owner、三个偏好的实时 Chat 行为与重启恢复。所有主动作复用中性原生 `settingsAction`；不增加自绘半浮层。

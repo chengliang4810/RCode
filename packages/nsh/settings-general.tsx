@@ -81,7 +81,7 @@ function parseBoundedInt(raw: string, min: number, max: number): number | null {
  * Streamlined General settings page:
  * 1) Appearance (theme mode & language)
  * 2) Typography & Layout (code font, interface/code/editor font sizes, spacing density)
- * 3) Chat interaction (follow-up, reasoning traces, subagent prompting, question auto-delegate)
+ * 3) Chat interaction (follow-up, reasoning traces, subagent prompting)
  * Notifications and Voice each live on their own dedicated top-level pages.
  */
 export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { active?: boolean }) {
@@ -362,7 +362,6 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
   const followUp = () => (text(s.settings().followUpBehavior) === 'queue' ? 'queue' : 'steer');
   const showReasoning = () => s.settings().showReasoningTraces === true;
   const allowSubagentPrompt = () => deviceChatPreferences()?.allowPromptingSubagentSessions === true;
-  const questionAutoDelegate = () => s.settings().questionAutoDelegateEnabled !== false;
 
   const languageItems = () =>
     (Object.keys(LANGUAGE_LABELS) as (keyof typeof LANGUAGE_LABELS)[]).map(value => ({
@@ -465,25 +464,8 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
 
         {/* 2. Typography & Spacing (dedicated section for font & size controls) */}
         <SettingsGroup label={t('settings.gcode.visual.section.spacingAndLayout')}>
-          <If when={!!desktop}>
-            <SettingsTarget id="appearance.terminal-placement" target={props.target} onReveal={navigation.reveal}>
-              <SettingsRow label={t('settings.terminal.placement')}>
-                <SettingsPreferenceSegments
-                  testID="settings-general-terminal-placement"
-                  label={t('settings.terminal.placement')}
-                  value={desktop?.preferences().terminalPlacement === 'bottom' ? 'bottom' : 'sidebar'}
-                  disabled={busy()}
-                  items={[
-                    { value: 'sidebar', title: t('settings.terminal.sidebar') },
-                    { value: 'bottom', title: t('settings.terminal.bottom') },
-                  ]}
-                  onChange={next => { void patchConfig({ terminalPlacement: next }, true); }}
-                />
-              </SettingsRow>
-            </SettingsTarget>
-          </If>
           <SettingsTarget id="appearance.code-font" target={props.target} onReveal={navigation.reveal}>
-            <SettingsRow separated={!!desktop} label={t('settings.gcode.visual.field.codeFont')}>
+            <SettingsRow label={t('settings.gcode.visual.field.codeFont')}>
               <View class="flex-row items-center gap-1">
                 <SettingsSelect
                   testID="settings-general-code-font"
@@ -669,18 +651,6 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
               checked={allowSubagentPrompt()}
               disabled={s.saving()}
               onChange={next => { void saveAllowSubagentPrompt(next); }}
-            />
-          </SettingsTarget>
-
-          <SettingsTarget id="chat.question-auto-delegate" target={props.target} onReveal={navigation.reveal}>
-            <SettingsToggleRow
-              separated
-              testID="settings-general-question-delegate"
-              label={t('settings.chat.questionDelegate.label')}
-              description={t('settings.chat.questionDelegate.description')}
-              checked={questionAutoDelegate()}
-              disabled={busy()}
-              onChange={next => { void patchConfig({ questionAutoDelegateEnabled: next }); }}
             />
           </SettingsTarget>
         </SettingsGroup>

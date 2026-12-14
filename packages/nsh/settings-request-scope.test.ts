@@ -15,7 +15,6 @@ import * as settingsSearch from './settings-search-core';
 import * as commands from './prompt-commands';
 import * as magicState from './settings-magic-state';
 import * as magicDefaults from './settings-magic-defaults';
-import * as defaults from './settings-defaults-core';
 import * as models from './chat-models-helpers';
 import * as retention from './settings-retention-controller';
 import * as runtimeScope from './runtime-scope';
@@ -67,7 +66,8 @@ function productionPages() {
     
     './native-sheet': { NativeSheet: 'NativeSheet' },
     './confirm-dialog': { showNativeConfirm: vi.fn(async () => ({ action: 'confirm' })) },
-    './settings-defaults-core': defaults, './chat-models-helpers': models,
+    './chat-models-helpers': models,
+    './last-used-model': { lastUsedModel: async () => undefined },
     './settings-target': { SettingsTarget: 'SettingsTarget' },
     './settings-retention-controller': retention,
     './settings-retention-scheduler': { createRetentionScheduler: () => { throw new Error('Unexpected scheduler'); } },
@@ -187,7 +187,7 @@ function productionPages() {
 
 describe('Settings constructor-captured request migration', () => {
   it('owned production pages compile and cannot import an unbound runtime sender', () => {
-    for (const filename of ['settings-controls.tsx', 'settings-archive.tsx', 'settings-collections.tsx', 'settings-defaults.tsx', 'settings-git.tsx', 'settings-magic-prompts.tsx', 'settings-mcp-live.tsx', 'settings-preferences.tsx', 'settings-projects.tsx', 'settings-providers.tsx', 'settings-skill-files.tsx', 'settings-retention.tsx']) {
+    for (const filename of ['settings-controls.tsx', 'settings-archive.tsx', 'settings-collections.tsx', 'settings-magic-prompts.tsx', 'settings-mcp-live.tsx', 'settings-projects.tsx', 'settings-providers.tsx', 'settings-skill-files.tsx', 'settings-retention.tsx']) {
       const source = readFileSync(path.join(root, filename), 'utf8');
       const syntax = ts.createSourceFile(filename, source, ts.ScriptTarget.ES2023, true, ts.ScriptKind.TSX);
       const runtimeImports = syntax.statements.filter(ts.isImportDeclaration).filter(node => ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === './runtime');
@@ -249,26 +249,6 @@ describe('Settings constructor-captured request migration', () => {
     expect(page.rejected).toEqual([]);
     expect(page.captureHostOperation.mock.results[0].value.scope).toEqual(first);
     expect(page.captureHostOperation.mock.results[0].value.request.mock.calls).toEqual([['/api/agent?location%5Bdirectory%5D=%2Factual%2Fworktree', undefined, undefined]]);
-    expect(page.captureHostOperation).toHaveBeenCalledTimes(2);
-    page.dispose();
-  });
-
-  it('summary connection test uses the same constructor sender, with no scope becoming read-only', async () => {
-    const page = productionPages(); page.select(null);
-    page.respond(async call => call.path === '/api/config/settings' ? {} : { schemaVersion: 1, providers: [] });
-    page.evaluate<typeof import('./settings-defaults')>('settings-defaults.tsx').SettingsDefaults({ page: 'summary-ai' });
-    await flush();
-    // The inert JSX fixture captures the initial loading label; the search target identifies the same button in both states.
-    const testConnection = page.buttonInTarget('summary-ai.test-connection');
-    testConnection(); await flush();
-    expect(page.calls.every(call => call.method === 'GET')).toBe(true);
-    expect(page.rejected).toEqual([]);
-    expect(page.captureHostOperation.mock.results[0].value.request).toHaveBeenCalledWith('/api/small-model/test', 'POST', { mode: 'provider', providerID: '', modelID: '' });
-    expect(page.captureHostOperation).toHaveBeenCalledTimes(2);
-    page.select('A');
-    testConnection(); await flush();
-    expect(page.rejected).toHaveLength(0);
-    expect(page.captureHostOperation.mock.results[0].value.request.mock.calls.filter(call => call[1] === 'POST')).toHaveLength(1);
     expect(page.captureHostOperation).toHaveBeenCalledTimes(2);
     page.dispose();
   });

@@ -32,7 +32,7 @@ Projects 的 `pageInset=18` 与 `groupGap=10` 是固定量：`--gcode-mobile-pag
 
 ## 验证边界
 
-`native-density.test.ts` 覆盖 50/100/105/200 的真实几何投影、触区、字体隔离、默认/非法值、失败保 prior、迟到 Host 拒绝；`settings-preferences-fields.test.ts` 对实际展示组件做纯渲染，验证各密度下 option IDs、selected 状态和原始 callback 值。
+`native-density.test.ts` 覆盖 50/100/105/200 的真实几何投影、触区、字体隔离、默认/非法值、失败保 prior、迟到 Host 拒绝。
 `native-density-render.test.ts` 对真实 SettingsInput、composer chrome 与 send/stop 做纯渲染，覆盖字体样式接口、edit callback、唯一 onLayout 高度广播、send/stop 状态与有效触区。
 聚焦六文件共 73 项通过（上述三文件，加 `appearance-core.test.ts`、`projects-presentation.test.ts`、`history-rows.test.ts`）；`tsc --noEmit -p packages/nsh/tsconfig.json` 与 skill 内设置审计脚本通过。`bun run dead-code` 完成，报告中没有新增 density helper；现存 fixture/导出与 workspace 配置告警保留。
 P2 修正后，`native-density.test.ts` 与 `projects-presentation.test.ts` 聚焦 2 文件、12 项通过，NSH tsc 再次通过。四档 50/100/105/200 均验证 pageInset 18pt、groupGap 10pt 固定且 pageGap 继续缩放；来源映射测试读取真实 Web custom property、消费位置、Tailwind token，并执行真实 PostCSS Declaration visitor，验证变量定义及引用都未被改写。

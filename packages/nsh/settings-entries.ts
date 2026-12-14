@@ -6,24 +6,19 @@ export type SettingsPageID =
   | 'projects'
   | 'instances'
   | 'providers'
-  | 'summary-ai'
   | 'behavior'
   | 'agents'
   | 'commands'
   | 'mcp-servers'
   | 'about'
   // Retained route IDs for deep links, secondary triggers, and MCP item editing:
-  | 'appearance'
-  | 'chat'
   | 'notifications'
   | 'voice'
-  | 'sessions'
+  | 'retention'
   | 'mcp'
   | 'archived-sessions'
   | 'assistants'
   | 'usage-insights'
-  | 'magic-prompts'
-  | 'git'
   | 'skills.installed';
 
 export type SettingsGroupID = 'general' | 'ai' | 'engine';
@@ -41,8 +36,7 @@ const ENTRY_SPECS: readonly (readonly [SettingsPageID, I18nKey, SettingsGroupID,
   ['notifications', 'settings.page.notifications.title', 'general', 'notification-3'],
   ['voice', 'settings.page.voice.title', 'general', 'mic'],
   ['instances', 'mobile.connect.saved.title', 'general', 'server'],
-  ['providers', 'settings.page.providers.title', 'ai', 'cloud'],
-  ['summary-ai', 'settings.nsh.page.defaultsSummary.title', 'ai', 'ai-generate-2'],
+  ['providers', 'settings.page.providers.title', 'general', 'cloud'],
   ['behavior', 'settings.behavior.page.title', 'ai', 'brain'],
   ['agents', 'settings.page.agents.title', 'ai', 'node-tree'],
   ['commands', 'settings.page.commands.title', 'ai', 'terminal-box'],
@@ -54,10 +48,8 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = ENTRY_SPECS.map(
   ([page, title, group, icon]) => ({ page, title, group, icon }),
 );
 
-/** Normalize legacy settings page IDs onto the streamlined 3-group navigation targets. */
+/** Resolve settings page IDs to their navigation targets. */
 export function normalizeSettingsPage(page: SettingsPageID, options?: { hasEntity?: boolean; create?: boolean }): SettingsPageID {
-  if (page === 'appearance' || page === 'chat') return 'general';
-  if (page === 'sessions') return 'summary-ai';
   if (page === 'mcp' && !options?.hasEntity && !options?.create) return 'mcp-servers';
   return page;
 }
