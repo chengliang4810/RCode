@@ -36,7 +36,6 @@ import { projectsAttention } from './projects-attention';
 import { ProjectDirectoryPage } from './projects-directory';
 import { ProjectsHomeSheet, type ProjectHomeSheetIntent } from './projects-home-sheet';
 import { ProjectsSearchPage } from './projects-search';
-import { onQuestionDelegateEvent } from './question-delegate';
 import { NativeRemoteDesktopPage } from './remote-desktop';
 import type { RemoteDesktopOrientation } from './remote-desktop-geometry';
 import { ResourceFilesPage, ResourcePreviewPage, SessionResourceSheet } from './resource-navigation';
@@ -199,7 +198,7 @@ export function GCodeNativeApp() {
   const diagnostics = createNativeAboutDiagnosticsRoot();
   observeRuntime(() => { void run(refresh, { retry: refresh, current: () => true }); }, (event, scope) => {
     if (event.key === 'global' && event.type === 'gcode:speech-settings-changed') invalidateNativeVoiceSettings();
-    notifications.onEvent(event, scope); onQuestionDelegateEvent(event); iosLiveActivity.onEvent(event); diagnostics.onEvent(event, scope);
+    notifications.onEvent(event, scope); iosLiveActivity.onEvent(event); diagnostics.onEvent(event, scope);
   });
 
   effect(() => { if (app.authExpired()) untracked(() => nav.popToRoot()); });

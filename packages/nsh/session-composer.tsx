@@ -26,7 +26,7 @@ export function MobilePromptHint(props: { compact?: boolean; text: string; onAcc
       class="shrink-0 items-center justify-center border-border/70 bg-muted/40"
       style={{ width: 26, height: 21, borderRadius: 5, borderWidth: 0.5, borderBottomWidth: 1, opacity: 0.55 }}
       activeStyle={{ opacity: 0.85, transform: [{ scale: 0.96 }] }}>
-      <Icon name="check" size={13} strokeWidth={1.75} color={token('muted-foreground')} />
+      <Icon name="check" size={13} color={token('muted-foreground')} />
     </Button>
   </View>;
 }

@@ -45,7 +45,7 @@ function NativeTaskCount(props: { completed: number; total: number }) {
   const motion = createMotion(); let previous = props.completed;
   effect(() => { const c = props.completed; if (c !== previous) void motion.play({ keyframes: [{ translateY: 5.4, opacity: 0 }, { translateY: 0, opacity: 1 }], duration: 240, easing: ease }); previous = c; });
   cleanup(motion.stop);
-  return <View class="flex-row"><View style={motion.style}><Text class="text-xs text-muted-foreground">{props.completed}</Text></View><Text class="text-xs text-muted-foreground">/{props.total}</Text></View>;
+  return <View class="flex-row"><View style={motion.style}><Text class="text-xs text-muted-foreground" style={{ fontVariant: ['tabular-nums'] }}>{props.completed}</Text></View><Text class="text-xs text-muted-foreground" style={{ fontVariant: ['tabular-nums'] }}>/{props.total}</Text></View>;
 }
 
 /** Dashed ring + completed-share pie match TodoProgressMark, not a guessed percentage. */
@@ -87,7 +87,7 @@ export function NativeComposerTasks(props: { todos: readonly NativeTask[]; liveW
   const summary = computed(() => summarizeTasks(props.todos, props.liveWorking)), maximumHeight = computed(() => Math.min(352, windowSize().height * .5)), anchor = signal<ViewRef | null>(null);
   return <If when={summary().show}><View style={{ flexShrink: 0 }}>
     <View ref={ref => anchor.set(ref)} style={{ flexShrink: 0 }} accessibilityState={{ expanded: props.expanded }}><Button testID="composer-tasks" class={desktop ? 'min-h-7 px-1.5 rounded-md flex-row items-center gap-1 hover:bg-accent' : 'min-h-7 flex-row items-center gap-1'} hitSlop={4} accessibilityLabel={t('chat.statusRow.summary.activeLeft', { active: summary().active, left: summary().left })} onPress={() => { if (props.active) props.onExpandedChange(!props.expanded); }}>
-      <NativeTaskProgress completed={summary().completed} total={summary().total} spinning={summary().spinning} active={props.active} /><Text class="text-xs text-muted-foreground">{t('chat.statusRow.tasksTitle')}</Text><Text class="text-xs text-muted-foreground">{summary().completed}/{summary().total}</Text><Icon name={props.expanded ? 'arrow-up-s' : 'arrow-down-s'} size={12} />
+      <NativeTaskProgress completed={summary().completed} total={summary().total} spinning={summary().spinning} active={props.active} /><Text class="text-xs text-muted-foreground">{t('chat.statusRow.tasksTitle')}</Text><Text class="text-xs text-muted-foreground" style={{ minWidth: String(summary().total).length * 16 + 5, fontVariant: ['tabular-nums'], textAlign: 'right' }}>{summary().completed}/{summary().total}</Text><Icon name={props.expanded ? 'arrow-up-s' : 'arrow-down-s'} size={12} />
     </Button></View>
     <If when={props.expanded && props.active && !!anchor()}><Overlay anchor={anchor()} placement="top" align="end" offset={8} margin={12}
       style={platform.os !== 'android' && desktop ? { width: 360, maxWidth: '90%', boxShadow: '0 8px 28px rgba(0, 0, 0, 0.18)' } : { width: windowSize().width - 24 }}
@@ -117,7 +117,7 @@ function NativeTaskRow(props: { row: ReturnType<TasksSummary['rows']>[number] })
   cleanup(motion.stop);
   const textSize = desktop ? 'text-xs' : 'text-sm';
   return <View testID={`composer-task-${props.row.key}`} class={desktop ? 'px-1.5 py-1 rounded-md flex-row items-start gap-2' : 'px-1 py-1 flex-row items-start gap-2'} style={motion.style} accessibilityLabel={`${t(labels[props.row.status])}: ${props.row.todo.content}`} accessibilityState={{ selected: props.row.current }}>
-    <View class="pt-0.5"><Each of={[props.row.status]} key={s => s}>{s => <NativeTaskGlyph status={s()} />}</Each></View>
+    <View style={{ width: 14, height: desktop ? 16 : 20, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}><Each of={[props.row.status]} key={s => s}>{s => <NativeTaskGlyph status={s()} />}</Each></View>
     <If when={props.row.status === 'in_progress'} else={<Text class={done() ? `flex-1 ${textSize} text-muted-foreground line-through` : `flex-1 ${textSize} text-muted-foreground`} style={{ ...(nativeToolPaletteTokens()?.mutedForeground ? { color: nativeToolPaletteTokens()!.mutedForeground } : {}), numberOfLines: 3, opacity: done() ? .6 : 1 }}>{props.row.todo.content}</Text>}>
       <NativeShimmerText active class={`flex-1 ${textSize} text-muted-foreground`} text={props.row.todo.content} shimmerBaseColor={nativeToolPaletteTokens()?.mutedForeground} highlightColor={nativeToolPaletteTokens()?.foreground} style={{ ...(nativeToolPaletteTokens()?.mutedForeground ? { color: nativeToolPaletteTokens()!.mutedForeground } : {}), flex: 1, minWidth: 0, numberOfLines: 3 }} />
     </If>

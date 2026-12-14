@@ -790,8 +790,8 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
         message: t('common.loading'),
       };
     }
-    if (blockingError()) return { kind: 'unavailable' as const, alert: true, testID: 'model-picker-error', message: t('chat.modelControls.loadFailed'), actionLabel: t('chat.questionDelegate.retry'), actionIcon: 'refresh' as const, actionTestID: 'model-picker-retry', actionDisabled: loading() || pending(), onAction: () => { void retry(); } };
-    if (blockingCatalogEmpty()) { const add = (!!props.onOpenProviders || desktop); return { kind: 'empty' as const, testID: 'model-picker-empty', message: t('chat.modelControls.emptyCatalog'), actionLabel: t(add ? 'chat.modelControls.addNewProvider' : 'chat.questionDelegate.retry'), actionIcon: (add ? 'add' : 'refresh') as 'add' | 'refresh', actionTestID: add ? 'model-picker-open-providers' : 'model-picker-retry', actionDisabled: loading() || pending(), onAction: () => { if (add) { if (props.onOpenProviders) props.onOpenProviders(); else { props.onDone(); openProviders(); } } else void retry(); } }; }
+    if (blockingError()) return { kind: 'unavailable' as const, alert: true, testID: 'model-picker-error', message: t('chat.modelControls.loadFailed'), actionLabel: t('common.actionRetry'), actionIcon: 'refresh' as const, actionTestID: 'model-picker-retry', actionDisabled: loading() || pending(), onAction: () => { void retry(); } };
+    if (blockingCatalogEmpty()) { const add = (!!props.onOpenProviders || desktop); return { kind: 'empty' as const, testID: 'model-picker-empty', message: t('chat.modelControls.emptyCatalog'), actionLabel: t(add ? 'chat.modelControls.addNewProvider' : 'common.actionRetry'), actionIcon: (add ? 'add' : 'refresh') as 'add' | 'refresh', actionTestID: add ? 'model-picker-open-providers' : 'model-picker-retry', actionDisabled: loading() || pending(), onAction: () => { if (add) { if (props.onOpenProviders) props.onOpenProviders(); else { props.onDone(); openProviders(); } } else void retry(); } }; }
     return searchEmpty() ? { kind: 'search' as const, testID: 'model-picker-search-empty', message: t('chat.modelControls.noProvidersOrModelsFound'), actionLabel: t('chat.modelControls.clearSearch'), actionIcon: 'close' as const, actionTestID: 'model-picker-clear-search', onAction: () => { if (current()) updateSearch(''); } } : null;
   };
   const sectionID = (r: PickerRow) => r.section === 'favorite' ? 'model-favorites' : r.section === 'recent' ? 'model-recents' : r.section === 'provider' ? `model-provider-group-${r.providerID}` : undefined;
@@ -939,7 +939,7 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
   };
 
   const content = <View class={desktop ? 'flex-1' : 'flex-1 gap-3'} style={props.sheet?.native ? { paddingTop: 12 } : undefined}>
-    <NativeToast testID="model-picker-error" active={current()} message={!!loadError() && !blockingError() ? { kind: 'error', title: t('chat.modelControls.loadFailed'), action: loading() || pending() ? undefined : { label: t('chat.questionDelegate.retry'), onPress: () => { void retry(); } } } : null} />
+    <NativeToast testID="model-picker-error" active={current()} message={!!loadError() && !blockingError() ? { kind: 'error', title: t('chat.modelControls.loadFailed'), action: loading() || pending() ? undefined : { label: t('common.actionRetry'), onPress: () => { void retry(); } } } : null} />
     <If when={props.embedded}><NativeModelPickerHandle sheet={props.sheet} /></If>
     <If when={variantTarget()}><NativeModelVariantHeader entry={variantTarget()!} onBack={() => variantTarget.set(null)} onClose={props.onDone} /></If>
     <If when={(!variantTarget() && !blockingEmpty()) || (partial())}>

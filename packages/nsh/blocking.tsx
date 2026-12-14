@@ -1,18 +1,16 @@
-import { cleanup, effect, openUrl, platform, signal, Text, untracked, View, type JSX } from 'nsh';
+import { openUrl, platform, signal, Text, View, type JSX } from 'nsh';
 import { Button, Input } from 'nsh/base';
-import type { ToastMessage } from './error-notice';
 import { t } from './i18n';
 import { createActive, createStore } from './kit';
 import { list, record, text, type FormAnswer, type Row } from './model';
 import { QuestionCard } from './question-card';
-import { observeQuestionAutoReplies } from './question-delegate';
 import { isQuestionForm } from './question-model';
 import { epoch, type createChat } from './state';
 
 type Value = FormAnswer[string];
 type Draft = Record<string, Value>;
 type RequestRow = () => Row;
-type Scope = { chat: ReturnType<typeof createChat>; disabled: () => boolean; perform: (work: () => Promise<void>, failure: (message: string) => void) => Promise<void>; delegation: boolean; onAnswerFocusChange?: (focused: boolean) => void };
+type Scope = { chat: ReturnType<typeof createChat>; disabled: () => boolean; perform: (work: () => Promise<void>, failure: (message: string) => void) => Promise<void>; onAnswerFocusChange?: (focused: boolean) => void };
 
 const isDesktop = () => platform?.desktop === true;
 const actionClass = (selected = false, option = false) => isDesktop()
@@ -170,7 +168,7 @@ function FormRequest(props: { item: RequestRow; scope: Scope }) {
 export function BlockingRequests(props: {
   chat: ReturnType<typeof createChat>;
   /** Host automatic answering applies to local chats; remote chats keep manual answers only, as on Web. */
-  delegation?: boolean; onNotice?: (message: ToastMessage) => void; onAnswerFocusChange?: (focused: boolean) => void;
+  onAnswerFocusChange?: (focused: boolean) => void;
 }) {
   const chat = props.chat, captured = epoch(), pending = signal(false), alive = createActive(undefined, false);
   const current = () => alive() && epoch() === captured && props.chat === chat;
@@ -182,20 +180,8 @@ export function BlockingRequests(props: {
     try { await work(); } catch (error) { if (current()) failure(error instanceof Error ? error.message : t('chat.questionCard.submitFailed')); }
     finally { if (current()) pending.set(false); }
   }
-  const delegation = props.delegation === true, scope: Scope = { chat, disabled, perform, delegation, onAnswerFocusChange: props.onAnswerFocusChange };
+  const scope: Scope = { chat, disabled, perform, onAnswerFocusChange: props.onAnswerFocusChange };
   const questions = () => chat.forms().filter(isQuestionForm), generic = () => chat.forms().filter(item => !isQuestionForm(item));
-  // Like Web QuestionAutoDelegateNotifications: confirm an automatic answer even after its card has left.
-  const shown = new Set<string>(); let stopAutoReplies: (() => void) | undefined;
-  effect(() => {
-    const items = questions();
-    if (!delegation) return;
-    untracked(() => {
-      for (const item of items) shown.add(text(item.id));
-      if (!shown.size || stopAutoReplies) return;
-      stopAutoReplies = observeQuestionAutoReplies(req => { if (shown.has(req.requestID) && current() && chat.active()) props.onNotice?.({ kind: 'success', title: t('chat.questionDelegate.success') }); });
-    });
-  });
-  cleanup(() => stopAutoReplies?.());
   const itemKey = (item: Row) => `${text(item.sessionID)}:${text(item.id)}`;
   return <If when={questions().length > 0 || generic().length > 0}>
     <View testID="blocking-requests" class={isDesktop() ? 'pb-1 gap-2' : 'px-3 pb-1 gap-3'}>

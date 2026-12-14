@@ -88,7 +88,7 @@ main/state/application/RuntimeBridge/nshjson 没有由本变更修改；未接�
 export const clearHistoryCache = (): Promise<void> => historyCache.clear();
 ```
 
-`historyCache` 使用 state 当前真实 singleton 变量名。主 Settings UI 只在用户点已翻译的确认按钮后调用该包装，持有 busy/progress 到 promise 结算；reject 保留失败反馈和显式重试入口，不显示成功、不定时重试。未确认、页面挂载或 foreground 均不得调用 clear。本 owner 未改 state/application/settings-preferences/main/root bridge。
+`historyCache` 使用 state 当前真实 singleton 变量名。主 Settings UI 只在用户点已翻译的确认按钮后调用该包装，持有 busy/progress 到 promise 结算；reject 保留失败反馈和显式重试入口，不显示成功、不定时重试。未确认、页面挂载或 foreground 均不得调用 clear。本 owner 未改 state/application/main/root bridge。
 
 - clear 调用同步清除内存 seeds，并递增局部 clear version，fence 此调用之前所有排队读写和晚到 read/write 发布。它不变更消息、live Chat authority、Host generation、草稿或发送状态，也不冒充 native retirement/source/ACK。
 - 同一串行 lane 中先把全部 indexed entries、既有 garbage 和 pending 槽位写入 durable journal，再逐槽物理删除；单槽失败继续其余槽位。只有所有槽位删除成功且最后 journal 更新成功才 resolve。保留 index metadata 与每个授权 tombstone，不删除 index metadata 记录本身。

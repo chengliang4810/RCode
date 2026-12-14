@@ -18,7 +18,7 @@ import type { Row } from './model';
 import { createModelPickerSheet } from './model-picker-presentation';
 import { NativeSheet } from './native-sheet';
 import { peekNewSessionProviders } from './new-session-selection';
-import { SettingsValue, settingsCanvasStyle, settingsPalette, settingsType } from './settings-controls';
+import { settingsCanvasStyle, settingsPalette, settingsType } from './settings-controls';
 import { app, type captureHostRequest } from './state';
 
 const isDesktop = () => platform?.desktop === true;
@@ -96,6 +96,7 @@ export function ModelPicker(props: ModelPickerProps) {
   const showVariants = () => props.showVariants !== false;
   const desktopVariantText = () => (showVariants() && props.value.modelID ? compactVariantLabel(props.value.variant) : '');
   const mobileVariantText = () => (showVariants() && props.value.modelID ? variantLabel(props.value.variant, t('chat.modelControls.default')) : '');
+  const selectionHint = () => [displayName(), isDesktop() ? desktopVariantText() : mobileVariantText()].filter(Boolean).join(' ');
 
   const controlledSource: ControlledModelPickerSource = {
     get directory() { return props.directory ?? ''; },
@@ -122,6 +123,7 @@ export function ModelPicker(props: ModelPickerProps) {
         role="button"
         disabled={props.disabled}
         accessibilityLabel={props.accessibilityLabel ?? t('chat.modelControls.selectModel')}
+        accessibilityHint={selectionHint()}
         accessibilityState={{ expanded: requested(), disabled: props.disabled }}
         class={props.fullWidth ? 'w-full flex-row items-center min-w-0' : 'shrink flex-row items-center justify-end min-w-0'}
         style={{
@@ -153,9 +155,11 @@ export function ModelPicker(props: ModelPickerProps) {
         </Text>
         <If when={!!desktopVariantText()}>
           <Text
-            class="shrink-0"
+            class="shrink min-w-0"
             style={{
               ...settingsType('helper'),
+              maxWidth: '40%',
+              textOverflow: 'ellipsis',
               fontWeight: '300',
               color: settingsPalette().secondaryLabel,
               numberOfLines: 1,
@@ -225,6 +229,8 @@ export function ModelPicker(props: ModelPickerProps) {
         style={{ ...nativeDensity().settings.control, gap: 6, ...props.triggerStyle }}
         disabled={props.disabled}
         accessibilityLabel={props.accessibilityLabel ?? t('chat.modelControls.selectModel')}
+        accessibilityHint={selectionHint()}
+        accessibilityState={{ expanded: requested(), disabled: props.disabled }}
         onPress={openPicker}
       >
         <If when={!!props.value.modelID}>
@@ -236,12 +242,15 @@ export function ModelPicker(props: ModelPickerProps) {
             ...settingsType('label'),
             color: props.value.modelID ? settingsPalette().label : settingsPalette().value,
             numberOfLines: 1,
+            textOverflow: 'ellipsis',
           }}
         >
           {displayName()}
         </Text>
         <If when={!!mobileVariantText()}>
-          <SettingsValue>{mobileVariantText()}</SettingsValue>
+          <Text class="shrink min-w-0" style={{ ...settingsType('label'), maxWidth: '40%', numberOfLines: 1, textOverflow: 'ellipsis', textAlign: 'right', color: settingsPalette().value }}>
+            {mobileVariantText()}
+          </Text>
         </If>
         <Icon name="arrow-right-s" size={14} color={settingsPalette().chevron} />
       </Button>

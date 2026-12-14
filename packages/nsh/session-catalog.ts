@@ -171,17 +171,6 @@ function mergeLiveSessionMetadata(previous: Row | undefined, incoming: Row): Row
   if (!isPlainObject(nextGCode.worktree) && isPlainObject(prevGCode.worktree)) {
     mergedGCode.worktree = prevGCode.worktree;
   }
-  const prevActivity = record(prevGCode.titleRefresh).activityUpdatedAt;
-  const nextTitleRefresh = isPlainObject(nextGCode.titleRefresh) ? nextGCode.titleRefresh : undefined;
-  const nextActivity = nextTitleRefresh?.activityUpdatedAt;
-  if (
-    typeof prevActivity === 'number' &&
-    Number.isFinite(prevActivity) &&
-    prevActivity > 0 &&
-    !(typeof nextActivity === 'number' && Number.isFinite(nextActivity) && nextActivity >= prevActivity)
-  ) {
-    mergedGCode.titleRefresh = { ...(nextTitleRefresh ?? {}), activityUpdatedAt: prevActivity };
-  }
   return Object.keys(mergedGCode).length > 0 ? { ...incoming, gcode: mergedGCode } : { ...incoming };
 }
 
@@ -223,7 +212,7 @@ export function isSessionLiveUpdateEvent(event: RuntimeEvent): boolean {
 /**
  * Applies live Host session metadata / title events (`gcode:session-metadata`,
  * `session.updated`, `session.renamed`) directly onto an existing session list
- * so title generation shimmer (`metadata.gcode.titleRefresh`) and final titles
+ * so renamed sessions and metadata
  * update immediately without waiting for `/api/gcode/session-index`.
  * Returns the same array reference when nothing changed.
  */

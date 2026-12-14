@@ -39,7 +39,7 @@ export function noticeSurfaceStyle(radius: number): ViewStyle {
 export function NoticeBadge(props: { kind: NoticeKind; icon?: NoticeIcon; compact?: boolean }) {
   const tone = () => noticeTone(props.kind, colorScheme() === 'dark'), size = () => props.compact ? 24 : 30;
   return <View accessibilityElementsHidden class="shrink-0 items-center justify-center" style={{ width: size(), height: size(), borderRadius: size() / 2, backgroundColor: tone().tint, marginTop: props.compact ? 0 : 1 }}>
-    <Icon name={props.icon ?? tone().icon} size={props.compact ? 14 : 16} color={tone().fg} strokeWidth={props.compact ? 2.4 : 2.1} />
+    <Icon name={props.icon ?? tone().icon} size={props.compact ? 14 : 16} color={tone().fg} />
   </View>;
 }
 
@@ -284,7 +284,7 @@ export function NativeErrorNotice(props: { testID: string; message: string; desc
       </View>
       <View class="flex-row flex-wrap justify-end gap-2">
         <PillAction testID={props.testID + '-close'} label={t('mobile.surface.closeAria')} class={`${noticeBtn} bg-secondary active:bg-accent`} textClass="text-xs font-medium text-foreground" allowFontScaling onPress={props.onClose} />
-        <If when={!!props.onRetry}><PillAction testID={props.testID + '-retry'} label={t('chat.questionDelegate.retry')} class={`${noticeBtn} bg-primary active:opacity-90 disabled:opacity-40`} textClass="text-xs font-semibold text-primary-foreground" disabled={props.busy} allowFontScaling onPress={() => props.onRetry?.()} /></If>
+        <If when={!!props.onRetry}><PillAction testID={props.testID + '-retry'} label={t('common.actionRetry')} class={`${noticeBtn} bg-primary active:opacity-90 disabled:opacity-40`} textClass="text-xs font-semibold text-primary-foreground" disabled={props.busy} allowFontScaling onPress={() => props.onRetry?.()} /></If>
       </View>
     </View>
   </View>;

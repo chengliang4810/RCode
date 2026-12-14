@@ -40,17 +40,17 @@ describe('TaskEditor uncertain receipt recovery', () => {
     expect(f.state(root).uncertain()).toBe(true);
     expect(receipts.size).toBe(1);
 
-    // Refresh status sees unchanged server task -> throws chat.questionDelegate.uncertain
+    // Refresh status sees unchanged server task -> throws common.submissionUncertain
     save();
     await settle();
     expect(f.state(root).uncertain()).toBe(true);
-    expect(f.state(root).error()).toBe('chat.questionDelegate.uncertain');
+    expect(f.state(root).error()).toBe('common.submissionUncertain');
 
     // Feedback toast must not repeat identical uncertain text in description
     const feedback = f.find(root, node => typeof node.type === 'function' && node.type.name === 'Feedback');
     const renderedFeedback = (feedback.type as (props: Record<string, unknown>) => typeof root)(feedback.props);
     const toast = f.find(renderedFeedback, node => node.props.testID === 'features-write-uncertain');
-    expect(toast.props.title).toBe('chat.questionDelegate.uncertain');
+    expect(toast.props.title).toBe('common.submissionUncertain');
     expect(toast.props.description).toBe('');
 
     // Cancelling explicit discard keeps uncertain state and journal intact

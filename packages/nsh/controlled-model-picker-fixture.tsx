@@ -29,6 +29,9 @@ function ControlledPicker() {
   return <View class="flex-1">
     <ModelPicker testID="summary" value={value()} providers={providers} request={request} onChange={next => value.set(next)} allowClear showVariants={false} />
     <ModelPicker testID="regular" value={value()} providers={providers} request={request} onChange={next => value.set(next)} />
+    <View style={{ width: 216 }}>
+      <ModelPicker fullWidth testID="narrow" value={{ providerID: 'local', modelID: 'second', variant: 'extended-reasoning-high-for-long-running-work' }} providers={providers} request={request} onChange={next => value.set(next)} />
+    </View>
     <Text>{invalid() ? 'Unexpected request' : ready() ? 'Preferences loaded' : 'No reads'}</Text>
     <Text>{'Selection ' + value().modelID + '/' + (value().variant || 'none')}</Text>
     <Text>{'Recent ' + recent()}</Text>

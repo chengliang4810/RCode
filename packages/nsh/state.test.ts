@@ -48,7 +48,7 @@ beforeEach(() => {
     if (path === '/api/session/active') return {};
     const session = path.match(/^\/api\/session\/([^/?]+)\?/);
     if (session) return { id: decodeURIComponent(session[1]!) };
-    if (path.includes('/inbox?') || path.includes('/form?') || path.includes('/permission/request?')) return [];
+    if (path.includes('/todo?') || path.includes('/inbox?') || path.includes('/form?') || path.includes('/permission/request?')) return [];
     if (path.includes('/contact/messages')) return { messages: [], complete: true, generation: 1, revision: 1 };
     if (path.endsWith('/assistants/snapshot')) return { assistants: [{ id: 'bot', sessionID: null, sessionGeneration: 2, working: false }] };
     return null;

@@ -12,7 +12,6 @@ import * as backgroundModel from './shared/components/chat/message/parts/session
 import * as workSubagents from './shared/components/chat/work-status/workStatusSubagents';
 import * as bodyModel from './transcript-body-model';
 import { SETTINGS_ENTRIES } from './settings-entries';
-import * as sessionTitleActions from './session-title-actions';
 import * as historyBackup from './transcript-actions-backup';
 import { createTranscriptActions, nativeRevertFrom } from './transcript-actions-core';
 import { inNativeSessionActionStorageLane } from './transcript-actions-storage';
@@ -186,7 +185,7 @@ describe('collection route and native Back assembly', () => {
   it('forwards the full copy draft and delegates dirty Back to the collection owner', () => {
     const reactive = signals(); disposers.push(reactive.dispose);
     type Element = { type: string; props: Record<string, any>; children: Element[] };
-    const leafNames = ['SettingsGeneral', 'SettingsMcpServers', 'NavPage', 'If', 'SettingsProjectsPage', 'SettingsPreferences', 'SettingsGit', 'SettingsUsage', 'UsageInsightsPage', 'SettingsAbout', 'SettingsArchive', 'SettingsMagicPrompts', 'SettingsCollection', 'SettingsBasics'];
+    const leafNames = ['SettingsGeneral', 'SettingsMcpServers', 'NavPage', 'If', 'SettingsProjectsPage', 'SettingsUsage', 'UsageInsightsPage', 'SettingsAbout', 'SettingsArchive', 'SettingsCollection', 'SettingsBasics'];
     const component = production('settings.tsx', 'SettingsPage', {
       signal: reactive.signal, SETTINGS_ENTRIES, t: (key: string) => key,
       pageTitle: loadModule('settings.tsx', { './settings-entries': { SETTINGS_ENTRIES }, './i18n': { t: (key: string) => key } }, '\nexport { pageTitle };').pageTitle,
@@ -292,7 +291,7 @@ describe('application stable display and replaceable operation owners (no engine
     const ports: Record<string, unknown> = { nsh: { ...h, host: { on: () => () => {} }, platform: { os: 'ios' } }, 'nsh/base': {}, './state': { ...h, sessionWork: () => emptySessionWork }, './page-operations': h, './read-swr': { createReadSWR },
       './shared/components/session/sidebar/sessionOwnership': { createSessionOwnershipIndex }, './shared/lib/workspacePaths': { getWorkspacePaths },
       './shared/lib/worktrees/sessionWorktreeMetadata': { readSessionWorktreeMetadata },
-      './model': model, './session-title-actions': sessionTitleActions, './session-order': sessionOrder, './runtime': { query: (directory: string) => `directory=${encodeURIComponent(directory)}`, sessionPath: (id: string, suffix: string) => `/api/session/${id}/${suffix}` },
+      './model': model, './session-order': sessionOrder, './runtime': { query: (directory: string) => `directory=${encodeURIComponent(directory)}`, sessionPath: (id: string, suffix: string) => `/api/session/${id}/${suffix}` },
       './i18n': { t: (key: string) => key }, './projects-delete': { createProjectsDeletes }, './projects-attention': { projectsAttention: createProjectsAttention() },
       './appearance': { nativeAppearance: { current: () => null } }, './projects-presentation': { projectHomeDensityGeometry }, './settings-protocol': { createSettingsTransaction: () => ({ replaceLane: () => {} }) } };
     const kitMods: Record<string, unknown> = {};
@@ -315,7 +314,7 @@ describe('application stable display and replaceable operation owners (no engine
     h.foreground(); expect(controller.current()).toBe(false); h.confirm(); expect(controller.current()).toBe(true);
     gate.resolve({ metadata: {} }); await old;
     expect(controller.buckets()['/neutral']).toBe(bucket); expect(controller.pending()).toEqual([]);
-    expect(h.accepted.filter(call => call.method === 'PATCH')).toEqual([]);
+    expect(h.accepted.filter(call => call.method === 'PATCH')).toMatchObject([{ path: '/api/session/s', generation: 1 }]);
     h.respond(() => ({})); await controller.mutate(row, 'pin');
     expect(h.accepted.at(-1)).toMatchObject({ generation: 2, method: 'POST', path: '/api/gcode/session-index/session/s/pin' });
   });

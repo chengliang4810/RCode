@@ -105,8 +105,15 @@ function RunCard(props: { run: ScheduledTaskRun; count: number; project?: Projec
   const body = () => <View class="flex-row items-start gap-2.5">
     <View class="mt-0.5 size-7 shrink-0 rounded-full border border-border/40 bg-secondary items-center justify-center" style={{ borderColor: nativeAgentPaletteTokens()[`--status-${status().tone}-border`], backgroundColor: nativeAgentPaletteTokens()[`--status-${status().tone}-background`] }}><View class={props.run.status === 'running' && props.current() && !reduceMotion() ? 'animate-spin' : ''}><Icon size={14} name={status().icon} color={color()} /></View></View>
     <View class="flex-1 min-w-0 gap-1">
-      <View class="flex-row items-start justify-between gap-2"><Text class="flex-1 min-w-0 text-sm font-semibold" style={{ color: token('foreground') }}>{props.run.taskName}</Text><View class="flex-row items-center gap-1.5 shrink-0"><If when={!!elapsed()}><Text class="text-xs" style={{ color: token('muted-foreground') }}>{elapsed()}</Text></If><Text class="text-xs font-medium" style={{ color: color() }}>{runStatusLabel(props.run)}</Text></View></View>
-      <View class="flex-row items-center gap-1.5"><NativeProjectIcon project={props.project} active={props.current()} size={14} fallback={<Icon name={configuredProjectIcon(props.project?.icon) ?? 'folder'} color={token('muted-foreground')} size={14} />} /><Text class="flex-1 text-xs" style={{ color: token('muted-foreground') }}>{location()}</Text></View>
+      <View class="flex-row items-start gap-2">
+        <Text class="flex-1 min-w-0 text-sm font-semibold" style={{ color: token('foreground'), numberOfLines: 2, textOverflow: 'ellipsis' }}>{props.run.taskName}</Text>
+        <Text class="text-xs font-medium" style={{ color: color(), maxWidth: '42%' }}>{runStatusLabel(props.run)}</Text>
+      </View>
+      <View class="flex-row items-center gap-1.5"><NativeProjectIcon project={props.project} active={props.current()} size={14} fallback={<Icon name={configuredProjectIcon(props.project?.icon) ?? 'folder'} color={token('muted-foreground')} size={14} />} /><Text class="flex-1 min-w-0 text-xs" style={{ color: token('muted-foreground'), numberOfLines: 1, textOverflow: 'ellipsis' }}>{location()}</Text>
+        <If when={!!elapsed()}>
+          <Text testID={`scheduled-run-elapsed-${props.run.id}`} class="text-xs" style={{ color: token('muted-foreground'), width: 72, flexShrink: 0, textAlign: 'right', fontVariant: ['tabular-nums'], numberOfLines: 1 }}>{elapsed()}</Text>
+        </If>
+      </View>
       <View class="flex-row flex-wrap items-center gap-x-2.5 gap-y-0.5"><View class="flex-row items-center gap-1"><Icon name="time" size={12} color={token('muted-foreground')} /><Text class="text-xs" style={{ color: token('muted-foreground') }}>{props.started}</Text></View><View class="flex-row items-center gap-1"><Icon name={props.run.trigger === 'manual' ? 'play' : 'calendar-schedule'} size={12} color={token('muted-foreground')} /><Text class="text-xs" style={{ color: token('muted-foreground') }}>{t(`sessions.scheduledTasks.history.trigger.${props.run.trigger}`)}</Text></View></View>
       <If when={!!skipReasonText(props.run)}><Text class="text-xs" style={{ color: token('muted-foreground'), numberOfLines: 2 }}>{skipReasonText(props.run)}</Text></If>
       <If when={props.count > 1}><Text class="text-xs" style={{ color: token('muted-foreground') }}>{t('sessions.scheduledTasks.script.run.folded', { count: props.count })}</Text></If>

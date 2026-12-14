@@ -8,6 +8,9 @@ it('native engine renders real AssistantHome and details without catalog search'
   const steps = [
     'await app.waitFor("text:Research Bot");',
     'await app.waitFor("text:Authoritative latest reply");',
+    'const unread = app.layout("id:assistant-unread-slot-a");',
+    'expect(unread.width).toBe(32);',
+    'expect(app.layout("text:Research Bot").x).toBe(app.layout("text:Authoritative latest reply").x);',
     'expect(app.texts().join("\\n")).not.toContain("Never use personality as preview");',
     'expect(app.shows("id:assistant-toggle-search")).toBe(false);',
     'expect(app.shows("id:assistant-search")).toBe(false);',
