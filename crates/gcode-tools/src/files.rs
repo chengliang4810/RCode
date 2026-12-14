@@ -146,8 +146,24 @@ fn folded_chars(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     })
 }
 
+fn fragment(c: char, buffer: &mut [u8; 4]) -> &str {
+    match c {
+        'ﬀ' => "ff",
+        'ﬁ' => "fi",
+        'ﬂ' => "fl",
+        'ﬃ' => "ffi",
+        'ﬄ' => "ffl",
+        'ﬅ' | 'ﬆ' => "st",
+        _ => c.encode_utf8(buffer),
+    }
+}
+
 fn folded(text: &str) -> String {
-    folded_chars(text).map(|(_, c)| c).collect()
+    let mut result = String::with_capacity(text.len());
+    for (_, c) in folded_chars(text) {
+        result.push_str(fragment(c, &mut [0; 4]));
+    }
+    result
 }
 
 fn unique(text: &str, pattern: &str) -> io::Result<Option<usize>> {
@@ -175,7 +191,10 @@ fn locate(content: &str, old: &str, cache: &mut Option<String>) -> io::Result<(u
         if pos == start {
             from = Some(index);
         }
-        pos += c.len_utf8();
+        pos += fragment(c, &mut [0; 4]).len();
+        if from.is_none() && pos > start || pos > start + pattern.len() {
+            return Err(invalid("invalid edit span"));
+        }
         if pos == start + pattern.len() {
             let end = index + content[index..].chars().next().unwrap().len_utf8();
             return Ok((from.ok_or_else(|| invalid("invalid edit span"))?, end));

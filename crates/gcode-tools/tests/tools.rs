@@ -185,6 +185,47 @@ fn fuzzy_edits_use_unique_original_spans_and_prefer_exact_matches() {
 }
 
 #[test]
+fn latin_ligatures_match_only_whole_unique_original_spans() {
+    let p = Project::open();
+    let path = p.0.join("a");
+    let edit = |edits: Value| p.run("edit", json!({"path":"a","edits":edits}));
+    let source = "前ﬂ“邻”  \r\nﬀﬁﬂﬃﬄﬅﬆ\r\nﬁle 和 ﬃ  \r\n";
+    fs::write(&path, source).unwrap();
+    let result = edit(json!([{"oldText":"fffiflffifflstst\nfile","newText":"新\n行"}])).unwrap();
+    assert_eq!(result["details"]["edits"][0]["oldText"], "ﬀﬁﬂﬃﬄﬅﬆ\r\nﬁle");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "前ﬂ“邻”  \r\n新\r\n行 和 ﬃ  \r\n"
+    );
+    fs::write(&path, "ﬁle file").unwrap();
+    edit(json!([{"oldText":"file","newText":"ok"}])).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "ﬁle ok");
+    fs::write(&path, "file").unwrap();
+    edit(json!([{"oldText":"ﬁle","newText":"ok"}])).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "ok");
+    for (original, pattern) in [
+        ("ﬁle", "f"),
+        ("ﬁle", "ile"),
+        ("aﬃ", "aff"),
+        ("ﬃ", "fi"),
+        ("ﬀﬀ", "fff"),
+        ("ﬁle\r\nﬁle", "file"),
+        ("ﬅ ﬆ", "st"),
+    ] {
+        fs::write(&path, original).unwrap();
+        assert!(edit(json!([{"oldText":pattern,"newText":"bad"}])).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+    fs::write(&path, "ﬁle").unwrap();
+    assert!(edit(json!([
+        {"oldText":"fil","newText":"bad"},
+        {"oldText":"le","newText":"bad"}
+    ]))
+    .is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "ﬁle");
+}
+
+#[test]
 fn local_file_urls_round_trip_and_reject_remote_or_ambiguous_paths() {
     let p = Project::open();
     let folder = p.0.to_str().unwrap().replace('\\', "/").replace(' ', "%20");
