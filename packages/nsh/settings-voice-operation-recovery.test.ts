@@ -446,7 +446,7 @@ describe('persistent Settings page operation recovery (pure production callbacks
   it('archive restore retains its pending ACK across background and resumes only GET verification with the session directory', async () => {
     let written = false, failRead = false;
     const page = await fixture({ surface: 'archive', props: { page: 'archived-sessions', entity: 'archived', directory: '/route/context' }, respond: async (path, method, body) => {
-      if (method === 'PUT') { expect(body).toEqual({ archivedAt: 0, directory: '/session/own-directory' }); written = true; failRead = true; return {}; }
+      if (method === 'PUT') { expect(body).toEqual({ archivedAt: 0, expectedArchivedAt: 123, directory: '/session/own-directory' }); written = true; failRead = true; return {}; }
       if (failRead) throw new Error('Synthetic restore readback failure');
       if (path.includes('/message?')) return { data: [] };
       return { id: 'archived', location: { directory: '/session/own-directory' }, time: { archived: written ? 0 : 123 } };
@@ -457,6 +457,32 @@ describe('persistent Settings page operation recovery (pure production callbacks
     expect(page.calls.filter(call => call.input.method === 'PUT')).toHaveLength(1);
     expect(page.calls.at(-1)?.input.path).toBe('/api/session/archived?directory=%2Fsession%2Fown-directory');
     page.dispose();
+  });
+
+  it('restores a re-archived session only after its new timestamp is displayed and explicitly selected', async () => {
+    const directory = '/session/own-directory';
+    let archived = 123;
+    const writes: unknown[] = [];
+    const page = await fixture({ surface: 'archive', props: { page: 'archived-sessions', entity: 'archived', directory: '/route/context' }, respond: async (path, method, body) => {
+      if (path.includes('/message?')) return { data: [] };
+      const session = () => ({ id: 'archived', location: { directory }, time: { archived } });
+      if (method !== 'PUT') return session();
+      writes.push(body);
+      if ((body as { expectedArchivedAt: number }).expectedArchivedAt !== archived) throw Object.assign(new Error('session archive changed'), { status: 409 });
+      archived = 0;
+      return { session: session() };
+    } });
+    try {
+      archived = 456;
+      press(page, 'settings.gcode.archivedSessions.actions.restore'); await flush();
+      expect(archived).toBe(456);
+      await page.suspend(); await page.resume();
+      expect(writes).toEqual([{ directory, expectedArchivedAt: 123, archivedAt: 0 }]);
+      press(page, 'settings.gcode.archivedSessions.actions.restore'); await flush();
+      expect(writes).toHaveLength(2);
+      expect(writes[1]).toEqual({ directory, expectedArchivedAt: 456, archivedAt: 0 });
+      expect(archived).toBe(0);
+    } finally { page.dispose(); }
   });
 
   it('project setup retains command row identities and dirty fields without scheduling a write during foreground recovery', async () => {

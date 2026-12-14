@@ -268,7 +268,7 @@ describe('Settings constructor-captured request migration', () => {
     expect(back).not.toHaveBeenCalled();
     page.button('settings.gcode.archivedSessions.actions.restore')(); await flush();
     const writes = page.calls.filter(call => call.method !== 'GET');
-    expect(writes).toEqual([{ scope: page.scope(), path: '/api/gcode/sessions/archived/archive', method: 'PUT', body: { archivedAt: 0, directory: '/session/own-directory' } }]);
+    expect(writes).toEqual([{ scope: page.scope(), path: '/api/gcode/sessions/archived/archive', method: 'PUT', body: { archivedAt: 0, expectedArchivedAt: 123, directory: '/session/own-directory' } }]);
     expect(page.calls.slice(-2).map(call => [call.method, call.path])).toEqual([
       ['GET', '/api/session/archived?directory=%2Fsession%2Fown-directory'],
       ['GET', '/api/session/archived?directory=%2Fsession%2Fown-directory'],

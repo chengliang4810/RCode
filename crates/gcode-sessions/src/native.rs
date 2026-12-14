@@ -487,6 +487,20 @@ impl Repository {
                 session_info(&s)
             }),
             ("PUT", _, "archive") => self.resume(sid).and_then(|mut s| {
+                let cwd = &s.header().cwd;
+                let mismatched = body
+                    .get("directory")
+                    .is_some_and(|value| value.as_str().map(Path::new) != Some(cwd.as_path()))
+                    || url::form_urlencoded::parse(q.as_bytes()).any(|(key, value)| {
+                        matches!(key.as_ref(), "directory" | "location[directory]")
+                            && Path::new(value.as_ref()) != cwd
+                    });
+                if mismatched {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "session directory mismatch",
+                    ));
+                }
                 let parse = |value: &Value| {
                     crate::repository::archive_millis(value).ok_or_else(|| {
                         io::Error::new(io::ErrorKind::InvalidInput, "invalid archive timestamp")

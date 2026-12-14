@@ -41,11 +41,13 @@ function fixture() {
   const failureStatus = new Map<string, number>();
   const deferred = new Map<string, () => void>();
   const chat: { id: string | null } = { id: null };
+  const archiveWrites: unknown[] = [];
   const lane: Lane = {
     current: () => lease.current,
     request: async (url, method = 'GET', body) => {
       const archivedAt = (body as { archivedAt?: number } | undefined)?.archivedAt;
       const label = `${method} ${url.split('?')[0]}${archivedAt === 0 ? ' unarchive' : ''}`;
+      if (url.endsWith('/archive')) archiveWrites.push(body);
       requests.push(label);
       if (deferred.has(label)) {
         await new Promise<void>(resolve => {
@@ -96,7 +98,7 @@ function fixture() {
     { exports, require: (id: string) => imports[id], setTimeout, clearTimeout, Date },
   );
   const visible = () => sessions().filter(row => !row.archivedAt).map(row => row.id).sort();
-  return { ...exports, runtime, chat, sessions, pins, toasts, settings, requests, refreshes, lane, lease, failing, failureStatus, deferred, visible };
+  return { ...exports, archiveWrites, runtime, chat, sessions, pins, toasts, settings, requests, refreshes, lane, lease, failing, failureStatus, deferred, visible };
 }
 
 describe('desktop session archive and delete undo', () => {
@@ -117,6 +119,9 @@ describe('desktop session archive and delete undo', () => {
     expect(f.visible()).toEqual(['a', 'b', 'c']);
     await vi.runAllTimersAsync();
     expect(f.requests).toContain('PUT /api/gcode/sessions/a/archive unarchive');
+    const { directory, archivedAt } = f.archiveWrites[0] as Session;
+    expect(archivedAt).toBeGreaterThan(0);
+    expect(f.archiveWrites).toEqual([{ directory, archivedAt, expectedArchivedAt: 0 }, { directory, archivedAt: 0, expectedArchivedAt: archivedAt }]);
   });
 
   it('advances the active session to the row below, then above, then a new session', async () => {

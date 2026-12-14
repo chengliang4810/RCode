@@ -656,7 +656,13 @@ describe('native projects authority', () => {
     await controller.mutate(root, 'archive');
     expect(controller.undoRows().map(row => row.id).sort()).toEqual(['child', 'grandchild', 'head']);
     expect(controller.sessions()).toEqual([]);
+    const snapshots = new Map(controller.undoRows().map(r => [r.id, r.archivedAt]));
     const start = request.mock.calls.length; await controller.undoArchive();
+    for (const [path, , body] of request.mock.calls.slice(start)) {
+      const stamp = snapshots.get(path.split('/').at(-2)!);
+      expect(stamp).toBeGreaterThan(0);
+      expect(body).toMatchObject({ archivedAt: 0, expectedArchivedAt: stamp });
+    }
     expect(request.mock.calls.slice(start).map(([path]) => path)).toEqual(['/api/gcode/sessions/head/archive', '/api/gcode/sessions/child/archive', '/api/gcode/sessions/grandchild/archive']);
     expect(controller.sessions().map(row => row.id)).toEqual(['head']); expect(controller.undoRows()).toEqual([]);
   });

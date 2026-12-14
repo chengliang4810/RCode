@@ -100,7 +100,7 @@ describe('retained Settings controller lanes', () => {
       return { id: 'session', directory: '/actual/project', time: { archived: archived ? 1 : 0 } };
     });
     const first = archiveWire.capture(), restore = createSettingsArchiveRestore(first.request, first.current);
-    const session = { id: 'session', directory: '/actual/project' };
+    const session = { id: 'session', directory: '/actual/project', time: { archived: 1 } };
     await expect(restore(session)).rejects.toThrow('Synthetic');
     archiveWire.retire(); restore.replaceLane(archiveWire.capture()); await restore(session);
     expect(archiveWire.calls.map(call => call.method)).toEqual(['PUT', 'GET']);

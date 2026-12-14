@@ -699,6 +699,50 @@ fn archived_revert_times_match_list_and_detail_across_restart() -> Result<()> {
 }
 
 #[test]
+fn archive_rejects_wrong_directory_before_mutation_or_notification() -> Result<()> {
+    let scratch = Scratch::create()?;
+    let repo = Repository::open(&scratch.0)?;
+    let session = repo.create(&scratch.0)?;
+    let id = session.header().id.clone();
+    let directory = session.header().cwd.clone();
+    drop(session);
+    let path = format!("/api/gcode/sessions/{id}/archive");
+    let put = |route: &str, body: serde_json::Value| {
+        repo.route_with_events("PUT", route, &body, |_, _| panic!("unexpected event"))
+            .unwrap()
+            .unwrap_err()
+    };
+    let wrong = directory.join("other");
+    assert_eq!(
+        put(&path, json!({"archivedAt":1234,"directory":wrong})).kind(),
+        std::io::ErrorKind::InvalidInput
+    );
+    repo.route(
+        "PUT",
+        &path,
+        &json!({"archivedAt":1234,"directory":directory}),
+    )
+    .unwrap()?;
+    let count = repo.snapshot(&id)?.entries().len();
+    for value in [json!(wrong), json!(null), json!(""), json!(42)] {
+        let body = json!({"archivedAt":0,"expectedArchivedAt":1234,"directory":value});
+        assert_eq!(put(&path, body).to_string(), "session directory mismatch");
+    }
+    for query in ["directory=other", "location[directory]=other"] {
+        let body = json!({"archivedAt":0,"directory":directory});
+        assert_eq!(
+            put(&format!("{path}?{query}"), body).to_string(),
+            "session directory mismatch"
+        );
+    }
+    assert_eq!(repo.snapshot(&id)?.entries().len(), count);
+    let restore = json!({"archivedAt":0,"expectedArchivedAt":1234,"directory":directory});
+    let response = repo.route("PUT", &path, &restore).unwrap()?;
+    assert!(response["session"]["time"]["archived"].is_null());
+    Ok(())
+}
+
+#[test]
 fn archive_millis_survive_rename_restart_and_conditional_restore() -> Result<()> {
     use std::io::ErrorKind;
 

@@ -251,9 +251,10 @@ export function createProjectsController(active: () => boolean = () => true, tra
     } while (cursor);
     return true;
   }
-  const setArchived = async (req: ScopeLaneRequest, row: ProjectSession, archivedAt: number, origin: 'session' | 'worktree') => {
-    const guard = origin === 'worktree' ? { expectedArchivedAt: archivedAt ? 0 : row.archivedAt } : {};
-    const res = record(await req(`/api/gcode/sessions/${encodeURIComponent(row.id)}/archive`, 'PUT', { archivedAt, directory: row.directory, ...guard }));
+  const setArchived = async (req: ScopeLaneRequest, row: ProjectSession, archivedAt: number) => {
+    const expectedArchivedAt = archivedAt ? 0 : row.archivedAt;
+    if (!archivedAt && (!expectedArchivedAt || !Number.isSafeInteger(expectedArchivedAt) || expectedArchivedAt < 0)) throw new Error('Invalid archive timestamp');
+    const res = record(await req(`/api/gcode/sessions/${encodeURIComponent(row.id)}/archive`, 'PUT', { archivedAt, directory: row.directory, expectedArchivedAt }));
     if (archivedAt > 0 && record(res.session).id !== row.id) throw new Error('Invalid archive response');
     return sessionFrom(res.session, row.directory);
   };
@@ -422,10 +423,13 @@ export function createProjectsController(active: () => boolean = () => true, tra
       if (row.archived) continue;
       const archivedAt = Date.now();
       try {
-        const confirmed = await setArchived(lane.request, row, archivedAt, origin);
+        const confirmed = await setArchived(lane.request, row, archivedAt);
         if (!confirmed.archived || normalizePath(confirmed.directory) !== normalizePath(row.directory) ||
             (origin === 'worktree' && confirmed.archivedAt !== archivedAt)) throw new Error('Session archive was not confirmed');
-        if (valid()) { archived.push(row); onArchived({ ...row, archived: true, archivedAt: confirmed.archivedAt }); removeRows(new Set([row.id])); }
+        if (valid()) {
+          const snapshot = { ...row, archived: true, archivedAt: confirmed.archivedAt };
+          archived.push(snapshot); onArchived(snapshot); removeRows(new Set([row.id]));
+        }
       } catch (f) {
         failures.push(f);
         const status = Number(record(f).status);
@@ -472,7 +476,7 @@ export function createProjectsController(active: () => boolean = () => true, tra
     for (const row of [...byID.values()].sort((a, b) => depth(a) - depth(b))) {
       if (!valid()) return; if (row.parentID && unresolved.has(row.parentID)) continue;
       try {
-        const restored = await setArchived(req, row, 0, origin);
+        const restored = await setArchived(req, row, 0);
         if (restored.id !== row.id || restored.archived || normalizePath(restored.directory) !== normalizePath(row.directory)) throw new Error('Invalid unarchive response');
         if (!valid()) return;
         catalogRev++; upsertBucket(restored); unresolved.delete(row.id);

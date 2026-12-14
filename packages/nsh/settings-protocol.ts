@@ -34,13 +34,14 @@ export function visibleArchivedSettingsSession(value: Row): boolean {
 
 export function createSettingsArchiveRestore(send: SettingsRequest, current: () => boolean) {
   const transport = createSettingsLaneOwner(send, current);
-  const pending = new Set<string>(), flights = new Map<string, object>();
+  const pending = new Map<string, number>(), flights = new Map<string, object>();
   const dirOf = (session: Row) => asRecord(session.location).directory || session.directory;
   const restore = async (session: Row): Promise<void> => {
     const lane = transport.capture();
     if (!lane?.current()) throw new Error('Runtime changed');
     const id = session.id, directory = dirOf(session);
     if (typeof id !== 'string' || !id.trim() || typeof directory !== 'string' || !directory.trim()) throw new Error('Invalid archived session identity');
+    const expectedArchivedAt = asRecord(session.time).archived ?? session.archivedAt;
     const key = JSON.stringify([id, directory]);
     if (flights.has(key)) throw new Error('Archive restore already pending');
     const flight = {}; flights.set(key, flight);
@@ -52,9 +53,12 @@ export function createSettingsArchiveRestore(send: SettingsRequest, current: () 
       return !(typeof archived === 'number' && archived > 0);
     };
     try {
-      if (!pending.has(key)) {
-        pending.add(key);
-        const response = await lane.request(`/api/gcode/sessions/${encodeURIComponent(id)}/archive`, 'PUT', { archivedAt: 0, directory });
+      const previous = pending.get(key);
+      const archived = typeof expectedArchivedAt === 'number' && Number.isSafeInteger(expectedArchivedAt) && expectedArchivedAt > 0;
+      if (!archived && previous === undefined) throw new Error('Invalid archive timestamp');
+      if (archived && previous !== expectedArchivedAt) {
+        pending.set(key, expectedArchivedAt);
+        const response = await lane.request(`/api/gcode/sessions/${encodeURIComponent(id)}/archive`, 'PUT', { archivedAt: 0, directory, expectedArchivedAt });
         if (!lane.current()) throw new Error('Runtime changed');
         const value = asRecord(response).session;
         if (value !== undefined && verify(value)) { pending.delete(key); return; }

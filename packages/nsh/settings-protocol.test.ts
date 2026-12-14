@@ -54,20 +54,20 @@ describe('native settings wire contracts', () => {
 describe('settings write lifecycle', () => {
   it('restores through the Host archive authority with directory and validates the returned session', async () => {
     const send = vi.fn().mockResolvedValue({ session: { id: 'session/a', directory: '/work tree', time: { created: 1 }, metadata: { gcode: { archive: { archivedAt: 0 } } } } });
-    await createSettingsArchiveRestore(send, () => true)({ id: 'session/a', directory: '/work tree' });
-    expect(send.mock.calls).toEqual([['/api/gcode/sessions/session%2Fa/archive', 'PUT', { archivedAt: 0, directory: '/work tree' }]]);
+    await createSettingsArchiveRestore(send, () => true)({ id: 'session/a', directory: '/work tree', time: { archived: 99 } });
+    expect(send.mock.calls).toEqual([['/api/gcode/sessions/session%2Fa/archive', 'PUT', { archivedAt: 0, directory: '/work tree', expectedArchivedAt: 99 }]]);
   });
   it('does not report a wrong identity or still archived response as restored', async () => {
     const send = vi.fn().mockResolvedValue({ session: { id: 'other', directory: '/work', time: { archived: 1 } } });
-    await expect(createSettingsArchiveRestore(send, () => true)({ id: 'session', directory: '/work' })).rejects.toThrow();
+    await expect(createSettingsArchiveRestore(send, () => true)({ id: 'session', directory: '/work', archivedAt: 99 })).rejects.toThrow();
   });
   it('after acknowledged malformed response retries only the authoritative read, never the accepted PUT', async () => {
     const send = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ data: { id: 'session', location: { directory: '/work' }, time: { created: 1 } } });
     const restore = createSettingsArchiveRestore(send, () => true);
-    await expect(restore({ id: 'session', location: { directory: '/work' } })).rejects.toThrow('offline');
-    await restore({ id: 'session', location: { directory: '/work' } });
+    await expect(restore({ id: 'session', location: { directory: '/work' }, time: { archived: 99 } })).rejects.toThrow('offline');
+    await restore({ id: 'session', location: { directory: '/work' }, time: { archived: 99 } });
     expect(send.mock.calls).toEqual([
-      ['/api/gcode/sessions/session/archive', 'PUT', { archivedAt: 0, directory: '/work' }],
+      ['/api/gcode/sessions/session/archive', 'PUT', { archivedAt: 0, directory: '/work', expectedArchivedAt: 99 }],
       ['/api/session/session?directory=%2Fwork'],
       ['/api/session/session?directory=%2Fwork'],
     ]);
@@ -75,10 +75,10 @@ describe('settings write lifecycle', () => {
   it('reconciles a lost write response without sending a second restore', async () => {
     const send = vi.fn().mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce({ id: 'session', directory: '/work', time: { archived: 0 } });
     const restore = createSettingsArchiveRestore(send, () => true);
-    await expect(restore({ id: 'session', directory: '/work' })).rejects.toThrow('response lost');
-    await restore({ id: 'session', directory: '/work' });
+    await expect(restore({ id: 'session', directory: '/work', archivedAt: 99 })).rejects.toThrow('response lost');
+    await restore({ id: 'session', directory: '/work', archivedAt: 99 });
     expect(send.mock.calls).toEqual([
-      ['/api/gcode/sessions/session/archive', 'PUT', { archivedAt: 0, directory: '/work' }],
+      ['/api/gcode/sessions/session/archive', 'PUT', { archivedAt: 0, directory: '/work', expectedArchivedAt: 99 }],
       ['/api/session/session?directory=%2Fwork'],
     ]);
   });
@@ -86,7 +86,7 @@ describe('settings write lifecycle', () => {
     const send = vi.fn().mockRejectedValueOnce(new Error('response lost'))
       .mockResolvedValueOnce({ id: 'session', directory: '/work', time: { archived: 99 } })
       .mockResolvedValueOnce({ session: { id: 'session', directory: '/work', time: { archived: 0 } } });
-    const restore = createSettingsArchiveRestore(send, () => true), session = { id: 'session', directory: '/work' };
+    const restore = createSettingsArchiveRestore(send, () => true), session = { id: 'session', directory: '/work', archivedAt: 99 };
     await expect(restore(session)).rejects.toThrow('response lost');
     await expect(restore(session)).rejects.toThrow('still archived');
     await restore(session);
@@ -97,17 +97,20 @@ describe('settings write lifecycle', () => {
     { id: 'session', directory: '/work', time: { archived: '0' } },
     { id: 'session', directory: '/work', time: { archived: -1 } },
   ])('rejects inconsistent restored authority %j', async response => {
-    await expect(createSettingsArchiveRestore(vi.fn().mockResolvedValue({ session: response }), () => true)({ id: 'session', directory: '/work' })).rejects.toThrow();
+    await expect(createSettingsArchiveRestore(vi.fn().mockResolvedValue({ session: response }), () => true)({ id: 'session', directory: '/work', archivedAt: 99 })).rejects.toThrow();
   });
   it('does not start restore without identity and directory authority', async () => {
     const send = vi.fn(), restore = createSettingsArchiveRestore(send, () => true);
     await expect(restore({ id: 'session' })).rejects.toThrow('identity');
+    for (const archived of [undefined, null, 0, -1, 1.5, '99']) {
+      await expect(restore({ id: 'session', directory: '/work', time: { archived } })).rejects.toThrow('timestamp');
+    }
     expect(send).not.toHaveBeenCalled();
   });
   it('rejects concurrent restore and a late response after Host retirement', async () => {
     let current = true, resolve!: (value: unknown) => void;
     const send = vi.fn(() => new Promise(done => { resolve = done; }));
-    const restore = createSettingsArchiveRestore(send, () => current), session = { id: 'session', directory: '/work' };
+    const restore = createSettingsArchiveRestore(send, () => current), session = { id: 'session', directory: '/work', archivedAt: 99 };
     const flight = restore(session);
     await expect(restore(session)).rejects.toThrow('pending');
     current = false; resolve({ session: { ...session, time: { archived: 0 } } });

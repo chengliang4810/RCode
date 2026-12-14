@@ -133,8 +133,11 @@ export function openDesktopSessionAfterArchive(removedIds: ReadonlySet<string>):
 
 const refreshQuietly = () => { void refresh()?.catch(() => {}); };
 
-const writeArchive = (lane: MutationLane, row: Session, archivedAt: number) =>
-  lane.request(`/api/gcode/sessions/${encodeURIComponent(row.id)}/archive`, 'PUT', { directory: row.directory, archivedAt });
+const writeArchive = async (lane: MutationLane, row: Session, archivedAt: number) => {
+  const expectedArchivedAt = archivedAt ? 0 : row.archivedAt;
+  if (!archivedAt && (!expectedArchivedAt || !Number.isSafeInteger(expectedArchivedAt) || expectedArchivedAt < 0)) throw new Error('Invalid archive timestamp');
+  return lane.request(`/api/gcode/sessions/${encodeURIComponent(row.id)}/archive`, 'PUT', { directory: row.directory, archivedAt, expectedArchivedAt });
+};
 
 const writeSettle = (lane: MutationLane, id: string, settled: boolean) =>
   lane.request(`/api/gcode/session-index/session/${encodeURIComponent(id)}/settle`, settled ? 'POST' : 'DELETE');
@@ -212,7 +215,7 @@ export async function archiveDesktopSessions(
     const merged = previous && previous.lane === lane && previous.deadline > Date.now() ? previous : null;
     const batch: ArchiveBatch = {
       ...scope,
-      rows: [...(merged?.rows.filter(row => !done.some(next => next.id === row.id)) ?? []), ...done],
+      rows: [...(merged?.rows.filter(row => !done.some(next => next.id === row.id)) ?? []), ...done.map(row => ({ ...row, archivedAt }))],
       settledIds: new Set([...(merged?.settledIds ?? []), ...(settled && settleId ? [settleId] : [])]),
       deadline: Date.now() + DESKTOP_SESSION_UNDO_MS,
     };
