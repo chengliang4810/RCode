@@ -80,6 +80,9 @@ pub fn request_prompt<'a>(
     }
     let cwd = crate::xml(&cwd.to_string_lossy().replace('\\', "/"));
     prompt.push_str(&format!("\n\n<cwd>\n{cwd}\n</cwd>"));
+    if custom.is_empty() {
+        prompt.push_str("\nHonor explicit user limits on tool use. When tools are disallowed, answer only from the conversation or explain what is unknown.");
+    }
     prompt
 }
 

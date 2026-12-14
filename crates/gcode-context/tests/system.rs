@@ -1,4 +1,4 @@
-use gcode_context::{system_prompt, system_prompt_for};
+use gcode_context::{request_prompt, system_prompt, system_prompt_for};
 use std::path::Path;
 
 #[test]
@@ -38,7 +38,28 @@ Additional tools may be available.
 
 <cwd>
 workspace/测试 path
-</cwd>"));
+</cwd>
+Honor explicit user limits on tool use. When tools are disallowed, answer only from the conversation or explain what is unknown."));
+}
+
+#[test]
+fn tool_limits_belong_only_to_the_default_instructions() {
+    let cwd = Path::new("workspace");
+    let disabled = system_prompt_for(cwd, |_| false);
+    assert!(disabled.contains("<tools>\n(none)\n</tools>"));
+    assert!(disabled.ends_with("</cwd>\nHonor explicit user limits on tool use. When tools are disallowed, answer only from the conversation or explain what is unknown."));
+    let custom = request_prompt(
+        cwd,
+        "Custom instructions",
+        "",
+        "Project context",
+        None,
+        ["read"],
+    );
+    assert_eq!(
+        custom,
+        "Custom instructions\n\nProject context\n\n<cwd>\nworkspace\n</cwd>"
+    );
 }
 
 #[test]
