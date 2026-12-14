@@ -15,6 +15,16 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
         .save(config, Credential::Clear)
         .map_err(io::Error::other)?;
     let app = Arc::new(app);
+    fs::write(
+        project.0.join(".gcode/settings.json"),
+        json!({
+            "responseStyleEnabled": true,
+            "responseStylePreset": "custom",
+            "responseStyleCustomInstructions": "obsolete instructions",
+            "summaryProviderID": "obsolete",
+            "summaryModelID": "obsolete"
+        }).to_string(),
+    )?;
     let session = app.sessions.create(&project.0)?;
     let id = session.header().id.clone();
     let file = session.path().to_path_buf();
@@ -32,7 +42,8 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
     )
     .await
     .unwrap()?;
-    let (main, _) = receive(&listener)?;
+    let (main, request) = receive(&listener)?;
+    assert!(!request["messages"].to_string().contains("obsolete instructions"));
     let before = fs::read(&file)?;
     let route = format!("/api/session/{id}/generate?directory=project");
     for (path, body) in [
@@ -40,10 +51,6 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
         (
             "/api/small-model/generate",
             json!({"purpose":"commit","prompt":"Summarize diff","system":"Commit","directory":project.0,"preferredProviderID":"connection","preferredModelID":"vendor/model"}),
-        ),
-        (
-            "/api/small-model/test",
-            json!({"mode":"provider","providerID":"connection","modelID":"vendor/model"}),
         ),
     ] {
         let owner = app.clone();
@@ -55,6 +62,7 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
             );
         let (socket, request) = receive(&listener)?;
         assert!(request.get("tools").is_none());
+        assert!(!request["messages"].to_string().contains("obsolete instructions"));
         assert_eq!(
             request["messages"]
                 .to_string()
@@ -64,7 +72,7 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
         assert!(app.models().is_ok());
         respond(socket, json!({"content":"Done"}))?;
         let reply = task.await.unwrap()?;
-        assert!(reply["text"] == "Done" || reply["ok"] == true);
+        assert_eq!(reply["text"], "Done");
         assert!(app.running(&id)?.is_some());
         assert_eq!(fs::read(&file)?, before);
     }
@@ -88,10 +96,10 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
         .usage_request("GET", "/api/usage/analytics?range=all")
         .unwrap()?;
     let summary = &analytics["summary"];
-    assert_eq!(summary["totalTokens"], 60);
+    assert_eq!(summary["totalTokens"], 45);
     assert_eq!(summary["sessions"], 1);
-    assert_eq!(summary["turns"], 4);
-    assert!((summary["costUsd"].as_f64().unwrap() - 0.00016).abs() < 1e-12);
+    assert_eq!(summary["turns"], 3);
+    assert!((summary["costUsd"].as_f64().unwrap() - 0.00012).abs() < 1e-12);
     let log = fs::read_to_string(project.0.join(".gcode/generation-usage.jsonl"))?;
     assert!(!log.contains("question") && !log.contains("Done"));
     assert!(restarted
@@ -123,7 +131,7 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn summary_probe_uses_default_model_only_for_an_empty_pair() -> io::Result<()> {
+async fn generation_prefers_conversation_model_over_saved_defaults() -> io::Result<()> {
     let (_project, app, listener) = Project::open()?;
     let mut connection = app.models()?.connections().next().unwrap().clone();
     let mut selected = connection.models[0].clone();
@@ -133,30 +141,19 @@ async fn summary_probe_uses_default_model_only_for_an_empty_pair() -> io::Result
         .save(connection, Credential::Clear)
         .map_err(io::Error::other)?;
     app.settings("PUT", &json!({"defaultModel":"connection/vendor/selected"}))?;
-    let route = "/api/small-model/test";
-    for body in [
-        json!({"providerID":"connection","modelID":""}),
-        json!({"providerID":"","modelID":"vendor/model"}),
-        json!({}),
-    ] {
-        assert!(app
-            .generate_request("POST", route, &body)
-            .await
-            .unwrap()
-            .is_err());
-    }
+    let route = "/api/small-model/generate";
     let task = tokio::spawn(async move {
         app.generate_request(
             "POST",
             route,
-            &json!({"mode":"provider","providerID":"","modelID":""}),
+            &json!({"prompt":"Summarize","preferredProviderID":"connection","preferredModelID":"vendor/model"}),
         )
         .await
         .unwrap()
     });
     let (socket, request) = common::receive_json(&listener)?;
-    assert_eq!(request["model"], "vendor/selected");
+    assert_eq!(request["model"], "vendor/model");
     respond(socket, json!({"content":"OK"}))?;
-    assert_eq!(task.await.unwrap()?["ok"], true);
+    assert_eq!(task.await.unwrap()?["text"], "OK");
     Ok(())
 }

@@ -3,21 +3,21 @@ import { createChangesReader } from './chat-changes-model';
 import { createChangesDraft, createChangesGeneration } from './chat-changes-generation';
 
 const snapshot = { isClean: false, files: [{ path: 'a.ts', index: 'M', working_dir: 'M' }] };
-test('explicit generation uses Host prompts, staged paths and structured subject/highlights; insert consumes highlights once', async () => {
+test('explicit generation uses fixed instructions, staged paths and structured subject/highlights; insert consumes highlights once', async () => {
   const reader = createChangesReader({ kind: 'workspace', directory: '/fixture' }, async () => snapshot); await reader.refresh();
   const calls: Array<[string, string | undefined, unknown]> = [];
   const generation = createChangesGeneration(reader, async (path, method, body) => {
     calls.push([path, method, body]);
-    if (path === '/api/magic-prompts') return { version: 1, overrides: { 'git.commit.generate.visible': 'custom system' } };
     if (path.includes('/diff?')) return { diff: path.endsWith('staged=true') ? '+material' : '+private working copy' };
     return { text: '```json\n{"subject":" fix: exact ","highlights":[" one ","",4,"two"]}\n```' };
   });
   expect(calls).toEqual([]);
   expect(await generation.generate()).toBe(true);
   expect(generation.state()).toMatchObject({ message: 'fix: exact', highlights: ['one', 'two'], pending: false });
+  expect(calls.some(([path]) => path === '/api/magic-prompts')).toBe(false);
   const request = calls.find(([path]) => path === '/api/small-model/generate');
   expect(request?.[1]).toBe('POST');
-  expect(request?.[2]).toMatchObject({ purpose: 'commit', directory: '/fixture', system: 'custom system' });
+  expect(request?.[2]).toMatchObject({ purpose: 'commit', directory: '/fixture', system: expect.stringContaining('Conventional Commits') });
   expect(calls.filter(([path]) => path.includes('/diff?')).map(([path]) => path)).toEqual(['/api/git/diff?directory=%2Ffixture&path=a.ts&staged=true']);
   expect(String((request?.[2] as { prompt: string }).prompt)).not.toContain('private working copy');
   expect(String((request?.[2] as { prompt: string }).prompt)).toContain('Diff budget: included 1 of 1');
@@ -29,7 +29,7 @@ test('late generation cannot replace an edited draft, closed owner or changed st
   let resolve!: (value: unknown) => void;
   let files = snapshot.files, active = true;
   const reader = createChangesReader({ kind: 'workspace', directory: '/fixture' }, async () => ({ ...snapshot, files }), () => active); await reader.refresh();
-  const generation = createChangesGeneration(reader, async path => path === '/api/magic-prompts' ? { version: 1, overrides: {} } : path.includes('/diff?') ? { diff: '+x' } : new Promise(done => { resolve = done; }));
+  const generation = createChangesGeneration(reader, async path => path.includes('/diff?') ? { diff: '+x' } : new Promise(done => { resolve = done; }));
   const pending = generation.generate();
   await new Promise(done => setImmediate(done));
   generation.edit('new draft'); resolve({ text: '{"subject":"old"}' }); await pending;
@@ -52,7 +52,6 @@ test('history refuses generation and read/config failure never dispatches paid P
   for (const result of [undefined, {}, { diff: ' ' }, { diff: '+'.repeat(120001) }]) {
     const unreadable = createChangesGeneration(reader, async (path, method) => {
       if (method === 'POST') posts++;
-      if (path === '/api/magic-prompts') return { version: 1, overrides: {} };
       if (!result) throw new Error('missing patch');
       return result;
     });
@@ -69,7 +68,6 @@ test('only a small-model 404 falls back to the captured session.generate contrac
   const posts: Array<[string, unknown]> = [];
   let status = 404;
   const generation = createChangesGeneration(reader, async (path, method, body) => {
-    if (path === '/api/magic-prompts') return { version: 1, overrides: {} };
     if (path.includes('/diff?')) return { diff: '+material' };
     if (method === 'POST') posts.push([path, body]);
     if (path === '/api/small-model/generate') throw Object.assign(new Error('unavailable'), { status });
@@ -88,7 +86,6 @@ test('material preparation bounds HTTP concurrency and labels omitted/truncated 
   const reader = createChangesReader({ kind: 'workspace', directory: '/fixture' }, async () => ({ isClean: false, files: Array.from({ length: 32 }, (_, i) => ({ path: `file-${i}.ts`, index: 'M', working_dir: ' ' })) })); await reader.refresh();
   let active = 0, max = 0, reads = 0, material = '';
   const generation = createChangesGeneration(reader, async (path, _, body) => {
-    if (path === '/api/magic-prompts') return { version: 1, overrides: {} };
     if (path.includes('/diff?')) {
       reads++; active++; max = Math.max(max, active); await Promise.resolve(); active--;
       return { diff: '+fixture' };
@@ -104,7 +101,6 @@ test('directory changes during a 404 response never retarget the captured aside 
   const reader = createChangesReader(source, async () => snapshot); await reader.refresh();
   const posts: string[] = [];
   const generation = createChangesGeneration(reader, async (path, method) => {
-    if (path === '/api/magic-prompts') return { version: 1, overrides: {} };
     if (path.includes('/diff?')) return { diff: '+material' };
     if (method === 'POST') posts.push(path);
     source.directory = '/other-worktree'; throw Object.assign(new Error('unavailable'), { status: 404 });
@@ -118,7 +114,7 @@ test('edit revision belongs to shared draft: another binding edit rejects a gene
   const reader = createChangesReader({ kind: 'workspace', directory: '/fixture' }, async () => snapshot); await reader.refresh();
   const draft = createChangesDraft();
   let resolve!: (value: unknown) => void;
-  const call = async (path: string) => path === '/api/magic-prompts' ? { version: 1, overrides: {} } : path.includes('/diff?') ? { diff: '+material' } : new Promise(done => { resolve = done; });
+  const call = async (path: string) => path.includes('/diff?') ? { diff: '+material' } : new Promise(done => { resolve = done; });
   const first = createChangesGeneration(reader, call, () => true, () => {}, () => ({}), draft);
   const second = createChangesGeneration(reader, call, () => true, () => {}, () => ({}), draft);
   first.edit('initial'); const revision = draft.revision();

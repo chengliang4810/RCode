@@ -9,7 +9,6 @@ export function createHost() {
     if (input.expectedHost?.hostID !== 'changes-callback-fixture') throw new Error('Missing captured fixture scope');
     if (input.method === 'POST') posts.push(route);
     if (route === '/api/git/status' && input.method === 'GET') { statusReads++; return { status: 200, body: { isClean: false, current: 'fixture-branch', files: [{ path: 'src/a.ts', index: 'M', working_dir: 'M' }, { path: 'src/deep/b.ts', index: ' ', working_dir: 'M' }] } }; }
-    if (route === '/api/magic-prompts') return { status: 200, body: { version: 1, overrides: {} } };
     if (route === '/api/git/remotes') return { status: 200, body: [] };
     if (route === '/api/git/diff') return { status: 200, body: { diff: '@@ -1 +1 @@\n-old\n+fixture material' } };
     if (route === '/api/git/file-diff') return { status: 200, body: { original: 'one\nold\nthree\nfour\nfive\nsix\nseven\neight', modified: 'one\nnew\nthree\nfour\nfive\nsix\nseven\neight', isBinary: false } };

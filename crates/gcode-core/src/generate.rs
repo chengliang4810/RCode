@@ -48,7 +48,7 @@ impl Application {
         }
         let route = path.split('?').next()?;
         let session = match route {
-            "/api/small-model/generate" | "/api/small-model/test" => None,
+            "/api/small-model/generate" => None,
             _ => {
                 let id = route
                     .strip_prefix("/api/session/")?
@@ -59,30 +59,16 @@ impl Application {
                 Some(id)
             }
         };
-        Some(
-            self.generate(session, route == "/api/small-model/test", body)
-                .await,
-        )
+        Some(self.generate(session, body).await)
     }
 
-    async fn generate(&self, session: Option<&str>, test: bool, body: &Value) -> Result<Value> {
+    async fn generate(&self, session: Option<&str>, body: &Value) -> Result<Value> {
         let invalid = || Error::new(ErrorKind::InvalidInput, "invalid generation request");
-        let prompt = if test {
-            "Reply with OK."
-        } else {
-            field(body, "prompt").ok_or_else(invalid)?
-        };
-        let settings = self.settings("GET", &Value::Null)?;
+        let prompt = field(body, "prompt").ok_or_else(invalid)?;
         let mut messages = Vec::new();
         let mut project = field(body, "directory").unwrap_or_default().to_owned();
         let mut effort = None;
-        let mut preferred = if test {
-            match (field(body, "providerID"), field(body, "modelID")) {
-                (Some(provider), Some(model)) => Some((provider.to_owned(), model.to_owned())),
-                (None, None) if body["providerID"] == "" && body["modelID"] == "" => None,
-                _ => return Err(invalid()),
-            }
-        } else if let Some(id) = session {
+        let mut preferred = if let Some(id) = session {
             let snapshot = self.sessions.snapshot(id)?;
             project = snapshot.header().cwd.to_string_lossy().into_owned();
             let branch = snapshot.branch();
@@ -105,12 +91,12 @@ impl Application {
                 _ => None,
             })
         } else {
-            field(&settings, "summaryProviderID")
-                .zip(field(&settings, "summaryModelID"))
-                .or_else(|| field(body, "preferredProviderID").zip(field(body, "preferredModelID")))
+            field(body, "preferredProviderID")
+                .zip(field(body, "preferredModelID"))
                 .map(|(p, m)| (p.to_owned(), m.to_owned()))
         };
         if preferred.is_none() {
+            let settings = self.settings("GET", &Value::Null)?;
             preferred = field(&settings, "defaultModel")
                 .and_then(|s| s.split('#').next()?.split_once('/'))
                 .map(|(p, m)| (p.to_owned(), m.to_owned()));
@@ -169,11 +155,7 @@ impl Application {
                 "invalid generation response",
             ));
         }
-        Ok(if test {
-            json!({"ok":true})
-        } else {
-            json!({"text":response.text})
-        })
+        Ok(json!({"text":response.text}))
     }
 
     fn record_generation(
