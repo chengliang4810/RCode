@@ -136,7 +136,7 @@ async function fixture(options: { covered?: boolean; rootToken?: boolean; legacy
     
     './settings-providers': { SettingsProviders: 'SettingsProviders' },
     './settings-provider-removal': providerRemoval, './shared/contracts/custom-provider-protocol': providerProtocols,
-    './settings-model-draft': modelDraft, './settings-provider-config': providerConfig,
+    './settings-model-draft': modelDraft, './settings-provider-config': providerConfig, './settings-provider-file': { saveProviderFile: async () => 'cancelled' },
     './settings-collections': { SettingsCollection: 'SettingsCollection' },
     './usage-insights': { UsageInsightsPage: 'UsageInsightsPage' }, './settings-archive': { SettingsArchive: 'SettingsArchive' },
     './settings-magic-prompts': { SettingsMagicPrompts: 'SettingsMagicPrompts' }, './settings-projects': { SettingsProjectsPage: 'SettingsProjectsPage' },

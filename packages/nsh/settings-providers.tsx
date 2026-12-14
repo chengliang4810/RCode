@@ -4,7 +4,7 @@ import { Button, Input } from 'nsh/base';
 import { Icon } from './Icon';
 import { nativeDensity } from './appearance';
 import { NativeModelLogo } from './chat-identity';
-import { native } from './runtime';
+import { saveProviderFile } from './settings-provider-file';
 import { editProviderConfig, exportProviderJSON, importProviderJSON, providerJSONLimit } from './settings-provider-config';
 import { NativeProviderLogo, providerLogoIDs } from './provider-logo';
 import { NativeSheet as Sheet } from './native-sheet';
@@ -93,6 +93,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
   const inForm = () => isCreating() || s.configEditing();
   const keepKey = () => s.configEditing() && s.hasKey() && !s.clearKey() && !s.apiKey().trim();
   let originals = new Map<string, ModelDraft>();
+  const logoID = (row: Row | undefined, id: string) => text(row?.logo) || (id?.startsWith('custom-') && text(row?.name)) || id;
   const creationID = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   let creationAttempted = false;
   const initOp = state.operation();
@@ -347,9 +348,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
       if (!op.current()) return;
       const content = exportProviderJSON(result, id);
       if (file) {
-        const saved = await native<{ saved?: boolean; cancelled?: boolean }>('desktop.saveFile', { filename: 'provider.json', content }, { timeout: 0 });
-        if (saved?.cancelled) return;
-        if (!saved?.saved) throw new Error();
+        if (await saveProviderFile(content) === 'cancelled') return;
       } else await Clipboard.writeText(content);
       if (op.current()) state.notice.set(t(file ? 'filesView.editor.saved' : 'settings.remoteInstances.clientAuth.actions.copied'));
     } catch { throw new Error(t('settings.providers.custom.exportFailed')); }
@@ -434,7 +433,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
           onPress={() => props.onOpen({ page: 'providers', entity: id() })}
         >
           <View class="flex-row items-center min-w-0" style={{ ...nativeDensity().settings.row, ...nativeDensity().settings.rowColumns }}>
-            <NativeProviderLogo providerID={text(prov().logo) || id()} size={28} />
+            <NativeProviderLogo providerID={logoID(prov(), id())} size={28} />
             <View class="flex-1 min-w-0" style={{ gap: nativeDensity().settings.rowCopy.gap }}>
               <Text style={{ ...settingsType('label'), color: mp().label, numberOfLines: 1, textOverflow: 'ellipsis' }}>
                 {name()}
@@ -573,7 +572,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
         hoverStyle={{ backgroundColor: selected() ? desktopGlassActiveFill() : desktopGlassHoverFill() }}
         activeStyle={DESKTOP_BUTTON_ACTIVE_STYLE}
       >
-        <NativeProviderLogo providerID={text(prov().logo) || id()} size={20} />
+        <NativeProviderLogo providerID={logoID(prov(), id())} size={20} />
         <View class="flex-1 min-w-0" style={{ gap: 1 }}>
           <Text style={{ fontSize: 13, fontWeight: selected() ? '500' : '400', lineHeight: 18, color: p().foreground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
             {name()}
@@ -915,7 +914,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     <If when={isDetailMode() && !s.configEditing() && !!currentProvider() && !s.editing() && !isDesktop()}>
       {/* Provider Identity Header */}
       <View testID="settings-provider-identity" class="flex-row items-center min-w-0" style={{ gap: 12, paddingHorizontal: 4 }}>
-        <NativeProviderLogo providerID={text(currentProvider()?.logo) || props.entity!} size={38} />
+        <NativeProviderLogo providerID={logoID(currentProvider(), props.entity!)} size={38} />
         <View class="flex-1 min-w-0" style={{ gap: 2 }}>
           <Text style={{ fontSize: 18, fontWeight: '600', lineHeight: 24, color: mp().label, numberOfLines: 1, textOverflow: 'ellipsis' }}>
             {text(currentProvider()?.name) || props.entity}
@@ -974,7 +973,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
       <View style={{ gap: 20 }}>
           {/* Provider Identity Header (aligned with Electron ProvidersPage) */}
           <View class="flex-row items-center min-w-0" style={{ gap: 12 }}>
-            <NativeProviderLogo providerID={text(currentProvider()?.logo) || props.entity!} size={38} />
+            <NativeProviderLogo providerID={logoID(currentProvider(), props.entity!)} size={38} />
             <View class="flex-1 min-w-0" style={{ gap: 2 }}>
               <Text style={{ fontSize: 17, fontWeight: '600', color: p().foreground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
                 {text(currentProvider()?.name) || props.entity}

@@ -44,7 +44,6 @@ function fixture(options?: { desktop?: boolean }) {
   };
   const captureHostOperation = () => { const captured = generation(); return { generation: captured, scope: { hostID: 'synthetic', lease: String(captured) }, current: () => captured === generation() && foreground(), request }; };
   const modules: Record<string, unknown> = {
-    './runtime': { native: async () => ({ cancelled: true }) },
     './appearance': { nativeDensity: () => nativeLayoutDensity(), nativeAppearance: { current: () => null } },
     './shared/lib/theme/themes': { getDefaultTheme },
     nsh: { signal, effect, untracked, cleanup() {}, Keyboard: { dismiss() {} }, colorScheme: () => 'light', token: () => 'synthetic-color', lifecycle: () => foreground() ? 'active' : 'inactive', platform: { os: options?.desktop ? 'macos' : 'ios', desktop: options?.desktop === true }, Scroll: 'Scroll', Text: 'Text', View: 'View' },
@@ -58,7 +57,7 @@ function fixture(options?: { desktop?: boolean }) {
     './navigation-inset': { androidNavigationHeaderTopInset: () => 0 },
     './settings-search-core': { createSettingsTargetNavigation: () => ({ onScroll() {}, reveal() {} }) },
     './shared/contracts/custom-provider-protocol': custom, './settings-provider-removal': removal,
-    './settings-model-draft': modelDraft, './settings-provider-config': providerConfig,
+    './settings-model-draft': modelDraft, './settings-provider-config': providerConfig, './settings-provider-file': { saveProviderFile: async () => 'cancelled' },
     './provider-logo': { NativeProviderLogo: 'NativeProviderLogo', providerLogoIDs: ['openai', 'deepseek'] },
     './chat-identity': { NativeModelLogo: 'NativeModelLogo' },
     './desktop-theme': {
