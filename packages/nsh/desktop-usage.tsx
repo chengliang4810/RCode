@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, Image, keymap, locale, platform, reduceMotion, Scroll, signal, Text, untracked, View, windowSize, type JSX, type ScrollRef, type TextStyle, type ViewStyle } from 'nsh';
 import { Button, Popover } from 'nsh/base';
-import { buildModelProviderIndex, resolveUsageSeriesSwatch, type UsageSeriesColorInput } from './shared/lib/usage/seriesColors';
+import { buildModelProviderIndex, modelSeriesKey, resolveUsageSeriesSwatch, type UsageSeriesColorInput } from './shared/lib/usage/seriesColors';
 import type {
   UsageAnalyticsBucket,
   UsageAnalyticsCurrency,
@@ -1455,20 +1455,20 @@ export function DesktopUsageView() {
   const spendShare = (value: number) => hasSpendShares(s.analytics()?.summary) ? value : null;
   const modelRows = computed<readonly RankRow[]>(() =>
     (s.analytics()?.models ?? []).slice(0, 8).map((row) => {
-      const selected = s.model() === row.id;
+      const selected = s.model() === row.id && s.modelProvider() === row.providerId;
       const cacheDenom = row.inputTokens + row.cacheReadTokens + (row.cacheWriteTokens ?? 0);
       const cacheHit = cacheDenom > 0 ? Math.round((row.cacheReadTokens / cacheDenom) * 100) : 0;
       return {
-        key: `${row.providerId}:${row.id}`,
+        key: modelSeriesKey(row),
         title: row.label,
         subtitle: `${row.providerLabel} · ${formatInt(row.turns)} ${t('usageInsights.units.turns')} · ${t('usageInsights.tokens.cacheHit')} ${cacheHit}%`,
         costText: formatCost(row.costUsd, row.unpricedCalls),
         metaText: `${formatInsightsCompact(row.totalTokens)} · ${formatInsightsShare(spendShare(row.share))}`,
         share: spendShare(row.share),
-        barGradient: seriesGradient({ key: row.id, label: row.label, providerId: row.providerId, dimension: 'model' }),
+        barGradient: seriesGradient({ key: modelSeriesKey(row), label: row.label, providerId: row.providerId, dimension: 'model' }),
         providerId: row.providerId,
         selected,
-        onPress: () => { owner.setModel(selected ? null : row.id); triggerReveal(); },
+        onPress: () => { owner.setModel(selected ? null : row); triggerReveal(); },
       };
     }),
   );
@@ -1685,7 +1685,7 @@ export function DesktopUsageView() {
               {/* Active Model Filter Banner */}
               <If when={Boolean(s.model())}>
                 <View style={{ ...ROW_BETWEEN, gap: 10, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, backgroundColor: u().accentBg }}>
-                  <Text style={txt(12, u().accentText)}>{t('usageInsights.filters.modelOnly', { model: s.model() ?? '' })}</Text>
+                  <Text style={txt(12, u().accentText)}>{t('usageInsights.filters.modelOnly', { model: `${s.model()} · ${s.modelProvider()}` })}</Text>
                   <Button
                     testID="desktop-usage-clear-model"
                     style={{ paddingHorizontal: 4, paddingVertical: 2 }}

@@ -324,16 +324,17 @@ export function resolveUsageFallbackIndex(rawKey: string): number {
   return (hash >>> 0) % USAGE_FALLBACK_PALETTES.length;
 }
 
-/** Build a lookup from model ID -> provider ID so `groupBy="model"` chart series match model rows. */
+export function modelSeriesKey(row: Pick<UsageAnalyticsModelRow, 'id' | 'providerId'>): string {
+  return `${row.providerId}:${row.id}`;
+}
+
 export function buildModelProviderIndex(
   models: readonly Pick<UsageAnalyticsModelRow, 'id' | 'providerId'>[] | null | undefined,
 ): ReadonlyMap<string, string> {
   const map = new Map<string, string>();
   if (!models) return map;
   for (const row of models) {
-    if (row.id && row.providerId && !map.has(row.id)) {
-      map.set(row.id, row.providerId);
-    }
+    if (row.id && row.providerId) map.set(modelSeriesKey(row), row.providerId);
   }
   return map;
 }

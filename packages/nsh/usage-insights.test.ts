@@ -1,4 +1,7 @@
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { buildModelProviderIndex } from './shared/lib/usage/seriesColors';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
@@ -126,6 +129,60 @@ function makeAnalytics(costUsd = 14.25): UsageAnalyticsResponse {
 }
 
 describe('NSH usage-insights core & Settings entry', () => {
+  it('keeps same-name models separate in the chart and HTTP filters', async () => {
+    const first = { id: 'shared/v1', providerId: 'first' };
+    const second = { id: 'shared/v1', providerId: 'second' };
+    expect([...buildModelProviderIndex([first, second])]).toEqual([
+      ['first:shared/v1', 'first'], ['second:shared/v1', 'second'],
+    ]);
+    const requests: URLSearchParams[] = [];
+    const server = createServer((req, res) => {
+      requests.push(new URL(req.url!, 'http://127.0.0.1').searchParams);
+      res.end(JSON.stringify(makeAnalytics()));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected loopback address');
+    const controller = createUsageInsightsController({
+      current: () => true,
+      send: async route => (await fetch(`http://127.0.0.1:${address.port}${route}`)).json(),
+    });
+    const check = async (provider: string | null, model: string | null) => {
+      await vi.waitFor(() => {
+        expect(requests.at(-1)?.get('provider')).toBe(provider);
+        expect(requests.at(-1)?.get('model')).toBe(model);
+        expect(controller.state().analyticsRefreshing).toBe(false);
+        expect(controller.state().analyticsLoading).toBe(false);
+        expect(controller.state().analyticsError).toBe(false);
+      });
+    };
+    try {
+      controller.setActive(true);
+      await check(null, null);
+      controller.setModel(first);
+      await check('first', first.id);
+      controller.setModel(second);
+      await check('second', second.id);
+      controller.setModel(null);
+      await check(null, null);
+      controller.setProvider('first');
+      await check('first', null);
+      controller.setModel(first);
+      await check('first', first.id);
+      controller.setModel(null);
+      await check('first', null);
+      controller.setModel(first);
+      await check('first', first.id);
+      controller.setProvider('second');
+      await check('second', null);
+    } finally {
+      controller.dispose();
+      server.close();
+      server.closeAllConnections();
+    }
+  });
+
   it('fetches analytics with filters and preserves prior data when a refresh fails', async () => {
     let failAnalytics = false;
     const requestedPaths: string[] = [];

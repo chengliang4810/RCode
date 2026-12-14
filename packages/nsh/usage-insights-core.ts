@@ -11,7 +11,7 @@ const currencyScale = (usd: number, currency: UsageAnalyticsCurrency, nonNeg = f
 export type UsageOrbTone = 'idle' | 'calm' | 'active' | 'warm' | 'peak';
 export type UsageInsightsState = {
   range: UsageAnalyticsRange; groupBy: UsageAnalyticsGroupBy;
-  provider: string | null; model: string | null; project: string | null;
+  provider: string | null; model: string | null; modelProvider: string | null; project: string | null;
   currency: UsageAnalyticsCurrency;
   analytics: UsageAnalyticsResponse | null; analyticsLoading: boolean; analyticsRefreshing: boolean;
   analyticsError: boolean;
@@ -234,15 +234,15 @@ export function createUsageInsightsController(deps: UsageInsightsDependencies) {
   };
   const initialKey = buildUsageAnalyticsRequestPath({ range: initialRange, groupBy: 'provider', provider: null, model: null, project: null, tzOffsetMinutes: deps.tzOffsetMinutes });
   const [store, setStore] = createStore<UsageInsightsState>({
-    range: initialRange, groupBy: 'provider', provider: null, model: null, project: null,
+    range: initialRange, groupBy: 'provider', provider: null, model: null, modelProvider: null, project: null,
     currency: deps.defaultCurrency ?? 'USD',
     analytics: readAnalytics(initialRange, initialKey), analyticsLoading: false, analyticsRefreshing: false, analyticsError: false,
   });
 
   /** Identifies one analytics answer; the forced-refresh flag does not change what it answers. */
   const analyticsRequestKey = (refresh = false) => {
-    const { range, groupBy, provider, model, project } = setStore.peek();
-    return buildUsageAnalyticsRequestPath({ range, groupBy, provider, model, project, refresh, tzOffsetMinutes: deps.tzOffsetMinutes });
+    const { range, groupBy, provider, model, modelProvider, project } = setStore.peek();
+    return buildUsageAnalyticsRequestPath({ range, groupBy, provider: modelProvider ?? provider, model, project, refresh, tzOffsetMinutes: deps.tzOffsetMinutes });
   };
 
   function publish(patch: Partial<UsageInsightsState>) {
@@ -350,7 +350,7 @@ export function createUsageInsightsController(deps: UsageInsightsDependencies) {
     if (active && nextLane?.current()) void fetchAnalytics(false);
   }
 
-  const updateFilter = (patch: Partial<Pick<UsageInsightsState, 'range' | 'groupBy' | 'provider' | 'model' | 'project'>>) => {
+  const updateFilter = (patch: Partial<Pick<UsageInsightsState, 'range' | 'groupBy' | 'provider' | 'model' | 'modelProvider' | 'project'>>) => {
     const cur = setStore.peek();
     if (Object.entries(patch).every(([k, v]) => cur[k as keyof typeof patch] === v)) return;
     publish(patch);
@@ -363,8 +363,17 @@ export function createUsageInsightsController(deps: UsageInsightsDependencies) {
     store, state: () => setStore.peek(), setActive, seedFromCache, replaceLane, fetchAnalytics,
     refreshAll: () => fetchAnalytics(true),
     setRange: (range: UsageAnalyticsRange) => updateFilter({ range }), setGroupBy: (groupBy: UsageAnalyticsGroupBy) => updateFilter({ groupBy }),
-    setProvider: (provider: string | null) => updateFilter({ provider: provider || null }), setModel: (model: string | null) => updateFilter({ model: model || null }),
-    setProject: (project: string | null) => updateFilter({ project: project || null }), resetFilters: () => updateFilter({ provider: null, model: null, project: null }),
+    setProvider(provider: string | null) {
+      const { modelProvider } = setStore.peek();
+      updateFilter(provider && modelProvider && provider !== modelProvider
+        ? { provider, model: null, modelProvider: null } : { provider: provider || null });
+    },
+    setModel(row: { id: string; providerId: string } | null) {
+      const { provider } = setStore.peek();
+      updateFilter({ model: row?.id ?? null, modelProvider: row?.providerId ?? null,
+        provider: row && provider && provider !== row.providerId ? null : provider });
+    },
+    setProject: (project: string | null) => updateFilter({ project: project || null }), resetFilters: () => updateFilter({ provider: null, model: null, modelProvider: null, project: null }),
     setCurrency: (currency: UsageAnalyticsCurrency) => setField('currency', currency),
     dispose() { disposed = true; active = false; midnight.clear(); unsubscribeToday?.(); backfill.clear(); analyticsClient.clear(); transport.dispose(); },
   };

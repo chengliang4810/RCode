@@ -12,7 +12,7 @@ import { NativeSheet } from './native-sheet';
 import { navigationIconActionClass } from './navigation-actions';
 import { createOuterHeaderCollapse, OuterHeader, OuterHeaderAction } from './outer-header';
 import { outerHeaderContentTop } from './outer-header-core';
-import { buildModelProviderIndex, resolveUsageSeriesSwatch, type UsageSeriesColorInput } from './shared/lib/usage/seriesColors';
+import { buildModelProviderIndex, modelSeriesKey, resolveUsageSeriesSwatch, type UsageSeriesColorInput } from './shared/lib/usage/seriesColors';
 import type { UsageAnalyticsBucket, UsageAnalyticsCurrency, UsageAnalyticsHeatmapCell, UsageAnalyticsRange } from './shared/types/usageAnalytics';
 import type { SettingsCallbacks, SettingsRoute } from './settings';
 import { SettingsPageActions, SettingsSheetLoading, settingsPageContent } from './settings-controls';
@@ -294,7 +294,12 @@ export function UsageInsightsPage(props: SettingsCallbacks & SettingsRoute & { d
   const breakdownRows = computed<BreakdownRow[]>(() => {
     const d = s.analytics(), dim = breakdownDimension(); if (!d) return [];
     const mapRow = (x: { unpricedCalls?: number; label: string; costUsd: number; totalTokens: number; share: number }, extra: Omit<BreakdownRow, 'label' | 'costUsd' | 'tokens' | 'share'>): BreakdownRow => ({ label: x.label, unpricedCalls: x.unpricedCalls, costUsd: x.costUsd, tokens: x.totalTokens, share: hasSpendShares(d.summary) ? x.share : null, ...extra });
-    return dim === 'model' ? d.models.slice(0, 8).map((x) => mapRow(x, { key: `${x.providerId}:${x.id}`, seriesKey: x.id, providerId: x.providerId, selected: s.model() === x.id, disabled: false, onPress: () => owner.setModel(s.model() === x.id ? null : x.id) }))
+    return dim === 'model' ? d.models.slice(0, 8).map((x) => {
+      const selected = s.model() === x.id && s.modelProvider() === x.providerId;
+      const key = modelSeriesKey(x);
+      const label = d.models.some(other => other.id === x.id && other.providerId !== x.providerId) ? `${x.label} · ${x.providerLabel}` : x.label;
+      return mapRow({ ...x, label }, { key, seriesKey: key, providerId: x.providerId, selected, disabled: false, onPress: () => owner.setModel(selected ? null : x) });
+    })
       : dim === 'project' ? d.projects.slice(0, 8).map((x) => mapRow({ ...x, label: x.label || t('usageInsights.leaderboards.unknownProject') }, { key: x.dir || '__unknown__', seriesKey: x.dir || '__unknown__', providerId: null, selected: Boolean(x.dir) && s.project() === x.dir, disabled: !x.dir, onPress: () => { if (x.dir) owner.setProject(s.project() === x.dir ? null : x.dir); } }))
         : d.providers.slice(0, 8).map((x) => mapRow(x, { key: x.id, seriesKey: x.id, providerId: x.id, selected: s.provider() === x.id, disabled: false, onPress: () => owner.setProvider(s.provider() === x.id ? null : x.id) }));
   });
@@ -302,7 +307,7 @@ export function UsageInsightsPage(props: SettingsCallbacks & SettingsRoute & { d
     const f = s.analytics()?.availableFilters;
     return [
       s.provider() && { key: 'provider', label: f?.providers.find((x) => x.id === s.provider())?.label ?? s.provider()!, clear: () => owner.setProvider(null) },
-      s.model() && { key: 'model', label: f?.models.find((x) => x.id === s.model())?.label ?? s.model()!, clear: () => owner.setModel(null) },
+      s.model() && { key: 'model', label: `${s.model()} · ${s.modelProvider()}`, clear: () => owner.setModel(null) },
       s.project() && { key: 'project', label: f?.projects.find((x) => x.dir === s.project())?.label ?? s.project()!, clear: () => owner.setProject(null) },
     ].filter((x): x is { key: string; label: string; clear: () => void } => Boolean(x));
   });

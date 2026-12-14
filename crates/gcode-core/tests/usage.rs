@@ -267,3 +267,120 @@ async fn desktop_prices_new_calls_from_current_catalog_without_repricing_history
     }
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn assistant_charges_survive_provider_change_without_repricing() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let app = Arc::new(app);
+    let mut config = app.models()?.connections().next().unwrap().clone();
+    config.models[0].metadata.pricing =
+        Some(serde_json::from_value(json!({"input":2,"output":4}))?);
+    app.models()?
+        .save(config.clone(), Credential::Clear)
+        .map_err(io::Error::other)?;
+    let bot = app
+        .assistant(
+            "POST",
+            "/api/gcode/assistants",
+            &json!({"name":"Test","providerID":"connection","modelID":"vendor/model"}),
+            |_, _| {},
+        )
+        .await
+        .unwrap()?;
+    let route = format!(
+        "/api/gcode/assistants/{}/messages",
+        bot["id"].as_str().unwrap()
+    );
+    let second = std::net::TcpListener::bind("127.0.0.1:0")?;
+    for (turn, source) in [("first", &listener), ("second", &second)] {
+        if turn == "second" {
+            config.base_url = format!("http://{}", source.local_addr()?);
+            app.models()?
+                .save(config.clone(), Credential::Clear)
+                .map_err(io::Error::other)?;
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.assistant(
+            "POST",
+            &route,
+            &json!({"messageID":turn,"parts":[{"type":"text","text":"test"}]}),
+            move |_, event| {
+                if let Event::Contact {
+                    started: false,
+                    turn,
+                    ..
+                } = event
+                {
+                    let _ = tx.send(turn);
+                }
+            },
+        )
+        .await
+        .unwrap()?;
+        let (socket, _) = receive(source)?;
+        respond(socket, json!({"content":"done"}))?;
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(8), rx.recv())
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(turn)
+        );
+    }
+    let check = |app: &gcode_core::Application| -> io::Result<()> {
+        let stats = app
+            .usage_request("GET", "/api/usage/analytics?range=all")
+            .unwrap()?;
+        let summary = &stats["summary"];
+        assert_eq!(summary["sessions"], 1);
+        assert_eq!(summary["turns"], 2);
+        assert_eq!(summary["totalTokens"], 30);
+        assert_eq!(summary["unpricedCalls"], 1);
+        assert_eq!(summary["costUsd"], 40.0 / 1_000_000.0);
+        Ok(())
+    };
+    check(&app)?;
+    drop(app);
+    check(&gcode_core::Application::open(&dir.0)?)
+}
+
+#[test]
+fn model_groups_keep_provider_identity_after_reopen() -> io::Result<()> {
+    let (dir, app, _listener) = Project::open()?;
+    let mut session = app.sessions.create(&dir.0)?;
+    for (provider, input) in [("first", 30), ("second", 70)] {
+        session.append(Body::Custom {
+            custom_type: "gcode.usage".into(),
+            data: json!({"turn":provider,"provider":provider,"model":"shared/v1",
+                "usage":{"input":input,"output":1},"usd":input as f64 / 100.0}),
+        })?;
+    }
+    drop(session);
+    drop(app);
+    let app = gcode_core::Application::open(&dir.0)?;
+    let read = |filter: &str| {
+        app.usage_request(
+            "GET",
+            &format!("/api/usage/analytics?range=all&groupBy=model&model=shared%2Fv1{filter}"),
+        )
+        .unwrap()
+    };
+    let all = read("")?;
+    assert_eq!(all["models"].as_array().unwrap().len(), 2);
+    assert_eq!(all["series"].as_array().unwrap().len(), 2);
+    assert_eq!(all["summary"]["totalTokens"], 102);
+    let breakdown = &all["buckets"].as_array().unwrap().last().unwrap()["breakdown"];
+    for (provider, tokens) in [("first", 31), ("second", 71)] {
+        let key = format!("{provider}:shared/v1");
+        assert_eq!(breakdown[&key]["tokens"], tokens);
+        let filtered = read(&format!("&provider={provider}"))?;
+        assert_eq!(filtered["summary"]["totalTokens"], tokens);
+        assert_eq!(filtered["series"].as_array().unwrap().len(), 1);
+        assert_eq!(filtered["series"][0]["key"], key);
+        assert!(filtered["series"][0]["label"]
+            .as_str()
+            .unwrap()
+            .contains(provider));
+    }
+    Ok(())
+}

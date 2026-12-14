@@ -9,6 +9,14 @@ use std::{
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = HOUR * 24;
 
+fn series_key((provider, id): (&str, &str)) -> String {
+    if provider.is_empty() {
+        id.to_owned()
+    } else {
+        format!("{provider}:{id}")
+    }
+}
+
 fn invalid() -> Error {
     Error::new(ErrorKind::InvalidInput, "Invalid usage query")
 }
@@ -41,6 +49,7 @@ impl Application {
             let floor = |t: i64, unit: i64| (t - offset).div_euclid(unit) * unit + offset;
             let today = floor(now, DAY);
             let mut ledger = self.sessions.charges()?;
+            ledger.extend(self.contacts.charges()?);
             // Independent generation shares session IDs but never replaces delegated usage.
             let billed_sessions: HashSet<_> = ledger.iter().map(|s| s.id.clone()).collect();
             self.generation_charges(&mut ledger)?;
@@ -135,10 +144,10 @@ impl Application {
                     .or_insert_with(Totals::default)
                     .add(s, c);
                 let (key, title) = match group {
-                    "model" => (m, m),
-                    "provider" => (p, p),
-                    "project" => (dir, name),
-                    _ => ("total", "Total"),
+                    "model" => ((p, m), m),
+                    "provider" => (("", p), p),
+                    "project" => (("", dir), name),
+                    _ => (("", "total"), "Total"),
                 };
                 series.insert(key, title);
                 let b = &mut buckets[((c.ts - start) / unit) as usize];
@@ -228,7 +237,14 @@ impl Application {
             );
             let series: Vec<_> = series
                 .into_iter()
-                .map(|(key, label)| json!({"key":key,"label":label}))
+                .map(|(key, label)| {
+                    let title = if key.0.is_empty() {
+                        label.to_owned()
+                    } else {
+                        format!("{label} · {}", key.0)
+                    };
+                    json!({"key":series_key(key),"label":title})
+                })
                 .collect();
             let buckets:Vec<_>=buckets.into_iter().enumerate().map(|(i,b)|{
                 let ts=start+i as i64*unit;
@@ -236,7 +252,7 @@ impl Application {
                 row["ts"]=json!(ts);
                 row["label"]=json!(label(ts-offset,unit==HOUR));
                 row["totalCostUsd"]=json!(b.total.usd);
-                row["breakdown"]=Value::Object(b.groups.into_iter().map(|(key,t)|(key.to_owned(),json!({"tokens":t.tokens(),"costUsd":t.usd,"unpricedCalls":t.unpriced,"missingUsageCalls":t.missing_usage,"sessions":t.sessions.len(),"turns":t.turns.len()}))).collect());
+                row["breakdown"]=Value::Object(b.groups.into_iter().map(|(key,t)|(series_key(key),json!({"tokens":t.tokens(),"costUsd":t.usd,"unpricedCalls":t.unpriced,"missingUsageCalls":t.missing_usage,"sessions":t.sessions.len(),"turns":t.turns.len()}))).collect());
                 row
             }).collect();
             let max = days
@@ -279,7 +295,7 @@ fn ratio(a: f64, b: f64) -> f64 {
 #[derive(Default)]
 struct Bucket<'a> {
     total: Totals<'a>,
-    groups: BTreeMap<&'a str, Totals<'a>>,
+    groups: BTreeMap<(&'a str, &'a str), Totals<'a>>,
 }
 
 #[derive(Default)]

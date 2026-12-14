@@ -51,6 +51,10 @@ pub(super) fn instructions(session: &Session) -> Option<&str> {
         })
 }
 impl Contacts {
+    pub(super) fn charges(&self) -> Result<Vec<gcode_sessions::usage::Ledger>> {
+        self.sessions.charges()
+    }
+
     pub(super) fn open(parent: &mut Repository) -> Result<Self> {
         let sessions = parent.namespace("assistants")?;
         let root = sessions.config_dir();
