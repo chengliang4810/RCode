@@ -1,7 +1,5 @@
-import { emitDesktopShortcutCommand } from './desktop-shortcuts';
-import { nativeAppearance } from './appearance';
 import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
-import { cleanup, Clipboard, computed, effect, Image, keymap, platform, Scroll, Storage, Text, untracked, View, windowSize, type ViewRef } from 'nsh';
+import { cleanup, Clipboard, computed, effect, Image, keymap, platform, Scroll, Storage, Text, untracked, View, windowSize, type ViewRef, type ViewStyle } from 'nsh';
 import { Button, Popover } from 'nsh/base';
 import { isAvailable as isDesktopAvailable, titleBar, windowState } from 'nsh/desktop';
 import { windowsCaption } from './windows-caption';
@@ -67,8 +65,6 @@ import {
   desktopPalette,
   desktopStageOpaqueColor,
 } from './desktop-theme';
-import { NativeShimmerText } from './text-motion';
-import { createSessionTitleGeneratingSignal } from './session-title-generation';
 import { clamp } from 'radashi';
 
 const desktopHostConnectionIcon = ({ isLocal, isRelay }: { isLocal: boolean; isRelay: boolean }) => isLocal ? 'connection-local' : isRelay ? 'connection-relay' : 'connection-lan';
@@ -642,7 +638,6 @@ export function DesktopHeader(props: {
   const {
     desktopCurrentDirectory,
     desktopState,
-    owner,
     desktopToggleContextUsageTab,
     desktopToggleWorkStatus,
   } = useDesktopWindowActions();
@@ -661,7 +656,6 @@ export function DesktopHeader(props: {
     return chat?.kind === 'session' ? (app.sessions().find(item => item.id === chat.id) ?? null) : null;
   });
 
-  const headerTitleGenerating = createSessionTitleGeneratingSignal(() => activeSession()?.metadata);
 
   const headerTitle = computed(() => {
     if (desktopState.newSessionDraftOpen() && !activeChat()) return '';
@@ -685,12 +679,6 @@ export function DesktopHeader(props: {
     return conn.transport !== 'relay' && (conn.id === 'local' || isLoopbackHostUrl(conn.url));
   });
 
-  const appearance = nativeAppearance.desktop?.();
-  const terminalSelected = () => appearance?.preferences().terminalPlacement === 'bottom'
-    ? desktopState.bottomTerminalOpen()
-    : desktopState.contextPanelOpen() && desktopState.contextTabs().some(
-        tab => tab.kind === 'terminal' && tab.id === desktopState.activeContextTabId(),
-      );
 
   const isContextTabActive = computed(() => {
     const chat = activeChat();
@@ -762,7 +750,7 @@ export function DesktopHeader(props: {
         alignItems: 'center',
         backgroundColor: desktopStageOpaqueColor(),
         paddingLeft: 10,
-        paddingRight: isWindows() && !desktopState.contextPanelOpen() ? titleBarRightInset() + 42 : 12,
+        paddingRight: !desktopState.contextPanelOpen() ? rightPanelControlsInset() : 12,
       }}
     >
       <View
@@ -786,11 +774,7 @@ export function DesktopHeader(props: {
       >
         <If when={headerTitle() !== ''}>
           <View testID="desktop-session-title" style={{ ...headerTitleMotion.style, flexShrink: 1, minWidth: 0 }}>
-            <NativeShimmerText
-              active={headerTitleGenerating()}
-              text={headerTitle()}
-              shimmerBaseColor={p().mutedForeground}
-              highlightColor={p().foreground}
+            <Text
               style={{
                 fontSize: 13.5,
                 fontWeight: '500',
@@ -799,8 +783,7 @@ export function DesktopHeader(props: {
                 minWidth: 0,
                 numberOfLines: 1,
                 textOverflow: 'ellipsis',
-              }}
-            />
+              }}>{headerTitle()}</Text>
           </View>
         </If>
       </View>
@@ -875,17 +858,6 @@ export function DesktopHeader(props: {
         <If when={!!activeChat()}>
           <DesktopInstancePicker shortcutOnly onRefresh={props.onRefresh} />
         </If>
-        <Button
-          testID="desktop-header-terminal-button"
-          accessibilityLabel={t('header.actions.toggleTerminalPanel')}
-          style={iconBtnStyle(terminalSelected())}
-          hoverStyle={desktopIconSpringHoverStyle(desktopGlassHoverFill())}
-          activeStyle={desktopGlassToolbarCapsuleActiveStyle()}
-          onPress={() => emitDesktopShortcutCommand('toggle-terminal', owner.windowId)}
-        >
-          <Icon name="terminal-box" size={16} color={terminalSelected() ? p().foreground : toolbarInk()} />
-        </Button>
-        {!isWindows() && <DesktopRightPanelButton />}
         </View>
 
       </View>
@@ -893,33 +865,47 @@ export function DesktopHeader(props: {
   );
 }
 
-export function DesktopRightPanelButton() {
-  const { desktopState, desktopToggleContextPanel } = useDesktopWindowActions();
+export const rightPanelControlsInset = () => titleBarRightInset() + 74;
+
+export function DesktopRightPanelControls() {
+  const { desktopState, desktopToggleContextPanel, desktopOpenRightSidebar } = useDesktopWindowActions();
   const p = () => desktopPalette();
+  const filesSelected = () => desktopState.contextPanelOpen() && desktopState.rightSidebarOpen() && desktopState.rightSidebarTab() === 'files';
+  const controlStyle = (selected: boolean): ViewStyle => ({
+    width: 28, height: 28, alignItems: 'center', justifyContent: 'center',
+    ...desktopGlassSelectionStyle(selected, 14),
+  });
   return (
-    <Button
-      testID="desktop-header-right-panel-button"
-      accessibilityLabel={t('contextPanel.actions.togglePanel')}
-      desktop={{ windowDrag: false }}
-      style={{
-        ...(isWindows() ? {
-          position: 'absolute' as const,
-          top: (DESKTOP_GEOMETRY.headerHeight - 28) / 2,
-          right: titleBarRightInset() + 8,
-          zIndex: 30,
-        } : {}),
-        width: 28,
-        height: 28,
-        alignItems: 'center',
-        justifyContent: 'center',
-        ...desktopGlassSelectionStyle(desktopState.contextPanelOpen(), 14),
-      }}
-      hoverStyle={desktopIconSpringHoverStyle(desktopGlassHoverFill())}
-      activeStyle={desktopGlassToolbarCapsuleActiveStyle()}
-      onPress={desktopToggleContextPanel}
-    >
-      <Icon name="layout-right" size={16} color={desktopState.contextPanelOpen() ? p().foreground : p().mutedForeground} />
-    </Button>
+    <View desktop={{ windowDrag: false }} style={{
+      flexDirection: 'row', gap: 6, flexShrink: 0,
+      position: 'absolute',
+      top: (DESKTOP_GEOMETRY.headerHeight - 28) / 2,
+      right: titleBarRightInset() + (isWindows() ? 3 : 8),
+      zIndex: 30,
+    }}>
+      <Button
+        testID="desktop-header-files-button"
+        accessibilityLabel={t('contextPanel.actions.toggleFileTree')}
+        desktop={{ windowDrag: false }}
+        style={controlStyle(filesSelected())}
+        hoverStyle={desktopIconSpringHoverStyle(desktopGlassHoverFill())}
+        activeStyle={desktopGlassToolbarCapsuleActiveStyle()}
+        onPress={() => desktopOpenRightSidebar('files')}
+      >
+        <Icon name="folder" size={16} color={filesSelected() ? p().foreground : p().mutedForeground} />
+      </Button>
+      <Button
+        testID="desktop-header-right-panel-button"
+        accessibilityLabel={t('contextPanel.actions.togglePanel')}
+        desktop={{ windowDrag: false }}
+        style={controlStyle(desktopState.contextPanelOpen())}
+        hoverStyle={desktopIconSpringHoverStyle(desktopGlassHoverFill())}
+        activeStyle={desktopGlassToolbarCapsuleActiveStyle()}
+        onPress={desktopToggleContextPanel}
+      >
+        <Icon name="layout-right" size={16} color={desktopState.contextPanelOpen() ? p().foreground : p().mutedForeground} />
+      </Button>
+    </View>
   );
 }
 
@@ -1357,12 +1343,13 @@ function DesktopServicesPopover(props: {
                           style={desktopIconButtonStyle('ghost', 'sm')}
                           hoverStyle={desktopIconButtonHoverStyle('ghost')}
                           activeStyle={DESKTOP_BUTTON_ACTIVE_STYLE}
+                          accessibilityLabel={t('chat.workStatus.mcp.toggle', { name: srv().name })}
                           disabled={!srv().status || srv().status === 'disabled' || !!mcpQuery.error()}
                           onPress={() => { if (!isBusy()) void toggleMcpServer(srv()); }}
                         >
                           <If
                             when={isBusy()}
-                            else={<Text style={{ fontSize: 12, color: p().mutedForeground }}>{isConnected() ? '×' : '✓'}</Text>}
+                            else={<Icon name={isConnected() ? 'close' : 'check'} size={16} color={p().mutedForeground} />}
                           >
                             <DesktopSpinner size={11} color={p().foreground} />
                           </If>
