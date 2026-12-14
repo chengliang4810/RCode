@@ -64,9 +64,8 @@ final class FeaturesSyntheticHost {
         if method == "GET" {
             switch resource {
             case "/api/config/settings": return ok(settings)
-            case "/api/config/settings/bootstrap": return ok(settings.merging(["schemaVersion": 1]) { _, new in new })
             case "/api/config/themes": return ok(["themes": []])
-            case "/api/config", "/api/config?location%5Bdirectory%5D=%2Ffirst-project": return ok([])
+            case "/api/config", "/api/config?location%5Bdirectory%5D=%2Ffirst-project": return ok([String: Any]())
             case "/api/config/catalog/providers", "/api/config/catalog/providers?directory=%2Fmanaged", "/api/config/catalog/providers?directory=%2Ffirst-project": return ok(["schemaVersion": 1, "providers": providers])
             case "/api/agent?location%5Bdirectory%5D=%2Ffirst-project": return ok(["data": [["id": "build", "name": "build", "mode": "primary"]]])
             case "/api/gcode/assistants/capability": return ok(["supported": true, "enabled": true])

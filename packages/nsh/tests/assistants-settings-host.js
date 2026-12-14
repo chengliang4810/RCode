@@ -31,8 +31,8 @@ export function createHost() {
     if (path === '/api/gcode/scheduled-tasks') { route.expect('GET'); return ok({ tasks: [{ projectId: 'project', task }], failedProjectIds: [] }); }
     if (path === '/api/gcode/scheduled-task-runs?limit=20&projectId=project&taskId=daily') { route.expect('GET', ['limit', 'projectId', 'taskId']); return ok({ runs: [], complete: true, nextCursor: null }); }
     if (path === '/api/config/catalog/providers' || path === '/api/config/catalog/providers?directory=%2Fworkspace%2Fproject') { route.expect('GET', ['directory']); return ok({ schemaVersion: 1, providers: [{ id: 'fixture', name: 'Fixture', models: { 'native-model': { id: 'native-model', name: 'Native model' } } }] }); }
-    if (path === '/api/config/settings/bootstrap') { route.expect('GET'); return ok({ schemaVersion: 1, defaultModel: 'fixture/native-model', defaultVariant: '' }); }
-    if (path === '/api/config') { route.expect('GET'); return ok({ data: [{ type: 'document', info: { model: 'fixture/native-model' } }] }); }
+    if (path === '/api/config/settings') { route.expect('GET'); return ok({ defaultModel: 'fixture/native-model', defaultVariant: '' }); }
+    if (path === '/api/config') { route.expect('GET'); return ok({ model: 'fixture/native-model' }); }
     if (path === '/api/gcode/assistants/bot%2Fa/contact/reset' && method === 'POST') {
       if (body !== undefined) throw new Error('Unexpected wipe payload');
       if (clearAttempts) throw new Error('Repeated fixture history reset');

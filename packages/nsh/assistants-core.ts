@@ -39,6 +39,25 @@ export async function mutateAssistant(fence: AssistantFence, bot: Row, patch: Ro
   return res;
 }
 
+export async function toggleAssistantPin(fence: AssistantFence, bot: Row, contacts: Row[], now: number) {
+  const pinned = assistantContacts(contacts).pinned;
+  const target = contacts.find(item => item.id === bot.id);
+  if (!target || target.revision !== bot.revision) throw new Error('revision_conflict');
+  const update = async (item: Row, pinnedAt: number | null) => {
+    const saved = await mutateAssistant(fence, item, { pinnedAt });
+    if (saved.pinnedAt !== pinnedAt || Number(saved.revision) <= Number(item.revision)) throw new Error('invalid_response');
+    return saved;
+  };
+  const unpin = pinned?.id === bot.id;
+  const next = Math.max(now, Number(pinned?.pinnedAt ?? 0) + 1);
+  if (!unpin && !Number.isSafeInteger(next)) throw new Error('invalid_response');
+  const saved = unpin ? undefined : await update(target, next);
+  for (const previous of contacts) {
+    if (previous.id !== bot.id && typeof previous.pinnedAt === 'number') await update(previous, null);
+  }
+  return saved ?? await update(target, null);
+}
+
 /** Explicit transcript wipe, not a new runtime session and not a memory reset. */
 export async function clearAssistantHistory(fence: AssistantFence, bot: Row) {
   if (!text(bot.id)) throw new Error('invalid_response');

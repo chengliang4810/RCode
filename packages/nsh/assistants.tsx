@@ -9,7 +9,7 @@ import { errMsg, text, type ChatTarget, type Row } from './model';
 import { app, epoch } from './state';
 import { createInterval, createRuntimeEvent, createScopeLane } from './kit';
 import { createReadSWR } from './read-swr';
-import { assistantContacts, assistantPreview, assistantRequest, markAssistantCatalogRead, mutateAssistant, readAssistantSnapshot, snapshotBots, type AssistantFence } from './assistants-core';
+import { assistantContacts, assistantPreview, assistantRequest, markAssistantCatalogRead, mutateAssistant, toggleAssistantPin, readAssistantSnapshot, snapshotBots, type AssistantFence } from './assistants-core';
 import { AssistantSwipeRow } from './assistants-swipe';
 import { AssistantAvatar } from './assistants-avatar-live';
 import { createOuterHeaderCollapse, OuterHeader, OuterHeaderAction, OuterHeaderAddMenu, outerHeaderOverlap } from './outer-header';
@@ -78,16 +78,17 @@ export function AssistantHome(props: AssistantHomeProps) {
     if (busy() || !lane.current()) return;
     const fence = capture();
     const ans = await showNativeActionSheet({ title: text(bot.name), items: [
-      ...(bot.pinnedAt !== undefined ? [{ id: 'pin', label: t(bot.pinnedAt == null ? 'assistants.menu.pin' : 'assistants.menu.unpin'), icon: (bot.pinnedAt == null ? 'pushpin' : 'unpin') as 'pushpin' | 'unpin' }] : []),
+      { id: 'pin', label: t(catalog().pinned?.id === bot.id ? 'assistants.menu.unpin' : 'assistants.menu.pin'), icon: catalog().pinned?.id === bot.id ? 'unpin' : 'pushpin' },
       { id: 'edit', label: t('assistants.menu.edit'), icon: 'edit' }, { id: 'delete', label: t('assistants.settings.delete'), icon: 'delete-bin', role: 'destructive' },
     ] });
     if (!fence.current()) return;
     if (ans.action === 'edit') props.onEdit(bot);
     else if (ans.action === 'delete') await perform(() => remove(bot));
     else if (ans.action === 'pin') await perform(async () => {
-      const saved = await mutateAssistant(fence, bot, { pinned: bot.pinnedAt == null });
-      if (!fence.current()) return;
-      swr.invalidate(); swr.suspend(); app.bots.set(app.bots().map(i => i.id === bot.id ? { ...i, ...saved } : i)); await load();
+      try { await toggleAssistantPin(fence, bot, app.bots(), Date.now()); }
+      finally {
+        if (fence.current()) { swr.invalidate(); swr.suspend(); await load(); }
+      }
     });
   }
   function card(entry: () => { bot: Row; pinned: boolean }) {

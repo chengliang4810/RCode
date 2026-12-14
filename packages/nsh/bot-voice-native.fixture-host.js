@@ -29,12 +29,11 @@ export function createHost() {
     else expectQuery({});
     if (!['/api/gcode/assistants', '/api/dictation/models/' + ids[0] + '/download', '/api/dictation/models/whisper-tiny-int8'].includes(path) && input.method !== 'GET') throw new Error('Fixture forbids mutation ' + path);
     const reply = body => ({ status: 200, body });
-    if (path === '/api/config/settings/bootstrap') return reply({ schemaVersion: 1, defaultModel: 'configured/model#high', defaultVariant: 'low' });
     if (path === '/api/config/settings') {
       if (input.method !== 'GET') throw new Error('Fixture forbids Host settings mutation');
       return reply({ defaultModel: 'configured/model#high', defaultVariant: 'low' });
     }
-    if (path === '/api/config') return reply([{ type: 'document', info: { model: 'not-used/model' } }]);
+    if (path === '/api/config') return reply({ model: 'configured/model#high' });
     if (path === '/api/config/catalog/providers') return reply({ schemaVersion: 1, providers: [{ id: 'configured', name: 'Configured', models: { model: { id: 'model', name: 'Configured model', variants: { high: {}, low: {} } } } }] });
     if (path === '/api/gcode/assistants/snapshot') return reply({ assistants: saved ? [{ id: 'fixture-bot', revision: 1, name: 'GCode' }] : [] });
     if (path === '/api/gcode/assistants/capability') return reply({ supported: true, enabled: true, schemaVersion: 1 });

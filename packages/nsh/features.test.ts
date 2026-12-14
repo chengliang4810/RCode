@@ -132,7 +132,7 @@ describe('features production callback/DTO contracts (no NSH engine)', () => {
     const f = featureFixture({ bot }); const root = f.element('bot'); await settle();
     expect(f.calls[0].path).toBe('/api/config/catalog/providers?directory=%2Fmanaged');
     expect(f.calls.some(call => call.path.startsWith('/api/agent'))).toBe(false);
-    expect(f.find(root, node => typeof node.type === 'function' && node.type.name === 'CatalogFields').props.includeAgent).toBe(false);
+    expect(f.find(root, node => typeof node.type === 'function' && node.type.name === 'CatalogFields').props).not.toHaveProperty('includeAgent');
     (root.props.headerRight as { props: { onPress: () => void } }).props.onPress(); await settle();
     const patch = f.calls.find(call => call.method === 'PATCH')!;
     expect(patch.body).toMatchObject({ expectedRevision: 1, workspacePath: null, variant: 'high' });
@@ -145,17 +145,18 @@ describe('features production callback/DTO contracts (no NSH engine)', () => {
     expect(f.calls[0].path).toBe(`/api/config/catalog/providers${directory ? '?directory=%2Fexplicit' : ''}`);
   });
 
-  it('failed and malformed catalog refreshes retain the previous providers, agents and partial state', async () => {
+  it.each(['malformed', 'offline'])('retains the previous providers and partial state on a %s catalog refresh', async reason => {
     let failed = false;
-    const providers = [{ id: 'old', models: {} }], agents = [{ id: 'build', name: 'build' }];
-    const f = featureFixture({ bot, request: async call => {
-      if (failed) { if (call.path.startsWith('/api/agent')) throw new Error('agents offline'); return { schemaVersion: 99, providers: [] }; }
-      return call.path.startsWith('/api/agent') ? agents : { schemaVersion: 1, providers, partial: true };
-    } }); const root = f.element('bot'); await settle(); const c = f.catalog(root), previousProviders = c.providers(), previousAgents = c.agents();
+    const providers = [{ id: 'old', models: {} }];
+    const f = featureFixture({ bot, request: async () => {
+      if (failed && reason === 'offline') throw new Error('catalog offline');
+      return failed ? { schemaVersion: 99, providers: [] } : { schemaVersion: 1, providers, partial: true };
+    } }); const root = f.element('bot'); await settle(); const c = f.catalog(root), previousProviders = c.providers();
     failed = true; const flight = c.load('/first-project');
     expect(c.providers()).toBe(previousProviders); await flight;
-    expect(c.providers()).toBe(previousProviders); expect(c.agents()).toBe(previousAgents); expect(c.partial()).toBe(true);
+    expect(c.providers()).toBe(previousProviders); expect(c.partial()).toBe(true);
     expect(c.error()).not.toBe(''); expect(c.loading()).toBe(false);
+    expect(f.calls.some(call => call.path.startsWith('/api/agent'))).toBe(false);
   });
 
   it('newer catalog requests win and successful empty catalogs really clear the snapshot', async () => {
@@ -288,8 +289,8 @@ describe('features production callback/DTO contracts (no NSH engine)', () => {
     let created = false;
     const f = featureFixture({ request: async call => {
       if (call.method === 'POST') { created = true; throw new Error('create ACK lost'); }
-      if (call.path === '/api/config/settings/bootstrap') return { schemaVersion: 1, defaultModel: 'provider/model' };
-      if (call.path === '/api/config') return [];
+      if (call.path === '/api/config/settings') return { defaultModel: 'provider/model' };
+      if (call.path === '/api/config') return {};
       if (call.path.endsWith('/snapshot')) return { assistants: created ? [{ ...bot, id: 'another', name: 'GCode' }] : [] };
       return { schemaVersion: 1, providers: [] };
     } });
@@ -440,8 +441,8 @@ describe('features production callback/DTO contracts (no NSH engine)', () => {
     let rejectCreate: ((reason: Error) => void) | undefined;
     const request = async (call: { path: string; method: string; body?: unknown }) => {
       if (call.method === 'POST') { stored = { ...record(call.body), id: 'created', revision: 1 }; return new Promise((_resolve, reject) => { rejectCreate = reject; }); }
-      if (call.path === '/api/config/settings/bootstrap') return { schemaVersion: 1, defaultModel: 'provider/model' };
-      if (call.path === '/api/config') return [];
+      if (call.path === '/api/config/settings') return { defaultModel: 'provider/model' };
+      if (call.path === '/api/config') return {};
       if (call.path.endsWith('/snapshot')) return { assistants: stored ? [stored] : [] };
       return { schemaVersion: 1, providers: [] };
     };

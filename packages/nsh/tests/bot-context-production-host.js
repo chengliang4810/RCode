@@ -1,11 +1,11 @@
 import { createHost as productionHost } from './new-session-production-host.js';
 import { fixtureRequest } from './new-session-request.js';
 
-/** Read-only, in-memory bridge for the real GCodeNativeApp navigation fixture. */
+/** Isolated in-memory bridge for the real GCodeNativeApp navigation fixture. */
 export function createHost() {
   const base = productionHost(), directory = '/fixture/other';
   const requests = [], rejected = [], configDirectories = [], catalogDirectories = [];
-  let mutations = 0, bootstrapReads = 0;
+  let mutations = 0, settingsReads = 0, recentWrites = 0;
   const clone = value => JSON.parse(JSON.stringify(value));
   const ok = body => ({ status: 200, body: clone(body) });
   return { call(name, input) {
@@ -17,11 +17,16 @@ export function createHost() {
       requests.push({ path: input.path, method: input.method ?? 'GET' });
       if (input.path.endsWith('?') || input.path.indexOf('?') !== input.path.lastIndexOf('?')) throw new Error('Invalid Bot context query');
       const route = fixtureRequest(input), { path, method, params } = route;
-      // This POST is a catalog read; every actual mutation is forbidden, even
-      // if production catches its error and otherwise leaves the UI looking OK.
+      if (method === 'PUT' && path === '/api/config/settings' && Object.keys(input.body || {}).join() === 'recentModels') {
+        route.expect('PUT');
+        const model = input.body.recentModels[0];
+        if (model.providerID !== 'fixture' || model.modelID !== 'claude-model' || model.variant !== 'high') throw new Error('Unexpected recent model');
+        recentWrites++;
+        return ok({ recentModels: clone(input.body.recentModels) });
+      }
       if (method !== 'GET' && !(path === '/api/config/commands/metadata' && method === 'POST')) {
         mutations++;
-        throw new Error('Bot context fixture must not mutate Host: ' + path);
+        throw new Error('Bot context fixture must not mutate Host: ' + path + ':' + Object.keys(input.body || {}));
       }
       for (const key of ['directory', 'location[directory]', 'projectDirectory']) {
         if (params.has(key) && params.get(key) !== directory) throw new Error('Wrong Bot context directory: ' + params.get(key));
@@ -29,20 +34,23 @@ export function createHost() {
       if (path === '/__fixture/bot-context-production/audit') {
         route.expect('GET');
         const stats = base.call(name, { path: '/__fixture/new-session-production/audit', method: 'GET' }).body;
-        return ok({ mutations, creates: stats.creates, prompts: stats.prompts, bootstrapReads, configDirectories, catalogDirectories, rejected, requests });
+        return ok({ mutations, creates: stats.creates, prompts: stats.prompts, settingsReads, recentWrites, configDirectories, catalogDirectories, rejected, requests });
       }
-      if (path === '/api/config/settings/bootstrap') {
-        route.expect('GET'); bootstrapReads++;
-        // Deliberately no defaultModel/defaultVariant: current selection wins.
-        return ok({ schemaVersion: 1 });
+      if (path === '/api/debug/location') { route.expect('GET'); return ok({}); }
+      if (path === '/api/gcode/session-unread') { route.expect('GET'); return ok({ unread: [] }); }
+      if (path === '/api/voice/settings') { route.expect('GET'); return ok({}); }
+      if (path === '/api/git/branches') { route.expect('GET', ['directory'], ['directory']); return ok({ branches: [] }); }
+      if (path === '/api/usage/analytics') {
+        route.expect('GET', ['range', 'groupBy', 'tzOffsetMinutes']);
+        return ok({ groups: [], totals: {} });
       }
       if (path === '/api/config') {
         route.expect('GET', ['location[directory]'], ['location[directory]']);
         configDirectories.push(params.get('location[directory]'));
-        return ok([{ type: 'document', info: { model: 'fixture/config-decoy#low' } }]);
+        return ok({ model: 'fixture/config-decoy#low' });
       }
       if (path === '/api/config/settings') {
-        route.expect('GET');
+        route.expect('GET'); settingsReads++;
         return ok({ ...base.call(name, input).body, projects: [{ id: 'actual-project', name: 'Actual context project', path: directory }] });
       }
       if (path === '/api/config/catalog/providers') {

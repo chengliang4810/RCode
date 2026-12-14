@@ -405,13 +405,13 @@ describe('production AssistantHome recycled cell callbacks (Node/VM, no engine)'
     const ordinary = caption(normal, name);
     expect(ordinary.props.class).toBe('font-semibold text-foreground');
     expect(ordinary.props.style).toEqual({ width: '100%', minWidth: 0, fontSize: 15, lineHeight: 24, textAlign: 'left', numberOfLines: 1, textOverflow: 'ellipsis' });
-    expect(normal.ancestors(ordinary).at(-1)?.props.class).toBe('flex-1 gap-1');
+    expect(normal.ancestors(ordinary).at(-1)?.props.class).toBe('flex-1 min-w-0 gap-1');
     const updated = name + ' updated 💫';
     await f.load([{ ...first, name: updated, pinnedAt: null, latestMessagePreview: { createdAt: 100 } }, second]);
     const recycled = caption(pinned, updated);
     expect(recycled.props.class).toBe('font-semibold text-foreground');
     expect(recycled.props.style).toEqual(ordinary.props.style);
-    expect(pinned.ancestors(recycled).at(-1)?.props.class).toBe('flex-1 gap-1');
+    expect(pinned.ancestors(recycled).at(-1)?.props.class).toBe('flex-1 min-w-0 gap-1');
     expect(recycled.children.map(read => read())).toEqual([updated]);
     expect(f.counts()).toEqual({ children: 2, components: 2 });
   });

@@ -3,7 +3,7 @@ import { createHost as schedulesHost } from './tests/schedules-host.js';
 import { createHost as assistantsHost } from './tests/assistants-host.js';
 import { createHost as settingsHost } from './tests/assistants-settings-host.js';
 import { bindRequest } from './runtime';
-import { assistantPreview, assistantScheduledTasks, clearAssistantHistory, mutateAssistant, readAssistantSnapshot } from './assistants-core';
+import { assistantPreview, assistantScheduledTasks, clearAssistantHistory, mutateAssistant, orderedAssistants, readAssistantSnapshot, snapshotBots, toggleAssistantPin } from './assistants-core';
 import { readBotCreationDefaults } from './features-bot-defaults';
 import { record } from './model';
 
@@ -36,6 +36,26 @@ it('schedule catalog, two toggles, opaque paging, session directories, run and d
   expect(await f.send('/fixture/schedules/audit')).toMatchObject({ toggles: 2, runs: 1, deletes: 0 });
   expect(await f.send('/api/projects/project/scheduled-tasks/daily', 'DELETE')).toMatchObject({ tasks: [{ id: 'paused' }], schedulerSynced: true });
   expect(await f.send('/fixture/schedules/audit')).toMatchObject({ toggles: 2, runs: 1, deletes: 1 });
+});
+
+it('moves the single pin across clock skew, reloads and clears it without reviving the previous pin', async () => {
+  const host = assistantsHost(), expectedHost = host.call('connection.list', {}).runtimeScope;
+  const fence = {
+    current: () => true,
+    request: async (path: string, method = 'GET', body?: unknown) => host.call('runtime.request', { path, method, ...(body === undefined ? {} : { body }), expectedHost }).body,
+  };
+  const reload = async () => orderedAssistants(snapshotBots(await readAssistantSnapshot(fence)));
+  const initial = await reload();
+  expect(initial.map(row => row.id)).toEqual(['b', 'a']);
+  await toggleAssistantPin(fence, initial[1], initial, 2);
+  const pinned = await reload();
+  expect(pinned.map(row => [row.id, row.pinnedAt])).toEqual([['a', 4], ['b', null]]);
+  await expect(toggleAssistantPin(fence, initial[1], pinned, 10)).rejects.toThrow('revision_conflict');
+  await toggleAssistantPin(fence, pinned[1], pinned, 10);
+  const moved = await reload();
+  expect(moved.map(row => [row.id, row.pinnedAt])).toEqual([['b', 10], ['a', null]]);
+  await toggleAssistantPin(fence, moved[0], moved, 20);
+  expect((await reload()).map(row => [row.id, row.pinnedAt])).toEqual([['a', null], ['b', null]]);
 });
 
 it('Assistant catalog preserves authoritative preview; cancel has zero deletion, failed revision-scoped delete retains the bot', async () => {
@@ -87,7 +107,7 @@ it.each([
   ['/api/config/catalog/providers?directory=%2Fother', 'GET', undefined],
   ['/api/config/catalog/providers?directory=%2Fworkspace%2Fproject&unknown=1', 'GET', undefined],
   ['/api/config/catalog/providers', 'POST', {}],
-  ['/api/config/settings/bootstrap', 'PUT', {}],
+  ['/api/config/settings', 'PUT', {}],
   ['/api/config', 'GET', {}],
   ['/api/gcode/assistants/bot%2Fa/contact/messages', 'GET', undefined],
   ['/api/gcode/assistants/bot%2Fa/contact/messages?limit=2', 'GET', undefined],

@@ -22,8 +22,7 @@ export function createHost() {
     if (method === 'GET') {
       if (path === '/api/config/settings') response = settings;
       else if (path === '/api/config/themes') response = { themes: [] };
-      else if (path === '/api/config/settings/bootstrap') response = { schemaVersion: 1, ...settings };
-      else if (path === '/api/config' || path === '/api/config?location%5Bdirectory%5D=%2Ffirst-project') response = [];
+      else if (path === '/api/config' || path === '/api/config?location%5Bdirectory%5D=%2Ffirst-project') response = {};
       else if (['/api/config/catalog/providers', '/api/config/catalog/providers?directory=%2Fmanaged', '/api/config/catalog/providers?directory=%2Ffirst-project'].includes(path)) response = { schemaVersion: 1, providers };
       else if (path === '/api/agent?location%5Bdirectory%5D=%2Ffirst-project') response = { data: [{ id: 'build', name: 'build', mode: 'primary' }] };
       else if (path === '/api/gcode/assistants/capability') response = { supported: true, enabled: true };

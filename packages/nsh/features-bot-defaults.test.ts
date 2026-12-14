@@ -4,7 +4,7 @@ import { featureFixture, settle } from './tests/features-fixture';
 
 const providers = [{ id: 'z', models: { second: { id: 'second' }, first: { id: 'first' } } }];
 const current = { providerID: 'selected', modelID: 'actual', variant: 'medium' };
-describe('Bot creation Web defaults', () => {
+describe('Bot creation native defaults', () => {
   it('captures only a real composer context and rejects it after a Host generation change', () => {
     let generation = 1;
     const context = createBotCreationContext(() => generation);
@@ -34,24 +34,24 @@ describe('Bot creation Web defaults', () => {
     expect(resolveBotDefaultModel({ settings: {}, providers: [{ id: 'first', models: [] }, { id: 'next', models: [{ id: 'actual-first' }] }] })).toEqual({ providerID: 'next', modelID: 'actual-first' });
     expect(resolveBotDefaultModel({ settings: {}, providers: [] })).toBeNull();
   });
-  it('reads real document ordering and first-name snapshot, with exact supplied directory only', async () => {
+  it('reads native config objects and first-name snapshot, with exact supplied directory only', async () => {
     const paths: string[] = [];
     const send = async (path: string) => {
       paths.push(path);
-      if (path === '/api/config/settings/bootstrap') return { schemaVersion: 1, defaultVariant: 'settings-effort' };
-      if (path.startsWith('/api/config?')) return [{ type: 'document', info: { model: 'old/model' } }, { type: 'directory', info: { model: 'not-config/model' } }, { type: 'document', info: { model: 'new/model#effort' } }];
+      if (path === '/api/config/settings') return { defaultVariant: 'settings-effort' };
+      if (path.startsWith('/api/config?')) return { model: 'new/model#effort' };
       if (path.startsWith('/api/config/catalog')) return { schemaVersion: 1, providers };
       return { assistants: [] };
     };
     expect(await readBotCreationDefaults(send, { directory: '/workspace/selected' })).toEqual({ name: 'GCode', model: { providerID: 'new', modelID: 'model', variant: 'effort' } });
-    expect(paths).toEqual(['/api/config/settings/bootstrap', '/api/config?location%5Bdirectory%5D=%2Fworkspace%2Fselected', '/api/config/catalog/providers?directory=%2Fworkspace%2Fselected', '/api/gcode/assistants/snapshot']);
+    expect(paths).toEqual(['/api/config/settings', '/api/config?location%5Bdirectory%5D=%2Fworkspace%2Fselected', '/api/config/catalog/providers?directory=%2Fworkspace%2Fselected', '/api/gcode/assistants/snapshot']);
   });
   it('does not infer first project/current model, and only names the first bot', async () => {
     const paths: string[] = [];
     const result = await readBotCreationDefaults(async path => {
       paths.push(path);
-      if (path === '/api/config/settings/bootstrap') return { schemaVersion: 1, projects: [{ path: '/must-not-read' }] };
-      if (path === '/api/config') return [];
+      if (path === '/api/config/settings') return { projects: [{ path: '/must-not-read' }] };
+      if (path === '/api/config') return {};
       if (path.includes('catalog')) return { schemaVersion: 1, providers: [] };
       return { assistants: [{ id: 'existing' }] };
     });
@@ -60,8 +60,8 @@ describe('Bot creation Web defaults', () => {
   });
   it('does not treat partial/failed snapshot or config as empty authority', async () => {
     await expect(readBotCreationDefaults(async path => {
-      if (path === '/api/config/settings/bootstrap') return { schemaVersion: 1 };
-      if (path === '/api/config') return [];
+      if (path === '/api/config/settings') return {};
+      if (path === '/api/config') return {};
       if (path.includes('catalog')) return { schemaVersion: 1, providers: [], partial: true };
       return { assistants: [], partial: true };
     })).rejects.toThrow();
@@ -69,8 +69,8 @@ describe('Bot creation Web defaults', () => {
   });
   it('production BotEditor saves resolved defaults without touching a Host setting', async () => {
     const f = featureFixture({ request: async call => {
-      if (call.path === '/api/config/settings/bootstrap') return { schemaVersion: 1, defaultModel: 'provider/model#high' };
-      if (call.path === '/api/config') return [];
+      if (call.path === '/api/config/settings') return { defaultModel: 'provider/model#high' };
+      if (call.path === '/api/config') return {};
       if (call.path.includes('catalog')) return { schemaVersion: 1, providers: [{ id: 'provider', models: { model: { id: 'model', variants: { high: {} } } } }] };
       if (call.path.endsWith('/snapshot')) return { assistants: [] };
       if (call.path === '/api/gcode/assistants' && call.method === 'POST') return { id: 'created', revision: 1 };
@@ -83,8 +83,8 @@ describe('Bot creation Web defaults', () => {
   });
   it('resolved creation defaults are pristine, so Back does not show unsaved confirmation and no footer Cancel button is rendered', async () => {
     const f = featureFixture({ request: async call => {
-      if (call.path === '/api/config/settings/bootstrap') return { schemaVersion: 1, defaultModel: 'provider/model#high' };
-      if (call.path === '/api/config') return [];
+      if (call.path === '/api/config/settings') return { defaultModel: 'provider/model#high' };
+      if (call.path === '/api/config') return {};
       if (call.path.includes('catalog')) return { schemaVersion: 1, providers: [] };
       return { assistants: [] };
     } });
@@ -100,8 +100,8 @@ describe('Bot creation Web defaults', () => {
   it('does not overwrite a user name typed before the defaults response, nor apply an old Host response', async () => {
     let finish!: (value: unknown) => void;
     const f = featureFixture({ request: async call => {
-      if (call.path === '/api/config/settings/bootstrap') return new Promise(resolve => { finish = resolve; });
-      if (call.path === '/api/config') return [];
+      if (call.path === '/api/config/settings') return new Promise(resolve => { finish = resolve; });
+      if (call.path === '/api/config') return {};
       if (call.path.includes('catalog')) return { schemaVersion: 1, providers: [] };
       if (call.path.endsWith('/snapshot')) return { assistants: [] };
       return { id: 'created', revision: 1 };
@@ -109,11 +109,11 @@ describe('Bot creation Web defaults', () => {
     const root = f.element('bot');
     await settle();
     (f.find(root, node => node.props.testID === 'features-bot-name').props.onChange as (value: string) => void)('My bot');
-    finish({ schemaVersion: 1, defaultModel: 'provider/model' }); await settle();
+    finish({ defaultModel: 'provider/model' }); await settle();
     (root.props.headerRight as { props: { onPress: () => void } }).props.onPress(); await settle();
     expect(f.calls.find(call => call.method === 'POST')?.body).toMatchObject({ name: 'My bot' });
-    const old = featureFixture({ request: async call => call.path === '/api/config/settings/bootstrap' ? new Promise(resolve => { finish = resolve; }) : call.path === '/api/config' ? [] : call.path.includes('catalog') ? { schemaVersion: 1, providers: [] } : { assistants: [] } });
-    const oldRoot = old.element('bot'); await settle(); old.changeHost(); finish({ schemaVersion: 1, defaultModel: 'provider/model' }); await settle();
+    const old = featureFixture({ request: async call => call.path === '/api/config/settings' ? new Promise(resolve => { finish = resolve; }) : call.path === '/api/config' ? {} : call.path.includes('catalog') ? { schemaVersion: 1, providers: [] } : { assistants: [] } });
+    const oldRoot = old.element('bot'); await settle(); old.changeHost(); finish({ defaultModel: 'provider/model' }); await settle();
     (oldRoot.props.headerRight as { props: { onPress: () => void } }).props.onPress(); await settle();
     expect(old.calls.some(call => call.method !== 'GET')).toBe(false);
   });

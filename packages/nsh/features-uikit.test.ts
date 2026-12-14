@@ -29,7 +29,7 @@ const read = (path: string): Call => ({ name: 'runtime.request', input: { path, 
 const write = (path: string, method: string, body?: unknown): Call => ({ name: 'runtime.request', input: { path, method, ...(body === undefined ? {} : { body }), expectedHost: scope } });
 const connect: Call = { name: 'connection.list', input: {} };
 it('Foundation mapper matches the existing memory policy across admission, writes, lost ACK and readback', () => {
-  const calls: Call[] = [connect, { name: 'features.fixture.identity', input: {} }, read('/api/config/settings'), read('/api/config/settings/bootstrap'), read('/api/config/catalog/providers?directory=%2Fmanaged'), read('/api/gcode/session-index'), read('/api/gcode/assistants/capability'),
+  const calls: Call[] = [connect, { name: 'features.fixture.identity', input: {} }, read('/api/config/settings'), read('/api/config'), read('/api/config/catalog/providers?directory=%2Fmanaged'), read('/api/gcode/session-index'), read('/api/gcode/assistants/capability'),
     write('/api/config/settings', 'PUT', { favoriteModels: [{ providerID: 'fixture', modelID: 'model', variant: 'high' }] }),
     { name: 'features.fixture.configure', input: { lose: 'POST /api/gcode/assistants' } },
     write('/api/gcode/assistants', 'POST', { name: 'Created durable', providerID: 'fixture', modelID: 'model', defaultPrompt: '', workspacePath: null, variant: null }),

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, writeFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createBotCreationContext, readBotCreationDefaults } from './features-bot-defaults';
+import { stageIsolatedNshRoot } from './tests/isolated-nsh-fixture.mjs';
 import * as model from './model';
 import * as runtimeScope from './runtime-scope';
 import type { SettingsRequest } from './settings-protocol';
@@ -15,7 +16,7 @@ const directory = path.dirname(fileURLToPath(import.meta.url));
 const fixtureDirectory = path.join(directory, 'tests/bot-context-production');
 type Reply = { status: number; body: unknown };
 type Host = { call(name: string, input?: Record<string, unknown>): unknown };
-type Audit = { mutations: number; creates: number; prompts: number; bootstrapReads: number; configDirectories: string[]; catalogDirectories: Array<string | null>; rejected: unknown[]; requests: Array<{ path: string; method: string }> };
+type Audit = { mutations: number; creates: number; prompts: number; settingsReads: number; configDirectories: string[]; catalogDirectories: Array<string | null>; rejected: unknown[]; requests: Array<{ path: string; method: string }> };
 let temporary: string, hostBundle: string, hostSource: string;
 
 beforeAll(() => {
@@ -49,10 +50,10 @@ function fixtureHost() {
 }
 
 describe('Bot context production synthetic Host (Node/VM, not NSH)', () => {
-  it('starts with bootstrap schemaVersion 1 but no configured default, plus two plausible decoys', async () => {
+  it('starts with no configured default, plus two plausible decoys', async () => {
     const { send, audit } = fixtureHost();
-    expect((await send('/api/config/settings/bootstrap')).body).toEqual({ schemaVersion: 1 });
-    expect((await send('/api/config?location%5Bdirectory%5D=%2Ffixture%2Fother')).body).toEqual([{ type: 'document', info: { model: 'fixture/config-decoy#low' } }]);
+    expect((await send('/api/config/settings')).body).not.toHaveProperty('defaultModel');
+    expect((await send('/api/config?location%5Bdirectory%5D=%2Ffixture%2Fother')).body).toEqual({ model: 'fixture/config-decoy#low' });
     const catalog = (await send('/api/config/catalog/providers?directory=%2Ffixture%2Fother')).body as { providers: Array<{ models: Record<string, unknown> }> };
     expect(Object.keys(catalog.providers[0].models)).toEqual(['gpt-model', 'claude-model', 'config-decoy']);
     expect(await audit()).toMatchObject({ mutations: 0, creates: 0, prompts: 0, rejected: [], configDirectories: ['/fixture/other'] });
@@ -64,7 +65,7 @@ describe('Bot context production synthetic Host (Node/VM, not NSH)', () => {
     context.update('/fixture/other', { providerID: 'fixture', modelID: 'claude-model', variant: 'high' });
     const result = await readBotCreationDefaults(request, context.snapshot());
     expect(result).toEqual({ name: 'GCode', model: { providerID: 'fixture', modelID: 'claude-model', variant: 'high' } });
-    expect(await audit()).toMatchObject({ bootstrapReads: 1, configDirectories: ['/fixture/other'], catalogDirectories: ['/fixture/other'], mutations: 0, rejected: [] });
+    expect(await audit()).toMatchObject({ settingsReads: 1, configDirectories: ['/fixture/other'], catalogDirectories: ['/fixture/other'], mutations: 0, rejected: [] });
   });
 
   it('the config decoy is a real parsed fallback, not an invalid value that cannot compete', async () => {
@@ -76,8 +77,8 @@ describe('Bot context production synthetic Host (Node/VM, not NSH)', () => {
   it('rejects malformed resources, query/method/body mismatches and guessed directories', async () => {
     const { send } = fixtureHost();
     for (const resource of [
-      'https://host.example/api/config/settings/bootstrap', '//host.example/api/config',
-      '/api/config/settings/bootstrap?', '/api/config/settings/bootstrap?x=1', '/api/config/settings/bootstrap#x',
+      'https://host.example/api/config/settings', '//host.example/api/config',
+      '/api/config/settings?', '/api/config/settings?x=1', '/api/config/settings#x',
       '/api/config?directory=%2Ffixture%2Fother', '/api/config',
       '/api/config?location%5Bdirectory%5D=%2Ffixture%2Fproject',
       '/api/config?location%5Bdirectory%5D=%ZZ',
@@ -133,19 +134,30 @@ it('production fixture metadata contains no runtime aliases or browser React gra
   expect(path.resolve(fixtureDirectory, config.extends)).toBe(path.join(directory, 'tsconfig.json'));
 });
 
+function stageBotApp() {
+  const cwd = stageIsolatedNshRoot(directory, mkdtempSync(path.join(temporary, 'app-')));
+  const config = JSON.parse(readFileSync(path.join(fixtureDirectory, 'nsh.json'), 'utf8'));
+  writeFileSync(path.join(cwd, 'nsh.json'), JSON.stringify({ ...config, theme: './theme.json' }));
+  const source = 'tests/bot-context-production/fixture.tsx';
+  mkdirSync(path.dirname(path.join(cwd, source)), { recursive: true });
+  copyFileSync(path.join(directory, source), path.join(cwd, source));
+  writeFileSync(path.join(cwd, 'App.tsx'), "import './tests/bot-context-production/fixture.tsx';\n");
+  return cwd;
+}
+
 it.skipIf(process.env.NSH_BOT_CONTEXT_PRODUCTION_BUNDLE !== '1')('production fixture ownbuild resolves all aliases before QuickJS bytecode compilation (no engine)', () => {
-  const result = spawnSync(process.env.NSH_BIN || 'nsh', ['build', 'fixture.tsx', '--out', path.join(temporary, 'ownbuild')], { cwd: fixtureDirectory, encoding: 'utf8', timeout: 60_000 });
+  const result = spawnSync(process.env.NSH_BIN || 'nsh', ['build', 'App.tsx', '--out', path.join(temporary, 'ownbuild')], { cwd: stageBotApp(), encoding: 'utf8', timeout: 60_000 });
   expect(result.error, result.stdout + result.stderr).toBeUndefined();
   expect(result.status, result.stdout + result.stderr).toBe(0);
 }, 75_000);
 
 // Only main may opt in during its serialized engine window. This worker runs
 // the Node/VM cases above and never invokes NSH unless explicitly requested.
-it.skipIf(process.env.NSH_BOT_CONTEXT_PRODUCTION_ENGINE !== '1')('public Projects → local selection → Back → Bots create preserves actual model/variant/directory without saving', () => {
+it.skipIf(process.env.NSH_BOT_CONTEXT_PRODUCTION_ENGINE !== '1')('public Projects → local selection → Back → Bots create preserves actual model/variant/directory without saving a bot', () => {
   const steps = [
     'await app.waitFor("text:Actual context project");',
-    'app.onDialog(() => "New Session");',
     'await app.press("label:Project menu");',
+    'await app.press("text:New Session");',
     'await app.waitFor("id:new-session-composer");',
     'await app.press("id:new-session-model");',
     'await app.waitFor("id:model-recents >> id:model-variant-fixture-claude-model");',
@@ -154,16 +166,12 @@ it.skipIf(process.env.NSH_BOT_CONTEXT_PRODUCTION_ENGINE !== '1')('public Project
     'await app.press("id:model-recents >> id:model-effort-fixture-claude-model-high");',
     'await app.waitFor("id:new-session-selection-search", { state: "gone" });',
     'await app.back();',
-    'await app.waitFor("id:projects-open-search");',
-    'await app.press("id:projects-open-search");',
-    'await app.type("id:projects-global-search", "Bots");',
-    'await app.waitFor("id:projects-search-command:settings:assistants");',
-    'await app.press("id:projects-search-command:settings:assistants");',
-    'await app.waitUntil(() => app.enabled("id:assistant-settings-create"));',
-    'await app.press("id:assistant-settings-create");',
+    'await app.press("label:Bots");',
+    'await app.waitFor("id:assistant-onboarding");',
+    'await app.press("text:Create bot");',
     'await app.waitUntil(() => app.value("id:features-bot-name") === "GCode");',
     'await app.waitFor("text:Claude fixture");',
-    'await app.waitFor("text:high");',
+    'await app.waitFor("text:High");',
     'expect(app.shows("id:features-bot-defaults-error")).toBe(false);',
     'expect(app.texts()).not.toContain("GPT fixture");',
     'expect(app.texts()).not.toContain("Configuration decoy");',
@@ -172,7 +180,7 @@ it.skipIf(process.env.NSH_BOT_CONTEXT_PRODUCTION_ENGINE !== '1')('public Project
     'const audit = JSON.parse(app.texts().find(value => value.startsWith("bot-context-audit:")).slice("bot-context-audit:".length));',
     'expect(audit.configDirectories).toEqual(["/fixture/other"]);',
     'expect(audit.catalogDirectories).toContain("/fixture/other");',
-    'expect(audit.bootstrapReads).toBe(1);',
+    'expect(audit.settingsReads).toBeGreaterThanOrEqual(1); expect(audit.recentWrites).toBe(1);',
     'expect(audit.mutations).toBe(0); expect(audit.creates).toBe(0); expect(audit.prompts).toBe(0);',
     'expect(audit.rejected).toEqual([]);',
     'expect(app.texts().join("\\n")).not.toMatch(/Unexpected new-session|Invalid assistant|ReferenceError|TypeError/);',
@@ -182,7 +190,15 @@ it.skipIf(process.env.NSH_BOT_CONTEXT_PRODUCTION_ENGINE !== '1')('public Project
   const build = spawnSync('bun', ['build', 'tests/bot-context-production-host.js', '--target=browser', '--outfile', engineHost], { cwd: directory, encoding: 'utf8', timeout: 30_000 });
   expect(build.error, build.stdout + build.stderr).toBeUndefined();
   expect(build.status, build.stdout + build.stderr).toBe(0);
-  const result = spawnSync(process.env.NSH_BIN || 'nsh', ['test', 'fixture.tsx', '--web-host', engineHost], { cwd: fixtureDirectory, encoding: 'utf8', timeout: 60_000, input: steps.join('\n') });
+  const cwd = stageBotApp(), script = path.join(cwd, 'bot.test.ts');
+  writeFileSync(script, [
+    'import { expect, open, test } from "nsh/test";',
+    'test("assistant defaults", async () => {',
+    `const app = await open(${JSON.stringify(path.join(cwd, 'App.tsx'))}, { platform: "android" });`,
+    ...steps,
+    '});',
+  ].join('\n'));
+  const result = spawnSync(process.env.NSH_BIN || 'nsh', ['test', script, '--web-host', engineHost], { cwd, encoding: 'utf8', timeout: 60_000 });
   expect(result.error, result.stdout + result.stderr).toBeUndefined();
   expect(result.status, result.stdout + result.stderr).toBe(0);
 }, 95_000);

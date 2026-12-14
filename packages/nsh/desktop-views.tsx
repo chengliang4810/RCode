@@ -14,6 +14,7 @@ import {
   assistantPreview,
   markAssistantCatalogRead,
   mutateAssistant,
+  toggleAssistantPin,
   type AssistantFence,
 } from './assistants-core';
 import { AssistantDetails } from './assistants-details';
@@ -189,10 +190,8 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
     setUi('mutating', true);
     try {
       await run(async () => {
-        const saved = await mutateAssistant(fence, bot, { pinned: bot.pinnedAt == null });
-        if (!fence.current()) return;
-        app.bots.set(app.bots().map(item => (item.id === bot.id ? { ...item, ...saved } : item)));
-        await refresh();
+        try { await toggleAssistantPin(fence, bot, bots(), Date.now()); }
+        finally { if (fence.current()) await refresh(); }
       });
     } finally {
       if (alive()) setUi('mutating', false);
@@ -236,7 +235,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
     if (!isDesktopAvailable) return;
     const items: MenuItem[] = [
       {
-        label: t(bot.pinnedAt == null ? 'assistants.menu.pin' : 'assistants.menu.unpin'),
+        label: t(contacts().pinned?.id === bot.id ? 'assistants.menu.unpin' : 'assistants.menu.pin'),
         onSelect: () => { void handleTogglePin(bot); },
       },
       ...(props.onOpenMiniChat

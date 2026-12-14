@@ -1,6 +1,5 @@
 import { parseModelIdentifier } from './shared/lib/modelIdentifier';
-import { mergeConfigDocuments } from './shared/lib/session/projection';
-import { list, record, text, unwrap, type Row } from './model';
+import { list, record, text, type Row } from './model';
 
 export type BotDefaultSelection = { providerID: string; modelID: string; variant?: string };
 export type BotDefaultContext = { directory?: string; selection?: BotDefaultSelection };
@@ -44,20 +43,19 @@ const bad = (r: Row) => r.ok === false || r.failed === true || r.partial === tru
 export async function readBotCreationDefaults(send: (path: string) => Promise<unknown>, context: { directory?: string; selection?: BotDefaultSelection } = {}) {
   const dir = context.directory;
   const [settingsVal, configVal, catalogVal, snapshotVal] = await Promise.all([
-    send('/api/config/settings/bootstrap'),
+    send('/api/config/settings'),
     send(`/api/config${dir ? `?location%5Bdirectory%5D=${encodeURIComponent(dir)}` : ''}`),
     send(`/api/config/catalog/providers${dir ? `?directory=${encodeURIComponent(dir)}` : ''}`),
     send('/api/gcode/assistants/snapshot'),
   ]);
-  const settings = { ...record(settingsVal) }, configEnv = record(configVal), entries = unwrap(configVal), catalog = record(catalogVal), snapshot = record(snapshotVal);
-  if (!settingsVal || typeof settingsVal !== 'object' || Array.isArray(settingsVal) || settings.schemaVersion !== 1 || settings.ok === false || settings.success === false || settings.failed === true
-    || bad(configEnv) || !Array.isArray(entries)
+  const settings = { ...record(settingsVal) }, config = record(configVal), catalog = record(catalogVal), snapshot = record(snapshotVal);
+  if (!settingsVal || typeof settingsVal !== 'object' || Array.isArray(settingsVal) || bad(settings) || settings.success === false
+    || !configVal || typeof configVal !== 'object' || Array.isArray(configVal) || bad(config) || config.success === false
+    || (config.model !== undefined && typeof config.model !== 'string')
     || catalog.schemaVersion !== 1 || !Array.isArray(catalog.providers) || bad(catalog)
     || !Array.isArray(snapshot.assistants) || bad(snapshot) || snapshot.assistants.some(item => !text(record(item).id))) {
     throw new Error('Invalid assistant defaults');
   }
-  // The Web bootstrap parser trims these optional strings (512-char limit).
-  // Only the two needed fields are consumed; no browser URL parser is loaded.
   for (const key of ['defaultModel', 'defaultVariant']) {
     if (settings[key] === undefined) continue;
     if (typeof settings[key] !== 'string' || settings[key].trim().length > 512) throw new Error('Invalid assistant defaults');
@@ -65,6 +63,6 @@ export async function readBotCreationDefaults(send: (path: string) => Promise<un
   }
   return {
     name: snapshot.assistants.length === 0 ? 'GCode' : '',
-    model: resolveBotDefaultModel({ settings, runtimeDefaultModel: mergeConfigDocuments(entries).model, current: context.selection, providers: list(catalog.providers) }),
+    model: resolveBotDefaultModel({ settings, runtimeDefaultModel: config.model, current: context.selection, providers: list(catalog.providers) }),
   };
 }

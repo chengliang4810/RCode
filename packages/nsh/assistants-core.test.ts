@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { admitAssistantMutation, assistantContacts, assistantPreview, assistantRequest, assistantScheduledFallback, assistantScheduledTasks, clearAssistantHistory, markAssistantCatalogRead, mutateAssistant, orderedAssistants, readAssistantSnapshot, type AssistantFence } from './assistants-core';
+import { admitAssistantMutation, assistantContacts, assistantPreview, assistantRequest, assistantScheduledFallback, assistantScheduledTasks, clearAssistantHistory, markAssistantCatalogRead, mutateAssistant, toggleAssistantPin, orderedAssistants, readAssistantSnapshot, type AssistantFence } from './assistants-core';
 import { record, type Row } from './model';
 
 const bot = { id: 'bot/a', revision: 7, name: 'Research', pinnedAt: null };
@@ -56,12 +56,12 @@ describe('native assistant contracts', () => {
   });
   it('sends only revision-fenced pin payload, encoded contact id', async () => {
     const s = setup([capability, { ...bot, revision: 8, pinnedAt: 5 }]);
-    await mutateAssistant(s.fence, bot, { pinned: true });
-    expect(s.request.mock.calls[1]).toEqual(['/api/gcode/assistants/bot%2Fa', 'PATCH', { expectedRevision: 7, pinned: true }]);
+    await toggleAssistantPin(s.fence, bot, [bot], 5);
+    expect(s.request.mock.calls[1]).toEqual(['/api/gcode/assistants/bot%2Fa', 'PATCH', { expectedRevision: 7, pinnedAt: 5 }]);
   });
   it('revision conflicts retain supplied snapshot and never blindly retry', async () => {
     const s = setup([capability, new Error('revision_conflict')]);
-    await expect(mutateAssistant(s.fence, bot, { pinned: true })).rejects.toThrow('revision_conflict');
+    await expect(mutateAssistant(s.fence, bot, { pinnedAt: 5 })).rejects.toThrow('revision_conflict');
     expect(s.request).toHaveBeenCalledTimes(2);
     expect(bot.revision).toBe(7);
     expect(bot.pinnedAt).toBeNull();
@@ -73,7 +73,7 @@ describe('native assistant contracts', () => {
   });
   it.each([{ supported: false, enabled: true }, { supported: true, enabled: false }, {}])('core denies unavailable capability %j', async value => {
     const s = setup([value]);
-    await expect(mutateAssistant(s.fence, bot, { pinned: true })).rejects.toThrow('assistant_disabled');
+    await expect(mutateAssistant(s.fence, bot, { pinnedAt: 5 })).rejects.toThrow('assistant_disabled');
     expect(s.request).toHaveBeenCalledTimes(1);
   });
   it('denied admission never sends a mutation', async () => {
@@ -89,13 +89,13 @@ describe('native assistant contracts', () => {
   it('checks alive/epoch after capability await before writing', async () => {
     const s = setup([]);
     s.request.mockImplementation(async () => { s.stale(); return capability; });
-    await expect(mutateAssistant(s.fence, bot, { pinned: true })).rejects.toThrow('runtime_stale');
+    await expect(mutateAssistant(s.fence, bot, { pinnedAt: 5 })).rejects.toThrow('runtime_stale');
     expect(s.request).toHaveBeenCalledTimes(1);
   });
   it('checks alive/epoch after mutation await before returning a success', async () => {
     let calls = 0, current = true;
     const request = vi.fn(async () => { if (++calls === 1) return capability; current = false; return { ...bot, revision: 8 }; });
-    await expect(mutateAssistant({ current: () => current, request }, bot, { pinned: true })).rejects.toThrow('runtime_stale');
+    await expect(mutateAssistant({ current: () => current, request }, bot, { pinnedAt: 5 })).rejects.toThrow('runtime_stale');
   });
   it('deletes through exact archived-history contract', async () => {
     const s = setup([capability, { assistantID: bot.id, tombstoneAt: 33 }]);
