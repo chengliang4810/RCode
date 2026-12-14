@@ -64,6 +64,8 @@ Do not hardcode button height/padding when a size variant exists. Do not recreat
 
 ## Icon Contract
 
+NSH uses the local `Icon.tsx` with the Lucide sprite, a shared 1.8 stroke and the `size` prop. Follow `packages/nsh/DOCUMENTATION.md#操作图标规范`. The class-only sizing, React imports and generation steps below apply to Web only.
+
 ```tsx
 import { Icon } from '@/components/icon/Icon';
 

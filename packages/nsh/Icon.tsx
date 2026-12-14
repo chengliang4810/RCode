@@ -19,7 +19,7 @@ function cachedIconSource(key: string, build: () => string) {
 }
 
 /** Native SVG image, using the same source paths and foreground token as GCode UI. */
-export function Icon(props: { name: keyof typeof iconSpriteData | 'mcp' | 'upload'; size?: number; tone?: 'foreground' | 'background'; color?: string; opacity?: number; strokeWidth?: number; tintColor?: string; style?: ImageStyle; copyText?: string }) {
+export function Icon(props: { name: keyof typeof iconSpriteData | 'mcp' | 'upload'; size?: number; tone?: 'foreground' | 'background'; color?: string; opacity?: number; tintColor?: string; style?: ImageStyle; copyText?: string }) {
   const size = () => (props.size ?? 20) * (platform.desktop ? 1 : nativeControlScale);
   const source = () => {
     const color = String(props.color ?? token(props.tone ?? 'foreground'));
@@ -27,13 +27,13 @@ export function Icon(props: { name: keyof typeof iconSpriteData | 'mcp' | 'uploa
       const pixels = size();
       return cachedIconSource(`mcp|${color}|${pixels}`, () => mcpSource(color, pixels));
     }
-    const name = props.name, stroke = props.strokeWidth ?? 1.8, opacity = props.opacity;
-    return cachedIconSource(`${name}|${color}|${stroke}|${opacity ?? ''}`, () => {
+    const name = props.name, opacity = props.opacity;
+    return cachedIconSource(`${name}|${color}|${opacity ?? ''}`, () => {
       const paths = name === 'upload'
         ? '<path d="M12 15V3m-5 5 5-5 5 5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/>'
         : iconSpriteData[name].replace(/currentColor/g, color);
       const artwork = opacity === undefined ? paths : `<g opacity="${opacity}">${paths}</g>`;
-      return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round">${artwork}</svg>`);
+      return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${artwork}</svg>`);
     });
   };
   return <Image src={source()} fadeDuration={0} accessible={props.name === 'mcp' ? false : undefined} copyText={props.copyText} style={{ width: size(), height: size(), tintColor: props.tintColor, ...props.style }} />;
