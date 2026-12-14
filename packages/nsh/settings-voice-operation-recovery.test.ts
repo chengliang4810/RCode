@@ -15,6 +15,9 @@ import { speechDefaults, speechSecretFields } from './settings-voice-schema';
 import * as collectionCore from './settings-collections-core';
 import * as collectionOperations from './settings-collection-operations';
 import * as collectionJSONC from './settings-collection-jsonc';
+import * as commands from './prompt-commands';
+import * as magicState from './settings-magic-state';
+import * as magicDefaults from './settings-magic-defaults';
 import { prepareCollectionSearchTarget } from './settings-search-core';
 import * as projectSettings from './project-settings';
 import * as projectCore from './settings-projects-core';
@@ -205,6 +208,13 @@ async function fixture(options: { covered?: boolean; rootToken?: boolean; legacy
   modules['./native-action-menu'] = { NativeActionMenuButton: 'NativeActionMenuButton' };
   modules['./glass-surface'] = { hasMacGlass: () => false };
   modules['./settings-controls'] = evaluate('settings-controls.tsx');
+  if (options.surface === 'collection') {
+    modules['./prompt-commands'] = commands;
+    modules['./settings-magic-state'] = magicState;
+    modules['./settings-magic-defaults'] = magicDefaults;
+    modules['./settings-system-command'] = evaluate('settings-system-command.tsx');
+    modules['./settings-magic-prompts'] = evaluate('settings-magic-prompts.tsx');
+  }
   if (options.rootToken && !options.initialTokenGap) token.set(captureHostOperation());
   let basics: ((props: Record<string, unknown>) => Node) | undefined;
   if (options.throughSettingsPage) {
