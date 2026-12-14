@@ -132,7 +132,7 @@ Windows 构建在独立的 NSH 副本中将窗口按钮的宽度设为 34pt，�
 | `settings-controls.tsx` / `native-density.ts` | [原生设置页面、分组、行与控件合同](./SETTINGS-DESIGN.md)；迁移保留原搜索锚点、业务作用域及保存 owner。`SettingsCodeEditor` 在移动端和桌面端共用原生 `Editor`，仅在宿主缺少该组件时回退到多行输入框。 |
 | `settings-general.tsx` / `settings-preferences-fields.tsx` | 通用页统一管理外观与聊天选项，分段控件只负责展示和传递选择。 |
 | `settings-preferences-device*.ts` / `settings-voice-catalog*.ts*` | 设备聊天偏好和语音目录。 |
-| `settings-retention-controller.ts` / `settings-retention-scheduler.ts` | 服务端尚不能在操作时原子校验会话资格，定时与手动批量清理均禁用。 |
+| `settings-retention-controller.ts` / `settings-retention.tsx` | 通用页展示会话保留策略和手动清理预览。桌面宿主定时检查，Rust 服务端复核候选并执行。自动清理默认关闭。 |
 | `settings-about*.ts*` / `ios/DiagnosticsBridge.swift` | 三版本、Host 更新确认/执行/进度/恢复、默认关闭的有界安全 runtime 事件日志与分享 |
 | `settings-client-update.tsx` / `settings-about-update-view.tsx` / `scripts/build-ota-sdk.mjs` | 客户端签名更新、设备 Beta 偏好，以及客户端和 Host 共用的原生更新半浮层。iOS／Android 共用 NSH 0.8.0 的验签、冷启动试运行和回退，兼容性按原生壳代际隔离。移动端仅在当前运行中的 OTA 包按完整语义版本（含 `-beta.N` 预发布号）已达到或高于目标版本时忽略 `checkForUpdate` 返回的 `shell: true`，既避免重启后把同一版本再推一次，也防止 NSH 忽略预发布号导致同主版本的新 Beta 或正式版原生壳更新被吞掉；桌面端仍可应用内安装。配置与分发见 [README](README.md#生产-ota) |
 | `connection-editor*.ts*` / `ios/connection-editor.swift` | 已保存连接提供一个编辑入口，同页显示名称和地址，使用导航栏保存和脏稿离页保护。改名仅写元数据，替换地址沿用原生重新授权和版本检查 |
