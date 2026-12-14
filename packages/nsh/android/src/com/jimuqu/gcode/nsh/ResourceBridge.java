@@ -1039,11 +1039,10 @@ public final class ResourceBridge {
                 return insets;
             });
         } else {
-            TextView done = new TextView(activity);
-            done.setText("✕");
-            done.setTextSize(22f);
-            done.setTextColor(0xffffffff);
-            done.setPadding(dp(16), dp(12), dp(16), dp(12));
+            ImageView done = new ImageView(activity);
+            done.setImageResource(R.drawable.action_close);
+            done.setContentDescription(activity.getString(R.string.preview_close));
+            done.setPadding(dp(14), dp(14), dp(14), dp(14));
             done.setOnClickListener(ignored -> finishPresentation(null, completed(false)));
             FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

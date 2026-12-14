@@ -162,7 +162,7 @@ function AttachmentCardOwner(props: AttachmentCardProps) {
           <If
             when={platform.desktop}
             else={() => (
-              <View class="absolute inset-0 items-center justify-center"><Button testID="attachment-preview-retry" class="min-h-9 px-2" onPress={() => { void load(); }}><Text class="text-xs" style={{ color: token('destructive'), textAlign: 'center' }}>{cropped() ? t('chat.questionDelegate.retry') : `${t('mobile.files.error.readUnavailable')} · ${t('chat.questionDelegate.retry')}`}</Text></Button></View>
+              <View class="absolute inset-0 items-center justify-center"><Button testID="attachment-preview-retry" class="min-h-9 px-2" onPress={() => { void load(); }}><Text class="text-xs" style={{ color: token('destructive'), textAlign: 'center' }}>{cropped() ? t('common.actionRetry') : `${t('mobile.files.error.readUnavailable')} · ${t('common.actionRetry')}`}</Text></Button></View>
             )}
           >
             <View class="absolute inset-0 items-center justify-center" style={{ paddingHorizontal: cropped() ? 4 : 12 }}>
@@ -170,7 +170,7 @@ function AttachmentCardOwner(props: AttachmentCardProps) {
                 <If when={!cropped()}><Icon name="file-image" size={14} /></If>
                 <If when={!cropped()}><Text class="text-xs" style={{ color: token('muted-foreground'), numberOfLines: 1, flexShrink: 1 }}>{t('chat.fileAttachment.image.loadFailed')}</Text></If>
                 <Button testID="attachment-preview-retry" class="min-h-6 px-2 rounded-md" style={{ backgroundColor: token('secondary'), flexShrink: 0 }} onPress={() => { void load(); }}>
-                  <Text class="text-xs" style={{ color: token('foreground') }}>{t('chat.questionDelegate.retry')}</Text>
+                  <Text class="text-xs" style={{ color: token('foreground') }}>{t('common.actionRetry')}</Text>
                 </Button>
               </View>
             </View>

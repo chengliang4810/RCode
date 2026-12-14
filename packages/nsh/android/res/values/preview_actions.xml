@@ -1,0 +1,5 @@
+<resources>
+    <string name="preview_back">Back</string>
+    <string name="preview_close">Close</string>
+    <string name="preview_retry">Retry</string>
+</resources>

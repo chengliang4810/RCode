@@ -214,7 +214,7 @@ function SessionLazyImageSlide(props: {
                     style={{ height: 34, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', ...videoStageGlassStyle(17) }}
                     onPress={load}
                   >
-                    <Text style={{ color: WHITE, fontSize: 12, fontWeight: '500' }}>{t('chat.questionDelegate.retry')}</Text>
+                    <Text style={{ color: WHITE, fontSize: 12, fontWeight: '500' }}>{t('common.actionRetry')}</Text>
                   </Button>
                 </View>
               </If>
@@ -477,7 +477,7 @@ function SessionLazyVideoSlide(props: {
                 }}
                 onPress={loadLease}
               >
-                <Text style={{ color: WHITE, fontSize: 12, fontWeight: '500' }}>{t('chat.questionDelegate.retry')}</Text>
+                <Text style={{ color: WHITE, fontSize: 12, fontWeight: '500' }}>{t('common.actionRetry')}</Text>
               </Button>
             </If>
             <If when={!st.failed() && !st.loading() && !st.presenting()}>
