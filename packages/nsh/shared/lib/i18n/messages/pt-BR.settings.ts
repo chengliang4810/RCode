@@ -30,6 +30,8 @@ export const settingsDict = {
   'settings.providers.custom.syncHint': 'Sincronize os modelos ou adicione um manualmente.',
   'settings.providers.custom.editConfig': 'Editar provedor',
   'settings.providers.custom.icon': 'Ícone',
+  'settings.providers.custom.keyChanged': 'A URL ou o protocolo mudou. Digite uma chave ou remova a chave salva para continuar sem ela.',
+  'settings.providers.custom.manageOnDesktop': 'Adicione provedores no computador conectado.',
   'settings.providers.custom.keepKey': 'Deixe em branco para manter a chave',
   'settings.providers.custom.clearKey': 'Apagar chave salva',
   'settings.providers.custom.importFile': 'Importar arquivo',

@@ -132,7 +132,7 @@ function fixture(options?: { desktop?: boolean }) {
 }
 
 it('Provider model sheet guards every native dismissal channel while save is pending', async () => {
-  const f = fixture(); f.setProviders([{ id: 'fixture', name: 'Fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, reasoning: true, input: { text: true, image: true } }, limit: { context: 32000, output: 4000 } } } }]);
+  const f = fixture({ desktop: true }); f.setProviders([{ id: 'fixture', name: 'Fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, reasoning: true, input: { text: true, image: true } }, limit: { context: 32000, output: 4000 } } } }]);
   const page = f.open({ entity: 'fixture' }); await flush();
   f.press(page, 'settings-provider-edit-coder');
   let finish!: (value: unknown) => void; f.setResponse(async () => new Promise(resolve => { finish = resolve; }));
@@ -144,7 +144,7 @@ it('Provider model sheet guards every native dismissal channel while save is pen
 });
 
 it('Provider model rows expose real catalog capabilities and bulk add preserves other providers', async () => {
-  const f = fixture(); f.setProviders([{ id: 'fixture', name: 'Fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, reasoning: true, input: { image: true } }, limit: { context: 32000, output: 4000 } } } }]);
+  const f = fixture({ desktop: true }); f.setProviders([{ id: 'fixture', name: 'Fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, reasoning: true, input: { image: true } }, limit: { context: 32000, output: 4000 } } } }]);
   f.setPreferences({ hiddenModels: [{ providerID: 'fixture', modelID: 'coder' }, { providerID: 'other', modelID: 'keep' }] });
   const page = f.open({ entity: 'fixture' }); await flush();
   const pageNodes = f.nodes(page);
@@ -158,7 +158,7 @@ it('Provider model rows expose real catalog capabilities and bulk add preserves 
 });
 
 it('Provider create ACK publishes catalog revision and repeated Done never repeats POST', async () => {
-  const f = fixture(), parent = f.open(), page = f.open({ create: true }); await flush();
+  const f = fixture({ desktop: true }), parent = f.open(), page = f.open({ create: true }); await flush();
   f.change(page, 'settings-provider-name', 'Created'); f.change(page, 'settings-provider-url', 'https://provider.example.invalid/v1');
   f.press(page, 'settings-provider-add-model'); f.change(page, 'settings-provider-model-id', 'coder'); f.press(page, 'settings-provider-model-save'); await flush();
   f.press(page, 'settings-provider-save'); await flush();
@@ -167,7 +167,7 @@ it('Provider create ACK publishes catalog revision and repeated Done never repea
 });
 
 it('Provider unknown create adopts only its stable ID on restored GET, never replays POST', async () => {
-  const f = fixture(), page = f.open({ create: true }); await flush();
+  const f = fixture({ desktop: true }), page = f.open({ create: true }); await flush();
   f.change(page, 'settings-provider-name', 'Created'); f.change(page, 'settings-provider-url', 'https://provider.example.invalid/v1');
   f.press(page, 'settings-provider-add-model'); f.change(page, 'settings-provider-model-id', 'coder'); f.press(page, 'settings-provider-model-save'); await flush();
   let saved: any;
@@ -178,7 +178,7 @@ it('Provider unknown create adopts only its stable ID on restored GET, never rep
 });
 
 it('Provider catalog model edits retain unknown submission; retry reads, never sends a second PUT', async () => {
-  const f = fixture(); const original = { id: 'fixture', name: 'Fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, input: { text: true } } } } };
+  const f = fixture({ desktop: true }); const original = { id: 'fixture', name: 'Fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, input: { text: true } } } } };
   f.setProviders([original]); const page = f.open({ entity: 'fixture' }); await flush();
   f.press(page, 'settings-provider-edit-coder'); f.change(page, 'settings-model-name', 'Edited');
   f.setResponse(async (_path, method) => { if (method === 'PUT') throw new Error('Lost model ACK'); throw new Error('Failed read'); });
@@ -189,7 +189,7 @@ it('Provider catalog model edits retain unknown submission; retry reads, never s
 });
 
 it('Provider retained parent queues revision refresh behind an old read and refreshes again on returning to top', async () => {
-  const f = fixture(); let release!: (value: unknown) => void; let first = true;
+  const f = fixture({ desktop: true }); let release!: (value: unknown) => void; let first = true;
   f.setResponse(async resource => {
     if (first && resource.startsWith('/api/config/catalog/providers')) { first = false; return new Promise(resolve => { release = resolve; }); }
   });
@@ -202,7 +202,7 @@ it('Provider retained parent queues revision refresh behind an old read and refr
 });
 
 it('unknown model visibility PUT retries only GET even when user requests the opposite action', async () => {
-  const f = fixture(); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
+  const f = fixture({ desktop: true }); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
   const page = f.open({ entity: 'fixture' }); await flush();
   f.setResponse(async (resource, method, body) => { if (resource === '/api/config/settings' && method === 'PUT') { f.setPreferences(body); throw new Error('Lost visibility ACK'); } });
   f.press(page, 'settings-provider-toggle-coder'); await flush(); f.press(page, 'settings-provider-add-all'); await flush();
@@ -210,7 +210,7 @@ it('unknown model visibility PUT retries only GET even when user requests the op
 });
 
 it('acknowledged model edit waits for matching catalog, preserves the submission through stale reads and retries GET only', async () => {
-  const f = fixture(); const original = { id: 'fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, input: { text: true } } } } };
+  const f = fixture({ desktop: true }); const original = { id: 'fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, input: { text: true } } } } };
   f.setProviders([original]); const page = f.open({ entity: 'fixture' }); await flush();
   f.press(page, 'settings-provider-edit-coder'); f.change(page, 'settings-model-name', 'Edited');
   f.setResponse(async (_resource, method) => method === 'PUT' ? { providerId: 'fixture', modelId: 'coder' } : undefined);
@@ -223,7 +223,7 @@ it('acknowledged model edit waits for matching catalog, preserves the submission
 });
 
 it('Provider old production callbacks cannot dispatch after Host A → B → A', async () => {
-  const f = fixture(), page = f.open({ create: true }); await flush();
+  const f = fixture({ desktop: true }), page = f.open({ create: true }); await flush();
   const callback = f.find(page, 'settings-provider-save').props.onPress;
   f.connection.set({ id: 'other', url: 'https://other.invalid', authorizationID: 'other' }); await flush();
   f.connection.set({ id: 'synthetic', url: 'https://synthetic.invalid', authorizationID: 'synthetic' }); f.generation.set(2); await flush();
@@ -238,7 +238,7 @@ it('fifty model filter updates perform no network or model writes', async () => 
 });
 
 it.each([false, true])('Provider recovery only clears its in-memory key when the captured stable ID is found (matched=%s)', async matched => {
-  const f = fixture(), page = f.open({ create: true }); await flush();
+  const f = fixture({ desktop: true }), page = f.open({ create: true }); await flush();
   f.change(page, 'settings-provider-name', 'Created'); f.change(page, 'settings-provider-url', 'https://provider.example.invalid/v1');
   const key = () => f.nodes(page).find(node => node.props.accessibilityLabel === 'settings.voice.page.field.apiKey' || node.props.title === 'settings.voice.page.field.apiKey')!;
   key().props.onChange('synthetic-key'); f.press(page, 'settings-provider-add-model'); f.change(page, 'settings-provider-model-id', 'coder'); f.press(page, 'settings-provider-model-save'); await flush();
@@ -252,7 +252,7 @@ it.each([false, true])('Provider recovery only clears its in-memory key when the
 });
 
 it('model names longer than the Host limit are rejected locally with zero PUT and remain editable', async () => {
-  const f = fixture(); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
+  const f = fixture({ desktop: true }); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
   const page = f.open({ entity: 'fixture' }); await flush(); f.press(page, 'settings-provider-edit-coder');
   f.change(page, 'settings-model-name', 'x'.repeat(1025)); f.press(page, 'settings-provider-model-save'); await flush();
   expect(f.calls.filter(call => call.method === 'PUT')).toHaveLength(0);
@@ -261,7 +261,7 @@ it('model names longer than the Host limit are rejected locally with zero PUT an
 });
 
 it.each(['code', 'current-wire'] as const)('explicit model validation rejection (%s) releases only the rejected attempt and allows one corrected PUT', async shape => {
-  const f = fixture(); const original = { id: 'fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, input: { text: true } } } } };
+  const f = fixture({ desktop: true }); const original = { id: 'fixture', models: { coder: { name: 'Coder', capabilities: { toolcall: true, input: { text: true } } } } };
   f.setProviders([original]); const page = f.open({ entity: 'fixture' }); await flush(); f.press(page, 'settings-provider-edit-coder');
   f.change(page, 'settings-model-name', 'Rejected draft');
   f.setResponse(async (_resource, method) => { if (method === 'PUT') throw shape === 'code' ? Object.assign(new Error('INVALID_MODEL'), { status: 400, code: 'INVALID_MODEL' }) : Object.assign(new Error('HTTP 400: Unable to save provider model'), { status: 400 }); });
@@ -279,7 +279,7 @@ it.each(['code', 'current-wire'] as const)('explicit model validation rejection 
 });
 
 it.each(['generic-400', 'invalid-model-500', 'network'] as const)('model %s failures retain the unknown submission and retry only GET', async shape => {
-  const f = fixture(); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
+  const f = fixture({ desktop: true }); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
   const page = f.open({ entity: 'fixture' }); await flush(); f.press(page, 'settings-provider-edit-coder'); f.change(page, 'settings-model-name', 'Unknown draft');
   f.setResponse(async (_resource, method) => { if (method === 'PUT') throw shape === 'generic-400' ? Object.assign(new Error('Other rejection'), { status: 400 }) : shape === 'invalid-model-500' ? Object.assign(new Error('INVALID_MODEL'), { status: 500, code: 'INVALID_MODEL' }) : new Error('Network lost ACK'); });
   f.press(page, 'settings-provider-model-save'); await flush();
@@ -289,7 +289,7 @@ it.each(['generic-400', 'invalid-model-500', 'network'] as const)('model %s fail
 });
 
 it('visibility preflight GET failure submits no PUT; explicit retry removes and adds through real settings PUTs', async () => {
-  const f = fixture(); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
+  const f = fixture({ desktop: true }); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
   f.setPreferences({ hiddenModels: [{ providerID: 'other', modelID: 'keep' }] });
   const page = f.open({ entity: 'fixture' }); await flush();
   f.setResponse(async (resource, method) => { if (resource === '/api/config/settings' && method === 'GET') throw Object.assign(new Error('HTTP 500: Failed to read settings'), { status: 500 }); });
@@ -305,7 +305,7 @@ it('visibility preflight GET failure submits no PUT; explicit retry removes and 
 });
 
 it.each(['visibility', 'model'] as const)('synthetic %s 409 with no committed value cannot certify a second PUT', async surface => {
-  const f = fixture(); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
+  const f = fixture({ desktop: true }); f.setProviders([{ id: 'fixture', models: { coder: { name: 'Coder' } } }]);
   const page = f.open({ entity: 'fixture' }); await flush();
   if (surface === 'model') { f.press(page, 'settings-provider-edit-coder'); f.change(page, 'settings-model-name', 'Unconfirmed'); }
   f.setResponse(async (_resource, method) => { if (method === 'PUT') throw Object.assign(new Error(surface === 'model' ? 'HTTP 409: Fixture model conflict' : 'HTTP 409: Fixture visibility conflict'), { status: 409 }); });
@@ -378,7 +378,7 @@ it('Desktop Providers view aligns with Electron: logo list, connection details c
   expect(f.find(choices, 'settings-provider-key').props.masked).toBe(true);
 });
 
-it('Mobile Providers view renders header add button, pill search, logo list grouped by user/project, connect screen, and detail identity/connection details/cap', async () => {
+it('Mobile Providers supports read-only provider and model browsing', async () => {
   const f = fixture();
   const manyModels: Record<string, model.Row> = {};
   for (let i = 0; i < 105; i++) manyModels[`m-${String(i).padStart(3, '0')}`] = { name: `Model ${i}` };
@@ -396,9 +396,8 @@ it('Mobile Providers view renders header add button, pill search, logo list grou
     return undefined;
   });
 
-  // 1. Mobile list: header +, pill search + clear, custom entry, user/project groups, logos, auth subtitle & counts
   const list = f.open(); await flush();
-  expect(f.find(list, 'settings-provider-add')).toBeTruthy();
+  expect(f.nodes(list).some(node => node.props.testID === 'settings-provider-add')).toBe(false);
   expect(f.find(list, 'settings-provider-search')).toBeTruthy();
   expect(f.nodes(list).some(node => node.props.testID === 'settings-provider-custom-entry')).toBe(false);
   const listNodes = f.nodes(list);
@@ -414,28 +413,20 @@ it('Mobile Providers view renders header add button, pill search, logo list grou
   expect(deepseekTexts).not.toContain('settings.providers.page.auth.apiKeyLabel');
   expect(deepseekTexts).toContain('2');
 
-  f.press(list, 'settings-provider-add');
-  expect(f.opened[0]).toEqual({ page: 'providers', create: true });
-  const choices = f.open(f.opened[0]); await flush();
-  expect(f.find(choices, 'settings-provider-name').props.placeholder).toBe('settings.providers.custom.nameHint');
-  expect(f.find(choices, 'settings-provider-url').props.placeholder).toBe('https://example.com');
-  expect(f.find(choices, 'settings-provider-key').props.placeholder).toBe('settings.providers.custom.keyHint');
-  expect(f.find(choices, 'settings-provider-key').props.masked).toBe(true);
 
-  // 3. Mobile detail: identity header, connection details, added-first order & 100-model cap
   const detail = f.open({ entity: 'openai' }); await flush();
   expect(f.find(detail, 'settings-provider-identity')).toBeTruthy();
   expect(f.nodes(f.find(detail, 'settings-provider-identity')).some(node => node.type === 'NativeProviderLogo' && node.props.providerID === 'openai')).toBe(true);
   const detailNodes = f.nodes(detail);
   const connectionGroup = detailNodes.find(node => node.type === 'SettingsGroup' && node.props.label === 'settings.providers.page.connectionDetails.title');
   expect(connectionGroup).toBeUndefined();
-  expect(f.find(detail, 'settings-provider-config-edit')).toBeTruthy();
+  expect(detailNodes.some(node => /^settings-provider-(config-edit|delete|copy|export|edit-|toggle-|add-all|remove-all)/.test(node.props.testID))).toBe(false);
   expect(detailNodes.some(node => node.type === 'Integration')).toBe(false);
   expect(detailNodes.some(node => node.props.testID === 'settings-provider-delete-metadata-retry')).toBe(false);
-  const editIDs = detailNodes.filter(node => typeof node.props.testID === 'string' && node.props.testID.startsWith('settings-provider-edit-')).map(node => node.props.testID);
-  expect(editIDs).toHaveLength(100);
-  expect(editIDs[0]).toBe('settings-provider-edit-m-001');
-  expect(editIDs).not.toContain('settings-provider-edit-m-000');
+  const modelIDs = detailNodes.filter(node => typeof node.props.testID === 'string' && node.props.testID.startsWith('settings-provider-model-m-')).map(node => node.props.testID);
+  expect(modelIDs).toHaveLength(100);
+  expect(modelIDs[0]).toBe('settings-provider-model-m-001');
+  expect(modelIDs).not.toContain('settings-provider-model-m-000');
   expect(detailNodes.some(node => node.type === 'NativeModelLogo' && node.props.modelID === 'm-001')).toBe(true);
   const detailTexts = detailNodes.flatMap(node => node.children).filter(v => typeof v === 'string').join('\n');
   expect(detailTexts).toContain('settings.providers.models.limit');
@@ -448,7 +439,7 @@ for (const desktop of [false, true]) {
     const list = f.open({ directory: '/example' });
     await flush();
     expect(f.nodes(list).some(node => node.props.testID === 'settings-provider-search')).toBe(false);
-    expect(f.find(list, 'settings-provider-add')).toBeTruthy();
+    expect(f.nodes(list).some(node => node.props.testID === 'settings-provider-add')).toBe(desktop);
     expect(f.calls.some(call => call.path.includes('directory'))).toBe(false);
   });
 }
@@ -472,7 +463,7 @@ it('adapts provider fields to desktop pane width and masks credentials again on 
   expect(f.find(page, 'settings-provider-sync').props.disabled).toBe(true);
 });
 
-it('edits the same provider and retains the stored credential across endpoint changes', async () => {
+it('requires a new key or explicit clearing after endpoint changes', async () => {
   const f = fixture({ desktop: true });
   const original = { id: 'fixture', name: 'Example', package: 'openai-completions', revision: 'one', models: { coder: { name: 'Coder' } } };
   f.setProviders([original]);
@@ -489,8 +480,15 @@ it('edits the same provider and retains the stored credential across endpoint ch
   f.press(page, 'settings-provider-config-edit'); await flush();
   expect(f.find(page, 'settings-provider-key').props.value).toBe('');
   f.change(page, 'settings-provider-url', 'https://api.example.com');
+  expect(f.find(page, 'settings-provider-save').props.disabled).toBe(true);
+  expect(f.find(page, 'settings-provider-sync').props.disabled).toBe(true);
+  f.change(page, 'settings-provider-url', 'https://example.com');
+  expect(f.find(page, 'settings-provider-sync').props.disabled).toBe(false);
+  f.change(page, 'settings-provider-url', 'https://api.example.com');
+  f.find(page, 'settings-provider-clear-key').props.onChange(true);
+  expect(f.find(page, 'settings-provider-save').props.disabled).toBe(false);
   f.press(page, 'settings-provider-save'); await flush();
   expect(submitted).toMatchObject({ providerId: original.id, revision: 'one', config: { models: { coder: { preserve: true } } } });
-  expect(submitted).not.toHaveProperty('apiKey');
+  expect(submitted).toHaveProperty('apiKey', '');
   expect(f.find(page, 'settings-provider-config-edit')).toBeDefined();
 });

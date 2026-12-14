@@ -208,7 +208,7 @@ test('back from the native model editor dismisses only its Sheet and discards th
     'await app.press("text:Fixture model");',
     'await app.waitFor("id:settings-model-name");',
     'expect(app.value("id:settings-model-name")).toBe("Fixture model");',
-  ]);
+  ], 'macos');
 }, 45_000);
 
 test('Provider model add/remove keeps its row on failure and round-trips the shared picker preference', () => {
@@ -241,7 +241,7 @@ test('Provider model add/remove keeps its row on failure and round-trips the sha
     'expect(app.accessibility("id:settings-provider-toggle-model").label).toBe("Remove model");',
     ...providerAudit(2, 0),
     `expect(${providerSnapshot}.hiddenModels).toEqual([{providerID:"unrelated",modelID:"preserved"}]);`,
-  ]);
+  ], 'macos');
 }, 45_000);
 
 test('model Sheet shows a rejected save in place, preserves the draft and refreshes its catalog after retry', () => {
@@ -274,7 +274,7 @@ test('model Sheet shows a rejected save in place, preserves the draft and refres
     'await app.press("text:" + draft);',
     'await app.waitFor("id:settings-model-name");',
     'expect(app.value("id:settings-model-name")).toBe(draft);',
-  ]);
+  ], 'macos');
 }, 45_000);
 
 test('Settings field search carries a stable target into the General page for follow-up behavior', () => {
@@ -364,7 +364,20 @@ test('Archived sessions opens the project and preview, then retries restore by v
   ]);
 }, 45_000);
 
-test('custom provider form uses aligned full-width controls at mobile width', () => {
+test.each(['ios', 'android'])('paired %s shows models without credential or mutation controls', platform => {
+  nativeTest([
+    'await app.waitFor("text:Custom providers");',
+    'await app.press("text:Custom providers");',
+    'await app.waitFor("text:Fixture provider");',
+    'expect(app.shows("id:settings-provider-add")).toBe(false);',
+    'await app.press("text:Fixture provider");',
+    'await app.waitFor("text:Fixture model");',
+    'for (const id of ["delete", "copy", "export", "config-edit", "edit-model", "toggle-model", "remove-all", "add-all"]) expect(app.shows("id:settings-provider-" + id)).toBe(false);',
+    ...providerAudit(0, 0),
+  ], platform);
+}, 45_000);
+
+test('custom provider form uses aligned full-width controls at narrow desktop width', () => {
   nativeTest([
     'await app.setViewport(320, 950);',
     'await app.press("text:Custom providers");',
@@ -372,7 +385,7 @@ test('custom provider form uses aligned full-width controls at mobile width', ()
     'await app.press("id:settings-provider-add");',
     'await app.waitFor("id:settings-provider-name");',
     'const name = app.layout("id:settings-provider-name");',
-    'expect(name.width).toBeGreaterThan(235);',
+    'expect(name.width).toBeGreaterThan(app.layout("id:settings-provider-form").width - 48);',
     'for (const id of ["protocol", "url", "key"]) {',
     '  const field = app.layout("id:settings-provider-" + id);',
     '  expect(Math.abs(field.x - name.x)).toBeLessThan(1);',
@@ -388,7 +401,7 @@ test('custom provider form uses aligned full-width controls at mobile width', ()
     'expect(app.value("id:settings-provider-key")).toBe("fixture");',
     'await app.press("id:settings-provider-toggle-key");',
     'expect(app.shows("id:settings-provider-add-model")).toBe(true);',
-  ]);
+  ], 'macos');
 }, 45_000);
 
 test('desktop provider form reflows without losing its draft', () => {

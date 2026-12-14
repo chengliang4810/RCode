@@ -120,17 +120,11 @@ async fn discover(store: &ModelStore, catalog: &Catalog, body: &Value) -> Result
         base_url: address(&body["baseURL"])?,
         models: vec![],
     };
-    let stored;
-    let key = if let Some(saved) = saved {
+    let key = if saved.is_some() {
         if body.get("apiKey").is_some() {
             return Err(invalid());
         }
-        stored = store.read_key(saved)?;
-        if stored.is_empty() {
-            Credential::Clear
-        } else {
-            Credential::Replace(&stored)
-        }
+        Credential::Keep
     } else {
         credential(body)?
     };
@@ -328,18 +322,8 @@ fn save_config(
         customize(&mut m, v.get("name"), tools, vision, &v["limit"])?;
         connection.models.push(m)
     }
-    let stored;
-    let key = if let Some(old) = previous.filter(|_| body.get("apiKey").is_none()) {
-        if old.protocol == connection.protocol && old.base_url == connection.base_url {
-            Credential::Keep
-        } else {
-            stored = store.read_key(old)?;
-            if stored.is_empty() {
-                Credential::Clear
-            } else {
-                Credential::Replace(&stored)
-            }
-        }
+    let key = if previous.is_some() && body.get("apiKey").is_none() {
+        Credential::Keep
     } else {
         credential(body)?
     };
@@ -361,11 +345,7 @@ fn save_config(
 fn update_model(store: &mut ModelStore, body: &Value) -> Result<Value> {
     let pid = pin(id(&body["providerId"])?)?;
     let mid = id(&body["modelId"])?;
-    let mut c = store
-        .connections()
-        .find(|c| c.id == pid)
-        .cloned()
-        .ok_or(Error::Missing)?;
+    let mut c = checked_connection(store, body)?.clone();
     let m = c
         .models
         .iter_mut()

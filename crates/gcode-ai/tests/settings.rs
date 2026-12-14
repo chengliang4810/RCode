@@ -91,17 +91,38 @@ async fn native_provider_lifecycle() {
             !data.contains(&secret) && !data.contains("apiKey") && !data.contains("example.com")
         );
     }
-    let edit = json!({"providerId":"custom-1","modelId":"gpt-4o","name":"Edited","tools":false,"vision":false,"inputModalities":["text","image"],"context":100000,"output":null});
-    let receipt = mutate(
-        &mut store,
+    let snapshot = query(
+        &store,
         &catalog,
-        "PUT",
-        "/api/config/providers/model",
-        &edit,
+        "POST",
+        "/api/config/providers/custom/read",
+        &json!({"providerId":"custom-1"}),
     )
+    .await
     .unwrap()
     .unwrap();
+    let mut edit = json!({"providerId":"custom-1","modelId":"gpt-4o","name":"Edited","tools":false,"vision":false,"inputModalities":["text","image"],"context":100000,"output":null});
+    let single = "/api/config/providers/model";
+    assert_eq!(
+        mutate(&mut store, &catalog, "PUT", single, &edit)
+            .unwrap()
+            .unwrap_err()
+            .status,
+        409
+    );
+    edit["revision"] = snapshot["revision"].clone();
+    let receipt = mutate(&mut store, &catalog, "PUT", single, &edit)
+        .unwrap()
+        .unwrap();
     assert_eq!(receipt["modelId"], "gpt-4o");
+    edit["name"] = json!("Stale");
+    assert_eq!(
+        mutate(&mut store, &catalog, "PUT", single, &edit)
+            .unwrap()
+            .unwrap_err()
+            .status,
+        409
+    );
     drop(store);
     let mut store = ModelStore::open(&dir.0).unwrap();
     let data = query(&store, &catalog, "GET", read, &Value::Null)
@@ -333,7 +354,7 @@ async fn manual_model_exact_endpoint_inherits_catalog_and_keeps_explicit_choices
 }
 
 #[tokio::test]
-async fn provider_edit_rebinds_credentials_and_rejects_stale_writes() {
+async fn provider_edit_requires_new_credentials_and_rejects_stale_writes() {
     use gcode_ai::native::{mutate, query};
     use serde_json::json;
     let dir = Directory::create();
@@ -343,7 +364,7 @@ async fn provider_edit_rebinds_credentials_and_rejects_stale_writes() {
     let read = "/api/config/providers/custom/read";
     let id = json!({"providerId":"existing"});
     let secret = unique();
-    let mut body = json!({"providerId":"existing","config":{"name":"Before","package":"openai-responses","settings":{"baseURL":"https://example.com"},"models":{"a":{"name":"First"}}}});
+    let mut body = json!({"providerId":"existing","config":{"name":"Before","package":"openai-responses","settings":{"baseURL":"http://127.0.0.1:2"},"models":{"a":{"name":"First"}}}});
     if cfg!(windows) {
         body["apiKey"] = json!(secret);
     }
@@ -361,6 +382,51 @@ async fn provider_edit_rebinds_credentials_and_rejects_stale_writes() {
     body["config"]["name"] = json!("After");
     body["config"]["logo"] = json!("deepseek");
     body["config"]["models"] = json!({"a":{"preserve":true},"b":{"name":"Second"}});
+    if cfg!(windows) {
+        for (url, package) in [
+            ("http://127.0.0.1:1", "openai-responses"),
+            ("http://127.0.0.1:2", "openai-completions"),
+        ] {
+            let mut changed = body.clone();
+            changed["config"]["settings"]["baseURL"] = json!(url);
+            changed["config"]["package"] = json!(package);
+            assert_eq!(
+                mutate(&mut store, &catalog, "PUT", route, &changed)
+                    .unwrap()
+                    .unwrap_err()
+                    .status,
+                409
+            );
+            let discovery = json!({"providerId":"existing","revision":draft["revision"],"package":package,"baseURL":url});
+            assert_eq!(
+                query(
+                    &store,
+                    &catalog,
+                    "POST",
+                    "/api/config/providers/custom/models",
+                    &discovery
+                )
+                .await
+                .unwrap()
+                .unwrap_err()
+                .status,
+                409
+            );
+        }
+    }
+    mutate(&mut store, &catalog, "PUT", route, &body)
+        .unwrap()
+        .unwrap();
+    let unchanged = query(&store, &catalog, "POST", read, &id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(unchanged["hasKey"], cfg!(windows));
+    body["revision"] = unchanged["revision"].clone();
+    let replacement = unique();
+    if cfg!(windows) {
+        body["apiKey"] = json!(replacement);
+    }
     body["config"]["settings"]["baseURL"] = json!("https://other.example.com");
     body["config"]["package"] = json!("openai-completions");
     mutate(&mut store, &catalog, "PUT", route, &body)
@@ -397,16 +463,76 @@ async fn provider_edit_rebinds_credentials_and_rejects_stale_writes() {
         .unwrap();
     assert_eq!(
         exported["apiKey"],
-        if cfg!(windows) { secret.as_str() } else { "" }
+        if cfg!(windows) {
+            replacement.as_str()
+        } else {
+            ""
+        }
     );
     assert_eq!(exported["baseURL"], "https://other.example.com");
     assert_eq!(exported["package"], "openai-completions");
     body["revision"] = saved["revision"].clone();
     body["apiKey"] = json!("");
+    body["config"]["settings"]["baseURL"] = json!("https://third.example.com");
     body["config"]["models"] = json!({"renamed":{"name":"Third"}});
     mutate(&mut store, &catalog, "PUT", route, &body)
         .unwrap()
         .unwrap();
     assert!(!store.has_key("existing"));
     assert_eq!(store.connections().next().unwrap().models[0].id, "renamed");
+}
+
+#[tokio::test]
+async fn discovery_rejects_redirects_without_replaying_credentials() {
+    use gcode_ai::native::query;
+    use serde_json::json;
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        net::TcpListener,
+    };
+    let dir = Directory::create();
+    let store = ModelStore::open(&dir.0).unwrap();
+    let catalog = Catalog::open(&dir.0.join("cache")).unwrap();
+    for package in [
+        "openai-completions",
+        "openai-responses",
+        "anthropic-messages",
+    ] {
+        let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        other.set_nonblocking(true).unwrap();
+        let address = format!("http://{}", origin.local_addr().unwrap());
+        let redirect = format!("http://{}/unrelated", other.local_addr().unwrap());
+        let key = unique();
+        let form = json!({"package":package,"baseURL":address,"apiKey":key});
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = origin.accept().await.unwrap();
+            let mut lines = BufReader::new(&mut socket).lines();
+            let mut authenticated = false;
+            while let Some(line) = lines.next_line().await.unwrap() {
+                if line.is_empty() {
+                    break;
+                }
+                authenticated |= line.ends_with(&key);
+            }
+            assert!(authenticated);
+            socket.write_all(format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {redirect}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+        });
+        let error = query(
+            &store,
+            &catalog,
+            "POST",
+            "/api/config/providers/custom/models",
+            &form,
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        server.await.unwrap();
+        assert_eq!(
+            other.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(error.status, 502);
+    }
 }

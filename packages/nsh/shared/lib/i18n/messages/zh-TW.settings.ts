@@ -30,6 +30,8 @@ export const settingsDict = {
   'settings.providers.custom.syncHint': '同步供應商模型或手動新增模型。',
   'settings.providers.custom.editConfig': '編輯供應商',
   'settings.providers.custom.icon': '供應商圖示',
+  'settings.providers.custom.keyChanged': '網址或通訊協定已變更。請重新輸入金鑰，或清除已儲存的金鑰以使用無金鑰連線。',
+  'settings.providers.custom.manageOnDesktop': '請在已連線的電腦上新增供應商。',
   'settings.providers.custom.keepKey': '留空保留原金鑰',
   'settings.providers.custom.clearKey': '清除已儲存的金鑰',
   'settings.providers.custom.importFile': '匯入檔案',

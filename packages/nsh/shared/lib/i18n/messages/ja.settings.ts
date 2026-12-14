@@ -30,6 +30,8 @@ export const settingsDict = {
   'settings.providers.custom.syncHint': 'モデルを同期するか、手動で追加してください。',
   'settings.providers.custom.editConfig': 'プロバイダーを編集',
   'settings.providers.custom.icon': 'アイコン',
+  'settings.providers.custom.keyChanged': 'URL またはプロトコルが変更されました。キーを再入力するか、保存済みのキーを削除してキーなしで続行してください。',
+  'settings.providers.custom.manageOnDesktop': '接続中のパソコンでプロバイダーを追加してください。',
   'settings.providers.custom.keepKey': '空欄でキーを保持',
   'settings.providers.custom.clearKey': '保存済みキーを削除',
   'settings.providers.custom.importFile': 'ファイルを読み込む',

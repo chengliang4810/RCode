@@ -30,6 +30,8 @@ export const settingsDict = {
   'settings.providers.custom.syncHint': 'Zsynchronizuj modele lub dodaj model ręcznie.',
   'settings.providers.custom.editConfig': 'Edytuj dostawcę',
   'settings.providers.custom.icon': 'Ikona',
+  'settings.providers.custom.keyChanged': 'Zmieniono adres URL lub protokół. Wpisz klucz lub usuń zapisany klucz, aby kontynuować bez niego.',
+  'settings.providers.custom.manageOnDesktop': 'Dodaj dostawców na połączonym komputerze.',
   'settings.providers.custom.keepKey': 'Puste pole zachowuje klucz',
   'settings.providers.custom.clearKey': 'Usuń zapisany klucz',
   'settings.providers.custom.importFile': 'Importuj plik',

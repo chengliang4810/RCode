@@ -30,6 +30,8 @@ export const settingsDict = {
   'settings.providers.custom.syncHint': 'Sync models from the provider or add one manually.',
   'settings.providers.custom.editConfig': 'Edit provider',
   'settings.providers.custom.icon': 'Provider icon',
+  'settings.providers.custom.keyChanged': 'The URL or protocol changed. Enter a key or clear the saved key to continue without one.',
+  'settings.providers.custom.manageOnDesktop': 'Add providers on the connected computer.',
   'settings.providers.custom.keepKey': 'Leave blank to keep the saved key',
   'settings.providers.custom.clearKey': 'Clear saved key',
   'settings.providers.custom.importFile': 'Import file',

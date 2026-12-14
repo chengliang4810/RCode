@@ -30,6 +30,8 @@ export const settingsDict = {
   'settings.providers.custom.syncHint': '모델을 동기화하거나 직접 추가하세요.',
   'settings.providers.custom.editConfig': '공급자 편집',
   'settings.providers.custom.icon': '공급자 아이콘',
+  'settings.providers.custom.keyChanged': '주소 또는 프로토콜이 변경되었습니다. 키를 다시 입력하거나 저장된 키를 삭제하여 키 없이 계속하세요.',
+  'settings.providers.custom.manageOnDesktop': '연결된 컴퓨터에서 공급자를 추가하세요.',
   'settings.providers.custom.keepKey': '비워 두면 기존 키 유지',
   'settings.providers.custom.clearKey': '저장된 키 삭제',
   'settings.providers.custom.importFile': '파일 가져오기',

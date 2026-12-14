@@ -29,6 +29,8 @@ export const settingsDict = {
   'settings.providers.custom.syncHint': '同步供应商模型或手动添加模型。',
   'settings.providers.custom.editConfig': '编辑供应商',
   'settings.providers.custom.icon': '供应商图标',
+  'settings.providers.custom.keyChanged': '地址或协议已更改。请重新输入密钥，或选择清除已保存的密钥以使用无密钥连接。',
+  'settings.providers.custom.manageOnDesktop': '请在已连接的电脑上添加供应商。',
   'settings.providers.custom.keepKey': '留空保留原密钥',
   'settings.providers.custom.clearKey': '清除已保存的密钥',
   'settings.providers.custom.importFile': '导入文件',

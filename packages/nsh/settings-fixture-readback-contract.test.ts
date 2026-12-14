@@ -121,7 +121,7 @@ it('provider visibility preflight fails only after explicit arming, makes zero P
 
 it('model exact INVALID_MODEL wire does not mutate catalog; second explicit PUT returns exact receipt and merged model', async () => {
   const f = fixture(outerHost), before = await readSettingsCollection(f.send, 'providers', '/fixture/project');
-  const body = { providerId: 'fixture', modelId: 'model', name: ' Native model edit ', tools: true, vision: true, inputModalities: ['text'], context: 16000, output: 4000 };
+  const body = { providerId: 'fixture', revision: 'fixture-revision', modelId: 'model', name: ' Native model edit ', tools: true, vision: true, inputModalities: ['text'], context: 16000, output: 4000 };
   await expect(f.transaction('/api/config/providers/model', 'PUT', body)).rejects.toMatchObject({ status: 400, message: 'HTTP 400: Unable to save provider model' });
   expect(await f.send('/fixture/providers/audit')).toEqual({ visibilityAttempts: 0, modelAttempts: 1 });
   expect(await readSettingsCollection(f.send, 'providers', '/fixture/project')).toEqual(before);

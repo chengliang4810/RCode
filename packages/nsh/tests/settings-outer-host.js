@@ -127,14 +127,14 @@ export function createHost({ nativePicker = false } = {}) {
       }
       return { status: 200, body: { content, revision: String(documentWrites) } };
     }
-    if (path === '/api/config/catalog/providers?directory=%2Ffixture%2Fproject' || path === '/api/config/catalog/providers') return { status: 200, body: { schemaVersion: 1, providers: [{ id: 'fixture', name: 'Fixture provider', models: { model: JSON.parse(JSON.stringify(model)) } }] } };
+    if (path === '/api/config/catalog/providers?directory=%2Ffixture%2Fproject' || path === '/api/config/catalog/providers') return { status: 200, body: { schemaVersion: 1, providers: [{ id: 'fixture', name: 'Fixture provider', revision: 'fixture-revision', models: { model: JSON.parse(JSON.stringify(model)) } }] } };
     if (path === '/api/provider?location%5Bdirectory%5D=%2Ffixture%2Fproject') return { status: 200, body: { data: [{ id: 'fixture', integrationID: 'fixture' }] } };
     if (path === '/api/integration?location%5Bdirectory%5D=%2Ffixture%2Fproject') return { status: 200, body: { data: [{ id: 'fixture', methods: [], connections: [] }] } };
     if (path === '/api/config/providers/sources?directory=%2Ffixture%2Fproject') return { status: 200, body: { fixture: { files: [{ path: '/fixture/project/settings.json', scope: 'project' }], origin: 'config' } } };
     if (path === '/api/config/providers/sources') return { status: 200, body: { fixture: { files: [{ path: 'models.json', scope: 'user' }], origin: 'config' } } };
     if (path === '/api/config/themes') return { status: 200, body: { themes: [] } };
     if (path === '/api/config/providers/model' && method === 'PUT') {
-      if (Object.keys(body).sort().join(',') !== 'context,inputModalities,modelId,name,output,providerId,tools,vision' || body.providerId !== 'fixture' || body.modelId !== 'model'
+      if (Object.keys(body).sort().join(',') !== 'context,inputModalities,modelId,name,output,providerId,revision,tools,vision' || body.revision !== 'fixture-revision' || body.providerId !== 'fixture' || body.modelId !== 'model'
         || typeof body.name !== 'string' || typeof body.tools !== 'boolean' || typeof body.vision !== 'boolean'
         || !Array.isArray(body.inputModalities) || body.inputModalities.some(value => !['text', 'image', 'audio', 'video', 'pdf'].includes(value))
         || [body.context, body.output].some(value => value !== null && (!Number.isSafeInteger(value) || value <= 0))

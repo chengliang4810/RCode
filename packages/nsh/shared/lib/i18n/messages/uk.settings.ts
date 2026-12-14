@@ -30,6 +30,8 @@ export const settingsDict = {
   'settings.providers.custom.syncHint': 'Синхронізуйте моделі або додайте модель вручну.',
   'settings.providers.custom.editConfig': 'Змінити постачальника',
   'settings.providers.custom.icon': 'Піктограма',
+  'settings.providers.custom.keyChanged': 'Адресу чи протокол змінено. Введіть ключ або видаліть збережений ключ, щоб продовжити без нього.',
+  'settings.providers.custom.manageOnDesktop': 'Додайте постачальників на підключеному комп’ютері.',
   'settings.providers.custom.keepKey': 'Порожнє поле зберігає ключ',
   'settings.providers.custom.clearKey': 'Видалити збережений ключ',
   'settings.providers.custom.importFile': 'Імпорт файлу',
