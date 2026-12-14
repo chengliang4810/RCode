@@ -38,7 +38,7 @@ Swift 编译清单需包含 `PasskeyPolicy.swift`、`PasskeyBridge.swift`；生�
 
 Runtime 只为精确 status、register options/verify、list、exact base64url credential DELETE 和 reset 分流到独立 session owner。没有扩大普通 `makeRequest` allowlist，没有允许任意 `/auth` 路由。Cookie 不进入 JS、URL、全局 cookie jar、普通 SDK 请求、Relay 或日志；UI session 只在 Swift 内存中，前后台/Host 退役即清除，设备 bearer 仍仅归 ConnectionStore/Keychain。
 
-`labels` 严格仅含 `title/cancel/submit/passwordPlaceholder` 四个非空字符串，每个最多 512 UTF-8 bytes，拒绝控制字符、额外字段和非字符串。默认 `settings-sessions.tsx` glue 在每次 authorize 动作时调用 `passkeyManagementLabels(t)`，复用 `sessionAuth.locked.unlockTitle`、`settings.common.actions.cancel`、`sessionAuth.actions.unlockAria`、`sessionAuth.password.placeholder`；十语均已有真实翻译，没有新增 key 或原生英文 fallback。labels 不携带密码、Cookie 或自由 URL；原有 settings-core 合同不变。
+`labels` 仅含 `title/cancel/submit/passwordPlaceholder` 四个非空字符串，每个最多 512 UTF-8 bytes，拒绝控制字符、额外字段和非字符串。
 
 管理通道禁止 Relay；direct tunnel/unknown-public 仍由 Host 返回 `tunnelLocked` 并原样拒绝，不伪造 Origin、Host、forwarded/local scope 或 Relay domain。管理密码只允许 HTTPS 或明确 loopback HTTP，非 loopback 明文 HTTP 准确拒绝；注册总是要求 HTTPS RP。
 
@@ -56,7 +56,6 @@ Runtime 只为精确 status、register options/verify、list、exact base64url c
 
 - `ios/PasskeyPolicy.swift`：options/base64url、full-session owner、Cookie 隔离、single-attempt verify/reset、I/O 取消。
 - `ios/PasskeyBridge.swift`：四个 typed handler、系统 controller/alert 生命周期、cancel completion、晚到 attestation。
-- `settings-passkey-native.ts` / `settings-sessions.tsx`：默认 bridge 的固定 i18n 标签输入，不改 settings-core 业务合同。
 - `ios/RuntimeBridge.swift`：`RuntimeHostIO.managementJSON` 测试 seam、session 退役、精确路由、captured transport、同授权 reset cleanup。
 - `tests/passkey/{main.swift,runtime.swift,NativeShell.swift}`、`scripts/check-passkey.mjs`：纯内存安全反例与 SDK 编译。
 - main 尚需单独复核：signed domains 输入、桥的唯一持有、生命周期、exact 缓存 cleanup、JS reset 后导航，以及其它 harness 编译清单。

@@ -1121,13 +1121,12 @@ export function DesktopDictationCaret(props: {
   );
 }
 
-/** Electron-aligned composer left-rail icon button metrics (`ChatInput.tsx`: `h-6 w-6 rounded-md`, `size-[18px]`, `strokeWidth: 1.5`, `gap-x-1.5`). */
+/** Electron-aligned composer left-rail icon button metrics (`ChatInput.tsx`: `h-6 w-6 rounded-md`, `size-[18px]`, `gap-x-1.5`). */
 const DESKTOP_COMPOSER_ICON_BUTTON_SIZE = 24;
 const DESKTOP_COMPOSER_ICON_BUTTON_RADIUS = 6;
 const DESKTOP_COMPOSER_INLINE_BUTTON_SIZE = 30;
 const DESKTOP_COMPOSER_INLINE_BUTTON_RADIUS = 15;
 const DESKTOP_COMPOSER_ICON_SIZE = 18;
-const DESKTOP_COMPOSER_ICON_STROKE_WIDTH = 1.5;
 export const DESKTOP_COMPOSER_LEFT_GAP = 6;
 
 /**
@@ -1195,7 +1194,6 @@ export function DesktopComposerAttachButton(props: {
       <Icon
         name="attachment-2"
         size={DESKTOP_COMPOSER_ICON_SIZE}
-        strokeWidth={DESKTOP_COMPOSER_ICON_STROKE_WIDTH}
         color={p().foreground}
       />
     </Button>
@@ -1273,7 +1271,6 @@ export function DesktopDictationButton(props: {
               kind="mic"
               active={isRecording()}
               size={DESKTOP_COMPOSER_ICON_SIZE}
-              strokeWidth={DESKTOP_COMPOSER_ICON_STROKE_WIDTH}
               color={iconColor()}
               activeFill={p().voiceActive}
               activeColor={p().primaryForeground}

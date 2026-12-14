@@ -17,6 +17,8 @@ export function projectHomeDensityGeometry(padding = 100, os?: string) {
     ...b, pageGap: b.pageGap * s, headerHeight: Math.max(36, b.headerHeight * s), headerInset: b.headerInset * s,
     icon: b.icon * s, glyph: b.glyph * s, headerGap: b.headerGap * s, action: Math.max(36, b.action * s),
     groupsInset: b.groupsInset * s, groupsTop: b.groupsTop * s, groupsBottom: b.groupsBottom * s, rowHeight, worktreeHeight: Math.max(36, b.worktreeHeight * s),
+    // The worktree header and its session rows share one trailing icon axis.
+    rowMenu: { width: Math.max(44, b.action * s + 8 * s), alignSelf: 'stretch' as const },
     sessionMain: { paddingLeft: 16, paddingRight: 2 * s, paddingVertical: 5 * s, gap: 8 * s },
     pagination: { minHeight: rowHeight, paddingLeft: 36 * s, paddingRight: 10 * s, paddingVertical: 6 * s, gap: 7 * s },
   };

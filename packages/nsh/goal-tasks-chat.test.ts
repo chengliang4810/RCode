@@ -116,7 +116,8 @@ describe('production App Goal/Tasks/Changes (headless engine, not UIKit or real 
       'expect(app.shows("id:chat-goal-retry-read")).toBe(false);',
       'expect(app.shows("id:chat-send-retry")).toBe(false);',
       'expect(app.shows("id:chat-toast")).toBe(true);',
-      'expect(app.shows("text:Active")).toBe(true);',
+      'expect(app.shows("text:Active")).toBe(false);',
+      'expect(app.shows("id:chat-goal-elapsed")).toBe(true);',
     ], { failGoalCommand: true });
   }, 75_000);
 
@@ -158,7 +159,7 @@ describe('production App Goal/Tasks/Changes (headless engine, not UIKit or real 
       'await app.press("id:chat-goal-panel-close");',
       'await app.waitUntil(() => !app.shows("id:chat-goal-panel"));',
       'await app.press("id:chat-goal-toggle");',
-      'await app.waitFor("text:Active");',
+      'await app.waitFor("id:chat-goal-elapsed");',
       'await app.press("id:chat-goal-details");',
       `await app.waitFor(${JSON.stringify(`text:${receipt(1, 1)}`)});`,
       'await app.press("id:chat-goal-panel-clear");',
@@ -339,7 +340,7 @@ describe('Goal/Tasks synthetic Host contract (no NSH engine)', () => {
   test('returns complete decodable RPC authority and exact native 204 transitions', () => {
     const host = createHost();
     const read = () => host.call('runtime.request', { path: rpc, method: 'POST', body: { input: { sessionID: 'ses_1' } }, expectedHost: host.call('connection.list').runtimeScope });
-    expect(decodeNativeGoal(read().body.output)).toMatchObject({ status: 'active', rounds: 2, maxRounds: 20, stalls: 0, boot: 'synthetic-process', updatedAt: 1000 });
+    expect(decodeNativeGoal(read().body.output)).toMatchObject({ status: 'active', rounds: 2, activeMs: 0, stalls: 0, boot: 'synthetic-process', updatedAt: 1000 });
     for (const [text, status] of [['pause', 'paused'], ['resume', 'active'], ['clear', null]]) {
       expect(host.call('runtime.request', { path: command, method: 'POST', body: { name: 'goal', text, ...(text === 'resume' ? { id: 'msg_resume' } : {}) }, expectedHost: host.call('connection.list').runtimeScope })).toEqual({ status: 204, body: null });
       const goal = decodeNativeGoal(read().body.output);
@@ -363,6 +364,7 @@ describe('Goal/Tasks synthetic Host contract (no NSH engine)', () => {
       ['runtime.request', { path: command, method: 'POST', body: { name: 'goal', text: 'pause', delivery: 'queue' } }],
       ['runtime.request', { path: `/api/session/ses_1/model?${scope}`, method: 'POST', body: { model: { id: 'other' } } }],
       ['runtime.request', { path: `/api/session/ses_1/prompt?${scope}`, method: 'POST', body: { id: 'bad', text: `/goal ${objective}`, delivery: 'queue' } }],
+      ['runtime.request', { path: `/api/session/ses_1/prompt?${scope}`, method: 'POST', body: { id: 'bad-agent', text: queuedText, delivery: 'queue', agent: 'other' } }],
       ['runtime.request', { path: '/api/fs/read?path=%2Freal-file' }],
       ['runtime.request', { path: `/api/git/status?${scope}`, method: 'POST' }],
       ['connection.select', { id: 'real-host' }],

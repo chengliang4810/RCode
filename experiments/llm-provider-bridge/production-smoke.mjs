@@ -25,9 +25,8 @@ const configHash = async () => Promise.all(files.map(async name => {
 }));
 const before = await configHash();
 try {
-  await fs.writeFile(path.join(directory, 'settings.json'), JSON.stringify({ summaryModelMode: 'provider', summaryProviderID: providerID, summaryModelID: modelID }));
   const small = createSmallModelService({ ...dependencies, openCodeClientFactory: () => client });
-  const summary = await small.generateSmallModelText({ purpose: 'session-title', prompt: '为下面会话写一个简短中文标题：用户要求将缓存读取从逐条查询改为批量查询；助手已经实现批量读取，并通过了 12 项测试。只返回标题。', maxOutputTokens: 256 });
+  const summary = await small.generateSmallModelText({ purpose: 'session-title', preferredProviderID: providerID, preferredModelID: modelID, prompt: '为下面会话写一个简短中文标题：用户要求将缓存读取从逐条查询改为批量查询；助手已经实现批量读取，并通过了 12 项测试。只返回标题。', maxOutputTokens: 256 });
   assert.ok(summary.text.trim());
   assert.match(summary.text, /缓存|批量/);
   console.log(JSON.stringify({ scenario: 'session-summary-title', passed: true, providerID: summary.providerID, modelID: summary.modelID, text: summary.text }));

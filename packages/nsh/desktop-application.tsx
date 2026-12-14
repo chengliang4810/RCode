@@ -116,7 +116,6 @@ import {
   DESKTOP_BTN_TRANSITION,
   DESKTOP_SPLIT_HANDLE_CLASS,
   DESKTOP_SPLIT_THUMB_CLASS,
-  DESKTOP_SPLIT_THUMB_HORIZONTAL_CLASS,
   desktopConfigureDisclosureLayout,
   DesktopToastHost,
 } from './desktop-motion';
@@ -193,7 +192,7 @@ import {
 } from './desktop-state';
 import { archiveDesktopSessions } from './desktop-session-mutations';
 import { cycleDesktopTheme, DESKTOP_GEOMETRY, desktopPalette, desktopStageOpaqueColor } from './desktop-theme';
-import { DesktopHeader, DesktopRightPanelButton, DesktopTitlebarLeftControls, titleBarRightInset } from './desktop-titlebar';
+import { DesktopHeader, DesktopRightPanelControls, DesktopTitlebarLeftControls, titleBarRightInset } from './desktop-titlebar';
 
 const LazyDesktopChat = createLazyComponent<DesktopChatProps>(() =>
   import('./desktop-chat').then(m => m.DesktopChat),
@@ -232,9 +231,6 @@ const LazyDesktopSetupTour = createLazyComponent<{
 }>(() => import('./desktop-setup-tour').then(m => m.DesktopSetupTour));
 const LazyDesktopWorkbench = createLazyComponent<{ onNewTerminal: () => void }>(() =>
   import('./desktop-workbench').then(m => m.DesktopWorkbench),
-);
-const LazyDesktopTerminalDock = createLazyComponent(() =>
-  import('./desktop-terminal-dock').then(m => m.DesktopTerminalDock),
 );
 
 function menuShortcutFor(actionId: string): string | undefined {
@@ -642,7 +638,6 @@ function GCodeDesktopShell(props: {
     desktopResetZoom,
     desktopSetNavPreviewChat,
     desktopState,
-    desktopToggleBottomTerminal,
     desktopToggleBrowserTab,
     desktopToggleContextPanel,
     desktopToggleSidebar,
@@ -744,7 +739,6 @@ function GCodeDesktopShell(props: {
     liveTitleOverride: null as { key: string; title: string } | null,
     contextUsage: null as DesktopContextUsage | null,
     workbenchMounted: untracked(() => desktopState.contextPanelOpen()),
-    terminalMounted: untracked(() => desktopState.bottomTerminalOpen()),
     settingsMounted: untracked(() => desktopState.settingsOpen()),
     paletteMounted: untracked(() => desktopState.commandPaletteOpen()),
     shortcutsMounted: untracked(() => desktopState.shortcutsHelpOpen()),
@@ -765,9 +759,6 @@ function GCodeDesktopShell(props: {
   effect(() => {
     if (desktopState.contextPanelOpen()) {
       untracked(() => { if (!shell.workbenchMounted()) setShell('workbenchMounted', true); });
-    }
-    if (desktopState.bottomTerminalOpen()) {
-      untracked(() => { if (!shell.terminalMounted()) setShell('terminalMounted', true); });
     }
     if (desktopState.settingsOpen()) {
       untracked(() => { if (!shell.settingsMounted()) setShell('settingsMounted', true); });
@@ -1073,13 +1064,7 @@ function GCodeDesktopShell(props: {
   const sidebarTerminals = () => desktopState.contextTabs().filter(tab => tab.kind === 'terminal');
   const activeSidebarTerminal = () => desktopState.contextPanelOpen()
     && sidebarTerminals().some(tab => tab.id === desktopState.activeContextTabId());
-  const useBottomTerminal = () => appearance?.preferences().terminalPlacement === 'bottom';
-  const openNewTerminal = (bottom = useBottomTerminal()) => {
-    if (bottom) {
-      if (!shell.terminalMounted()) desktopToggleBottomTerminal();
-      else emitDesktopShortcutCommand('open-new-terminal', props.windowId);
-      return;
-    }
+  const openNewTerminal = () => {
     const terminals = sidebarTerminals();
     const label = t('layout.mainTab.terminal');
     let number = terminals.length + 1;
@@ -1092,9 +1077,8 @@ function GCodeDesktopShell(props: {
     });
   };
   const toggleTerminal = () => {
-    if (useBottomTerminal()) return desktopToggleBottomTerminal();
     const existing = sidebarTerminals().at(-1);
-    if (!existing) return openNewTerminal(false);
+    if (!existing) return openNewTerminal();
     if (activeSidebarTerminal() && desktopState.activeMainTab() === 'chat') return desktopToggleContextPanel();
     const active = sidebarTerminals().find(tab => tab.id === desktopState.activeContextTabId());
     desktopOpenContextTab(active ?? existing);
@@ -1371,10 +1355,6 @@ function GCodeDesktopShell(props: {
         clearDesktopModHints();
         if (desktopHasOpenModal()) return;
         if (desktopState.activeMainTab() === 'chat') {
-          if (focusedDesktopTerminal(props.windowId) === 'bottom' && desktopState.bottomTerminalOpen()) {
-            emitDesktopShortcutCommand('close-terminal-tab', props.windowId);
-            return;
-          }
           if (desktopCloseActiveContextPanelTab()) return;
         }
         void requestWindowClose();
@@ -1383,23 +1363,10 @@ function GCodeDesktopShell(props: {
     );
     bindConnected('toggle_terminal', toggleTerminal);
     bindConnected('toggle_terminal_expanded', () => {
-      if (!useBottomTerminal()) {
         const collapse = activeSidebarTerminal() && desktopState.contextPanelExpanded();
         if (!activeSidebarTerminal()) toggleTerminal();
         desktopState.contextPanelExpanded.set(!collapse);
         schedulePersistDesktopLayout();
-        return;
-      }
-      if (!desktopState.bottomTerminalOpen()) {
-        setDesktopState({
-          bottomTerminalOpen: true,
-          bottomTerminalExpanded: true,
-          activeMainTab: 'chat',
-        });
-      } else {
-        setDesktopState('bottomTerminalExpanded', prev => !prev);
-      }
-      schedulePersistDesktopLayout();
     });
     bindAction('new_window', () => {
       clearDesktopModHints();
@@ -1548,7 +1515,7 @@ function GCodeDesktopShell(props: {
 
     const termOpenInChat =
       desktopState.activeMainTab() === 'chat' &&
-      (desktopState.bottomTerminalOpen() || activeSidebarTerminal());
+      activeSidebarTerminal();
 
     // `new_terminal_tab` (Cmd+T) works whenever the terminal owns focus, and also whenever
     // a terminal is visible in chat, including a selected workbench terminal,
@@ -1570,8 +1537,7 @@ function GCodeDesktopShell(props: {
           () => {
             clearDesktopModHints();
             if (desktopHasOpenModal()) return;
-            const focused = focusedDesktopTerminal(props.windowId);
-            openNewTerminal(focused ? focused === 'bottom' : useBottomTerminal());
+            openNewTerminal();
           },
           { when: 'always', overFocused: true },
         );
@@ -1591,13 +1557,11 @@ function GCodeDesktopShell(props: {
             clearDesktopModHints();
             if (desktopHasOpenModal()) return;
             const focused = focusedDesktopTerminal(props.windowId);
-            if (focused && focused !== 'bottom') {
+            if (focused) {
               const tabs = sidebarTerminals();
               const index = tabs.findIndex(tab => tab.id === focused);
               const step = command === 'next-terminal-tab' ? 1 : -1;
               if (index >= 0) desktopSelectContextTab(tabs[(index + step + tabs.length) % tabs.length]!.id);
-            } else {
-              emitDesktopShortcutCommand(command, props.windowId);
             }
           },
           { when: 'always', overFocused: true },
@@ -1750,16 +1714,6 @@ function GCodeDesktopShell(props: {
     skipAnimation: isDesktopLayoutHydrating,
   });
 
-  const terminalPanel = createDesktopPanelMotion({
-    axis: 'vertical',
-    open: () => desktopState.bottomTerminalOpen(),
-    expanded: () => desktopState.bottomTerminalExpanded(),
-    size: () => desktopState.bottomTerminalHeight(),
-    minSize: 80,
-    maxSize: DESKTOP_GEOMETRY.bottomTerminalMaxHeight,
-    durationMs: 220,
-    skipAnimation: isDesktopLayoutHydrating,
-  });
 
   const workspaceWidth = signal(0);
   const workbenchLimit = () => Math.max(
@@ -1786,7 +1740,6 @@ function GCodeDesktopShell(props: {
       onRefresh={() => { void run(refresh); }}
     />
   );
-  const showChatAboveTerminal = () => !terminalPanel.open() || !terminalPanel.expanded();
   const applyRoundedSize = (target: typeof desktopState.sidebarWidth, raw: number) => {
     const next = Math.round(raw);
     if (next !== untracked(target)) {
@@ -2109,31 +2062,10 @@ function GCodeDesktopShell(props: {
                           pointerEvents: showPrimaryChat() ? 'auto' : 'none',
                         }}
                       >
-                        {/* Vertical Split: Primary Chat / Welcome | Bottom Terminal Dock */}
-                        <ResizablePanelGroup
-                          axis="vertical"
-                          disabled={
-                            !terminalPanel.open() ||
-                            terminalPanel.animating() ||
-                            terminalPanel.expanded()
-                          }
-                          style={{ flex: 1 }}
-                          handleClass={DESKTOP_SPLIT_HANDLE_CLASS}
-                          handleThumbClass={DESKTOP_SPLIT_THUMB_HORIZONTAL_CLASS}
-                        >
-                          <ResizablePanel
-                            size={showChatAboveTerminal() ? undefined : 0}
-                            minSize={showChatAboveTerminal() ? 180 : 0}
-                            maxSize={showChatAboveTerminal() ? undefined : 0}
-                            fixed={!showChatAboveTerminal()}
-                          >
                             <View
-                              accessibilityElementsHidden={!showChatAboveTerminal()}
                               style={{
                                 flex: 1,
                                 position: 'relative',
-                                overflow: showChatAboveTerminal() ? undefined : 'hidden',
-                                pointerEvents: showChatAboveTerminal() ? 'auto' : 'none',
                               }}
                             >
                               <If when={desktopState.activeChat() === null}>
@@ -2224,47 +2156,6 @@ function GCodeDesktopShell(props: {
                                 }}
                               </Each>
                             </View>
-                          </ResizablePanel>
-
-                          <ResizablePanel
-                            size={terminalPanel.size()}
-                            minSize={terminalPanel.minSize()}
-                            maxSize={terminalPanel.maxSize()}
-                            fixed={terminalPanel.fixed()}
-                            onResize={e => {
-                              if (
-                                terminalPanel.open() &&
-                                !terminalPanel.animating() &&
-                                !desktopState.bottomTerminalExpanded()
-                              ) {
-                                if (e.size <= 110) {
-                                  desktopState.bottomTerminalOpen.set(false);
-                                  schedulePersistDesktopLayout();
-                                  return;
-                                }
-                                applyRoundedSize(desktopState.bottomTerminalHeight, e.size);
-                              }
-                            }}
-                          >
-                            <View
-                              ref={terminalPanel.setSlotRef}
-                              onLayout={terminalPanel.onSlotLayout}
-                              accessibilityElementsHidden={!terminalPanel.open()}
-                              style={terminalPanel.slotStyle()}
-                            >
-                              <View
-                                style={{
-                                  ...terminalPanel.contentStyle(),
-                                  ...(showChatAboveTerminal() ? {} : { paddingTop: DESKTOP_GEOMETRY.headerHeight }),
-                                }}
-                              >
-                                <If when={shell.terminalMounted()}>
-                                  <LazyDesktopTerminalDock />
-                                </If>
-                              </View>
-                            </View>
-                          </ResizablePanel>
-                        </ResizablePanelGroup>
 
                         {workspaceHeader()}
                       </View>
@@ -2300,7 +2191,7 @@ function GCodeDesktopShell(props: {
                       </View>
                     </ResizablePanel>
                   </ResizablePanelGroup>
-                  {platform.os === 'windows' && <DesktopRightPanelButton />}
+                  <DesktopRightPanelControls />
                 </View>
               </View>
             </ResizablePanel>
@@ -2562,7 +2453,7 @@ export function GCodeDesktopApp() {
           }
           case 'sessions':
           case 'status': setDesktopState({ activeMainTab: 'chat', sidebarOpen: true }); break;
-          case 'settings': desktopOpenSettings({ page: deepLinkSettingsPage(link.section) ?? 'appearance' }); break;
+          case 'settings': desktopOpenSettings({ page: deepLinkSettingsPage(link.section) ?? 'general' }); break;
           case 'changes':
             if (link.path) desktopOpenFileDiff(directory, link.path, link.staged);
             else desktopOpenRightSidebar('git', { toggle: false });

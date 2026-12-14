@@ -232,6 +232,9 @@ test('the native project card lays out primary, attached and worktree roots in o
     near(bounds('projects-menu-p').width, geometry.action);
     near(bounds('projects-menu-p').height, geometry.action);
     near(bounds('project-session-attached-session').height, geometry.rowHeight);
+    const sessionMenu = bounds('project-session-menu-attached-session');
+    near(sessionMenu.width, geometry.rowMenu.width);
+    near(sessionMenu.height, bounds('project-session-attached-session').height);
     const branch = bounds('project-session-branch-linked-session');
     near(branch.y, projectHomeGeometry.sessionTitle.lineHeight + 2);
     near(branch.height, projectHomeGeometry.branch.lineHeight);

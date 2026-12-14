@@ -2,12 +2,10 @@ import { settingsEngineFixtureScope } from './settings-engine-fixture-scope.js';
 /** Own-fixture only: this file never calls a real Host or a model. */
 export function createHost({ nativePicker = false } = {}) {
   const scope = settingsEngineFixtureScope('outer-settings-fixture');
-  let projectAttempts = 0, behaviorAttempts = 0, documentWrites = 0, visibilityAttempts = 0, modelAttempts = 0;
-  let behaviorReadbackMissed = false, behaviorDocumentReadbackMissed = false;
+  let projectAttempts = 0, documentWrites = 0, visibilityAttempts = 0, modelAttempts = 0;
+  let behaviorDocumentReadbackMissed = false;
   let documentOnlyReadback = false;
   let model = { ...(nativePicker ? { id: 'model' } : {}), name: 'Fixture model', variants: { high: {} }, capabilities: { tools: false, input: ['text'] }, limit: {} };
-  let preferenceAttempts = 0, preferenceReads = 0, preferenceConfirmationReads = 0;
-  let failPreferenceConfirmation = false;
   let failVisibilityPreflight = false, visibilityPreflightArmed = false;
   let notificationWrites = 0, notificationConfigurations = 0, authorization = 'denied';
   let instanceSelectAttempts = 0;
@@ -24,12 +22,9 @@ export function createHost({ nativePicker = false } = {}) {
       { id: 'project', path: '/fixture/project', label: 'Native workspace', icon: 'code', color: 'primary', unknown: { retained: true } },
       { id: 'other', path: '/fixture/other', label: 'Unrelated workspace', unknown: 7 },
     ],
-    activeProjectId: 'other', responseStyleEnabled: false, responseStylePreset: 'concise',
-    globalBehaviorPrompt: 'Original rules\n', notificationMode: 'hidden-only', nativeNotificationsEnabled: true,
-    notificationTemplates: { completion: 'Preserved Web template' },
+    activeProjectId: 'other',
+    notificationMode: 'hidden-only', nativeNotificationsEnabled: true,
     hiddenModels: [{ providerID: 'unrelated', modelID: 'preserved' }],
-    summaryModelMode: 'disabled', summaryProviderID: 'fixture', summaryModelID: 'old-model', summaryCommitPrompt: 'Preserved prompt',
-    fontSize: 100,
   };
   let content = 'Original rules\n';
   return { call(name, input) {
@@ -62,13 +57,6 @@ export function createHost({ nativePicker = false } = {}) {
       if (path === '/api/gcode/assistants/snapshot') return { status: 200, body: { assistants: [] } };
       if (path === '/api/gcode/scheduled-tasks') return { status: 200, body: { tasks: [] } };
     }
-    if (path === '/api/small-model/test' && method === 'POST') {
-      if (!body || Object.keys(body).sort().join(',') !== 'mode,modelID,providerID' ||
-          body.mode !== 'provider' || body.providerID !== settings.summaryProviderID || body.modelID !== settings.summaryModelID) {
-        throw new Error('Summary model test used the wrong Host configuration');
-      }
-      return { status: 200, body: body.modelID === 'model' ? { ok: true } : { ok: false, code: 'model_not_found' } };
-    }
     if (path === '/api/gcode/sessions/archived-fixture/archive' && method === 'PUT') {
       if (!body || Object.keys(body).sort().join(',') !== 'archivedAt,directory' || body.archivedAt !== 0 ||
           body.directory !== archiveDirectory || archiveRestored) {
@@ -92,9 +80,9 @@ export function createHost({ nativePicker = false } = {}) {
     if (path === `/api/session/archived-fixture/message?limit=20&directory=${encodeURIComponent(archiveDirectory)}&order=desc`) {
       return { status: 200, body: { data: [{ id: 'archived-message', role: 'user', text: 'Archived fixture transcript' }] } };
     }
-    if (path === '/fixture/notifications/audit' && method === 'GET') return { status: 200, body: { enabled: settings.nativeNotificationsEnabled, notificationMode: settings.notificationMode, template: settings.notificationTemplates.completion, writes: notificationWrites, configurations: notificationConfigurations, authorization } };
+    if (path === '/fixture/notifications/audit' && method === 'GET') return { status: 200, body: { enabled: settings.nativeNotificationsEnabled, notificationMode: settings.notificationMode, writes: notificationWrites, configurations: notificationConfigurations, authorization } };
     if (path === '/fixture/providers/audit' && method === 'GET') return { status: 200, body: { visibilityAttempts, modelAttempts } };
-    if (path === '/fixture/providers/state' && method === 'GET') return { status: 200, body: JSON.parse(JSON.stringify({ hiddenModels: settings.hiddenModels, model, preferenceAttempts, preferenceReads, preferenceConfirmationReads, fontSize: settings.fontSize })) };
+    if (path === '/fixture/providers/state' && method === 'GET') return { status: 200, body: JSON.parse(JSON.stringify({ hiddenModels: settings.hiddenModels, model })) };
     if (path === '/fixture/providers/preflight' && method === 'PUT') {
       if (!body || Object.keys(body).join(',') !== 'mode' || body.mode !== 'fail-next-settings-read' || visibilityPreflightArmed || visibilityAttempts) throw new Error('Invalid fixture visibility preflight stage');
       visibilityPreflightArmed = true; failVisibilityPreflight = true;
@@ -103,12 +91,6 @@ export function createHost({ nativePicker = false } = {}) {
     if (path === '/api/config/settings') {
       if (documentOnlyReadback && method === 'GET') throw new Error('Document-only save fetched unrelated settings');
       if (method === 'PUT') documentOnlyReadback = false;
-      if (method === 'GET') preferenceReads++;
-      if (method === 'GET' && failPreferenceConfirmation) {
-        failPreferenceConfirmation = false;
-        return { status: 500, body: { error: 'Fixture preference confirmation unavailable' } };
-      }
-      if (method === 'GET' && preferenceAttempts) preferenceConfirmationReads++;
       if (method === 'GET' && failVisibilityPreflight) {
         failVisibilityPreflight = false;
         return { status: 500, body: { error: 'Failed to read settings' } };
@@ -118,9 +100,6 @@ export function createHost({ nativePicker = false } = {}) {
         if (body.projects[0].unknown?.retained !== true || body.projects[1].unknown !== 7 || 'activeProjectId' in body) throw new Error('Project metadata overwrote unrelated settings');
         if (projectAttempts === 1) return { status: 409, body: { error: 'Fixture project conflict' } };
         settings = { ...settings, ...body };
-      } else if (method === 'PUT' && 'summaryModelID' in body) {
-        if (body.summaryModelMode !== 'provider' || 'summaryCommitPrompt' in body) throw new Error('Summary model selection lost its mode or overwrote the prompt');
-        settings = { ...settings, ...body };
       } else if (method === 'PUT' && 'hiddenModels' in body) {
         if (Object.keys(body).length !== 1 || !body.hiddenModels.some(item => item.providerID === 'unrelated' && item.modelID === 'preserved')) throw new Error('Provider model preference overwrote another provider');
         visibilityAttempts++;
@@ -129,23 +108,8 @@ export function createHost({ nativePicker = false } = {}) {
         if (!Object.keys(body).length || Object.keys(body).some(key => !notificationFields.includes(key) || typeof body[key] !== 'boolean')) throw new Error('Native notification write changed Web-only or unrelated settings');
         notificationWrites++;
         settings = { ...settings, ...body };
-      } else if (method === 'PUT' && 'fontSize' in body) {
-        if (Object.keys(body).length !== 1 || ![125, 150].includes(body.fontSize)) throw new Error('Preference draft was not validated or isolated');
-        preferenceAttempts++;
-        settings = { ...settings, ...body };
-        // A transport status alone is not an atomic rejection receipt.
-        if (body.fontSize === 125) return { status: 409, body: { error: 'Fixture preference conflict after persistence' } };
-        failPreferenceConfirmation = true;
       } else if (method === 'PUT') {
-        behaviorAttempts++;
-        if (documentWrites !== 1) throw new Error('Already committed behavior document was written twice');
-        if (behaviorAttempts === 1) return { status: 409, body: { error: 'Fixture behavior conflict' } };
-        if (behaviorAttempts > 2) throw new Error('Acknowledged behavior settings were written twice');
-        if ('globalBehaviorPrompt' in body) throw new Error('Behavior document was duplicated in settings');
-        settings = { ...settings, ...body };
-      } else if (behaviorAttempts === 2 && !behaviorReadbackMissed) {
-        behaviorReadbackMissed = true;
-        return { status: 200, body: { ...settings, responseStyleCustomInstructions: 'Stale instructions' } };
+        throw new Error('Unexpected settings update');
       }
       return { status: 200, body: settings };
     }
@@ -167,9 +131,10 @@ export function createHost({ nativePicker = false } = {}) {
     if (path === '/api/provider?location%5Bdirectory%5D=%2Ffixture%2Fproject') return { status: 200, body: { data: [{ id: 'fixture', integrationID: 'fixture' }] } };
     if (path === '/api/integration?location%5Bdirectory%5D=%2Ffixture%2Fproject') return { status: 200, body: { data: [{ id: 'fixture', methods: [], connections: [] }] } };
     if (path === '/api/config/providers/sources?directory=%2Ffixture%2Fproject') return { status: 200, body: { fixture: { files: [{ path: '/fixture/project/settings.json', scope: 'project' }], origin: 'config' } } };
+    if (path === '/api/config/providers/sources') return { status: 200, body: { fixture: { files: [{ path: 'models.json', scope: 'user' }], origin: 'config' } } };
     if (path === '/api/config/themes') return { status: 200, body: { themes: [] } };
     if (path === '/api/config/providers/model' && method === 'PUT') {
-      if (Object.keys(body).sort().join(',') !== 'context,directory,inputModalities,modelId,name,output,providerId,tools,vision' || body.providerId !== 'fixture' || body.modelId !== 'model' || body.directory !== '/fixture/project'
+      if (Object.keys(body).sort().join(',') !== 'context,inputModalities,modelId,name,output,providerId,tools,vision' || body.providerId !== 'fixture' || body.modelId !== 'model'
         || typeof body.name !== 'string' || typeof body.tools !== 'boolean' || typeof body.vision !== 'boolean'
         || !Array.isArray(body.inputModalities) || body.inputModalities.some(value => !['text', 'image', 'audio', 'video', 'pdf'].includes(value))
         || [body.context, body.output].some(value => value !== null && (!Number.isSafeInteger(value) || value <= 0))

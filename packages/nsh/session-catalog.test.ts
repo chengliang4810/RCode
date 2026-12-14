@@ -115,8 +115,8 @@ describe('per-directory session-index display adoption', () => {
     expect(value.sessions.filter(item => item.directory === '/broken').map(item => item.id)).toEqual(['stay-broken']);
     expect(value.complete).toBe(false);
   });
-  it('uses activityUpdatedAt for hasMore head/tail boundaries and retains activity-only bumps on incomplete directories', () => {
-    const bumpedHead = { id: 'bumped', title: 'bumped', time: { updated: 5 }, metadata: { gcode: { titleRefresh: { activityUpdatedAt: 50 } } } };
+  it('uses updated for hasMore head/tail boundaries and retains timestamp changes on incomplete directories', () => {
+    const bumpedHead = { id: 'bumped', title: 'bumped', time: { updated: 50 } };
     const value = sessionCatalogFrom(
       snapshot([{ directory: '/repo', sessions: [bumpedHead, row('head', 20)], hasMore: true }]),
       [prior('bumped', '/repo', 5), prior('head', '/repo', 20), prior('tail', '/repo', 10)],
@@ -126,7 +126,7 @@ describe('per-directory session-index display adoption', () => {
       snapshot([{ directory: '/repo', sessions: [bumpedHead] }], { active: true, pendingDirectories: ['/repo'] }),
       [prior('bumped', '/repo', 5)],
     );
-    expect((pendingValue.sessions[0]?.metadata as { gcode?: { titleRefresh?: { activityUpdatedAt?: number } } })?.gcode?.titleRefresh?.activityUpdatedAt).toBe(50);
+    expect(pendingValue.sessions[0]?.updated).toBe(50);
   });
   it('evicts a moved session from stale prior buckets when another directory reports it', () => {
     const value = sessionCatalogFrom(
@@ -187,7 +187,7 @@ describe('applySessionLiveEvent', () => {
     expect(restore('/elsewhere')).toBe(refreshed);
     expect(restore('/repo').map(s => s.id)).toEqual(entries.map(s => s.id));
   });
-  it('applies gcode:session-metadata for title shimmer while preserving index-synthesized sessionStatus, worktree, and activityUpdatedAt', () => {
+  it('applies gcode:session-metadata while preserving index-synthesized sessionStatus and worktree', () => {
     const base: Session[] = [
       {
         id: 's1',
@@ -198,7 +198,6 @@ describe('applySessionLiveEvent', () => {
           gcode: {
             sessionStatus: { type: 'busy', changedAt: 50 },
             worktree: { branch: 'feat/nsh-desktop', path: '/repo' },
-            titleRefresh: { activityUpdatedAt: 200 },
           },
         },
       },
@@ -212,25 +211,24 @@ describe('applySessionLiveEvent', () => {
         sessionID: 's1',
         metadata: {
           gcode: {
-            titleRefresh: { isGenerating: true, generationExpiresAt: 99_999 },
+            workspaceId: 'one',
           },
         },
       },
     };
-    const generating = applySessionLiveEvent(base, startEvent);
-    expect(generating).not.toBe(base);
-    expect(generating[1]).toBe(base[1]);
-    expect(generating[0]!.metadata).toEqual({
+    const changed = applySessionLiveEvent(base, startEvent);
+    expect(changed).not.toBe(base);
+    expect(changed[1]).toBe(base[1]);
+    expect(changed[0]!.metadata).toEqual({
       gcode: {
         sessionStatus: { type: 'busy', changedAt: 50 },
         worktree: { branch: 'feat/nsh-desktop', path: '/repo' },
-        titleRefresh: { isGenerating: true, generationExpiresAt: 99_999, activityUpdatedAt: 200 },
+        workspaceId: 'one',
       },
     });
     // Re-applying identical metadata preserves reference identity.
-    expect(applySessionLiveEvent(generating, startEvent)).toBe(generating);
+    expect(applySessionLiveEvent(changed, startEvent)).toBe(changed);
 
-    // Clearing isGenerating via gcode:session-metadata stops shimmer immediately.
     const doneEvent: RuntimeEvent = {
       key: 'global',
       type: 'gcode:session-metadata',
@@ -239,17 +237,17 @@ describe('applySessionLiveEvent', () => {
         sessionID: 's1',
         metadata: {
           gcode: {
-            titleRefresh: { lastAutoTitle: 'Smart Title' },
+            workspaceId: 'two',
           },
         },
       },
     };
-    const settled = applySessionLiveEvent(generating, doneEvent);
+    const settled = applySessionLiveEvent(changed, doneEvent);
     expect(settled[0]!.metadata).toEqual({
       gcode: {
         sessionStatus: { type: 'busy', changedAt: 50 },
         worktree: { branch: 'feat/nsh-desktop', path: '/repo' },
-        titleRefresh: { lastAutoTitle: 'Smart Title', activityUpdatedAt: 200 },
+        workspaceId: 'two',
       },
     });
   });
@@ -274,14 +272,14 @@ describe('applySessionLiveEvent', () => {
           id: 's1',
           title: 'Final',
           time: { updated: 400 },
-          metadata: { gcode: { titleRefresh: { isGenerating: true, generationExpiresAt: 88_888 } } },
+          metadata: { gcode: { workspaceId: 'project' } },
         },
       },
     });
     expect(updated[0]!.title).toBe('Final');
     expect(updated[0]!.updated).toBe(500);
     expect(updated[0]!.metadata).toEqual({
-      gcode: { titleRefresh: { isGenerating: true, generationExpiresAt: 88_888 } },
+      gcode: { workspaceId: 'project' },
     });
   });
 });
@@ -293,12 +291,12 @@ describe('stabilizeSessions & sameJsonValue', () => {
       title: `Session ${i}`,
       directory: '/repo',
       updated: 1000 + i,
-      metadata: { gcode: { workspaceId: 'proj-1', titleRefresh: { activityUpdatedAt: 1000 + i } } },
+      metadata: { gcode: { workspaceId: 'proj-1' } },
     }));
 
     const identicalIncoming = prev.map(s => ({
       ...s,
-      metadata: { gcode: { workspaceId: 'proj-1', titleRefresh: { activityUpdatedAt: s.updated } } },
+      metadata: { gcode: { workspaceId: 'proj-1' } },
     }));
     expect(stabilizeSessions(prev, identicalIncoming)).toBe(prev);
 

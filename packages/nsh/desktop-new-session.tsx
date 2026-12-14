@@ -1090,7 +1090,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     untracked(() => {
       showActionToast(message, 'error', {
         action: {
-          label: t('chat.questionDelegate.retry'),
+          label: t('common.actionRetry'),
           onPress: () => {
             void newSessionDraft.retry().catch(() => {});
           },
@@ -1555,8 +1555,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
 
   function isMainChatPaneVisible(): boolean {
     return miniChat || (
-      !(desktopState.contextPanelOpen() && desktopState.contextPanelExpanded()) &&
-      !(desktopState.bottomTerminalOpen() && desktopState.bottomTerminalExpanded())
+      !(desktopState.contextPanelOpen() && desktopState.contextPanelExpanded())
     );
   }
 

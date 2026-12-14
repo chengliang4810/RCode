@@ -92,18 +92,22 @@ export function AssistantHome(props: AssistantHomeProps) {
   }
   function card(entry: () => { bot: Row; pinned: boolean }) {
     const bot = () => entry().bot, pinned = () => entry().pinned, unread = () => Number(bot().unreadCount);
-    const badge = () => <View class={`${pinned() ? 'absolute -top-1 -right-1 ' : ''}rounded-full bg-primary min-w-5 px-1 items-center justify-center`} accessibilityLabel={t('assistants.unread.label', { count: unread() })}><Text class="text-xs text-primary-foreground">{unread() > 99 ? '99+' : String(unread())}</Text></View>;
+    const badge = () => <View class={`${pinned() ? 'absolute -top-1 -right-1 ' : ''}rounded-full bg-primary min-w-5 min-h-5 px-1 items-center justify-center`} accessibilityLabel={t('assistants.unread.label', { count: unread() })}><Text class="text-xs text-primary-foreground" style={{ numberOfLines: 1, fontVariant: ['tabular-nums'] }}>{unread() > 99 ? '99+' : String(unread())}</Text></View>;
     return <AssistantSwipeRow binding={entry()} generation={epoch()} id={text(bot().id)} name={text(bot().name)} pinned={pinned()} disabled={busy() || !lane.current()} revealed={revealed()} onReveal={id => revealed.set(id)} onOpen={() => props.onOpenChat(assistantChatTarget(bot()))} onEdit={() => props.onEdit(bot())} onDelete={() => { const c = bot(); void perform(() => remove(c)); }} onMenu={() => { void menu(bot()); }}>
       <View class="items-center justify-center" style={{ flexShrink: 0 }}>
         <AssistantAvatar bot={bot()} size={pinned() ? 64 : 44} active={foreground() && visibleIDs().has(text(bot().id))} />
         <If when={bot().working === true || !!bot().activeContactTurn}><View class="absolute bottom-0 right-0 w-2 h-2 bg-primary rounded-full" accessibilityLabel={t('assistants.contact.working')} /></If>
         <If when={pinned() && unread() > 0}>{badge()}</If>
       </View>
-      <View class={pinned() ? 'items-center gap-1' : 'flex-1 gap-1'} style={pinned() ? { width: 96, minWidth: 0, maxWidth: 96 } : undefined}>
+      <View class={pinned() ? 'items-center gap-1' : 'flex-1 min-w-0 gap-1'} style={pinned() ? { width: 96, minWidth: 0, maxWidth: 96 } : undefined}>
         <Text class={pinned() ? 'font-medium text-foreground' : 'font-semibold text-foreground'} style={{ width: '100%', minWidth: 0, fontSize: pinned() ? 14 : 15, lineHeight: pinned() ? 20 : 24, textAlign: pinned() ? 'center' : 'left', numberOfLines: 1, textOverflow: 'ellipsis' }}>{text(bot().name)}</Text>
         <If when={!pinned()}><Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1, textOverflow: 'ellipsis', lineHeight: 16 }}>{assistantPreview(bot(), t)}</Text></If>
       </View>
-      <If when={!pinned() && unread() > 0}>{badge()}</If>
+      <If when={!pinned()}>
+        <View testID={`assistant-unread-slot-${text(bot().id)}`} class="items-end justify-center" style={{ width: 32, flexShrink: 0 }}>
+          <If when={unread() > 0}>{badge()}</If>
+        </View>
+      </If>
     </AssistantSwipeRow>;
   }
   const headerCollapse = createOuterHeaderCollapse(), hasNotice = () => capability()?.supported === false || enabled() === false;

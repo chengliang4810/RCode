@@ -29,7 +29,6 @@ import * as readSWR from './read-swr';
 import * as runtimeScope from './runtime-scope';
 import * as sessionCatalog from './session-catalog';
 import * as sessionIndexRead from './session-index-read';
-import * as sessionTitleActions from './session-title-actions';
 import * as textMotionModel from './text-motion-model';
 import { emptySessionWork } from './session-work';
 
@@ -101,8 +100,6 @@ beforeEach(() => {
         './navigation-actions': {},
         './session-catalog': sessionCatalog,
         './session-index-read': sessionIndexRead,
-        './session-title-generation': { createSessionTitleGeneratingSignal: () => () => false },
-        './session-title-actions': sessionTitleActions,
         './text-motion': { NativeShimmerText: 'NativeShimmerText' },
         './text-motion-model': textMotionModel,
        './glass-surface': { androidFloatingSurface: () => ({}), androidFlatSurface: () => ({}) },
@@ -578,7 +575,7 @@ describe('native projects authority', () => {
     const controller = module.createProjectsController(); await controller.refresh(); const session = controller.sessions()[0]!;
     handle = () => { throw new Error('offline'); }; await controller.mutate(session, 'rename', 'Changed');
     expect(controller.sessions()[0]?.title).toBe('head');
-    handle = path => path.endsWith('/metadata') ? { metadata: {} } : null; await controller.mutate(session, 'rename', ' Changed ');
+    handle = () => null; await controller.mutate(session, 'rename', ' Changed ');
     expect(request).toHaveBeenLastCalledWith('/api/session/head', 'PATCH', { title: 'Changed' });
     expect(controller.sessions()[0]?.title).toBe('Changed');
   });
@@ -716,13 +713,6 @@ describe('native projects authority', () => {
     expect(controller.undoRows()).toEqual([]);
     expect(controller.sessions()).toEqual([]);
     expect(request.mock.calls).toHaveLength(archived);
-  });
-  it('queues smart titles through the existing metadata merge patch without replacing other metadata', async () => {
-    const controller = module.createProjectsController(); await controller.refresh(); const root = controller.sessions()[0]!;
-    handle = () => ({ metadata: { gcode: { titleRefresh: { requestedAt: 1 } } } });
-    await controller.smartTitle(root);
-    expect(request).toHaveBeenLastCalledWith('/api/gcode/sessions/head/metadata', 'PUT', { directory: '/repo', patch: { gcode: { titleRefresh: expect.objectContaining({ lastAutoTitle: 'head', requestedAt: expect.any(Number), isGenerating: null, lastError: null, failedAt: null }) } } });
-    expect(controller.sessions()[0]?.title).toBe('head');
   });
   it('refuses message sync while authoritatively busy and reads the native projection when idle', async () => {
     const controller = module.createProjectsController(); await controller.refresh(); const root = controller.sessions()[0]!;
@@ -1140,24 +1130,23 @@ describe('native projects authority', () => {
     const before = request.mock.calls.length; await controller.refresh();
     expect(controller.current()).toBe(true); expect(request.mock.calls.slice(before).every(([, method]) => method === undefined)).toBe(true);
   });
-  it('writes the narrow manual title intent before PATCH and fences the second write on Host switch', async () => {
+  it('renames with one PATCH and ignores late results after a Host switch', async () => {
     const controller = module.createProjectsController(); await controller.refresh(); const root = controller.sessions()[0]!;
-    handle = path => path.endsWith('/metadata') ? { metadata: { gcode: {} } } : null;
+    handle = () => null;
     const before = request.mock.calls.length; await controller.mutate(root, 'rename', ' Changed ');
     expect(request.mock.calls.slice(before)).toEqual([
-      ['/api/gcode/sessions/head/metadata', 'PUT', { directory: '/repo', patch: { gcode: { titleAuthority: { sessionID: 'head', title: 'Changed', revision: expect.any(String), source: 'manual' }, titleRefresh: { activityUpdatedAt: 10, isGenerating: null, requestedAt: null, lastError: null, failedAt: null } } } }],
       ['/api/session/head', 'PATCH', { title: 'Changed' }],
     ]);
     const late = deferred(); handle = () => late.promise; const started = request.mock.calls.length;
     const work = controller.mutate(root, 'rename', 'Old Host'); advanceGeneration(); late.resolve({ metadata: {} }); await work;
     expect(request.mock.calls.slice(started)).toHaveLength(1);
   });
-  it('does not PATCH after failed title-intent writes and keeps authoritative activity ranks', async () => {
+  it('keeps the title and activity rank after a rejected rename', async () => {
     const controller = module.createProjectsController(); await controller.refresh(); const root = controller.sessions()[0]!;
-    handle = () => { throw new Error('intent failed'); }; const before = request.mock.calls.length;
+    handle = () => { throw new Error('rename failed'); }; const before = request.mock.calls.length;
     await controller.mutate(root, 'rename', 'Changed');
     expect(controller.sessions()[0]?.title).toBe('head'); expect(controller.sessions()[0]?.activity).toBe(10);
-    expect(request.mock.calls.slice(before).some(([, method]) => method === 'PATCH')).toBe(false);
+    expect(request.mock.calls.slice(before)).toEqual([['/api/session/head', 'PATCH', { title: 'Changed' }]]);
   });
   it('keeps partially archived roots as explicit retry actions even after they disappear from the visible catalog', async () => {
     const controller = module.createProjectsController(); await controller.refresh(); const root = controller.sessions()[0]!;
@@ -1191,16 +1180,6 @@ describe('native projects authority', () => {
     expect(request).toHaveBeenLastCalledWith('/api/git/check?directory=%2Frepo');
     handle = () => ({ isGitRepository: false }); expect(await controller.loadRepository(project)).toBe(false);
     handle = () => { throw new Error('probe unavailable'); }; expect(await controller.loadRepository(project)).toBeUndefined(); expect(controller.error()).toContain('probe unavailable');
-  });
-  it('applies live gcode:session-metadata and session.renamed events for smart-title shimmer without waiting for session-index', async () => {
-    const controller = module.createProjectsController(); await controller.refresh();
-    const deadline = Date.now() + 30_000;
-    emit({ key: 'global', data: JSON.stringify({ type: 'gcode:session-metadata', properties: { sessionID: 'head', metadata: { gcode: { titleRefresh: { isGenerating: true, generationExpiresAt: deadline } } } } }) });
-    expect(textMotionModel.readSessionTitleGeneration(controller.sessions()[0]?.metadata)).toEqual({ active: true, expiresAt: deadline });
-    emit({ key: 'global', data: JSON.stringify({ type: 'session.renamed', properties: { sessionID: 'head', title: 'AI 摘要标题' } }) });
-    emit({ key: 'global', data: JSON.stringify({ type: 'gcode:session-metadata', properties: { sessionID: 'head', metadata: { gcode: { titleRefresh: {} } } } }) });
-    expect(controller.sessions()[0]?.title).toBe('AI 摘要标题');
-    expect(textMotionModel.readSessionTitleGeneration(controller.sessions()[0]?.metadata)).toEqual({ active: false, expiresAt: 0 });
   });
   it('persists __tasks__ reorder, applies optimistic order with rollback on failure, and syncs live on gcode:session-order-changed', async () => {
     const controller = module.createProjectsController();
@@ -1281,7 +1260,7 @@ describe('native projects authority', () => {
           partial: false,
           sessions: [
             { ...row('pc-new-1', '/repo/wt-a'), time: { updated: 300 } },
-            { ...row('old', '/repo/wt-a'), time: { updated: 100 }, metadata: { gcode: { titleRefresh: { activityUpdatedAt: 400 } } } },
+            { ...row('old', '/repo/wt-a'), time: { updated: 400 } },
           ],
         },
         { directory: '/deleted-project', partial: true, sessions: [row('unlisted-broken', '/deleted-project')] },
@@ -1293,7 +1272,7 @@ describe('native projects authority', () => {
     expect(controller.byDirectory().get('/deleted-project')?.map(r => r.id)).toEqual(['keep-broken']);
   });
 
-  it('updates ProjectSession.activity on live session.updated and metadata events so ordering reflects PC updates immediately', async () => {
+  it('updates ProjectSession.activity on live session.updated events so ordering reflects PC updates immediately', async () => {
     const controller = module.createProjectsController(() => true, true);
     const normal = handle;
     handle = path => path === '/api/gcode/session-index'
@@ -1314,8 +1293,8 @@ describe('native projects authority', () => {
     emit({
       key: 'global',
       data: JSON.stringify({
-        type: 'gcode:session-metadata',
-        properties: { sessionID: 'older', metadata: { gcode: { titleRefresh: { activityUpdatedAt: 500 } } } },
+        type: 'session.updated',
+        properties: { info: { id: 'older', time: { updated: 500 } } },
       }),
     });
     expect(controller.byDirectory().get('/repo')?.map(r => r.id)).toEqual(['older', 'newer']);
@@ -1331,7 +1310,7 @@ describe('native projects authority', () => {
     expect(controller.sessions().find(r => r.id === 'newer')?.activity).toBe(700);
   });
 
-  it('adopts activity-only bumps on pending/failed directories in refreshRows without dropping prior membership', async () => {
+  it('adopts timestamp changes on pending/failed directories in refreshRows without dropping prior membership', async () => {
     const controller = module.createProjectsController(() => true, true);
     const normal = handle;
     let snapshot: unknown = {
@@ -1354,7 +1333,7 @@ describe('native projects authority', () => {
       directories: [{
         directory: '/repo',
         sessions: [
-          { ...row('s2', '/repo'), time: { updated: 100 }, metadata: { gcode: { titleRefresh: { activityUpdatedAt: 500 } } } },
+          { ...row('s2', '/repo'), time: { updated: 500 } },
           { ...row('s1', '/repo'), time: { updated: 200 } },
         ],
       }],
@@ -1383,7 +1362,7 @@ describe('native projects authority', () => {
 
     // Even before controller.refresh runs again, fresher app.sessions() must win over stale bucket rows.
     app.sessions.set([
-      { id: 's2', title: 's2 bumped', directory: '/repo', updated: 100, metadata: { gcode: { titleRefresh: { activityUpdatedAt: 600 } } } },
+      { id: 's2', title: 's2 bumped', directory: '/repo', updated: 600 },
       { id: 's1', title: 's1', directory: '/repo', updated: 200 },
     ]);
     expect(controller.byDirectory().get('/repo')?.map(r => r.id)).toEqual(['s2', 's1']);
@@ -1402,7 +1381,7 @@ describe('native projects authority', () => {
           sessions: [
             { ...row('pc-new', '/repo'), time: { updated: 700 } },
             { ...row('pc-pinned', '/repo'), time: { updated: 650 } },
-            { ...row('s2', '/repo'), time: { updated: 100 }, metadata: { gcode: { titleRefresh: { activityUpdatedAt: 600 } } } },
+            { ...row('s2', '/repo'), time: { updated: 600 } },
             { ...row('s1', '/repo'), time: { updated: 200 } },
           ],
         }],
@@ -1437,7 +1416,7 @@ describe('native projects authority', () => {
               directory: '/repo-a',
               hasMore: true,
               sessions: [
-                { ...row('s-old-bumped', '/repo-a'), time: { updated: 50 }, metadata: { gcode: { titleRefresh: { activityUpdatedAt: 500 } } } },
+                { ...row('s-old-bumped', '/repo-a'), time: { updated: 500 } },
                 { ...row('s-top', '/repo-a'), time: { updated: 300 } },
               ],
             },

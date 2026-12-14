@@ -78,7 +78,7 @@ describe('native protocol projections', () => {
     expect(eventBusy(runtimeEventFrom({ key: 'chat', data: JSON.stringify({ type: 'session.execution.interrupted', properties: { sessionID: 's', reason: 'shutdown' } }) })!)).toBe(true);
     expect(runtimeEventFrom({ key: 'global', data: 'malformed' })).toBeNull();
   });
-  it('preserves session settledAt/archivedAt/created timestamps and resolves activityUpdatedAt precedence', () => {
+  it('preserves session settledAt/archivedAt/created timestamps and uses updated before created', () => {
     const rows = sessionsFrom({
       available: true,
       directories: [{
@@ -90,7 +90,7 @@ describe('native protocol projections', () => {
             projectID: 'git_hash_gcode',
             model: { providerID: 'example-agy-tui', id: 'gemini-4-neon', variant: 'high' },
             time: { created: 100, updated: 200 },
-            metadata: { gcode: { titleRefresh: { activityUpdatedAt: 900 }, workspaceId: 'path_gcode' } },
+            metadata: { gcode: { workspaceId: 'path_gcode' } },
           },
           {
             id: 's_settled',
@@ -126,7 +126,7 @@ describe('native protocol projections', () => {
     expect(active.archivedAt).toBeUndefined();
     expect(settled.settledAt).toBe(400);
     expect(archived.archivedAt).toBe(500);
-    expect(sessionActivityAt(active)).toBe(900);
+    expect(sessionActivityAt(active)).toBe(200);
     expect(sessionActivityAt(settled)).toBe(300);
     expect(sessionActivityAt({ updated: 0, created: 123 })).toBe(123);
   });

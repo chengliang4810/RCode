@@ -64,7 +64,7 @@ function App() {
       <Button testID="tool-spacing" onPress={() => replace([user, { id: 'spacing', type: 'assistant', finish: 'tool-calls', content: [
         { type: 'tool', id: 'review', name: 'skill', state: { status: 'completed', input: { name: 'review' } } },
         tool('first-read'),
-        { type: 'tool', id: 'running-shell', name: 'bash', state: { status: 'running', input: { command: 'pwd' } } },
+        { type: 'tool', id: 'running-shell', name: 'bash', state: { status: 'running', time: { start: Date.now() - 58_900 }, input: { command: 'pwd' } } },
         { type: 'tool', id: 'question', name: 'question', state: { status: 'completed', input: {} } },
       ] }], true)}><Text>Tool spacing</Text></Button>
       <Button testID="wire-identity" onPress={() => replace([{ id: 'unknown-user', type: 'user', text: 'Identity' }, { ...first, model: { providerID: 'aggregate', id: 'gpt-fixture' } }])}><Text>Wire identity</Text></Button>

@@ -5,8 +5,30 @@ import { expect, test } from 'vitest';
 import { prepareChangesEngineDriver } from './tests/chat-changes-engine-driver';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
+test('narrow composer keeps both anchored status controls usable and shows the full details on demand', () => {
+  run([
+    'await app.waitFor("id:desktop-composer-changes >> text:+6");',
+    'await app.press("id:fixture-tray");',
+    'await app.setViewport(320, 830);',
+    'await app.wait(120);',
+    'const left = app.layout("id:desktop-composer-changes");',
+    'const right = app.layout("id:desktop-composer-tasks");',
+    'const row = app.layout("id:desktop-composer-status-row");',
+    'expect(left.x + left.width + 8 <= right.x).toBe(true);',
+    'expect(left.x - row.x).toBe(20);',
+    'expect(row.x + row.width - right.x - right.width).toBe(20);',
+    'expect(app.shows("id:desktop-composer-tasks >> text:1/3")).toBe(true);',
+    'expect(app.shows("id:desktop-composer-changes >> text:+6")).toBe(false);',
+    'await app.press("id:desktop-composer-tasks");',
+    'await app.waitFor("id:composer-tasks-list >> text:Wire the composer");',
+    'await app.press("id:desktop-composer-changes");',
+    'await app.waitFor("id:desktop-composer-changes-popover >> text:+6");',
+    'await app.setViewport(900, 830);',
+    'await app.waitFor("id:desktop-composer-changes >> text:+6");',
+  ]);
+}, 75_000);
 function run(steps: string[]) {
-  const driver = prepareChangesEngineDriver(directory, 'desktop-composer-status-fixture.tsx', steps);
+  const driver = prepareChangesEngineDriver(directory, 'desktop-composer-status-fixture.tsx', ['await app.setViewport(900, 830);', ...steps]);
   try {
     const fixture = driver.bundleHost('tests/desktop-composer-status-host.js');
     const result = spawnSync(process.env.NSH_BIN || 'nsh', ['test', driver.testFile, '--web-host', fixture], { cwd: directory, encoding: 'utf8', timeout: 60_000 });

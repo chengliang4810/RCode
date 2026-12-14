@@ -194,7 +194,7 @@ export function NativeUserShellCard(props: NativeUserShellCardProps) {
           <If when={!!durationText()}>
             <Text
               testID={`user-shell-duration-${props.partKey}`}
-              style={{ color: token('muted-foreground'), ...inspectorMicroCodeStyle(), flexShrink: 0, fontVariant: ['tabular-nums'] }}
+              style={{ color: token('muted-foreground'), ...inspectorMicroCodeStyle(), width: 60, flexShrink: 0, fontVariant: ['tabular-nums'], numberOfLines: 1, textAlign: 'right' }}
             >
               {durationText()}
             </Text>

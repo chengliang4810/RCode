@@ -228,7 +228,6 @@ function generationResponses() {
   root.read.mockImplementation(async (route: string) => {
     if (route.startsWith('/api/git/status?')) return { isClean: false, current: 'fixture-branch', files: [{ path: 'a.ts', index: 'M', working_dir: ' ' }] };
     if (route.startsWith('/api/git/remotes?')) return [];
-    if (route === '/api/magic-prompts') return { version: 1, overrides: {} };
     if (route.startsWith('/api/git/diff?')) return { diff: '+material' };
     if (route === '/api/small-model/generate') return { text: '{"subject":"generated subject","highlights":["keep highlight"]}' };
     throw new Error('Unexpected test route: ' + route);

@@ -729,7 +729,7 @@ export function DesktopChat(props: DesktopChatProps) {
         kind === 'unknown' && edit
           ? {
               action: {
-                label: t('chat.questionDelegate.retry'),
+                label: t('common.actionRetry'),
                 onPress: () => {
                   void chat.editInbox(edit.id).then(ok => {
                     if (ok) focusComposerNow();
@@ -960,7 +960,7 @@ export function DesktopChat(props: DesktopChatProps) {
     untracked(() => {
       showActionToast(message, 'error', {
         action: {
-          label: t('chat.questionDelegate.retry'),
+          label: t('common.actionRetry'),
           onPress: () => {
             void chat.retryDraft().catch(() => {});
           },
@@ -2527,8 +2527,7 @@ export function DesktopChat(props: DesktopChatProps) {
 
   function isMainChatPaneVisible(): boolean {
     return (
-      !(desktopState.contextPanelOpen() && desktopState.contextPanelExpanded()) &&
-      !(desktopState.bottomTerminalOpen() && desktopState.bottomTerminalExpanded())
+      !(desktopState.contextPanelOpen() && desktopState.contextPanelExpanded())
     );
   }
 
@@ -5267,7 +5266,7 @@ export function DesktopChat(props: DesktopChatProps) {
                                 <If when={!!compactVariantLabel(meta.modelInfo().variant)}>
                                   <Text
                                     testID="desktop-composer-model-variant"
-                                    style={{ fontSize: 14, fontWeight: '400', color: p().mutedForeground, flexShrink: 0 }}
+                                    style={{ fontSize: 14, fontWeight: '400', color: p().mutedForeground, flexShrink: 0, maxWidth: '40%', numberOfLines: 1, textOverflow: 'ellipsis' }}
                                   >
                                     {compactVariantLabel(meta.modelInfo().variant)}
                                   </Text>
@@ -5371,7 +5370,7 @@ export function DesktopChat(props: DesktopChatProps) {
                           }}
                           hoverStyle={{ backgroundColor: p().hover }}
                           activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
-                          onPress={() => desktopOpenSettings({ page: 'chat', target: 'chat.subagent-read-only-banner' })}
+                          onPress={() => desktopOpenSettings({ page: 'general', target: 'chat.subagent-read-only-banner' })}
                         >
                           <Icon name="settings-3" size={13} color={p().mutedForeground} />
                           <If when={!compactReadOnlySettings()}>

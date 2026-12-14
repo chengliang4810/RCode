@@ -103,6 +103,12 @@ const toolSpacingSteps = [
   'const collapsed = [gap(skill, group), gap(group, question)]; expectToolGaps(collapsed);',
   'await app.press(group); await app.waitFor(shell);',
   'expectToolGaps([gap(skill, group), gap(group, read), gap(read, shell), gap(shell, question)]);',
+  'const timer = "id:tool-duration-running-shell"; await app.waitFor(timer);',
+  'const timeBefore = app.layout(timer), shellBefore = app.layout(shell);',
+  'await app.wait(1500);',
+  'expect(app.layout(timer).width).toBe(timeBefore.width);',
+  'expect(app.layout(timer).x).toBe(timeBefore.x);',
+  'expect(app.layout(shell).height).toBe(shellBefore.height);',
   'await app.press(group); await app.waitUntil(() => !app.shows(read));',
   'expect([gap(skill, group), gap(group, question)]).toEqual(collapsed);',
 ];

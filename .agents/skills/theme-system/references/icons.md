@@ -1,5 +1,9 @@
 # Icon System
 
+## NSH 原生客户端
+
+`packages/nsh` 以 [原生图标规范](../../../../packages/nsh/DOCUMENTATION.md#操作图标规范) 为准。使用本包的 `Icon`、`size` 和 Lucide SVG，所有操作图标共享 1.8 描边。下面的 Web 路径和 Remixicon 名称转换仅用于对应的 Web 包。
+
 ## Contract
 
 Use `Icon` from `@/components/icon/Icon` and `IconName` from `@/components/icon/icons`. Do not import icon components directly from `@remixicon/react`.

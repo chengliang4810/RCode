@@ -7,11 +7,8 @@ export function createHost() {
   const instructions = new Map();
   let rejectSystemWrite = true;
   let savedTemplate = 'Original review template';
+  const magicOverrides = {};
   let magicAttempts = 0;
-  let magicResets = 0;
-  let preferenceWrites = 0;
-  let preferences = { chatRenderMode: 'sorted', messageStreamTransport: 'sse', diffLayoutPreference: 'inline' };
-  let magicOverrides = { 'git.commit.generate.visible': 'Fixture visible override', 'git.commit.generate.instructions': 'Fixture instructions' };
   return { call(name, input) {
     if (name === 'connection.list') return scope.connection(input);
     if (name === 'settings.fixture.scope') return scope.control(input);
@@ -20,25 +17,16 @@ export function createHost() {
     scope.admit(input);
     if (input.method === 'GET' && input.body !== undefined || input.method === 'DELETE' && input.body !== undefined) throw new Error('Unexpected settings read/delete body');
     if (input.path === '/fixture/commands/audit' && input.method === 'GET') return { status: 200, body: { attempts } };
-    if (input.path === '/fixture/preferences/audit' && input.method === 'GET') return { status: 200, body: { writes: preferenceWrites, preferences: { ...preferences } } };
     if (input.path === '/api/config/catalog/providers?directory=%2Fnative%2Fproject' && input.method === 'GET') return { status: 200, body: { schemaVersion: 1, providers: [{ id: 'example', name: 'Example provider', models: { model: { name: 'Example model', variants: { deep: {} }, capabilities: { tools: true, input: ['text'] } } } }] } };
     if (input.path === '/api/agent?location%5Bdirectory%5D=%2Fnative%2Fproject' && input.method === 'GET') return { status: 200, body: [{ id: 'build', name: 'build', scope: 'user', native: true }, { id: 'plan', name: 'plan', scope: 'user', native: true }] };
     if (input.path === '/api/config/agents/metadata?directory=%2Fnative%2Fproject' && input.method === 'POST') {
       if (!input.body || Object.keys(input.body).join(',') !== 'names' || JSON.stringify(input.body.names) !== JSON.stringify(['build', 'plan'])) throw new Error('Unexpected settings Agent metadata payload');
       return { status: 200, body: { disabled: [], agents: { build: { scope: 'user' }, plan: { scope: 'user' } } } };
     }
-    if (input.path === '/api/config/settings' && input.method === 'GET') return { status: 200, body: { favoriteModels: [], recentModels: [], hiddenModels: [], ...preferences } };
+    if (input.path === '/api/config/settings' && input.method === 'GET') return { status: 200, body: { favoriteModels: [], recentModels: [], hiddenModels: [] } };
     if (input.path === '/api/config/themes' && input.method === 'GET') return { status: 200, body: { themes: [] } };
-    if (input.path === '/api/config/settings' && input.method === 'PUT') {
-      const expected = { showReasoningTraces: preferenceWrites === 0, chatRenderMode: 'live', messageStreamTransport: 'ws', diffLayoutPreference: 'side-by-side' };
-      const fields = Object.keys(input.body ?? {});
-      if (fields.length !== 1 || expected[fields[0]] !== input.body[fields[0]] || !Object.hasOwn(expected, fields[0])) throw new Error('Unexpected preferences patch');
-      preferenceWrites++; preferences = { ...preferences, ...input.body };
-      return { status: 200, body: { ok: true } };
-    }
     if (input.path === '/api/magic-prompts') {
-      if (!['GET', 'DELETE'].includes(input.method)) throw new Error('Unexpected Magic prompt method');
-      if (input.method === 'DELETE') magicOverrides = {};
+      if (input.method !== 'GET') throw new Error('Unexpected Magic prompt method');
       return { status: 200, body: { version: 1, overrides: { ...magicOverrides } } };
     }
     if (input.path.startsWith('/api/magic-prompts/')) {
@@ -48,10 +36,8 @@ export function createHost() {
         magicAttempts++;
         if (magicAttempts === 1) return { status: 409, body: { error: 'Magic fixture conflict' } };
         magicOverrides[id] = input.body.text;
-        magicOverrides['git.commit.generate.instructions'] = `Magic writes: ${magicAttempts}`;
       } else if (input.method === 'DELETE') {
-        magicResets++; delete magicOverrides[id];
-        magicOverrides['git.commit.generate.instructions'] = `Magic resets: ${magicResets}`;
+        delete magicOverrides[id];
       } else throw new Error('Unexpected Magic prompt method');
       return { status: 200, body: { version: 1, overrides: { ...magicOverrides } } };
     }

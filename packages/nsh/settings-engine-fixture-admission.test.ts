@@ -132,7 +132,7 @@ for (const [kind, create, resource] of scenarios) {
     expect(page.error()).toBe('');
     const oldScope = state.app.runtimeScope();
     const controller = kind === 'commands' ? createMagicPromptsEditor(first!.request, first!.current, () => {}) : null;
-    if (controller) { await controller.load(); controller.setDraft('git.commit.generate.visible', 'Retained fixture draft'); }
+    if (controller) { await controller.load(); controller.setDraft('session.summary.visible', 'Retained fixture draft'); }
     page.observeOperation(operation => controller?.replaceLane(operation));
     (nsh.lifecycle as unknown as { set: (value: string) => void }).set('background'); await ticks();
     expect(boot.mounted()).toBe(true); expect(boot.active()).toBe(false); expect(first?.current()).toBe(false);
@@ -144,7 +144,7 @@ for (const [kind, create, resource] of scenarios) {
     expect(boot.active()).toBe(true); expect(page.operation()?.current()).toBe(true);
     expect(page.operation()).not.toBe(first); expect(state.app.runtimeScope()).not.toEqual(oldScope);
     await page.perform(async operation => { expect(await operation.request(resource)).toBeTruthy(); });
-    if (controller) { await controller.load(); expect(controller.value('git.commit.generate.visible')).toBe('Retained fixture draft'); }
+    if (controller) { await controller.load(); expect(controller.value('session.summary.visible')).toBe('Retained fixture draft'); }
     expect(page.error()).toBe('');
     expect(h.call.mock.calls.filter(([name]) => name === 'runtime.request').every(([, input]) => input.method === 'GET')).toBe(true);
     expect(host.call('settings.fixture.scopeAudit', {}).rejected).toBe(0);

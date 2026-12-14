@@ -172,7 +172,7 @@ function DesktopSlashPopupRow(props: {
           backgroundColor: desktopColorWithAlpha(visual().iconColor, p().dark ? 0.16 : 0.12),
         }}
       >
-        <Icon name={visual().iconName} size={14} strokeWidth={1.75} color={visual().iconColor} />
+        <Icon name={visual().iconName} size={14} color={visual().iconColor} />
       </View>
 
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -284,7 +284,6 @@ function DesktopMentionPopupRow(props: {
             <Icon
               name={visual().iconName}
               size={14}
-              strokeWidth={1.75}
               color={visual().iconColor}
             />
           }
@@ -457,7 +456,7 @@ export function DesktopComposerPopups(props: {
               >
                 <Icon name="refresh" size={12} color={p().foreground} />
                 <Text style={{ fontSize: 12, fontWeight: '500', color: p().foreground }}>
-                  {t('chat.questionDelegate.retry')}
+                  {t('common.actionRetry')}
                 </Text>
               </View>
             </View>
@@ -547,7 +546,7 @@ export function DesktopComposerPopups(props: {
               >
                 <Icon name="refresh" size={12} color={p().foreground} />
                 <Text style={{ fontSize: 12, fontWeight: '500', color: p().foreground }}>
-                  {t('chat.questionDelegate.retry')}
+                  {t('common.actionRetry')}
                 </Text>
               </View>
             </View>
@@ -696,7 +695,6 @@ export function DesktopComposerReferenceChips(props: {
                     <Icon
                       name={visual().iconName}
                       size={13}
-                      strokeWidth={1.75}
                       color={visual().iconColor}
                     />
                   }

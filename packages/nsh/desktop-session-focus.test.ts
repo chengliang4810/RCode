@@ -84,7 +84,6 @@ vi.mock('./desktop-theme', () => ({
     sidebarDefaultWidth: 264,
     contextPanelDefaultWidth: 420,
     rightSidebarDefaultWidth: 264,
-    bottomTerminalDefaultHeight: 240,
   },
 }));
 
@@ -180,7 +179,7 @@ describe('Desktop NSH session switch composer focus', () => {
     expect(winMain.state.pendingComposerFocus()?.targetKey).toBe('session:ses-main:/main');
   });
 
-  it('does not let restored bottom terminal steal focus when switching sessions, but focuses on explicit open or expanded terminal', () => {
+  it('releases terminal focus when its workbench tab is hidden', () => {
     vi.useFakeTimers();
 
     const compiledShortcuts = ts.transpileModule(
@@ -275,8 +274,7 @@ describe('Desktop NSH session switch composer focus', () => {
       subscribeDesktopShortcutCommand: (listener: (cmd: string, targetWindowId?: string) => void) => () => void;
     };
 
-    const bottomTerminalOpen = makeSignal(false);
-    const bottomTerminalExpanded = makeSignal(false);
+    const terminalSelected = makeSignal(false);
     const activeMainTab = makeSignal<'chat' | 'assistant'>('chat');
     const activeChat = makeSignal<{ kind: 'session'; id: string; directory: string } | null>({
       kind: 'session',
@@ -379,13 +377,11 @@ describe('Desktop NSH session switch composer focus', () => {
             desktopTerminalScopeKey: (chat: { id?: string } | null, dir: string) =>
               chat?.id ? `session:${chat.id}` : `draft:${dir || '.'}`,
             desktopState: {
-              bottomTerminalOpen,
-              bottomTerminalExpanded,
+              terminalSelected,
               activeMainTab,
               activeChat,
               draftDirectory,
             },
-            desktopToggleBottomTerminal: () => bottomTerminalOpen.set(!bottomTerminalOpen()),
             schedulePersistDesktopLayout: () => {},
             useDesktopWindowState: () => ({ windowId: 'main' }),
           };
@@ -478,7 +474,7 @@ describe('Desktop NSH session switch composer focus', () => {
       return null;
     };
 
-    const tree = (dockExports.DesktopTerminalDock as () => TreeNode)();
+    const tree = (dockExports.DesktopTerminalDock as (props: unknown) => TreeNode)({ sidebar: { id: 'terminal:1', directory: '/repo', selected: terminalSelected } });
     const renderTerminalTab = findTerminalEachRender(tree);
     expect(renderTerminalTab).not.toBeNull();
     const attachedTabIds = new Set<string>();
@@ -504,7 +500,7 @@ describe('Desktop NSH session switch composer focus', () => {
     };
 
     // 1. User opens terminal inside ses-a -> focuses terminal
-    bottomTerminalOpen.set(true);
+    terminalSelected.set(true);
     rerunEffects();
     attachRenderedTerminals();
     vi.advanceTimersByTime(32);
@@ -514,57 +510,13 @@ describe('Desktop NSH session switch composer focus', () => {
     tree.props?.onFocusIn && (tree.props.onFocusIn as () => void)();
     expect(shortcuts.isDesktopTerminalFocused('main')).toBe(true);
 
-    // 2. Switch to ses-b which also has bottomTerminalOpen=true (not expanded)
     terminalFocusCalls.length = 0;
-    activeChat.set({ kind: 'session', id: 'ses-b', directory: '/repo-b' });
-    bottomTerminalOpen.set(true);
-    bottomTerminalExpanded.set(false);
+    terminalSelected.set(false);
     rerunEffects();
     attachRenderedTerminals();
     vi.advanceTimersByTime(32);
     expect(terminalFocusCalls).toEqual([]);
     expect(shortcuts.isDesktopTerminalFocused('main')).toBe(false);
-
-    // 3. Switch back to ses-a (retained terminal tab, not expanded) -> still yields focus to composer
-    terminalFocusCalls.length = 0;
-    activeChat.set({ kind: 'session', id: 'ses-a', directory: '/repo-a' });
-    bottomTerminalOpen.set(true);
-    bottomTerminalExpanded.set(false);
-    rerunEffects();
-    vi.advanceTimersByTime(32);
-    expect(terminalFocusCalls).toEqual([]);
-
-    // 4. Explicit new-terminal-tab inside current session focuses terminal again
-    shortcuts.emitDesktopShortcutCommand('new-terminal-tab', 'main');
-    rerunEffects();
-    attachRenderedTerminals();
-    vi.advanceTimersByTime(32);
-    expect(terminalFocusCalls.length).toBeGreaterThan(0);
-
-    // 5. Switch to ses-b with expanded terminal (chat pane hidden) -> terminal takes focus
-    terminalFocusCalls.length = 0;
-    activeChat.set({ kind: 'session', id: 'ses-b', directory: '/repo-b' });
-    bottomTerminalOpen.set(true);
-    bottomTerminalExpanded.set(true);
-    rerunEffects();
-    vi.advanceTimersByTime(32);
-    expect(terminalFocusCalls.length).toBeGreaterThan(0);
-
-    (tree.props.onFocusIn as () => void)();
-    expect(shortcuts.isDesktopTerminalFocused('main')).toBe(true);
-    const tabsBeforeCmdT = ((dockTabsSignal?.() ?? []) as Array<{ id: string; kind: string }>).length;
-    terminalFocusCalls.length = 0;
-    shortcuts.emitDesktopShortcutCommand('new-terminal-tab', 'main');
-    tree.props?.onFocusOut && (tree.props.onFocusOut as () => void)();
-    expect(shortcuts.isDesktopTerminalFocused('main')).toBe(true);
-    rerunEffects();
-    attachRenderedTerminals();
-    vi.advanceTimersByTime(32);
-    const tabsAfterCmdT = (dockTabsSignal?.() ?? []) as Array<{ id: string; kind: string }>;
-    expect(tabsAfterCmdT.length).toBe(tabsBeforeCmdT + 1);
-    expect(tabsAfterCmdT.at(-1)?.kind).toBe('pty');
-    expect(terminalFocusCalls.some(id => id.includes(tabsAfterCmdT.at(-1)!.id))).toBe(true);
-
     for (const fn of cleanups) fn();
   });
 

@@ -1,4 +1,4 @@
-import { cleanup, computed, keyboardFrame, platform, reduceMotion, safeArea, signal, Scroll, Text, View, type ViewStyle } from 'nsh';
+import { cleanup, computed, createMotion, effect, lifecycle, keyboardFrame, platform, reduceMotion, safeArea, signal, Scroll, Text, View, type ViewStyle } from 'nsh';
 import { colorScheme, token } from './appearance-colors';
 import { Button, Input } from 'nsh/base';
 import { navigationIconActionClass } from './navigation-actions';
@@ -7,7 +7,7 @@ import { sessionGoalStatusLabelKey } from './shared/lib/sessionGoalPresentation'
 import type { I18nKey } from './shared/lib/i18n/messages/en';
 import { Icon } from './Icon';
 import { t } from './i18n';
-import { createGoalController, SESSION_GOAL_OBJECTIVE_CHAR_LIMIT, type GoalController, type GoalScope, type GoalState, type GoalTransport, type NativeGoal } from './chat-goal-model';
+import { formatGoalDuration, goalElapsedMs, createGoalController, SESSION_GOAL_OBJECTIVE_CHAR_LIMIT, type GoalController, type GoalScope, type GoalState, type GoalTransport, type NativeGoal } from './chat-goal-model';
 import { nativeAppearance, nativeChatTextStyle } from './appearance';
 import {
   desktopColorWithAlpha,
@@ -48,6 +48,33 @@ const desktopPressActive: ViewStyle = { transform: [{ scale: 0.97 }] };
 const desktopCloseActive: ViewStyle = { transform: [{ scale: 0.95 }] };
 const desktopActionLabel = { fontSize: 12, lineHeight: 14, fontWeight: '500' } as const;
 const statusLabel = (status: 'active' | 'paused' | 'complete') => t(sessionGoalStatusLabelKey[status] as I18nKey);
+
+// Keep the second tick local to this label, outside the composer and its stores.
+function GoalElapsed(props: { goal: NativeGoal | null; visible: boolean; detail?: boolean }) {
+  const elapsed = signal(0);
+  effect(() => {
+    const goal = props.goal;
+    if (!goal) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const running = goal.status === 'active' && props.visible && lifecycle() === 'active';
+    const refresh = () => {
+      const ms = goalElapsedMs(goal, Date.now());
+      elapsed.set(ms);
+      if (running) timer = setTimeout(refresh, 1000 - ms % 1000);
+    };
+    refresh();
+    return () => { if (timer !== undefined) clearTimeout(timer); };
+  });
+  const label = () => {
+    return formatGoalDuration(elapsed(), [
+      t('chat.goal.clock.day'), t('chat.goal.clock.hour'), t('chat.goal.clock.minute'), t('chat.goal.clock.second'),
+    ]);
+  };
+  return <Text testID={props.detail ? 'chat-goal-panel-elapsed' : 'chat-goal-elapsed'} class="text-muted-foreground"
+    style={{ width: props.detail ? 132 : 104, flexShrink: 0,
+      fontSize: props.detail ? 12 : 11, lineHeight: 16, numberOfLines: 1, fontVariant: ['tabular-nums'],
+      textAlign: 'right', ...(platform?.desktop ? { color: desktopPalette().mutedForeground } : {}) }}>{label()}</Text>;
+}
 
 function desktopGoalToneColor(status: 'active' | 'paused' | 'complete' | undefined): string {
   const p = desktopPalette();
@@ -263,10 +290,7 @@ export function DesktopGoalPanelCard(props: { owner: NativeGoalOwner; onClose: (
                 <Text style={{ fontSize: 12, lineHeight: 14, fontWeight: '500', color: p().foreground }}>
                   {goal() ? statusLabel(goal()!.status) : ''}
                 </Text>
-                <Text style={{ fontSize: 12, lineHeight: 14, color: p().mutedForeground }}>·</Text>
-                <Text style={{ fontSize: 12, lineHeight: 14, color: p().mutedForeground, fontVariant: ['tabular-nums'] }}>
-                  {goal()?.rounds}/{goal()?.maxRounds}
-                </Text>
+                <GoalElapsed goal={goal()} visible={true} detail />
               </View>
             </View>
             <View
@@ -282,7 +306,7 @@ export function DesktopGoalPanelCard(props: { owner: NativeGoalOwner; onClose: (
             </View>
             <If when={!!goal()?.reason}>
               <View selectable style={{ paddingHorizontal: 2 }}>
-                <Text style={{ fontSize: 12.5, lineHeight: 18, color: p().mutedForeground }}>{goal()?.reason}</Text>
+                <Text style={{ fontSize: 12.5, lineHeight: 18, color: p().mutedForeground }}>{goal()?.reason === 'verification_failed' ? t('chat.goal.verificationFailed') : goal()?.reason}</Text>
               </View>
             </If>
           </View>
@@ -366,6 +390,36 @@ export function DesktopGoalPanelCard(props: { owner: NativeGoalOwner; onClose: (
   );
 }
 
+function GoalRowIcon(props: { status?: NativeGoal['status']; visible: boolean; color: string; size: number }) {
+  const motion = createMotion({ initial: { opacity: 1 } });
+  effect(() => {
+    if (!props.visible || props.status !== 'active' || lifecycle() !== 'active' || isReduced()) {
+      motion.stop();
+      motion.opacity.set(1);
+      return;
+    }
+    void motion.play({
+      keyframes: [{ offset: 0, opacity: 1 }, { offset: .5, opacity: .6 }, { offset: 1, opacity: 1 }],
+      duration: 2200, iterations: 'infinite', easing: 'easeInOut',
+    });
+    return () => motion.stop();
+  });
+  return <View style={{ opacity: motion.opacity, flexShrink: 0 }}>
+    <Icon name={props.status === 'complete' ? 'check' : 'target'} size={props.size} color={props.color} />
+  </View>;
+}
+
+function GoalRowStatus(props: { goal: NativeGoal | null; visible: boolean }) {
+  return <View style={{ flexShrink: 0, justifyContent: 'center' }}>
+    <If when={props.goal?.status === 'active'}><GoalElapsed goal={props.goal} visible={props.visible} /></If>
+    <If when={!!props.goal && props.goal.status !== 'active'}>
+      <Text class="text-muted-foreground" style={platform?.desktop ? { ...desktopActionLabel, color: desktopPalette().mutedForeground } : nativeChatTextStyle('meta')}>
+        {props.goal ? statusLabel(props.goal.status) : ''}
+      </Text>
+    </If>
+  </View>;
+}
+
 export function NativeGoalRow(props: { owner: NativeGoalOwner; enabled: boolean; active: boolean; open: boolean; onOpenChange: (open: boolean) => void; notification?: ToastMessage | null; renderPanel?: boolean }) {
   const state = props.owner.state, goal = () => state().goal;
   if (platform?.desktop === true) {
@@ -401,7 +455,7 @@ export function NativeGoalRow(props: { owner: NativeGoalOwner; enabled: boolean;
               flexShrink: 0,
             }}
           >
-            <Icon name="target" size={13} color={tone()} />
+            <GoalRowIcon status={goal()?.status} visible={props.active && !props.open} size={13} color={tone()} />
           </View>
           <Button
             testID="chat-goal-details"
@@ -423,29 +477,21 @@ export function NativeGoalRow(props: { owner: NativeGoalOwner; enabled: boolean;
               {goal()?.objective.split(/\r?\n/, 1)[0]}
             </Text>
           </Button>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, height: 26, paddingHorizontal: 8, borderRadius: 999 }}>
-              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: tone(), flexShrink: 0 }} />
-              <Text style={{ ...desktopActionLabel, color: p().mutedForeground }}>
-                {goal() ? statusLabel(goal()!.status) : ''}
-              </Text>
-              <Text style={{ fontSize: 11, lineHeight: 14, color: p().mutedForeground, opacity: 0.6 }}>·</Text>
-              <Text style={{ ...desktopActionLabel, color: p().mutedForeground, fontVariant: ['tabular-nums'] }}>
-                {goal()?.rounds}/{goal()?.maxRounds}
-              </Text>
-            </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <GoalRowStatus goal={goal()} visible={props.active && !props.open} />
             <If when={goal()?.status !== 'complete'}>
               <Button
                 testID="chat-goal-toggle"
+                accessibilityLabel={t(goal()?.status === 'active' ? 'chat.goal.action.pause' : 'chat.goal.action.resume')}
                 class="disabled:opacity-40"
                 style={{
                   height: 26,
-                  paddingHorizontal: 10,
+                  width: 26,
                   borderRadius: 999,
                   borderWidth: 0.5,
                   borderColor: toggleBorder(),
                   backgroundColor: desktopGlassInsetFill(),
-                  flexDirection: 'row',
+                  justifyContent: 'center',
                   alignItems: 'center',
                   gap: 4,
                   flexShrink: 0,
@@ -457,9 +503,6 @@ export function NativeGoalRow(props: { owner: NativeGoalOwner; enabled: boolean;
                 onPress={() => { void props.owner.controller.toggle(); }}
               >
                 <Icon name={goal()?.status === 'active' ? 'pause' : 'play'} size={12} color={p().foreground} />
-                <Text style={{ ...desktopActionLabel, color: p().foreground }}>
-                  {t(goal()?.status === 'active' ? 'chat.goal.action.pause' : 'chat.goal.action.resume')}
-                </Text>
               </Button>
             </If>
           </View>
@@ -473,11 +516,16 @@ export function NativeGoalRow(props: { owner: NativeGoalOwner; enabled: boolean;
   return <If when={props.enabled}>
     <If when={!!goal()}>
       <View testID="chat-goal-row" class="flex-row items-center gap-1.5 py-0.5" accessibilityLabel={t('chat.goal.row.aria')}>
-        <Icon name="target" size={14} color={goal()?.status === 'active' ? nativeAppearance.current()?.webTheme?.[colorScheme()].colors.status.info ?? token('foreground') : token(goal()?.status === 'complete' ? 'success' : 'muted-foreground')} />
+        <GoalRowIcon status={goal()?.status} visible={props.active && !props.open} size={14} color={goal()?.status === 'active' ? nativeAppearance.current()?.webTheme?.[colorScheme()].colors.status.info ?? token('foreground') : token(goal()?.status === 'complete' ? 'success' : 'muted-foreground')} />
         <Button testID="chat-goal-details" class="flex-1 min-w-0 min-h-8 flex-row items-center" accessibilityLabel={t('chat.goal.row.aria')} onPress={() => { if (props.active) props.onOpenChange(true); }}><Text class="flex-1 text-foreground" style={{ ...nativeChatTextStyle('uiLabel'), numberOfLines: 1, textAlign: 'left' }}>{goal()?.objective.split(/\r?\n/, 1)[0]}</Text></Button>
-        <Text class="text-muted-foreground" style={{ ...nativeChatTextStyle('meta'), flexShrink: 0 }}>{goal() ? statusLabel(goal()!.status) : ''}</Text>
-        <Text class="text-muted-foreground" style={{ ...nativeChatTextStyle('meta'), flexShrink: 0 }}>{goal()?.rounds}/{goal()?.maxRounds}</Text>
-        <If when={goal()?.status !== 'complete'}><Button testID="chat-goal-toggle" class="min-h-8 px-2 flex-row items-center gap-1.5 rounded-lg active:bg-accent disabled:opacity-40" style={{ flexShrink: 0 }} disabled={state().busy || !props.active} onPress={() => { void props.owner.controller.toggle(); }}><Icon name={goal()?.status === 'active' ? 'pause' : 'play'} size={14} /><Text class="text-foreground" style={nativeChatTextStyle('uiLabel')}>{t(goal()?.status === 'active' ? 'chat.goal.action.pause' : 'chat.goal.action.resume')}</Text></Button></If>
+        <GoalRowStatus goal={goal()} visible={props.active && !props.open} />
+        <If when={goal()?.status !== 'complete'}>
+          <Button testID="chat-goal-toggle" class="size-10 items-center justify-center rounded-lg active:bg-accent disabled:opacity-40"
+            accessibilityLabel={t(goal()?.status === 'active' ? 'chat.goal.action.pause' : 'chat.goal.action.resume')}
+            style={{ flexShrink: 0 }} disabled={state().busy || !props.active} onPress={() => { void props.owner.controller.toggle(); }}>
+            <Icon name={goal()?.status === 'active' ? 'pause' : 'play'} size={16} />
+          </Button>
+        </If>
       </View>
     </If>
     <If when={props.renderPanel !== false}>
@@ -499,9 +547,9 @@ export function NativeGoalPanel(props: { owner: NativeGoalOwner; open: boolean; 
         <Scroll testID="chat-goal-panel" class="flex-1" contentClass="gap-4 pb-2">
           <View selectable><Text class="text-foreground" style={{ fontSize: 17, lineHeight: 26 }}>{goal()?.objective}</Text></View>
           <If when={goal()?.status !== 'complete'}><Button testID="chat-goal-panel-edit" class={action} style={{ minHeight: 48, paddingHorizontal: 16 }} disabled={state().busy} onPress={() => editing.set(goal())}><Text class="text-foreground" style={{ fontSize: 17 }}>{t('chat.goal.action.edit')}</Text></Button></If>
-          <If when={!!goal()?.reason}><View selectable><Text class="text-sm text-muted-foreground">{goal()?.reason}</Text></View></If>
+          <If when={!!goal()?.reason}><View selectable><Text class="text-sm text-muted-foreground">{goal()?.reason === 'verification_failed' ? t('chat.goal.verificationFailed') : goal()?.reason}</Text></View></If>
         </Scroll>
-        <Text class="text-sm text-muted-foreground">{goal() ? statusLabel(goal()!.status) : ''} · {goal()?.rounds}/{goal()?.maxRounds}</Text>
+        <View class="flex-row items-center justify-between"><Text class="text-sm text-muted-foreground">{goal() ? statusLabel(goal()!.status) : ''}</Text><GoalElapsed goal={goal()} visible={props.active && props.open} detail /></View>
         <View class="flex-row justify-end gap-2" style={{ paddingBottom: keyboardFrame().height > 0 ? 20 : Math.max(20, safeArea().bottom) }}>
           <If when={goal()?.status !== 'complete'}><Button testID="chat-goal-panel-toggle" class={action} style={{ minHeight: 48, paddingHorizontal: 16 }} disabled={state().busy} onPress={() => { void run(props.owner.controller.toggle); }}><Text class="text-foreground" style={{ fontSize: 17 }}>{t(goal()?.status === 'active' ? 'chat.goal.action.pause' : 'chat.goal.action.resume')}</Text></Button></If>
           <Button testID="chat-goal-panel-clear" class="px-4 flex-row items-center justify-center rounded-xl bg-destructive/10 active:bg-destructive/20 disabled:opacity-40" style={{ minHeight: 48 }} disabled={state().busy} onPress={() => { void run(props.owner.controller.clear); }}><Text class="text-destructive" style={{ fontSize: 17 }}>{t('chat.goal.action.clear')}</Text></Button>

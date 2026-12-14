@@ -295,7 +295,7 @@ describe('NativeSessionReplyStatus & NativeTurnHeader desktop parity', () => {
       const { fontSize, fontFamily } = nativeTypographyStyle(null, 'markdown', { desktop });
       const statusText = { fontSize, fontFamily, lineHeight: expectedRowHeight, height: expectedRowHeight };
       expect(label?.props.style).toMatchObject(statusText);
-      expect(elapsed?.props.style).toMatchObject(statusText);
+      expect(elapsed?.props.style).toMatchObject({ ...statusText, width: Math.ceil(fontSize * 5), numberOfLines: 1, flexShrink: 0 });
 
       const abortNodes = h.collect(h.exports.NativeSessionReplyStatus({ presentation, current, abortPrompt: () => true }));
       const abortRow = abortNodes.find(n => n.props.testID === 'session-reply-abort-prompt');

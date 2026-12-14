@@ -3,6 +3,7 @@ import { Button } from 'nsh/base';
 import { nativeDensity } from './appearance';
 import { language, t } from './i18n';
 import { SettingsTextInput, settingsPalette } from './settings-controls';
+import { Icon } from './Icon';
 import { NativeAutocompleteRowIcon } from './composer-references-controls';
 import { NativeComposerInlineChips } from './native-composer-inline-chips';
 import { captureHostRequest } from './state';
@@ -100,8 +101,8 @@ export function TaskEditorPrompt(props: {
       }} placeholder={t('sessions.scheduledTasks.editor.prompt.placeholder')} accessibilityLabel={t('sessions.scheduledTasks.editor.prompt.label')} />
     </View>
     <If when={!!snapshot()}><View testID="task-editor-autocomplete" class="gap-1 py-2" style={{ backgroundColor: settingsPalette().inset, borderRadius: nativeDensity().settings.control.borderRadius }}>
-      <View class="flex-row items-center justify-between px-3"><Text class="text-xs text-muted-foreground">{t(snapshot()?.trigger.kind === 'slash-command' ? 'chat.autocomplete.tabs.commands' : 'chat.autocomplete.tabs.files')}</Text><Button testID="task-editor-autocomplete-close" class="min-h-8 min-w-8 items-center justify-center" accessibilityLabel={t('gitView.common.close')} onPress={dismiss}><Text class="text-foreground">×</Text></Button></View>
-      <If when={st.state().failed}><Button testID="task-editor-autocomplete-retry" class="min-h-11 px-3" onPress={() => setSt('retry', n => n + 1)}><Text class="text-xs text-muted-foreground">{t('chat.questionDelegate.retry')}</Text></Button></If>
+      <View class="flex-row items-center justify-between px-3"><Text class="text-xs text-muted-foreground">{t(snapshot()?.trigger.kind === 'slash-command' ? 'chat.autocomplete.tabs.commands' : 'chat.autocomplete.tabs.files')}</Text><Button testID="task-editor-autocomplete-close" class="min-h-8 min-w-8 items-center justify-center" accessibilityLabel={t('gitView.common.close')} onPress={dismiss}><Icon name="close" size={16} /></Button></View>
+      <If when={st.state().failed}><Button testID="task-editor-autocomplete-retry" class="min-h-11 px-3" onPress={() => setSt('retry', n => n + 1)}><Text class="text-xs text-muted-foreground">{t('common.actionRetry')}</Text></Button></If>
       <If when={!!st.state().rows.length}><List testID="task-editor-autocomplete-list" ref={node => { list = node; }} keyboardDismissMode="none" each={st.state().rows} keyExtractor={row => row.presentation.id} style={{ height: referencePanelMetrics(st.state().rows, windowSize().height).listHeight }}>{row => <View testID={`task-editor-choice-${row().candidate?.kind ?? 'command'}-${row().candidate?.value ?? row().command}`} role="button" accessible focusable={false} accessibilityState={{ selected: st.activeID() === row().presentation.id }} class="active:bg-accent rounded-lg px-3 py-2 flex-row items-center gap-2" style={{ minHeight: referenceRowDensity.minHeight }} onPress={() => choose(row().presentation.id)}><NativeAutocompleteRowIcon row={row().presentation} /><View class="flex-1"><Text class="text-foreground" style={referenceTitleStyle}>{row().presentation.title}</Text><If when={!!row().presentation.subtitle}><Text class="text-muted-foreground" style={{ ...referenceDescriptionStyle, numberOfLines: 1 }}>{row().presentation.subtitle}</Text></If></View><If when={!!row().presentation.badge}><Text class="text-xs text-muted-foreground">{row().presentation.badge}</Text></If></View>}</List></If>
       <If when={!st.state().busy && !st.state().rows.length && !st.state().failed}><Text class="px-3 text-xs text-muted-foreground">{t(snapshot()?.trigger.kind === 'slash-command' ? 'chat.commandAutocomplete.empty' : 'chat.fileMentionAutocomplete.empty')}</Text></If>
     </View></If>

@@ -380,6 +380,8 @@ function DesktopRunCard(props: {
                   fontSize: 11.5,
                   color: p().mutedForeground,
                   fontVariant: ['tabular-nums'],
+                  width: 72,
+                  numberOfLines: 1,
                   flexShrink: 0,
                 }}
               >
@@ -418,7 +420,7 @@ function DesktopRunCard(props: {
 
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
           <If when={!props.compact}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0, maxWidth: '100%' }}>
               <NativeProjectIcon
                 project={props.project}
                 active={props.active()}
@@ -437,6 +439,8 @@ function DesktopRunCard(props: {
                   color: p().mutedForeground,
                   numberOfLines: 1,
                   textOverflow: 'ellipsis',
+                  flexShrink: 1,
+                  minWidth: 0,
                 }}
               >
                 {location()}

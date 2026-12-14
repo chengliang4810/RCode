@@ -25,8 +25,8 @@ function transport(respond: (path: string, method: string, body: unknown) => Pro
 }
 
 describe('retained Settings controller lanes', () => {
-  it.each([['reset', false], ['all', false], ['reset', true], ['all', true]] as const)('Magic %s completes draft cleanup only for edits captured before the background boundary (newer=%s)', async (kind, newer) => {
-    const id = 'git.commit.generate.visible';
+  it.each([false, true] as const)('Command reset completes draft cleanup only for edits captured before the background boundary (newer=%s)', async (newer) => {
+    const id = 'session.summary.visible';
     let overrides: Record<string, string> = { [id]: 'Host override' };
     const wire = transport(async (_path, method) => {
       if (method === 'DELETE') { overrides = {}; throw new Error('Synthetic lost reset ACK'); }
@@ -34,16 +34,15 @@ describe('retained Settings controller lanes', () => {
     });
     const initial = wire.capture(), owner = createMagicPromptsEditor(initial.request, initial.current, () => {});
     await owner.load(); owner.setDraft(id, 'unsaved');
-    if (kind === 'all') await owner.resetAll(); else await owner.reset(id);
+    await owner.reset(id);
     wire.retire(); owner.replaceLane(null); owner.replaceLane(wire.capture());
     if (newer) owner.setDraft(id, 'unsaved');
     await owner.load();
     expect(owner.value(id)).toBe(newer ? 'unsaved' : nativeMagicDefaults[id]);
-    if (kind === 'all' && !newer) expect(owner.snapshot().drafts).toEqual({});
     expect(wire.calls.filter(call => call.method === 'DELETE')).toHaveLength(1);
   });
   it('Magic keeps an unknown submission and both drafts; new-lane load reads without repeating PUT', async () => {
-    const id = 'git.commit.generate.visible', other = 'git.commit.generate.instructions';
+    const id = 'session.summary.visible', other = 'session.summary.instructions';
     let overrides: Record<string, string> = {};
     const wire = transport(async (_path, method, body) => {
       if (method === 'PUT') { overrides = { [id]: (body as { text: string }).text }; throw new Error('Synthetic lost ACK'); }

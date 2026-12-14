@@ -1,7 +1,7 @@
 import { mount, Scroll, signal, Text } from 'nsh';
 import { Button } from 'nsh/base';
 import { language, t } from './i18n';
-import { SettingsActionHeader, SettingsField, SettingsGroup, SettingsRow, SettingsSelect, SettingsTextInput, SettingsToggleRow, SettingsValue, settingsAction, settingsPageContent } from './settings-controls';
+import { SettingsActionButton, SettingsActionHeader, SettingsField, SettingsGroup, SettingsRow, SettingsSelect, SettingsTextInput, SettingsToggleRow, SettingsValue, settingsAction, settingsPageContent } from './settings-controls';
 
 function SettingsDesignFixture() {
   const checked = signal(false), changes = signal(0), prompt = signal(''), preset = signal('concise'), model = signal('');
@@ -9,15 +9,15 @@ function SettingsDesignFixture() {
     <SettingsActionHeader testID="fixture-actions" actions={
       <Button class={settingsAction} disabled={!prompt()}><Text class="text-foreground">{t('sidebarFilesTree.menu.save')}</Text></Button>
     } />
-    <SettingsGroup testID="fixture-style" label={t('settings.behavior.page.title')} description={t('settings.behavior.page.responseStyle.tooltip')}>
-      <SettingsRow testID="fixture-setting-row" label={t('settings.behavior.page.responseStyle.preset')}>
-        <SettingsSelect testID="fixture-preset" label={t('settings.behavior.page.responseStyle.preset')} value={preset()} onChange={value => preset.set(value)}
+    <SettingsGroup testID="fixture-style" label={t('settings.behavior.page.title')}>
+      <SettingsRow testID="fixture-setting-row" label={'Preset'}>
+        <SettingsSelect testID="fixture-preset" label={'Preset'} value={preset()} onChange={value => preset.set(value)}
           items={[
-            { value: 'concise', title: t('settings.behavior.page.responseStyle.option.concise') },
-            { value: 'detailed', title: t('settings.behavior.page.responseStyle.option.detailed') },
+            { value: 'concise', title: 'Compact' },
+            { value: 'detailed', title: 'Detailed' },
           ]} />
       </SettingsRow>
-      <SettingsToggleRow separated testID="fixture-style-toggle" label={t('settings.behavior.page.responseStyle.enableAria')} checked={checked()} onChange={value => {
+      <SettingsToggleRow separated testID="fixture-style-toggle" label={t('settings.voice.page.field.enableVoiceInput')} checked={checked()} onChange={value => {
         checked.set(value);
         changes.set(changes() + 1);
       }} />
@@ -32,6 +32,11 @@ function SettingsDesignFixture() {
     <SettingsField testID="fixture-value-row" label={t('usageInsights.title')}>
       <SettingsValue numeric>{changes()}</SettingsValue>
     </SettingsField>
+    <SettingsActionHeader testID="fixture-long-actions" actions={
+      <SettingsActionButton testID="fixture-long-action" icon="refresh" spinning={checked()} label={t('settings.providers.custom.configPreview')} onPress={() => checked.set(!checked())} />
+    }>
+      <Text>{t('settings.voice.page.field.model')}</Text>
+    </SettingsActionHeader>
   </Scroll>;
 }
 

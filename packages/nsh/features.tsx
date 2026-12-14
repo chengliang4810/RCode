@@ -50,7 +50,7 @@ function matchesSubmitted(value: unknown, expected: unknown): boolean {
 
 function completeEditorRows(value: unknown, key: 'assistants' | 'tasks'): Row[] {
   const body = record(value), rows = body[key];
-  requireTrue(!badEnvelope(body) && body.complete !== false && Array.isArray(rows) && !rows.some(i => !text(record(i).id)) && new Set(rows.map(i => text(record(i).id))).size === rows.length, 'chat.questionDelegate.uncertain');
+  requireTrue(!badEnvelope(body) && body.complete !== false && Array.isArray(rows) && !rows.some(i => !text(record(i).id)) && new Set(rows.map(i => text(record(i).id))).size === rows.length, 'common.submissionUncertain');
   return (rows as unknown[]).map(record);
 }
 
@@ -155,7 +155,7 @@ function editorNavigation(state: EditorState, onDone: () => void, snapshot: () =
 function editorSaveButton(state: EditorState, opts: { testID: string; saveLabel: Key; disabled?: boolean; onSave: () => void }) {
   const restoringFailed = () => state.restoring() && !!state.error(), recovering = () => state.uncertain() || restoringFailed();
   return <SettingsConfirmButton inNavigationBar testID={opts.testID} disabled={(state.restoring() && !restoringFailed()) || opts.disabled}
-    status={state.busy() ? 'saving' : undefined} label={t(state.committed() ? 'gitView.common.done' : recovering() ? 'chat.questionDelegate.refreshStatus' : opts.saveLabel)}
+    status={state.busy() ? 'saving' : undefined} label={t(state.committed() ? 'gitView.common.done' : recovering() ? 'common.refreshSubmissionStatus' : opts.saveLabel)}
     icon={recovering() ? 'refresh' : 'check'} onPress={() => {
       if (state.committed()) {
         // A committed write is never replayed: Done retries only the read.
@@ -166,7 +166,7 @@ function editorSaveButton(state: EditorState, opts: { testID: string; saveLabel:
 
 function Feedback(props: { state: EditorState }) {
   const uncertain = () => props.state.uncertain() && !props.state.busy();
-  const uncertainTitle = () => t('chat.questionDelegate.uncertain');
+  const uncertainTitle = () => t('common.submissionUncertain');
   return <>
     <SettingsFeedback state={{ error: () => uncertain() ? '' : props.state.error(), notice: () => uncertain() ? '' : props.state.notice() }} />
     <SettingsErrorToast testID="features-write-uncertain" title={uncertain() && uncertainTitle()} description={props.state.error() === uncertainTitle() ? '' : props.state.error()} />
@@ -244,16 +244,16 @@ export function BotEditor(props: { bot?: Row; onDone: () => void; children?: JSX
 
   async function recoverOperation(op: FeatureOperation) {
     const bots = completeEditorRows(await state.request('/api/gcode/assistants/snapshot'), 'assistants'); state.assertCurrent();
-    if (op.action === 'delete') { requireTrue(!bots.some(i => i.id === op.resourceID), 'chat.questionDelegate.uncertain'); await state.acknowledge({}, 'assistants.settings.toast.deleted'); return; }
+    if (op.action === 'delete') { requireTrue(!bots.some(i => i.id === op.resourceID), 'common.submissionUncertain'); await state.acknowledge({}, 'assistants.settings.toast.deleted'); return; }
     let live = bots.find(i => i.id === op.resourceID);
     if (!op.resourceID) {
       const candidates = bots.filter(i => !op.beforeIDs?.includes(text(i.id)) && matchesSubmitted(i, op.body));
-      requireTrue(candidates.length, 'chat.questionDelegate.uncertain');
-      const ans = await showNativeConfirm({ title: t('chat.questionDelegate.refreshStatus'), description: t('chat.questionDelegate.uncertain'), actions: [{ id: 'cancel', label: t('settings.common.actions.cancel'), role: 'cancel' }, ...candidates.map(i => ({ id: text(i.id), label: `${text(i.name)} · ${text(i.id)} · ${text(i.providerID)}/${text(i.modelID)}` }))] });
+      requireTrue(candidates.length, 'common.submissionUncertain');
+      const ans = await showNativeConfirm({ title: t('common.refreshSubmissionStatus'), description: t('common.submissionUncertain'), actions: [{ id: 'cancel', label: t('settings.common.actions.cancel'), role: 'cancel' }, ...candidates.map(i => ({ id: text(i.id), label: `${text(i.name)} · ${text(i.id)} · ${text(i.providerID)}/${text(i.modelID)}` }))] });
       state.assertCurrent(); live = candidates.find(i => i.id === ans.action);
       if (live) { const verified = completeEditorRows(await state.request('/api/gcode/assistants/snapshot'), 'assistants'); state.assertCurrent(); live = verified.find(i => i.id === ans.action); }
     }
-    requireTrue(live && Number.isSafeInteger(live.revision) && !(typeof op.expectedRevision === 'number' && Number(live.revision) <= op.expectedRevision) && matchesSubmitted(live, op.body), 'chat.questionDelegate.uncertain');
+    requireTrue(live && Number.isSafeInteger(live.revision) && !(typeof op.expectedRevision === 'number' && Number(live.revision) <= op.expectedRevision) && matchesSubmitted(live, op.body), 'common.submissionUncertain');
     setMeta({ botID: text(live!.id), revision: live!.revision }); await state.acknowledge(live!, 'assistants.settings.toast.saved');
   }
 
@@ -314,7 +314,7 @@ export function BotEditor(props: { bot?: Row; onDone: () => void; children?: JSX
         <SettingsGroup testID="features-bot-actions">
           <Each of={props.footerActions ?? []} key={i => i.id}>{(i, idx) => <SettingsActionRow testID={i().testID} label={i().label} tone={i().tone} separated={idx() > 0} disabled={i().disabled} onPress={i().onPress} />}</Each>
           <If when={state.uncertain() && !state.committed()}><SettingsActionRow testID="features-uncertain-discard" label={t("filesView.unsaved.discard")} tone="destructive" separated={(props.footerActions?.length ?? 0) > 0} disabled={state.busy()} onPress={() => { void state.discardUncertain(); }} /></If>
-          <If when={!!meta.botID() && !state.committed() && !!state.error() && !state.uncertain()}><SettingsActionRow label={t("chat.questionDelegate.refreshStatus")} tone="accent" separated={(props.footerActions?.length ?? 0) > 0} disabled={state.busy()} onPress={() => { void reloadRevision(); }} /></If>
+          <If when={!!meta.botID() && !state.committed() && !!state.error() && !state.uncertain()}><SettingsActionRow label={t("common.refreshSubmissionStatus")} tone="accent" separated={(props.footerActions?.length ?? 0) > 0} disabled={state.busy()} onPress={() => { void reloadRevision(); }} /></If>
           <If when={!!meta.botID() && !state.committed()}><SettingsActionRow testID="features-bot-delete" label={t("assistants.settings.delete")} tone="destructive" separated={(props.footerActions?.length ?? 0) > 0 || state.uncertain() || (!!state.error() && !state.uncertain())} disabled={state.busy() || state.uncertain()} onPress={() => { void remove(); }} /></If>
         </SettingsGroup>
       </If>
@@ -405,16 +405,16 @@ export function TaskEditor(props: TaskEditorProps) {
 
   async function recoverOperation(op: FeatureOperation) {
     const tasks = await readProjectTasks(); state.assertCurrent();
-    if (op.action === 'delete') { requireTrue(!tasks.some(i => i.id === op.resourceID), 'chat.questionDelegate.uncertain'); await saved({ tasks }, true); return; }
+    if (op.action === 'delete') { requireTrue(!tasks.some(i => i.id === op.resourceID), 'common.submissionUncertain'); await saved({ tasks }, true); return; }
     const live = tasks.find(i => i.id === op.resourceID), expected = record(op.body?.task);
-    if (op.action === 'toggle') { requireTrue(live && live.enabled === expected.enabled, 'chat.questionDelegate.uncertain'); await acceptAction(live!, 'toggle'); return; }
+    if (op.action === 'toggle') { requireTrue(live && live.enabled === expected.enabled, 'common.submissionUncertain'); await acceptAction(live!, 'toggle'); return; }
     if (op.action === 'run') {
       const after = record(live?.state), before = record(op.body);
-      requireTrue(live && typeof after.lastRunAt === 'number' && after.lastRunAt > Number(before.lastRunAt ?? 0), 'chat.questionDelegate.uncertain');
-      const ok = await confirmChoice(t('chat.questionDelegate.refreshStatus'), `${t('chat.questionDelegate.uncertain')}\n${new Date(after.lastRunAt as number).toLocaleString()}`, t('gitView.common.done'));
+      requireTrue(live && typeof after.lastRunAt === 'number' && after.lastRunAt > Number(before.lastRunAt ?? 0), 'common.submissionUncertain');
+      const ok = await confirmChoice(t('common.refreshSubmissionStatus'), `${t('common.submissionUncertain')}\n${new Date(after.lastRunAt as number).toLocaleString()}`, t('gitView.common.done'));
       state.assertCurrent(); if (ok) await acceptAction(live!, 'run'); return;
     }
-    requireTrue(live && matchesSubmitted(live, expected), 'chat.questionDelegate.uncertain');
+    requireTrue(live && matchesSubmitted(live, expected), 'common.submissionUncertain');
     taskID.set(text(live?.id));
     await saved({ task: live });
   }
@@ -424,7 +424,7 @@ export function TaskEditor(props: TaskEditorProps) {
     if (f.projectID()) return completeEditorRows(body, 'tasks');
     const root = record(body);
     const rows = root.tasks;
-    requireTrue(!badEnvelope(root) && root.complete !== false && Array.isArray(rows) && rows.every(row => typeof record(row).projectId === 'string') && !(Array.isArray(root.failedProjectIds) && root.failedProjectIds.includes('')), 'chat.questionDelegate.uncertain');
+    requireTrue(!badEnvelope(root) && root.complete !== false && Array.isArray(rows) && rows.every(row => typeof record(row).projectId === 'string') && !(Array.isArray(root.failedProjectIds) && root.failedProjectIds.includes('')), 'common.submissionUncertain');
     return completeEditorRows({ tasks: list(rows).filter(i => i.projectId === '').map(i => record(i.task)) }, 'tasks');
   }
 

@@ -340,7 +340,7 @@ impl CoreHost {
         let workspace =
             route == "/api/gcode/workspaces" || route.starts_with("/api/gcode/workspaces/");
         let usage = route == "/api/usage/analytics";
-        let generate = matches!(route, "/api/small-model/generate" | "/api/small-model/test")
+        let generate = route == "/api/small-model/generate"
             || route.starts_with("/api/session/") && route.ends_with("/generate");
         let scheduled = route.starts_with("/api/gcode/scheduled-task")
             || route.starts_with("/api/gcode/scripts/")
@@ -567,6 +567,8 @@ impl CoreHost {
                 | "/api/provider"
                 | "/api/config/providers/sources"
                 | "/api/config/providers/custom"
+                | "/api/config/providers/custom/read"
+                | "/api/config/providers/custom/export"
                 | "/api/config/providers/custom/models"
                 | "/api/config/providers/model"
         ) && !(method == "DELETE" && route.starts_with("/api/config/providers/custom/"))
@@ -1377,14 +1379,14 @@ mod tests {
             reset["body"]["overrides"],
             json!({"session.summary.instructions":"{{topic_block}}\n"})
         );
-        assert_eq!(call("DELETE", route).await.unwrap()["body"], empty);
+        assert_eq!(call("DELETE", other).await.unwrap()["body"], empty);
         assert_eq!(call("GET", route).await.unwrap()["body"], empty);
         std::fs::write(
             &path,
             r#"{"version":1,"overrides":{"git.commit.generate":"legacy\nkeep"},"extra":1}"#,
         )?;
         assert_eq!(call("GET", route).await.unwrap()["body"]["overrides"], json!({}));
-        let reset = call("DELETE", "/api/magic-prompts/git.commit.generate.visible")
+        let reset = call("DELETE", one)
             .await
             .unwrap();
         assert_eq!(reset["body"]["overrides"], json!({}));

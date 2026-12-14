@@ -1,11 +1,23 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createGoalController, createGoalTransport, decodeNativeGoal, planGoalSubmission, type GoalTransport, type NativeGoal } from './chat-goal-model';
+import { formatGoalDuration, goalElapsedMs, createGoalController, createGoalTransport, decodeNativeGoal, planGoalSubmission, type GoalTransport, type NativeGoal } from './chat-goal-model';
 import type { RuntimeEvent } from './model';
 
 const scope = { sessionID: 'session/one', directory: '/workspace/with space' };
-const goal: NativeGoal = { id: 'g', objective: 'Verify every change', status: 'active', rounds: 2, maxRounds: 20, boot: 'process', updatedAt: 10 };
+const goal: NativeGoal = { id: 'g', objective: 'Verify every change', status: 'active', rounds: 2, activeMs: 0, boot: 'process', updatedAt: 10 };
 const deferred = <T>() => { let resolve!: (value: T) => void, reject!: (reason: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const changed = (value: unknown, other: Partial<RuntimeEvent> = {}): RuntimeEvent => ({ key: 'global', directory: scope.directory, type: 'rpc.gcode.goal.changed', body: { sessionID: scope.sessionID, goal: value }, ...other });
+
+describe('goal elapsed time', () => {
+  it('counts only active intervals and freezes on pause or completion', () => {
+    const snapshot = { ...goal, activeMs: 3575, updatedAt: 1000 };
+    expect(goalElapsedMs(snapshot, 2500)).toBe(5075);
+    expect(goalElapsedMs(snapshot, 900)).toBe(3575);
+    for (const status of ['paused', 'complete'] as const) expect(goalElapsedMs({ ...snapshot, status }, 80000)).toBe(3575);
+  });
+  it.each([[0, '0秒'], [59999, '59秒'], [60000, '1分00秒'], [3599999, '59分59秒'], [3600000, '1时00分00秒'], [86400000, '1天00时00分00秒'], [90061000, '1天01时01分01秒']] as const)('formats %i ms without dropping lower units', (ms, label) => {
+    expect(formatGoalDuration(ms, ['天', '时', '分', '秒'])).toBe(label);
+  });
+});
 
 describe('native Goal transport and submission boundary', () => {
   it('uses official raw RPC output and command, never prompt/inbox or a caller-generated id', async () => {

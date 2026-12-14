@@ -85,15 +85,15 @@ function settingsControls(density: ReturnType<typeof nativeLayoutDensity>) {
   } });
   return exports;
 }
-const settingsPages = ['notification-settings', 'settings-projects', 'settings-preferences', 'settings-providers', 'settings-magic-prompts', 'settings-git', 'settings-about', 'settings-archive', 'settings-collections', 'settings-basics'];
+const settingsPages = ['notification-settings', 'settings-projects', 'settings-providers', 'settings-magic-prompts', 'settings-about', 'settings-archive', 'settings-collections', 'settings-basics'];
 
 describe('real Settings outer Scroll density props', () => {
   it.each([50, 100, 105, 200])('preserves Web custom-variable inset/section gap and original scroll/target callbacks at %s%%', padding => {
-    const density = nativeLayoutDensity(padding), navigation = { onScroll: vi.fn() }, previewVisibility = { onScroll: vi.fn(), onViewportLayout: vi.fn() }, scroll = vi.fn();
+    const density = nativeLayoutDensity(padding), navigation = { onScroll: vi.fn() }, scroll = vi.fn();
     for (const file of settingsPages) {
       const source = opening(file + '.tsx', 'Scroll', /contentClass="p-5 gap-5 pb-10"|contentStyle=\{settingsPageContent\(/);
       const adopted = source.includes('contentStyle={settingsPageContent(');
-      const node = render(source, { nativeDensity: () => density, settingsPageContent: () => density.settings.page, settingsPullToRefresh: () => ({}), refreshFromPull: () => { throw new Error('refreshFromPull must not run during render'); }, safeArea: () => ({ top: 0, bottom: 0, left: 0, right: 0 }), scroll, navigation, previewVisibility });
+      const node = render(source, { nativeDensity: () => density, settingsPageContent: () => density.settings.page, settingsPullToRefresh: () => ({}), refreshFromPull: () => { throw new Error('refreshFromPull must not run during render'); }, safeArea: () => ({ top: 0, bottom: 0, left: 0, right: 0 }), scroll, navigation });
       const entity = file === 'settings-projects' || file === 'settings-providers', scale = Math.sqrt(padding / 100);
       expect(node.props.contentStyle).toEqual(adopted
         ? density.settings.page
@@ -102,10 +102,6 @@ describe('real Settings outer Scroll density props', () => {
         const event = { contentOffset: { y: 47 } };
         (node.props.onScroll as (event: unknown) => void)(event);
         expect(navigation.onScroll).toHaveBeenLastCalledWith(event);
-        if (file === 'settings-preferences') {
-          expect(previewVisibility.onScroll).toHaveBeenLastCalledWith(event);
-          expect(node.props.onLayout).toBe(previewVisibility.onViewportLayout);
-        }
       }
       if (node.props.ref && file !== 'settings-collections') expect(node.props.ref).toBe(scroll);
     }

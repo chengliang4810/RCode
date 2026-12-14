@@ -1,4 +1,4 @@
-import { cleanup, context, effect, Image, lifecycle, platform, reduceMotion, safeArea, Scroll, signal, Text, untracked, View, type JSX, type ScrollEvent, type ScrollRef, type TextStyle, type ViewStyle } from 'nsh';
+import { cleanup, context, effect, Image, lifecycle, platform, reduceMotion, safeArea, signal, Text, untracked, View, type JSX, type TextStyle, type ViewStyle } from 'nsh';
 import { colorScheme, token } from './appearance-colors';
 import { hasMacGlass } from './glass-surface';
 import { AlertDialog, Button, Editor, Input, type InputProps, type SelectItem } from 'nsh/base';
@@ -57,20 +57,23 @@ export function SettingsSpinner(props: { active?: boolean; size?: number; color?
   </View>;
 }
 
-export function SettingsActionButton(props: { label: string; onPress: () => void; disabled?: boolean; compact?: boolean; destructive?: boolean; icon?: IconName; spinning?: boolean; active?: boolean; testID?: string; accessibilityLabel?: string }) {
+export function SettingsActionButton(props: { primary?: boolean; label: string; onPress: () => void; disabled?: boolean; compact?: boolean; destructive?: boolean; icon?: IconName; spinning?: boolean; active?: boolean; testID?: string; accessibilityLabel?: string }) {
   if (isDesktop()) {
     const p = () => desktopPalette();
-    const variant = (): DesktopButtonVariant => (props.destructive ? 'destructive' : 'secondary');
+    const variant = (): DesktopButtonVariant => (props.destructive ? 'destructive' : props.primary ? 'solid' : 'secondary');
     const size = (): DesktopButtonSize => (props.compact ? 'sm' : 'md');
     const fg = () => (props.destructive ? p().error : p().foreground);
     return (
       <Button
         testID={props.testID}
-        accessibilityLabel={props.accessibilityLabel}
+        accessibilityLabel={props.accessibilityLabel ?? props.label}
         disabled={props.disabled}
         onPress={props.onPress}
         style={{
           ...desktopButtonStyle(variant(), size()),
+          maxWidth: '100%',
+          minWidth: 0,
+          flexShrink: 1,
           opacity: props.disabled ? 0.4 : 1,
         }}
         hoverStyle={props.disabled ? undefined : desktopButtonHoverStyle(variant())}
@@ -78,15 +81,16 @@ export function SettingsActionButton(props: { label: string; onPress: () => void
       >
         <If when={props.spinning}><SettingsSpinner active={props.active} size={13} color={fg()} /></If>
         <If when={!props.spinning && !!props.icon}><Icon name={props.icon!} size={13} color={fg()} /></If>
-        <Text style={{ fontSize: 12, fontWeight: '500', color: fg() }}>{props.label}</Text>
+        <Text class="min-w-0 shrink" style={{ fontSize: 12, fontWeight: '500', color: fg(), numberOfLines: 1, textOverflow: 'ellipsis' }}>{props.label}</Text>
       </Button>
     );
   }
-  return <Button testID={props.testID} accessibilityLabel={props.accessibilityLabel} disabled={props.disabled} onPress={props.onPress}
+  return <Button testID={props.testID} accessibilityLabel={props.accessibilityLabel ?? props.label} disabled={props.disabled} onPress={props.onPress}
+    style={{ maxWidth: '100%', minWidth: 0, flexShrink: 1, ...(props.primary ? { backgroundColor: withAlpha(settingsPalette().label, 0.17) } : {}) }}
     class={`${props.compact ? settingsActionCompact : settingsAction}${props.icon || props.spinning ? ' flex-row gap-1.5' : ''}`}>
-    <If when={props.spinning}><SettingsSpinner active={props.active} size={14} /></If>
+    <If when={props.spinning}><SettingsSpinner active={props.active} size={props.icon ? 16 : 14} /></If>
     <If when={!props.spinning && !!props.icon}><Icon name={props.icon!} size={16} /></If>
-    <Text class={`text-sm font-medium ${props.destructive ? 'text-destructive' : 'text-foreground'}`}>{props.label}</Text>
+    <Text class={`min-w-0 shrink text-center text-sm font-medium ${props.destructive ? 'text-destructive' : 'text-foreground'}`}>{props.label}</Text>
   </Button>;
 }
 
@@ -310,11 +314,11 @@ export function settingsSearchSurfaceStyle(focused: boolean): ViewStyle {
 /** iOS 26 gradient squircle tile palette for every Settings destination. */
 export const SETTINGS_ICON_TONES: Readonly<Record<string, readonly [string, string]>> = {
   general: ['#6366F1', '#4F46E5'], 'mcp-servers': ['#0EA5E9', '#0284C7'],
-  instances: ['#3498FF', '#007AFF'], 'usage-insights': ['#34C759', '#1FA849'], appearance: ['#6366F1', '#4F46E5'], chat: ['#38BDF8', '#0284C7'],
-  notifications: ['#FF5E57', '#FF3B30'], sessions: ['#2DD4BF', '#0D9488'], 'archived-sessions': ['#94A3B8', '#64748B'], 'summary-ai': ['#A855F7', '#7E22CE'],
-  projects: ['#3B82F6', '#1D4ED8'], git: ['#FB923C', '#EA580C'], providers: ['#06B6D4', '#0284C7'], agents: ['#8B5CF6', '#6D28D9'],
+  instances: ['#3498FF', '#007AFF'], 'usage-insights': ['#34C759', '#1FA849'],
+  notifications: ['#FF5E57', '#FF3B30'], 'archived-sessions': ['#94A3B8', '#64748B'],
+  projects: ['#3B82F6', '#1D4ED8'], providers: ['#06B6D4', '#0284C7'], agents: ['#8B5CF6', '#6D28D9'],
   assistants: ['#60A5FA', '#2563EB'], behavior: ['#F43F5E', '#E11D48'], commands: ['#475569', '#1E293B'], mcp: ['#10B981', '#059669'],
-  'magic-prompts': ['#EC4899', '#BE185D'], 'skills.installed': ['#EAB308', '#CA8A04'],
+  'skills.installed': ['#EAB308', '#CA8A04'],
   voice: ['#F43F5E', '#DC2626'], about: ['#64748B', '#475569'],
 };
 
@@ -326,7 +330,7 @@ export function SettingsIconTile(props: { icon: IconName; gradient: readonly [st
     ...(platform.os === 'android' ? {} : { borderCurve: 'continuous' as const, boxShadow: dark() ? 'inset 0 0.75px 0.5px rgba(255, 255, 255, 0.34), 0 1px 2px rgba(0, 0, 0, 0.35)' : 'inset 0 0.75px 0.5px rgba(255, 255, 255, 0.45), 0 1px 2px rgba(0, 0, 0, 0.10)' }),
   });
   return <View accessible={false} class="shrink-0 items-center justify-center relative" style={tileStyle()}>
-    <Icon name={props.icon} size={props.iconSize ?? 16} color="#FFFFFF" strokeWidth={2.05} />
+    <Icon name={props.icon} size={props.iconSize ?? 16} color="#FFFFFF" />
     <If when={!!props.statusDotColor}>{() => <View accessible={false} style={{ position: 'absolute', right: -2, bottom: -2, width: 14, height: 14, borderRadius: 7, backgroundColor: props.statusDotColor, borderWidth: 2.5, borderColor: settingsPalette(dark()).card }} />}</If>
   </View>;
 }
@@ -414,7 +418,10 @@ export function settingsPageContent(bottomInset = 0) {
 
 // NSH's resolved color tokens are #rrggbbaa. CSS's sRGB mix premultiplies alpha;
 // the transparent case is also used by the Web card border and row dividers.
-const settingsBorder = (divider = false) => withAlpha(isDesktop() ? desktopPalette().foreground : token('foreground'), readDark() ? (divider ? .02 : .03) : (divider ? .06 : .08));
+const settingsInputSurface = (form = false) => ({
+  borderColor: withAlpha(settingsPalette().label, form ? (readDark() ? 0.22 : 0.13) : (readDark() ? 0.26 : 0.19)),
+  backgroundColor: withAlpha(settingsPalette().label, readDark() ? 0.07 : (form ? 0.02 : 0.035)),
+});
 const settingsInteraction = () => nativeAppearance.current()?.webTheme?.[readDark() ? 'dark' : 'light'].colors.interactive.hover ?? token('accent');
 
 export function settingsType(role: 'section' | 'label' | 'helper', label?: string): TextStyle {
@@ -432,8 +439,14 @@ export function SettingsActionHeader(props: { children?: JSX.Element; actions: J
   </View>;
 }
 
-export function SettingsGroup(props: { children?: JSX.Element; testID?: string; label?: string; description?: string; actions?: JSX.Element }) {
-  const label = () => <If when={!!props.label}><Text style={{ ...nativeDensity().settings.groupCaption, ...settingsType('section', props.label), color: settingsPalette().groupLabel }}>{props.label}</Text></If>;
+export function SettingsGroup(props: { count?: number; children?: JSX.Element; testID?: string; label?: string; description?: string; actions?: JSX.Element }) {
+  const caption = () => <Text style={{ ...nativeDensity().settings.groupCaption, ...settingsType('section', props.label), color: settingsPalette().groupLabel }}>{props.label}</Text>;
+  const label = () => <If when={!!props.label}><If when={props.count !== undefined} else={caption}>
+    <View class="flex-row items-center gap-1">
+      {caption()}
+      <Text style={{ ...settingsType('helper'), fontVariant: ['tabular-nums'], backgroundColor: settingsPalette().inset, color: settingsPalette().secondaryLabel, borderRadius: 8, paddingHorizontal: 6, minWidth: 22, textAlign: 'center' }}>{props.count}</Text>
+    </View>
+  </If></If>;
   return <View testID={props.testID} class="flex-col min-w-0" style={nativeDensity().settings.group}>
     <If when={!!props.actions} else={label}><SettingsActionHeader section actions={props.actions}>{label()}</SettingsActionHeader></If>
     <View class="flex-col min-w-0 overflow-hidden" style={settingsCardStyle()}>{props.children}</View>
@@ -506,22 +519,30 @@ export function SettingsValue(props: { children?: JSX.Element; numeric?: boolean
   return <Text class="shrink min-w-0" style={{ ...settingsType('label'), color: settingsPalette().value, textAlign: 'right', fontVariant: props.numeric ? ['tabular-nums'] : undefined }}>{props.children}</Text>;
 }
 
+/** Align wide form controls without changing compact preference rows. */
+export function SettingsFormField(props: { label: string; stacked: boolean; children?: JSX.Element }) {
+  return <View class="min-w-0" style={{ flexDirection: props.stacked ? 'column' : 'row', gap: props.stacked ? 6 : 14 }}>
+    <Text style={{ ...settingsType('label'), color: settingsPalette().label, ...(props.stacked ? {} : { width: 116, flexShrink: 0, paddingTop: 7 }) }}>{props.label}</Text>
+    <View class="min-w-0" style={props.stacked ? { width: '100%' } : { flex: 1 }}>{props.children}</View>
+  </View>;
+}
+
 /** Controlled editor; no value coercion, write or document lifecycle here. */
-export function SettingsTextInput(props: Omit<InputProps, 'class' | 'style' | 'onChange'> & { onChange: (value: string) => void; inputStyle?: TextStyle; bordered?: boolean; fullWidth?: boolean; suffix?: string }) {
+export function SettingsTextInput(props: Omit<InputProps, 'class' | 'style' | 'onChange'> & { onChange: (value: string) => void; inputStyle?: TextStyle; bordered?: boolean; fullWidth?: boolean; form?: boolean; suffix?: string }) {
   const isDesktopNumeric = () => isDesktop() && !props.multiline && (props.keyboardType === 'decimal-pad' || props.keyboardType === 'number-pad' || props.keyboardType === 'numeric');
   if (isDesktopNumeric()) {
     const hasSuffix = () => !!props.suffix;
     const boxWidth = () => props.inputStyle?.width ?? (hasSuffix() ? 76 : 68);
     return (
       <View
-        class="shrink-0 flex-row items-center rounded-md bg-transparent"
+        class="shrink-0 flex-row items-center rounded-md"
         style={{
           height: 28,
           width: boxWidth(),
           paddingHorizontal: 8,
           gap: 4,
           borderWidth: 1,
-          borderColor: settingsBorder(),
+          ...settingsInputSurface(),
           opacity: props.disabled ? 0.5 : 1,
         }}
         hoverStyle={props.disabled ? undefined : { backgroundColor: settingsInteraction() }}
@@ -556,18 +577,20 @@ export function SettingsTextInput(props: Omit<InputProps, 'class' | 'style' | 'o
   const appearance = () => ({
     ...settingsType('label'), ...(props.multiline ? nativeDensity().settings.multiline : nativeDensity().settings.control),
     ...(isDesktop() ? { color: desktopPalette().foreground } : {}),
-    width: props.multiline || props.fullWidth ? '100%' as const : nativeDensity().settings.inputWidth, maxWidth: '100%' as const,
-    textAlign: props.multiline ? 'left' as const : 'right' as const, ...(props.multiline ? { textAlignVertical: 'top' as const } : {}),
-    borderWidth: 1, borderColor: (props.bordered ?? (!props.multiline && !!props.placeholder && !props.value)) ? settingsBorder() : 'transparent', ...props.inputStyle,
+    width: props.multiline || props.fullWidth || props.form ? '100%' as const : nativeDensity().settings.inputWidth, maxWidth: '100%' as const,
+    textAlign: props.multiline || props.form ? 'left' as const : 'right' as const, ...(props.multiline ? { textAlignVertical: 'top' as const } : {}),
+    borderWidth: 1,
+    ...(props.bordered === false ? { borderColor: 'transparent', backgroundColor: 'transparent' } : settingsInputSurface(props.form)),
+    ...(props.form ? { minHeight: 36, borderRadius: 8, paddingHorizontal: 11 } : {}),
+    ...props.inputStyle,
   });
   // Keep reactive props on the actual Input; unwrap only the shared presentation options.
-  return <Input {...props} class="shrink min-w-0 bg-transparent text-foreground android:placeholder:text-foreground/70" style={appearance()}
-    focusStyle={props.disabled ? undefined : { backgroundColor: settingsInteraction() }} hoverStyle={props.disabled ? undefined : { backgroundColor: settingsInteraction() }}
+  return <Input {...props} class="shrink min-w-0 text-foreground android:placeholder:text-foreground/70" style={appearance()}
+    focusStyle={props.disabled ? undefined : {
+      backgroundColor: settingsInteraction(),
+      ...(props.bordered === false ? {} : { borderColor: withAlpha(settingsPalette().label, 0.56) }),
+    }} hoverStyle={props.disabled ? undefined : { backgroundColor: settingsInteraction() }}
     onChange={event => props.onChange(event.value)} />;
-}
-
-export function SettingsNumberInput(props: Omit<InputProps, 'class' | 'style' | 'onChange' | 'keyboardType' | 'multiline'> & { onChange: (value: string) => void; inputStyle?: TextStyle; bordered?: boolean; suffix?: string }) {
-  return <SettingsTextInput {...props} keyboardType="decimal-pad" />;
 }
 
 export function SettingsInputRow(props: { label?: string; description?: string; separated?: boolean; layout?: 'inline' | 'stacked'; testID?: string; accessibilityLabel?: string; accessibilityDescription?: string; value: string; placeholder?: string; disabled?: boolean; multiline?: boolean; masked?: boolean; fullWidth?: boolean; bordered?: boolean; keyboardType?: InputProps['keyboardType']; inputStyle?: TextStyle; suffix?: string; onBlur?: () => void; onChange: (value: string) => void; children?: JSX.Element; footer?: JSX.Element }) {
@@ -663,7 +686,12 @@ export function SettingsCodeEditor(props: {
           lineHeight={lineHeight()}
           style={{ width: '100%', backgroundColor: 'transparent', ...(props.maxHeight !== undefined ? { maxHeight: props.maxHeight } : {}) }}
           styles={{
-            gutter: { backgroundColor: 'transparent' },
+            gutter: {
+              backgroundColor: dark() ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.06)',
+              paddingHorizontal: 8,
+            },
+            lineNumber: { color: settingsPalette().secondaryLabel },
+            content: { paddingLeft: 12 },
             activeLine: { backgroundColor: dark() ? 'rgba(255, 255, 255, 0.035)' : 'rgba(15, 23, 42, 0.035)' },
           }}
           onChange={e => { if (!props.disabled) props.onChange(e.value); }}
@@ -673,13 +701,15 @@ export function SettingsCodeEditor(props: {
   );
 }
 
-export function SettingsSelect(props: { label: string; value: string; items: SelectItem[]; onChange: (value: string) => void; disabled?: boolean; searchable?: boolean; searchResults?: NativeSelectProps['searchResults']; testID?: string }) {
+export function SettingsSelect(props: { form?: boolean; label: string; value: string; items: SelectItem[]; onChange: (value: string) => void; disabled?: boolean; searchable?: boolean; searchResults?: NativeSelectProps['searchResults']; testID?: string }) {
   const open = signal(false);
   const interaction = () => props.disabled ? undefined : { backgroundColor: settingsPalette().rowHover, borderRadius: nativeDensity().settings.control.borderRadius };
   return <Select value={props.value} items={props.items} disabled={props.disabled} searchable={props.searchable} searchResults={props.searchResults} testID={props.testID} accessibilityLabel={props.label} searchAccessibilityLabel={props.label} searchPlaceholder={props.label}
-    class="shrink min-w-0" popupStyle={isDesktop() ? undefined : settingsCanvasStyle()} onOpenChange={e => open.set(e.open)} focusStyle={interaction()} hoverStyle={interaction()} onChange={e => { if (e.value != null) props.onChange(e.value); }}
-    trigger={<View class="flex-row items-center justify-end min-w-0" style={{ ...nativeDensity().settings.control, borderWidth: 1, borderColor: 'transparent', backgroundColor: open() && !props.disabled ? settingsPalette().rowHover : 'transparent', gap: 4 }}>
-      <Text class="shrink min-w-0" style={{ ...settingsType('label'), color: settingsPalette().value, numberOfLines: 1 }}>{props.items.find(i => i.value === props.value)?.title ?? (props.value || props.label)}</Text>
+    class={props.form ? 'w-full min-w-0' : 'shrink min-w-0'} popupStyle={isDesktop() ? undefined : settingsCanvasStyle()} onOpenChange={e => open.set(e.open)} focusStyle={interaction()} hoverStyle={interaction()} onChange={e => { if (e.value != null) props.onChange(e.value); }}
+    trigger={<View class="flex-row items-center justify-end min-w-0" style={{ ...nativeDensity().settings.control, borderWidth: 1, borderColor: 'transparent', backgroundColor: open() && !props.disabled ? settingsPalette().rowHover : 'transparent', gap: 4,
+      ...(props.form ? { ...settingsInputSurface(true), width: '100%', minHeight: 36, paddingHorizontal: 11, borderRadius: 8, justifyContent: 'space-between' as const, ...(open() ? { borderColor: withAlpha(settingsPalette().label, 0.56) } : {}) } : {}),
+    }}>
+      <Text class="shrink min-w-0" style={{ ...settingsType('label'), color: props.form ? settingsPalette().label : settingsPalette().value, numberOfLines: 1 }}>{props.items.find(i => i.value === props.value)?.title ?? (props.value || props.label)}</Text>
       <Icon name={isDesktop() ? 'arrow-down-s' : 'arrow-right-s'} size={14} color={settingsPalette().chevron} />
     </View>} />;
 }
@@ -734,17 +764,9 @@ export const settingsSegmentedText = (selected: boolean): TextStyle => {
   return { ...settingsType('label'), fontWeight: selected ? '600' : '400', color: selected ? (dark ? '#F5F5F7' : '#1C1C1E') : (dark ? '#98989D' : '#6E6E73'), textAlign: 'center' };
 };
 
-/** Trailing iOS selection mark for option cards: filled accent disc with a check, or an empty hairline ring. */
-export function SettingsSelectionMark(props: { selected: boolean }) {
-  const p = () => settingsPalette();
-  return <View accessible={false} class="shrink-0 items-center justify-center" style={{ width: 22, height: 22, borderRadius: 11, borderWidth: props.selected ? 0 : 1.5, borderColor: p().chevron, backgroundColor: props.selected ? p().accent : 'transparent' }}>
-    <If when={props.selected}><Icon name="check" size={14} color="#FFFFFF" strokeWidth={2.6} /></If>
-  </View>;
-}
-
 /** Trailing check of a single-choice list row; an empty slot keeps the label column steady. */
 export function SettingsCheckMark(props: { selected: boolean }) {
-  return <View accessible={false} class="shrink-0 items-center justify-center" style={{ width: 20, height: 20 }}><If when={props.selected}><Icon name="check" size={18} color={settingsPalette().accent} strokeWidth={2.4} /></If></View>;
+  return <View accessible={false} class="shrink-0 items-center justify-center" style={{ width: 20, height: 20 }}><If when={props.selected}><Icon name="check" size={18} color={settingsPalette().accent} /></If></View>;
 }
 
 type SettingsSwitchProps = { checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean; accessibilityLabel: string; testID?: string };
@@ -864,43 +886,6 @@ export function settingsPageLifetime(active: () => boolean = () => true, overrid
   return { ...state, identityKey: scope.identityKey, observeOperation(fn: (operation: SettingsOperation | null) => void) { listeners.add(fn); return () => listeners.delete(fn); } };
 }
 
-/** Shared raw-request lane lifecycle for controller-backed Settings panels. */
-export function useSettingsLaneController<TState, TDeps extends { current: () => boolean; changed?: (state: TState) => void }, TController extends { state: () => TState; replaceLane: (next: TDeps) => void; setActive?: (active: boolean) => unknown; dispose: () => void }>(options: {
-  active: () => boolean;
-  injected?: TDeps;
-  buildDeps: (current: () => boolean, op: SettingsOperation | null, changed: (next: TState) => void) => TDeps;
-  create: (deps: TDeps) => TController;
-  onSync?: (active: boolean, renewed: boolean, controller: TController) => void;
-}) {
-  const lifetime = settingsPageLifetime(() => options.active() && lifecycle() === 'active');
-  // Each assigned lane owns one raw sender; replacement never redirects lease cleanup.
-  let authority: object | null = null;
-  const build = (op: SettingsOperation | null, changed: (next: TState) => void): TDeps => {
-    const tok = {}; authority = tok;
-    return options.buildDeps(() => authority === tok && op?.current() === true, op, changed);
-  };
-  const state = signal<TState>(undefined as TState);
-  const deps: TDeps = options.injected
-    ? { ...options.injected, changed: (next: TState) => { state.set(next); options.injected!.changed?.(next); } }
-    : build(lifetime.operation(), next => state.set(next));
-  const controller = options.create(deps);
-  state.set(controller.state());
-  const current = () => options.injected ? deps.current() : lifetime.current();
-  const active = () => options.active() && lifecycle() === 'active' && current();
-  let assigned = lifetime.operation();
-  effect(() => {
-    const visible = active(), op = visible ? lifetime.operation() : null;
-    untracked(() => {
-      const renewed = !options.injected && assigned !== op;
-      if (renewed) { assigned = op; controller.replaceLane(build(op, next => state.set(next))); }
-      controller.setActive?.(visible);
-      options.onSync?.(visible, renewed, controller);
-    });
-  });
-  cleanup(() => controller.dispose());
-  return { controller, state, active, lifetime };
-}
-
 /** Page outcomes float as a transient toast; Settings pages never reserve an inline error line or a retry row. */
 export function SettingsFeedback(props: { state: { error: () => string; notice: () => string }; testID?: string }) {
   const message = createToastSignal(() => { const e = props.state.error(), n = props.state.notice(); return e ? { kind: 'error', title: e } : n ? { kind: 'success', title: n } : null; });
@@ -911,21 +896,4 @@ export function SettingsFeedback(props: { state: { error: () => string; notice: 
 export function SettingsErrorToast(props: { testID: string; title: string | null | undefined | false; description?: string }) {
   const message = createToastSignal(() => props.title ? { kind: 'error', title: props.title, description: props.description || undefined } : null);
   return <NativeToast testID={props.testID} message={message()} />;
-}
-
-/** Shared scrollable Settings page shell with pull-to-refresh, loading overlay, feedback toast, and extra overlays. */
-export function SettingsScrollPage(props: {
-  scrollTestID?: string; scrollRef?: (ref: ScrollRef | null) => void; onScroll?: (event: ScrollEvent) => void;
-  onRefresh?: () => void; loading?: boolean; active?: boolean;
-  feedback?: { error: () => string; notice: () => string }; feedbackTestID?: string; overlay?: JSX.Element; children?: JSX.Element;
-}) {
-  return <View class="flex-1" style={settingsCanvasStyle()}>
-    <Scroll testID={props.scrollTestID} ref={props.scrollRef} class="flex-1" contentStyle={settingsPageContent()}
-      onScroll={props.onScroll} onScrollDragEnd={props.onRefresh ? settingsPullToRefresh(props.onRefresh) : undefined}>
-      {props.children}
-    </Scroll>
-    <If when={props.loading === true}><SettingsSheetLoading active={props.active} /></If>
-    <If when={!!props.feedback}><SettingsFeedback state={props.feedback!} testID={props.feedbackTestID} /></If>
-    {props.overlay}
-  </View>;
 }

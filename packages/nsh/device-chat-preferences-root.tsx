@@ -18,6 +18,6 @@ export function NativeDeviceChatPreferences() {
   void load();
   return <If when={failed()}><View testID="device-chat-preferences-error" class="pt-[env(safe-area-inset-top)] px-4 py-2 bg-card flex-row items-center gap-3">
     <Text class="flex-1 text-sm text-destructive">{t('settings.page.chat.title')} · {t('chat.chatInput.toast.reloadFailed')}</Text>
-    <Button testID="device-chat-preferences-retry" class="min-h-11 px-3 py-2 rounded-xl bg-secondary active:bg-accent items-center justify-center disabled:opacity-40" disabled={loading()} onPress={() => { void load(); }}><Text class="text-foreground">{t('chat.questionDelegate.retry')}</Text></Button>
+    <Button testID="device-chat-preferences-retry" class="min-h-11 px-3 py-2 rounded-xl bg-secondary active:bg-accent items-center justify-center disabled:opacity-40" disabled={loading()} onPress={() => { void load(); }}><Text class="text-foreground">{t('common.actionRetry')}</Text></Button>
   </View></If>;
 }

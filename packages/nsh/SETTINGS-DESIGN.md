@@ -10,7 +10,7 @@
 | 行最小 52、横向 15、纵向 11；内缩 `0.5pt` 细分隔线（普通行 `left: 16`，带图标导航行 `left: 58` 不切断图标列）；紧凑列间距 12 | `SettingsRow`。第二条起传 `separated`（动态列表用有序可见行的 `index() > 0`），可选 `dividerInset`。移动基线下，行最小高度按 Host 间距调整，并保留 36pt 下限 |
 | 设置首页头卡与底部独立圆形用量 Tab：设置首页顶部保留原生搜索框与当前连接实例头卡（`52pt` 渐变 Squircle + 在线状态点与连接方式胶囊），不再在设置页重复展示用量入口；其余分组使用 `30pt` 渐变 Squircle `SettingsIconTile`、行尾真实状态值与右箭头 | 底部导航右侧独立放置圆形液态玻璃 Tab 按钮 `UsageDockBar`（iOS `62×62`，iOS 26+ 通过 `ios/UsageOrbGlass.swift` 挂载原生交互式 `UIGlassEffect(style: .regular)` + `isInteractive = true`，按今日花费温度自动切换 5 档色温并平滑动画过渡 `tintColor`，由 UIKit 原生提供按压流光、折射形变与弹性回弹；配合弹簧入场、三柱阶梯生长、数据跳变微动效与选中内环绽放，全部尊重 `reduceMotion()`）。点击直接切换到独立一级 Tab `4` 展示完整高密度 `UsageInsightsPage`（带同步弹簧入场）而非推入二级页，同时 `TabAvatar.swift` 清除左侧 `UITabBar` 选中态；Android 侧使用 `54×54` 紧凑几何（与 `androidFloatingTabBar` 54dp 悬浮胶囊对齐）及 `androidFloatingSurface()` 实底与分级色边降级 |
 | 移动字段/值 13/22，说明 12/16，组标题 12.5/16（纯拉丁 13/16，600 字重） | `SettingsRow`/`SettingsValue` 使用统一样式；13pt UI 字号随现有 Host 字号百分比，12pt 和行高是固定值 |
-| 右侧内容宽度上限 60%、320pt；紧凑控件 36pt、圆角 10、横向 8；静止透明，聚焦用交互填充 | 行内列以 NSH 行内容区计算 60% 并另限 320pt；用 `SettingsTextInput` / `SettingsSelect` / `SettingsValue numeric`。短输入使用 Web 的 160pt 默认宽度并允许收缩；堆叠输入可用 `fullWidth`，不用本地定宽 |
+| 右侧内容宽度上限 60%、320pt；紧凑控件 36pt、圆角 10、横向 8；文本输入框常显描边与底色，聚焦加深描边；已有外框的搜索框可显式关闭内框 | 行内列以 NSH 行内容区计算 60% 并另限 320pt；用 `SettingsTextInput` / `SettingsSelect` / `SettingsValue numeric`。短输入使用 Web 的 160pt 默认宽度并允许收缩；堆叠输入可用 `fullWidth`，不用本地定宽 |
 | Boolean 为同宽 Off／On，各最小 44×36，轨道圆角 12 / padding 3 / gap 2，滑块圆角 9；显示当前值且重选无操作 | `SettingsToggleRow` 负责左侧行操作。iOS 用同名 AX 容器内两个独立的 radio 触控区域；其他平台用原生 RadioGroup，在支持的桌面和 Web 平台保留方向键与单一 Tab 入口。单独 `SettingsSwitch` 可用于分组 actions |
 
 单选类控件共用同一套材质，不再各自画边框和圆点，二、三级页的嵌套不超过「分组卡片 → 行」两层可见边界：
@@ -19,7 +19,6 @@
 | --- | --- | --- |
 | 少量互斥选项（Auto／WebSocket／SSE、主题模式、Keymap） | 下沉轨道（带 `0.5pt` 内敛细边）+ 选中凸起按钮滑块（带立体细边：iOS 叠加投影，Android 用深色顶高光／底阴影边与静态柔光替代模糊投影），选中字重 600；占满行宽的版本等分选项宽度 | `settingsSegmentedTrack` / `settingsSegmentedOption` / `settingsSegmentedText`，`SettingsSwitch` 使用同一组 |
 | 纯文字单选列表（Diff 布局） | 整行可点，右端强调色对勾，未选中留空位不挪动文字；行间用内缩细分隔线 | `SettingsCheckMark` |
-| 带示意图的选项（聊天渲染模式） | 选项是整行 `flush` 行：标题 + 右端选中圆标，下方示意图为无边框下沉填充；选中项的示意线条染强调色 | `SettingsSelectionMark`、`palette.inset` / `insetLine` / `accentLine` |
 
 搜索框、状态胶囊、分段控件和选中圆标沿用固定的浅色／深色中性配色。浅色分段轨道为半透明灰、选中滑块为白色；深色分段轨道为下沉暗槽（`rgba(0, 0, 0, 0.34)`）、选中滑块为抬升中性亮层（`rgba(255, 255, 255, 0.18)`），在所有深色主题卡片上都保持「暗槽 < 卡片 < 亮按钮」的三层立体层次。
 
@@ -43,7 +42,7 @@ iOS 和 Android 的组间距、行内纵向留白和紧凑控件尺寸按 1.06 �
 </Scroll>
 ```
 
-- 通用外观、聊天偏好、Git 偏好、行为设置、摘要和内置提示词、项目操作与工作树命令默认自动保存。选择、开关和重置立即提交，文本框与代码编辑器只在失焦时提交修改。校验失败保留草稿。工作树命令写入期间允许继续输入，后续失焦才请求下一次提交。
+- 通用外观、聊天偏好、个性化中的全局 AGENTS.md 和命令提示词、项目操作与工作树命令默认自动保存。选择、开关和重置立即提交，文本框与代码编辑器失焦时提交修改。全局 AGENTS.md 也可以手动保存，保存后重新读取并核对内容和版本。校验失败保留草稿。工作树命令写入期间允许继续输入，后续失焦才请求下一次提交。
 - 凭据、清理策略、创建和发布等需明确确认的表单保留提交操作。整页保存使用 `SettingsConfirmButton` 和原生导航栏的 `headerRight`。编辑者可通过 `SettingsPageActions` 把原有提交回调接入宿主的标题栏。独立字段组仍通过 `SettingsGroup.actions` 提交，搜索锚点随原字段保留。
 - 外观与聊天偏好空闲时不显示保存按钮。保存期间在同一位置显示菊花，确认后短暂显示绿色勾选。失败使用浮动通知，有待恢复的回执时显示重试按钮，仅回读确认，不重复写入。保存反馈和错误通知均不改变正文布局。
 - 导航栏确认按钮沿用 NSH 的图标动作尺寸。iOS 26 使用 36pt 正方形内容，由 UIKit 为单个动作绘制 44pt 圆形玻璃底。Android 导航栏采用 40dp `bg-card border border-border/50` 圆形悬浮按钮与返回按钮材质一致；半浮层和旧系统沿用 40pt 自绘圆形按钮。
@@ -58,11 +57,11 @@ iOS 和 Android 的组间距、行内纵向留白和紧凑控件尺寸按 1.06 �
 
 ## 桌面设置作用域与精简导航
 
-- NSH 设置导航收拢为 **3 分组、单层平铺（Desktop 13 页 / Mobile 12 个目的地，0 个二级子配置页）**：
-  - **通用**（`general`）：`通用`（`settings-general.tsx`，包含外观、语言与桌面端侧边栏品牌 Logo、独立的字体与间距区、对话交互 4 项核心开关，移除 Web/PWA 幽灵项）、`快捷键`（仅桌面）、`通知`（完整保留，含系统权限与 8 类独立事件开关）、`语音`（完整保留，支持火山引擎 / 本地模型 / 云端 TTS & STT 与测试台）、`用量显示`（双栏）、`插件`（双栏，GCode 插件固定全局作用域）、`连接与设备`（移动端由顶部实例头卡承载）。
-  - **AI 与模型**（`ai`）：`提供商`（双栏）、`默认与摘要`（`settings-defaults.tsx` 提供默认智能体与智能摘要设置）、`行为与提示词`（回复风格 + 全局 `AGENTS.md` + 底部内置任务提示词入口）、`智能体`（双栏）、`命令`（双栏）。
+- NSH 设置导航收拢为 **3 分组、单层平铺（Desktop 11 页 / Mobile 10 个目的地，0 个二级子配置页）**：
+  - **通用**（`general`）：`通用`（`settings-general.tsx`，包含外观、语言与桌面端侧边栏品牌 Logo、独立的字体与间距区、追问方式、推理过程和子会话输入偏好，移除 Web/PWA 幽灵项）、`快捷键`（仅桌面）、`通知`（完整保留，含系统权限与 8 类独立事件开关）、`语音`（完整保留，支持火山引擎 / 本地模型 / 云端 TTS & STT 与测试台）、`远程实例`、`自定义供应商`。
+  - **AI 与模型**（`ai`）：`个性化`（全局 `AGENTS.md`）、`智能体`（双栏）、`命令`（双栏）。
   - **引擎与系统**（`engine`）：`OpenCode`（`settings-opencode.tsx`，引擎专属特性单页：接入 `/api/config/global/opencode` 的 `opencode.json(c)` 编辑器 + MCP 状态与启停/添加）、`关于`（版本更新、Beta 通道、诊断日志与本地缓存清理）。
-- 项目设置不再占用全局 Settings 导航，统一通过侧栏项目右键菜单（桌面端弹出聚焦单栏液态玻璃窗口，不展示全局设置导航与全项目列表）及移动端项目卡片菜单直达对应项目的 `projects` 编辑器；旧路由（`appearance` / `chat` / `sessions` / `mcp` / `global-config`）由 `normalizeSettingsPage` 与 `deepLinkSettingsPage` 兼容映射到对应新页；`archived-sessions` / `assistants` / `usage-insights` / `magic-prompts` 保留二级直达渲染而不占用设置导航。
+- 项目设置不再占用全局 Settings 导航，统一通过侧栏项目右键菜单（桌面端弹出聚焦单栏液态玻璃窗口，不展示全局设置导航与全项目列表）及移动端项目卡片菜单直达对应项目的 `projects` 编辑器。外观与聊天设置直接打开 `general`，通过字段锚点定位。`mcp` 无具体实体时打开 `mcp-servers`；`archived-sessions` / `assistants` / `usage-insights` 保留二级直达渲染而不占用设置导航。
 - 普通分类和搜索入口默认使用全局配置。带目录的深链保留明确的项目作用域。MCP、Agent 和服务商共用右侧顶栏关闭键左边的 `SettingsSelect`。切换后回到目标作用域的列表，编辑中继续走原生未保存确认，待确认写入期间禁用切换。
 - 插件固定使用全局作用域。列表和详情共用 `SettingsPluginIcon` 渲染注册表图标：有图时保持透明底（SVG 通过 `tintColor` 跟随主题前景色，位图保持原色），缺失或加载失败时回退为中性淡底占位与内置图标。桌面端设置顶栏的 `+`、重载、删除、重置等图标按钮统一通过 `SettingsHeaderIconButton` / `desktopIconButtonStyle('glass')` 渲染为 28×28 圆形液态玻璃按钮（macOS 26 原生 `glassEffect` + 透明底，非 macOS 桌面使用半透明磨砂圆钮，移动端继续沿用系统导航栏圆钮）。桌面端插件选项使用 NSH JSON 编辑器，保存仍使用原有 JSON 校验和写入流程。
 
@@ -77,7 +76,7 @@ iOS 和 Android 的组间距、行内纵向留白和紧凑控件尺寸按 1.06 �
 
 参考页面：`settings-design-fixture.tsx`。`settings-design.test.ts` 使用 NSH headless 引擎验证 350pt 布局，以及 402pt iOS 模式下的两个 radio、checked/disabled、分段边缘与左标签交互。UIKit 后续复测以两个独立 AX 节点的 frame 为准；从计数 0 开始，点击 On、On、Off、左侧标签，预期计数依次为 1、1、2、3，点击下方禁用分段仍为 3。
 
-「AI 与模型 → 命令」中可编辑内置斜杠命令的可见消息与隐藏指令。设置搜索和输入框共用命令表。Git、GitHub 和多模型融合归入「内置提示词」。命令详情只允许逐项恢复默认值。
+「AI 与模型 → 命令」中可编辑内置斜杠命令的可见消息与隐藏指令。设置搜索和输入框共用命令表。Git 提交信息生成使用固定指令。命令详情只允许逐项恢复默认值。
 
 ### 系统命令
 
@@ -87,3 +86,7 @@ iOS 和 Android 的组间距、行内纵向留白和紧凑控件尺寸按 1.06 �
 - `/goal` 的策略用于执行和验证目标。核心保留目标内容、轮次、暂停和完成状态。`/craft-goal` 仍是独立的目标起草命令。
 
 配置按当前连接的用户保存，跨项目共享。`/api/config/commands/{plan|goal}/instructions` 的 GET、PUT、DELETE 分别读取、替换和重置策略。PUT 接收非空的 `text`，上限 20,000 个 UTF-16 代码单元。响应包含有效的 `text` 和 `overridden`。客户端不将策略当作用户消息或命令模板展开。
+
+## 编辑表单
+
+自定义供应商使用 SettingsFormField，名称、协议、地址和密钥共用左对齐的宽控件。桌面卡片宽度达到 480pt 时使用 116pt 标签列，更窄时和移动端改用上下布局。字段间距 16pt，卡片内不加行分割线。地址预览默认仅显示路径，展开后隐藏查询参数。

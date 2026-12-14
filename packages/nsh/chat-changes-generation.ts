@@ -1,7 +1,5 @@
 import { changeGroups, type ChangesReader } from './chat-changes-model';
 import { errMsg, record } from './model';
-import { nativeMagicDefaults } from './settings-magic-defaults';
-import { parseMagicOverrides } from './settings-magic-state';
 
 type Call = (path: string, method?: string, body?: unknown) => Promise<unknown>;
 export type ChangesGenerationContext = { sessionID?: string; preferredProviderID?: string; preferredModelID?: string };
@@ -45,9 +43,8 @@ export function createChangesGeneration(reader: ChangesReader, call: Call, curre
       };
       update({ pending: true, error: '' });
       try {
-        const overrides = parseMagicOverrides(await call('/api/magic-prompts')); assertCurrent();
-        const template = (id: string) => Object.prototype.hasOwnProperty.call(overrides, id) ? overrides[id] : nativeMagicDefaults[id];
-        const system = template('git.commit.generate.visible'), instructions = template('git.commit.generate.instructions').replace(/\{\{\s*selected_files\s*\}\}/g, selected.map(p => `- ${p}`).join('\n'));
+        const system = 'You are generating a Conventional Commits subject line from the diffs of the selected files.';
+        const instructions = 'Return exactly one JSON object and nothing else. Do not include prose, markdown, explanations, or code fences.\n\nThe JSON object must have exactly this shape:\n{"subject": string, "highlights": string[]}\n\nRules:\n- subject format: <type>: <summary>\n- allowed types: feat, fix, refactor, perf, docs, test, build, ci, chore, style, revert\n- no scope in subject\n- keep subject concise and user-facing\n- highlights: 0-3 concise user-facing points\n- use double quotes for all JSON strings\n- do not include trailing commas or comments\n\nSelected files:\n' + selected.map(p => `- ${p}`).join('\n');
         let text = '', included = 0, truncated = false;
         // A partially staged file can contain unrelated working-tree changes.
         for (const path of selected.slice(0, 30)) {

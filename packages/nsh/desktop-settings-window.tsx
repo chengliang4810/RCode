@@ -122,10 +122,9 @@ const MASTER_DETAIL_PAGES = new Set<SettingsPageID>([
   'commands',
   // Retained for secondary triggers / MCP entity editing:
   'mcp',
-  'magic-prompts',
 ]);
 
-const PROJECT_SCOPE_PAGES = new Set<SettingsPageID>(['agents', 'commands', 'providers', 'mcp']);
+const PROJECT_SCOPE_PAGES = new Set<SettingsPageID>(['agents', 'commands', 'mcp']);
 
 const MASTER_DETAIL_EMPTY_HINTS: Partial<Record<SettingsPageID, { title: I18nKey; description?: I18nKey }>> = {
   mcp: { title: 'settings.mcp.page.empty.selectServer', description: 'settings.mcp.page.empty.addNewOne' },
@@ -134,7 +133,6 @@ const MASTER_DETAIL_EMPTY_HINTS: Partial<Record<SettingsPageID, { title: I18nKey
   'skills.installed': { title: 'settings.skills.page.empty.title', description: 'settings.skills.page.empty.description' },
   providers: { title: 'settings.providers.page.empty.selectProviderFromSidebar', description: 'settings.providers.page.empty.reviewModels' },
   projects: { title: 'mobile.header.noProject' },
-  'magic-prompts': { title: 'settings.magicPrompts.sidebar.description' },
 };
 
 const desktopSettingsConnectionKey = () => {
@@ -723,13 +721,13 @@ function DesktopSettingsMasterDetailLayout(props: {
 }) {
   const p = () => desktopPalette();
   const page = () => props.route().page;
-  const resolvedDirectory = () => page() === 'projects' ? undefined : props.route().directory;
+  const resolvedDirectory = () => page() === 'projects' || page() === 'providers' ? undefined : props.route().directory;
   const hasDetail = () => {
     const r = props.route();
     return Boolean(
       r.entity ||
       r.create ||
-      ((r.page === 'magic-prompts' || r.page === 'commands') && r.target) ||
+      (r.page === 'commands' && r.target) ||
       prepareCollectionSearchTarget(r.page, r.target),
     );
   };

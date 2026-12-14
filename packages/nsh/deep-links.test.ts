@@ -16,10 +16,9 @@ describe('NSH external deep links', () => {
     expect(parseNativeDeepLink('gcode://sessions?filter=attention')).toEqual({ type: 'sessions', filter: 'attention' });
     expect(deepLinkSettingsPage('providers')).toBe('providers');
     expect(deepLinkSettingsPage('global-config')).toBeUndefined();
-    expect(deepLinkSettingsPage('appearance')).toBe('general');
+    for (const page of ['appearance', 'chat', 'sessions']) expect(deepLinkSettingsPage(page)).toBeUndefined();
     expect(deepLinkSettingsPage('notifications')).toBe('notifications');
     expect(deepLinkSettingsPage('voice')).toBe('voice');
-    expect(deepLinkSettingsPage('sessions')).toBe('summary-ai');
     expect(deepLinkSettingsPage('skills')).toBeUndefined();
     expect(parseNativeDeepLink('gcode-nsh://session/ses_1')).toBeNull();
     expect(parseNativeDeepLink('https://example.invalid/session/ses_1')).toBeNull();

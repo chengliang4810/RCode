@@ -101,7 +101,6 @@ import {
   reconcileDesktopRetainedWorkbenchTabs,
   type DesktopRetainedWorkbenchTabPoolState,
 } from './desktop-workbench-pool';
-import { setDesktopTerminalFocused } from './desktop-shortcuts';
 import {
   DESKTOP_BTN_TRANSITION,
   DESKTOP_CLOSE_ACTIVE_STYLE,
@@ -127,7 +126,7 @@ import {
   desktopPalette,
 } from './desktop-theme';
 import { DesktopFilePreviewError, DesktopGitCleanEmpty } from './desktop-illustrations';
-import { desktopLeftControlsClearance, titleBarRightInset } from './desktop-titlebar';
+import { desktopLeftControlsClearance, rightPanelControlsInset } from './desktop-titlebar';
 import {
   DesktopBtwTabContent,
   desktopCanOpenBtw,
@@ -1014,12 +1013,14 @@ function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 
           }}
         >
           <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
-            <Text style={{ fontSize: 12, color: p().mutedForeground, flex: 1, numberOfLines: 1, textOverflow: 'ellipsis' }}>
+            <Text style={{ fontSize: 12, color: p().mutedForeground, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: 'ellipsis-middle' }}>
               {props.tab.path}
-              {dirty() ? ' •' : ''}
             </Text>
+            <If when={dirty()}>
+              <Text accessibilityLabel={t('filesView.unsaved.title')} style={{ fontSize: 12, flexShrink: 0, color: p().foreground }}>•</Text>
+            </If>
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 }}>
             <If when={isMarkdown()}>
               <WorkbenchIconButton
                 testID="desktop-file-markdown-preview-toggle"
@@ -1056,11 +1057,11 @@ function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 
                 />
               </WorkbenchIconButton>
             </If>
-            <If when={dirty() || saving()}>
+            <If when={canDownloadText() || dirty() || saving()}>
               <WorkbenchIconButton
                 testID="desktop-file-save-button"
                 disabled={!dirty() || saving()}
-                opacity={saving() ? 0.65 : 1}
+                opacity={saving() ? 0.65 : dirty() ? 1 : 0.4}
                 accessibilityLabel={
                   saving() ? t('filesView.editor.saving') : t('sidebarFilesTree.menu.save')
                 }
@@ -1087,7 +1088,7 @@ function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 
               <DesktopFilePreviewError
                 testID="desktop-image-preview-error"
                 message={t('chat.fileAttachment.image.loadFailed')}
-                retryLabel={t('chat.questionDelegate.retry')}
+                retryLabel={t('common.actionRetry')}
                 onRetry={() => { void loadImagePreview(); }}
                 secondaryLabel={canOpenLocally() ? t('filesView.binary.openSystemApp') : undefined}
                 onSecondary={canOpenLocally() ? openFileExternally : undefined}
@@ -1208,7 +1209,7 @@ function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 
           <DesktopFilePreviewError
             testID="desktop-file-preview-error"
             message={fileQuery.error()?.trim() || t('filesView.error.readFileFailed')}
-            retryLabel={t('chat.questionDelegate.retry')}
+            retryLabel={t('common.actionRetry')}
             onRetry={() => { void fileQuery.refetch(true); }}
           />
         </If>
@@ -3100,6 +3101,7 @@ function DesktopBrowserTabContent(props: {
           accessibilityLabel={t('contextPanel.browser.addressAria')}
           style={{
             flex: 1,
+            minWidth: 0,
             height: 26,
             paddingHorizontal: 10,
             borderRadius: 6,
@@ -3110,18 +3112,20 @@ function DesktopBrowserTabContent(props: {
             fontSize: 12,
           }}
         />
-        <If when={!!browser.currentUrl()}>
-          <WorkbenchIconButton
-            accessibilityLabel={t('contextPanel.preview.actions.openExternal')}
-            onPress={() => {
-              const externalUrl =
-                (activeProxy && browser.resolvedSrc()) || browser.currentUrl();
-              if (externalUrl) void openUrl(externalUrl).catch(() => {});
-            }}
-          >
-            <Icon name="external-link" size={13} color={p().mutedForeground} />
-          </WorkbenchIconButton>
-        </If>
+        <View style={{ width: 24, height: 24, flexShrink: 0 }}>
+          <If when={!!browser.currentUrl()}>
+            <WorkbenchIconButton
+              accessibilityLabel={t('contextPanel.preview.actions.openExternal')}
+              onPress={() => {
+                const externalUrl =
+                  (activeProxy && browser.resolvedSrc()) || browser.currentUrl();
+                if (externalUrl) void openUrl(externalUrl).catch(() => {});
+              }}
+            >
+              <Icon name="external-link" size={13} color={p().mutedForeground} />
+            </WorkbenchIconButton>
+          </If>
+        </View>
       </View>
 
       <If
@@ -3223,6 +3227,7 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
   const newTabMenu = signal(false);
   const toolbarWidth = signal(0);
   const {
+    runInWindow,
     desktopCloseContextTab,
     desktopCurrentDirectory,
     desktopOpenContextTab,
@@ -3237,6 +3242,42 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
   const ownerWindowId = owner.windowId;
   const connKey = computed(desktopConnKey);
   const directory = computed(() => desktopCurrentDirectory(app.projects()));
+  const actions = [
+    ['browser', 'global', t('contextPanel.mode.browser')],
+    ['terminal', 'terminal-box', t('layout.mainTab.terminal')],
+    ['git', 'git-branch', t('gitView.changes.title')],
+    ['files', 'folder-3', t('layout.rightSidebar.files')],
+  ] as const;
+  const openAction = (kind: typeof actions[number][0] | 'btw') => {
+    newTabMenu.set(false);
+    if (kind === 'browser') {
+      desktopOpenContextTab({ id: `browser:${generateId()}`, kind, title: t('contextPanel.mode.browser'), directory: directory() });
+    } else if (kind === 'terminal') {
+      props.onNewTerminal();
+    } else if (kind === 'btw') {
+      const chat = desktopState.activeChat();
+      if (chat?.kind === 'session' && desktopCanOpenBtw(chat)) {
+        runInWindow(() => desktopOpenBtw({ sessionId: chat.id, directory: chat.directory, windowId: ownerWindowId }));
+      }
+    } else {
+      desktopOpenRightSidebar(kind);
+    }
+  };
+  const launchButton = (kind: typeof actions[number][0] | 'btw', icon: typeof actions[number][1] | 'chat-thread', label: string) => (
+    <Button
+      testID={`desktop-workbench-start-${kind}`}
+      accessibilityLabel={label}
+      style={{
+        height: 42, width: '100%', borderRadius: 9, borderWidth: 1, borderColor: p().border,
+        backgroundColor: desktopGlassInsetFill(), flexDirection: 'row', gap: 9, alignItems: 'center', justifyContent: 'center',
+      }}
+      hoverStyle={{ backgroundColor: p().hover }}
+      onPress={() => openAction(kind)}
+    >
+      <Icon name={icon} size={16} color={p().mutedForeground} />
+      <Text style={{ fontSize: 13, color: p().foreground }}>{label}</Text>
+    </Button>
+  );
   const tabs = () => desktopState.contextTabs();
   const activeTab = computed(() => {
     const id = desktopState.activeContextTabId();
@@ -3259,6 +3300,7 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
   const showDocPane = () => (desktopState.contextPanelOpen() ? activeTab() !== null : lastOpenShowDocPane());
   const showRightRail = () =>
     desktopState.contextPanelOpen() ? desktopState.rightSidebarOpen() : lastOpenShowRightRail();
+  const showStartPage = () => !showDocPane() && !showRightRail();
   const filesMounted = signal(untracked(desktopState.rightSidebarTab) === 'files');
   const gitMounted = signal(untracked(desktopState.rightSidebarTab) === 'git');
   effect(() => {
@@ -3334,8 +3376,6 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
   return (
     <View
       testID="desktop-workbench"
-      onFocusIn={() => setDesktopTerminalFocused(false, ownerWindowId, 'bottom')}
-      onPressDown={() => setDesktopTerminalFocused(false, ownerWindowId, 'bottom')}
       style={{
         flex: 1,
         height: '100%',
@@ -3368,7 +3408,7 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
               desktopState.contextPanelExpanded() && !desktopState.sidebarOpen()
                 ? desktopLeftControlsClearance()
                 : 8,
-            paddingRight: windows ? 42 + titleBarRightInset() : 8,
+            paddingRight: rightPanelControlsInset(),
             flexDirection: 'row',
             alignItems: 'center',
             gap: 4,
@@ -3397,8 +3437,10 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
                       hoverStyle={{ backgroundColor: selected() ? p().selection : p().hover }}
                     >
                       <Button
-                        style={{ flexDirection: 'row', alignItems: 'center', gap: 5, ...DESKTOP_BTN_TRANSITION }}
+                        style={{ height: 26, flexDirection: 'row', alignItems: 'center', gap: 5, ...DESKTOP_BTN_TRANSITION }}
                         testID={`desktop-workbench-tab-${tab().id}`}
+                        accessibilityLabel={tab().title}
+                        accessibilityState={{ selected: selected() }}
                         onPress={() => desktopSelectContextTab(tab().id)}
                       >
                         <If
@@ -3443,63 +3485,51 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
             </View>
           </Scroll>
 
-          <View desktop={{ windowDrag: false }} style={{ flexShrink: 0 }}>
-            <Popover
-              open={newTabMenu()}
-              placement="bottom"
-              align="start"
-              offset={4}
-              margin={8}
-              closeOnEscape
-              closeOnPressOutside
-              onOpenChange={e => newTabMenu.set(e.open)}
-              popupStyle={{ ...desktopGlassPopoverStyle(10), width: 156, padding: 4, gap: 2 }}
-              trigger={
-                <View
-                  testID="desktop-workbench-new-tab"
-                  role="button"
-                  accessibilityLabel={t('terminalView.tabs.newTabTitle')}
-                  style={{ width: 26, height: 26, borderRadius: 6, alignItems: 'center', justifyContent: 'center' }}
-                  hoverStyle={{ backgroundColor: p().hover }}
-                >
-                  <Icon name="add" size={15} color={p().mutedForeground} />
-                </View>
-              }
-            >
-              {([
-                ['browser', 'global', t('contextPanel.mode.browser')],
-                ['terminal', 'terminal-box', t('layout.mainTab.terminal')],
-                ['files', 'folder-3', t('layout.rightSidebar.files')],
-                ['git', 'git-branch', t('layout.rightSidebar.git')],
-              ] as const).map(([kind, icon, label]) => (
-                <Button
-                  testID={`desktop-workbench-new-${kind}`}
-                  style={{ height: 30, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 6 }}
-                  hoverStyle={{ backgroundColor: p().hover }}
-                  onPress={() => {
-                    newTabMenu.set(false);
-                    if (kind === 'browser') {
-                      desktopOpenContextTab({ id: `browser:${generateId()}`, kind, title: label, directory: directory() });
-                    } else if (kind === 'terminal') {
-                      props.onNewTerminal();
-                    } else {
-                      desktopOpenRightSidebar(kind);
-                    }
-                  }}
-                >
-                  <Icon name={icon} size={14} color={p().mutedForeground} />
-                  <Text style={{ fontSize: 13, color: p().foreground }}>{label}</Text>
-                </Button>
-              ))}
-            </Popover>
-          </View>
+          <If when={!showStartPage()}>
+            <View desktop={{ windowDrag: false }} style={{ flexShrink: 0 }}>
+              <Popover
+                open={newTabMenu()}
+                placement="bottom"
+                align="start"
+                offset={4}
+                margin={8}
+                closeOnEscape
+                closeOnPressOutside
+                onOpenChange={e => newTabMenu.set(e.open)}
+                popupStyle={{ ...desktopGlassPopoverStyle(10), width: 156, padding: 4, gap: 2 }}
+                trigger={
+                  <View
+                    testID="desktop-workbench-new-tab"
+                    role="button"
+                    accessibilityLabel={t('terminalView.tabs.newTabTitle')}
+                    style={{ width: 26, height: 26, borderRadius: 6, alignItems: 'center', justifyContent: 'center' }}
+                    hoverStyle={{ backgroundColor: p().hover }}
+                  >
+                    <Icon name="add" size={15} color={p().mutedForeground} />
+                  </View>
+                }
+              >
+                {actions.map(([kind, icon, label]) => (
+                  <Button
+                    testID={`desktop-workbench-new-${kind}`}
+                    style={{ height: 30, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 6 }}
+                    hoverStyle={{ backgroundColor: p().hover }}
+                    onPress={() => openAction(kind)}
+                  >
+                    <Icon name={icon} size={14} color={p().mutedForeground} />
+                    <Text style={{ fontSize: 13, color: p().foreground }}>{label}</Text>
+                  </Button>
+                ))}
+              </Popover>
+            </View>
+          </If>
           <View style={{ flex: 1 }} />
 
           <View desktop={{ windowDrag: false }} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
             <View
               style={{
                 // Files and Git remain available in the new-tab menu on narrow panels.
-                display: windows && toolbarWidth() - titleBarRightInset() < 240 ? 'none' : 'flex',
+                display: toolbarWidth() - rightPanelControlsInset() < 198 ? 'none' : 'flex',
                 height: 26,
                 borderRadius: 8,
                 padding: 2,
@@ -3520,6 +3550,7 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
                   <Button
                     testID={`desktop-right-rail-${tabId}`}
                     accessibilityLabel={label}
+                    accessibilityState={{ selected: active() }}
                     style={{
                       width: 26,
                       height: 22,
@@ -3598,8 +3629,18 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
             handleClass={DESKTOP_SPLIT_HANDLE_CLASS}
             handleThumbClass={DESKTOP_SPLIT_THUMB_CLASS}
           >
-            <ResizablePanel visible={showDocPane()} minSize={240}>
+            <ResizablePanel visible={showDocPane() || !showRightRail()} minSize={240}>
               <View style={{ flex: 1, position: 'relative' }}>
+                <If when={showStartPage()}>
+                  <View testID="desktop-workbench-start" style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }}>
+                    <View style={{ width: '100%', maxWidth: 272, gap: 8 }}>
+                      <If when={desktopCanOpenBtw(desktopState.activeChat())}>
+                        {launchButton('btw', 'chat-thread', t('chat.btw.title'))}
+                      </If>
+                      {actions.map(([kind, icon, label]) => launchButton(kind, icon, label))}
+                    </View>
+                  </View>
+                </If>
                 <Each of={retainedTabEntries()} key={tab => `${connKey()}:${tab.id}`}>
                   {tabAccessor => {
                     const tab = () => tabAccessor();

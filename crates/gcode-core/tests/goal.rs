@@ -78,7 +78,7 @@ async fn text_only_goal_pauses_without_requesting_an_update_tool() -> io::Result
         assert!(request.get("tools").is_none());
         let system = request["messages"][0]["content"].as_str().unwrap();
         assert!(system.contains("Active user goal: verify XR67"));
-        assert!(!system.contains("update_goal"));
+        assert!(!system.contains("Use goal with action update"));
         respond(stream, json!({"content":"No inspection possible."}))
     });
     let paused = wait(command(&app, &id, "verify XR67").await?, false).await?;
@@ -102,17 +102,20 @@ async fn child_role_cannot_limit_goal() -> io::Result<()> {
     let id = app.sessions.create(&dir.0)?.header().id.clone();
     let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
         let (stream, request) = receive(&listener)?;
-        assert!(request["tools"].to_string().contains("update_goal"));
+        assert!(request["tools"].as_array().unwrap().iter().any(|t| t["function"]["name"] == "goal"));
         let prompt = request["messages"][0]["content"].as_str().unwrap();
         assert!(prompt.contains("Active user goal: verify XR99"));
         assert!(!prompt.contains("final step allowed"));
-        let args = json!({"status":"complete","reason":"verified"});
+        let args = json!({"action":"update","status":"complete","reason":"verified"});
         respond(
             stream,
-            json!({"tool_calls":[{"index":0,"id":"goal1","type":"function","function":{"name":"update_goal","arguments":args.to_string()}}]}),
+            json!({"tool_calls":[{"index":0,"id":"goal1","type":"function","function":{"name":"goal","arguments":args.to_string()}}]}),
         )?;
+        let (stream, review) = receive(&listener)?;
+        assert_review(&review, "verify XR99");
+        respond(stream, json!({"content":r#"{"passed":true,"reason":"verified"}"#}))?;
         let (stream, request) = receive(&listener)?;
-        assert!(!request["tools"].to_string().contains("update_goal"));
+        assert!(!request["tools"].as_array().unwrap().iter().any(|t| t["function"]["name"] == "goal"));
         respond(stream, json!({"content":"Verified"}))
     });
     let completed = wait(command(&app, &id, "verify XR99").await?, false).await?;
@@ -137,12 +140,16 @@ async fn goal_continues_then_completes_with_evidence_and_reopens() -> io::Result
     .unwrap()?;
     let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
         let (stream, req) = receive(&listener)?;
-        assert!(req["tools"].to_string().contains("update_goal"));
+        assert!(req["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["function"]["name"] == "goal"));
         let prompt = req["messages"][0]["content"].as_str().unwrap();
         assert!(prompt.contains("先运行验证再报告"));
         assert!(!prompt.contains(gcode_coding_agent::GOAL_INSTRUCTIONS));
         assert!(prompt.contains("Active user goal: 检查文件"));
-        assert!(prompt.contains("update_goal"));
+        assert!(prompt.contains("Use goal with action update"));
         let advertised: Vec<_> = prompt
             .split_once("<tools>\n")
             .unwrap()
@@ -160,7 +167,7 @@ async fn goal_continues_then_completes_with_evidence_and_reopens() -> io::Result
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect();
         assert_eq!(advertised, declared);
-        assert_eq!(declared.last(), Some(&"update_goal"));
+        assert_eq!(declared.last(), Some(&"goal"));
         respond(stream, json!({"content":"检查中"}))?;
         let (stream, req) = receive(&listener)?;
         assert!(req["messages"].to_string().contains("检查中"));
@@ -168,21 +175,31 @@ async fn goal_continues_then_completes_with_evidence_and_reopens() -> io::Result
             .as_str()
             .unwrap()
             .contains("先运行验证再报告"));
-        let args = json!({"status":"complete","reason":"验证通过"});
+        let args = json!({"action":"update","status":"complete","reason":"验证通过"});
         respond(
             stream,
-            json!({"tool_calls":[{"index":0,"id":"goal1","type":"function","function":{"name":"update_goal","arguments":args.to_string()}}]}),
+            json!({"tool_calls":[{"index":0,"id":"goal1","type":"function","function":{"name":"goal","arguments":args.to_string()}}]}),
+        )?;
+        let (stream, req) = receive(&listener)?;
+        assert_review(&req, "检查文件");
+        respond(
+            stream,
+            json!({"content":r#"{"passed":true,"reason":"已验证"}"#}),
         )?;
         let (stream, req) = receive(&listener)?;
         assert_eq!(
             req["messages"].as_array().unwrap().last().unwrap()["tool_call_id"],
             "goal1"
         );
-        assert!(!req["tools"].to_string().contains("update_goal"));
+        assert!(req["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["function"]["name"] != "goal"));
         assert!(!req["messages"][0]["content"]
             .as_str()
             .unwrap()
-            .contains("update_goal"));
+            .contains("Use goal with action update"));
         respond(stream, json!({"content":"完成"}))
     });
     let body = json!({"id":"msg_objective","name":"goal","text":"检查文件"});
@@ -278,7 +295,12 @@ async fn interrupted_goal_cannot_cancel_a_regular_prompt_after_restart() -> io::
     .await
     .unwrap()?;
     let (socket, req) = receive(&listener)?;
-    assert!(!req["tools"].to_string().contains("update_goal"));
+    assert!(req["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["function"]["name"] == "goal"
+            && t["function"]["parameters"]["properties"]["action"]["enum"] == json!(["get"])));
     assert_eq!(get(&app, &id).await?, interrupted);
     command(&app, &id, "pause").await?;
     respond(socket, json!({"content":"完成"}))?;
@@ -323,15 +345,19 @@ async fn agent_creates_goal_and_live_edit_invalidates_old_completion() -> io::Re
             .iter()
             .any(|t| t["function"]["name"] == name)
     };
-    assert!(has(&request, "create_goal"));
+    assert!(has(&request, "goal"));
     assert!(!has(&request, "update_goal"));
     let tool = |id: &str, name: &str, args: Value| json!({"tool_calls":[{"index":0,"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}}]});
     respond(
         socket,
-        tool("create1", "create_goal", json!({"objective":"check A"})),
+        tool(
+            "create1",
+            "goal",
+            json!({"action":"create","objective":"check A"}),
+        ),
     )?;
     let (socket, request) = receive(&listener)?;
-    assert!(has(&request, "update_goal"));
+    assert!(has(&request, "goal"));
     assert!(!has(&request, "create_goal"));
     let original = get(&app, &id).await?;
     assert_eq!(original["status"], "active");
@@ -343,8 +369,8 @@ async fn agent_creates_goal_and_live_edit_invalidates_old_completion() -> io::Re
         socket,
         tool(
             "old",
-            "update_goal",
-            json!({"status":"complete","reason":"verified A"}),
+            "goal",
+            json!({"action":"update","status":"complete","reason":"verified A"}),
         ),
     )?;
     let (socket, request) = receive(&listener)?;
@@ -357,17 +383,178 @@ async fn agent_creates_goal_and_live_edit_invalidates_old_completion() -> io::Re
         socket,
         tool(
             "new",
-            "update_goal",
-            json!({"status":"complete","reason":"verified B"}),
+            "goal",
+            json!({"action":"update","status":"complete","reason":"verified B"}),
         ),
     )?;
     let (socket, request) = receive(&listener)?;
-    assert!(!has(&request, "update_goal"));
+    assert_review(&request, "check B");
+    respond(
+        socket,
+        json!({"content":r#"{"passed":true,"reason":"verified B"}"#}),
+    )?;
+    let (socket, request) = receive(&listener)?;
+    assert!(!has(&request, "goal"));
     respond(socket, json!({"content":"verified B"}))?;
     let done = wait(rx, false).await?;
     assert_eq!(done["id"], original["id"]);
     assert_eq!(done["reason"], "verified B");
     assert_eq!(done["objective"], "check B");
     assert!(edit_objective(&app, &id, &done, "check C").await.is_err());
+    Ok(())
+}
+
+fn assert_review(req: &Value, objective: &str) {
+    assert!(req["tools"].as_array().is_none_or(Vec::is_empty));
+    assert!(req["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("Independently verify"));
+    assert!(
+        req["messages"].as_array().unwrap().last().unwrap()["content"]
+            .to_string()
+            .contains(objective)
+    );
+}
+
+fn goal_call(id: &str, args: Value) -> Value {
+    json!({"tool_calls":[{"index":0,"id":id,"type":"function","function":{"name":"goal","arguments":args.to_string()}}]})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_and_pause_skip_review_and_rejection_returns_feedback() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let app = Arc::new(app);
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let rx = command(&app, &id, "check export").await?;
+    let (socket, _) = receive(&listener)?;
+    respond(socket, goal_call("read", json!({"action":"get"})))?;
+    let (socket, req) = receive(&listener)?;
+    let read = req["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(read["tool_call_id"], "read");
+    assert!(read.to_string().contains("check export"));
+    respond(
+        socket,
+        goal_call(
+            "finish",
+            json!({"action":"update","status":"complete","reason":"done"}),
+        ),
+    )?;
+    let (socket, req) = receive(&listener)?;
+    assert_review(&req, "check export");
+    respond(
+        socket,
+        json!({"content":r#"{"passed":false,"reason":"Missing export test"}"#}),
+    )?;
+    let (socket, req) = receive(&listener)?;
+    assert!(req["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string()
+        .contains("Missing export test"));
+    assert_eq!(get(&app, &id).await?["status"], "active");
+    respond(
+        socket,
+        goal_call(
+            "pause",
+            json!({"action":"update","status":"paused","reason":"needs input"}),
+        ),
+    )?;
+    let (socket, req) = receive(&listener)?;
+    assert_eq!(
+        req["messages"].as_array().unwrap().last().unwrap()["tool_call_id"],
+        "pause"
+    );
+    respond(socket, json!({"content":"paused"}))?;
+    assert_eq!(wait(rx, false).await?["status"], "paused");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn edit_during_verification_supersedes_review_and_bad_json_pauses() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let app = Arc::new(app);
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let rx = command(&app, &id, "check A").await?;
+    for (i, text) in ["check A", "check B"].iter().enumerate() {
+        let (socket, req) = receive(&listener)?;
+        assert!(req["messages"][0]["content"].to_string().contains(text));
+        respond(
+            socket,
+            goal_call(
+                &format!("complete{i}"),
+                json!({"action":"update","status":"complete","reason":"tested"}),
+            ),
+        )?;
+        let (socket, req) = receive(&listener)?;
+        assert_review(&req, text);
+        if i == 0 {
+            edit_objective(&app, &id, &get(&app, &id).await?, "check B").await?;
+            let _ = respond(
+                socket,
+                json!({"content":r#"{"passed":true,"reason":"A only"}"#}),
+            );
+        } else {
+            respond(socket, json!({"content":"not a verdict"}))?;
+        }
+    }
+    let (socket, _) = receive(&listener)?;
+    respond(socket, json!({"content":"verification unavailable"}))?;
+    let state = wait(rx, false).await?;
+    assert_eq!(state["objective"], "check B");
+    assert_eq!(state["status"], "paused");
+    assert_eq!(state["reason"], "verification_failed");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn user_input_during_review_precedes_old_approval() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let app = Arc::new(app);
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let rx = command(&app, &id, "verify export").await?;
+    let (socket, _) = receive(&listener)?;
+    respond(
+        socket,
+        goal_call(
+            "complete",
+            json!({"action":"update","status":"complete","reason":"tested"}),
+        ),
+    )?;
+    let (socket, review) = receive(&listener)?;
+    assert_review(&review, "verify export");
+    app.prompt(
+        "POST",
+        &format!("/api/session/{id}/prompt"),
+        &json!({"id":"msg_correction","text":"also check CSV","delivery":"steer"}),
+        |_, _| {},
+    )
+    .await
+    .unwrap()?;
+    respond(
+        socket,
+        json!({"content":r#"{"passed":true,"reason":"old"}"#}),
+    )?;
+    let (socket, req) = receive(&listener)?;
+    assert!(req["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string()
+        .contains("also check CSV"));
+    assert_eq!(get(&app, &id).await?["status"], "active");
+    respond(
+        socket,
+        goal_call(
+            "pause",
+            json!({"action":"update","status":"paused","reason":"CSV sample missing"}),
+        ),
+    )?;
+    let (socket, _) = receive(&listener)?;
+    respond(socket, json!({"content":"paused"}))?;
+    assert_eq!(wait(rx, false).await?["status"], "paused");
     Ok(())
 }

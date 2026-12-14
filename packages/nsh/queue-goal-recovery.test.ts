@@ -167,7 +167,7 @@ test('production App keeps three queue items and an unrelated draft isolated fro
     checkDraft,
     'expect(app.shows("id:queue-edit-q-recover")).toBe(true);',
     'await app.press("id:chat-goal-toggle");',
-    'await app.waitFor("text:Active");',
+    'await app.waitFor("id:chat-goal-elapsed");',
     'await app.press("id:queue-steer-q-steer");',
     'await app.waitFor("id:queue-steering-q-steer");',
     checkDraft,

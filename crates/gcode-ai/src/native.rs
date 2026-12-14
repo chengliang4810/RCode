@@ -38,7 +38,7 @@ impl From<Error> for NativeError {
     }
 }
 
-fn provider(c: &Connection, catalog: &Catalog) -> Value {
+fn provider(c: &Connection, catalog: &Catalog, store: &ModelStore) -> Value {
     let models:Map<_,_>=c.models.iter().map(|m|{
  let meta=&m.metadata;
  let budget=m.budget_levels(c);
@@ -53,7 +53,8 @@ fn provider(c: &Connection, catalog: &Catalog) -> Value {
  "cost":m.pricing(catalog,c)
  }))
  }).collect();
-    json!({"id":c.id,"name":c.name,"models":models,"package":c.protocol,"connected":true})
+    let (logo, revision) = store.presentation(&c.id).unwrap_or_default();
+    json!({"id":c.id,"name":c.name,"logo":logo,"revision":revision,"models":models,"package":c.protocol,"connected":true})
 }
 fn id(v: &Value) -> Result<&str> {
     let s = v.as_str().ok_or_else(invalid)?;
@@ -107,14 +108,33 @@ async fn discover(store: &ModelStore, catalog: &Catalog, body: &Value) -> Result
         });
         return Ok(json!({"model":model}));
     }
+    let saved = if body.get("providerId").is_some() {
+        Some(checked_connection(store, body)?)
+    } else {
+        None
+    };
     let c = Connection {
-        id: "discovery".into(),
+        id: saved.map_or("discovery", |c| c.id.as_str()).into(),
         name: "discovery".into(),
         protocol: protocol(&body["package"])?,
         base_url: address(&body["baseURL"])?,
         models: vec![],
     };
-    let models = store.discover(&c, credential(body)?, catalog).await?;
+    let stored;
+    let key = if let Some(saved) = saved {
+        if body.get("apiKey").is_some() {
+            return Err(invalid());
+        }
+        stored = store.read_key(saved)?;
+        if stored.is_empty() {
+            Credential::Clear
+        } else {
+            Credential::Replace(&stored)
+        }
+    } else {
+        credential(body)?
+    };
+    let models = store.discover(&c, key, catalog).await?;
     let rows:Vec<_>=models.iter().filter(|m|valid(&m.id)).map(|m|json!({
  "id":m.id,"name":m.name.as_ref().unwrap_or(&m.id),"context":m.metadata.context_window,"output":m.metadata.max_output,
  "vision":m.metadata.input_types.iter().any(|v|v=="image"),"tools":m.tools.unwrap_or(true)
@@ -136,10 +156,10 @@ pub async fn query(
 ) -> Option<Result<Value>> {
     let value = match (method, path_only(path)) {
         ("GET", "/api/config/catalog/providers") => {
-            json!({"schemaVersion":1,"providers":store.connections().map(|c|provider(c,catalog)).collect::<Vec<_>>()})
+            json!({"schemaVersion":1,"providers":store.connections().map(|c|provider(c,catalog,store)).collect::<Vec<_>>()})
         }
         ("GET", "/api/provider") => {
-            json!({"data":store.connections().map(|c|provider(c,catalog)).collect::<Vec<_>>()})
+            json!({"data":store.connections().map(|c|provider(c,catalog,store)).collect::<Vec<_>>()})
         }
         ("GET", "/api/config/providers/sources") => {
             let sources:Map<_,_>=store.connections().map(|c|{
@@ -147,6 +167,12 @@ pub async fn query(
  (c.id.clone(),json!({"origin":"user","auth":{"exists":has,"type":if has{Some("api")}else{None}},"user":{"exists":true,"path":"models.json"},"files":[{"scope":"user","path":"models.json"}]}))
  }).collect();
             Value::Object(sources)
+        }
+        ("POST", "/api/config/providers/custom/export") => {
+            return Some(export_config(store, catalog, body))
+        }
+        ("POST", "/api/config/providers/custom/read") => {
+            return Some(read_config(store, catalog, body))
         }
         ("POST", "/api/config/providers/custom/models") => {
             return Some(discover(store, catalog, body).await)
@@ -203,11 +229,54 @@ fn customize(
     Ok(())
 }
 
-fn create(store: &mut ModelStore, catalog: &Catalog, body: &Value) -> Result<Value> {
+fn checked_connection<'a>(store: &'a ModelStore, body: &Value) -> Result<&'a Connection> {
     let pid = pin(id(&body["providerId"])?)?;
-    if store.connections().any(|c| c.id == pid) {
-        return Err(failure(409, "PROVIDER_EXISTS"));
+    let (_, revision) = store.presentation(pid).ok_or(Error::Missing)?;
+    if body["revision"].as_str() != Some(revision) {
+        return Err(failure(409, "CONNECTION_CHANGED"));
     }
+    store
+        .connections()
+        .find(|c| c.id == pid)
+        .ok_or_else(|| Error::Missing.into())
+}
+
+fn export_config(store: &ModelStore, catalog: &Catalog, body: &Value) -> Result<Value> {
+    if body["includeKey"] != true {
+        return Err(invalid());
+    }
+    let c = checked_connection(store, body)?;
+    let mut data = read_config(store, catalog, body)?;
+    data["apiKey"] = json!(store.read_key(c)?);
+    Ok(data)
+}
+
+fn read_config(store: &ModelStore, catalog: &Catalog, body: &Value) -> Result<Value> {
+    let pid = pin(id(&body["providerId"])?)?;
+    let c = store
+        .connections()
+        .find(|c| c.id == pid)
+        .ok_or(Error::Missing)?;
+    let mut data = provider(c, catalog, store);
+    data["baseURL"] = json!(c.base_url);
+    data["hasKey"] = json!(store.has_key(pid));
+    Ok(data)
+}
+
+fn save_config(
+    store: &mut ModelStore,
+    catalog: &Catalog,
+    body: &Value,
+    update: bool,
+) -> Result<Value> {
+    let pid = pin(id(&body["providerId"])?)?;
+    let previous = if update {
+        Some(checked_connection(store, body)?)
+    } else if store.connections().any(|c| c.id == pid) {
+        return Err(failure(409, "PROVIDER_EXISTS"));
+    } else {
+        None
+    };
     let config = &body["config"];
     let name = config["name"].as_str().ok_or_else(invalid)?.trim();
     let mut connection = Connection {
@@ -217,6 +286,13 @@ fn create(store: &mut ModelStore, catalog: &Catalog, body: &Value) -> Result<Val
         base_url: address(&config["settings"]["baseURL"])?,
         models: vec![],
     };
+    let logo = match config.get("logo") {
+        None => "",
+        Some(v) => v.as_str().ok_or_else(invalid)?,
+    };
+    if !logo.is_empty() && (logo.len() > 64 || pin(logo).is_err()) {
+        return Err(invalid());
+    }
     let models = config["models"]
         .as_object()
         .filter(|m| !m.is_empty())
@@ -225,7 +301,17 @@ fn create(store: &mut ModelStore, catalog: &Catalog, body: &Value) -> Result<Val
         if !valid(mid) || !v.is_object() {
             return Err(invalid());
         }
-        let mut m = Model::suggest(mid, catalog, &connection);
+        let original = previous.and_then(|c| c.models.iter().find(|m| m.id == *mid));
+        if let Some(m) = original.filter(|_| v == &json!({"preserve":true})) {
+            connection.models.push(m.clone());
+            continue;
+        }
+        if v.get("preserve").is_some() {
+            return Err(invalid());
+        }
+        let mut m = original
+            .cloned()
+            .unwrap_or_else(|| Model::suggest(mid, catalog, &connection));
         let caps = &v["capabilities"];
         let tools = match caps.get("tools") {
             None => m.tools,
@@ -242,9 +328,24 @@ fn create(store: &mut ModelStore, catalog: &Catalog, body: &Value) -> Result<Val
         customize(&mut m, v.get("name"), tools, vision, &v["limit"])?;
         connection.models.push(m)
     }
-    let key = credential(body)?;
+    let stored;
+    let key = if let Some(old) = previous.filter(|_| body.get("apiKey").is_none()) {
+        if old.protocol == connection.protocol && old.base_url == connection.base_url {
+            Credential::Keep
+        } else {
+            stored = store.read_key(old)?;
+            if stored.is_empty() {
+                Credential::Clear
+            } else {
+                Credential::Replace(&stored)
+            }
+        }
+    } else {
+        credential(body)?
+    };
     if let Credential::Replace(secret) = key {
-        if pid.contains(secret)
+        if logo.contains(secret)
+            || pid.contains(secret)
             || connection.name.contains(secret)
             || connection.base_url.contains(secret)
             || connection.models.iter().any(|m| {
@@ -254,8 +355,8 @@ fn create(store: &mut ModelStore, catalog: &Catalog, body: &Value) -> Result<Val
             return Err(invalid());
         }
     }
-    store.save(connection, key)?;
-    Ok(json!({"providerId":pid}))
+    store.save_config(connection, key, logo.to_owned())?;
+    Ok(json!({"providerId":pid, "revision":store.presentation(pid).ok_or(Error::Missing)?.1}))
 }
 fn update_model(store: &mut ModelStore, body: &Value) -> Result<Value> {
     let pid = pin(id(&body["providerId"])?)?;
@@ -328,7 +429,8 @@ pub fn mutate(
     body: &Value,
 ) -> Option<Result<Value>> {
     Some(match (method, path_only(path)) {
-        ("POST", "/api/config/providers/custom") => create(store, catalog, body),
+        ("POST", "/api/config/providers/custom") => save_config(store, catalog, body, false),
+        ("PUT", "/api/config/providers/custom") => save_config(store, catalog, body, true),
         ("PUT", "/api/config/providers/model") => update_model(store, body),
         ("DELETE", p) => {
             let pid = p.strip_prefix("/api/config/providers/custom/")?;

@@ -158,8 +158,6 @@ export const projectsFrom = (settings: unknown): Project[] => list(record(unwrap
 }).filter(p => p.id && p.path);
 
 export function sessionActivityAt(session: Pick<Session, 'updated' | 'created' | 'metadata'>): number {
-  const activity = record(record(record(session.metadata).gcode).titleRefresh).activityUpdatedAt;
-  if (typeof activity === 'number' && Number.isFinite(activity) && activity > 0) return activity;
   if (typeof session.updated === 'number' && Number.isFinite(session.updated) && session.updated > 0) return session.updated;
   if (typeof session.created === 'number' && Number.isFinite(session.created) && session.created > 0) return session.created;
   return 0;

@@ -12,7 +12,7 @@ const source = ts.transpileModule(readFileSync(new URL('./navigation-page.tsx', 
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023, jsx: ts.JsxEmit.React, jsxFactory: 'jsx' },
 }).outputText;
 
-function load(os = 'ios', installed = true, options?: { safeTop?: number; inSheet?: boolean; hostCall?: ReturnType<typeof vi.fn>; desktop?: boolean }) {
+function load(os = 'ios', installed = true, options?: { safeTop?: number; safeLeft?: number; safeRight?: number; inSheet?: boolean; hostCall?: ReturnType<typeof vi.fn>; desktop?: boolean }) {
   const hostCall = options?.hostCall ?? vi.fn(async () => true);
   const haptic = vi.fn();
   const safeTop = options?.safeTop ?? 24;
@@ -37,7 +37,7 @@ function load(os = 'ios', installed = true, options?: { safeTop?: number; inShee
       ],
       platform: { os, desktop: isDesktop, version: os === 'ios' ? '26.5' : '35' },
       host: { params: { fixedNavigationBack: installed, desktop: isDesktop }, call: hostCall },
-      safeArea: () => ({ top: safeTop, bottom: 0, left: 0, right: 0 }),
+      safeArea: () => ({ top: safeTop, bottom: 0, left: options?.safeLeft ?? 0, right: options?.safeRight ?? 0 }),
       token: (name: string) => `token(${name})`,
       Text: 'Text',
       View: 'View',
@@ -157,6 +157,7 @@ test('Android hides system Toolbar and renders the unified translucent fade head
   expect(backButton.props.testID).toBe('navigation-back');
   expect(backButton.props.class).toContain(pressClass('icon', false, false));
   expect(backButton.props.style).toMatchObject({ width: androidChatHeaderLayout.button, height: androidChatHeaderLayout.button, borderRadius: 999, backgroundColor: '#111111' });
+  expect(androidChatHeaderLayout.button + 2 * Number(backButton.props.hitSlop)).toBeCloseTo(48);
   (backButton.props.onPress as () => void)();
   expect(haptic).toHaveBeenCalledOnce();
   expect(hostCall).toHaveBeenCalledExactlyOnceWith('navigation.back');
@@ -237,4 +238,12 @@ test('Desktop NavPage renders symmetric 44px header with titleOverride, trailing
   applyCtx({ suppressHeader: true });
   const suppressed = exports.NavPage({ title: 'Hidden', headerRight: saveAction }) as unknown as Node;
   expect((suppressed.children[1] as Node).props.when).toBe(false);
+});
+
+test.each([[0, 0, 16], [52, 12, 52], [12, 52, 52]])('Android title keeps the physical center with safe edges %i and %i', (safeLeft, safeRight, inset) => {
+  const { exports } = load('android', false, { safeLeft, safeRight });
+  const page = exports.NavPage({ title: 'Details' }) as unknown as Node;
+  const call = (page.children[1] as Node).children[0] as Node;
+  const header = (call.type as (props: Record<string, unknown>) => Node)(call.props);
+  expect(header.props.style).toMatchObject({ paddingHorizontal: inset });
 });

@@ -9,14 +9,12 @@ pub(super) enum Operation {
     Read,
     Save(String),
     Reset(String),
-    ResetAll,
 }
 
 pub(super) fn operation(method: &str, route: &str) -> Option<Operation> {
     if route == "/api/magic-prompts" {
         return match method {
             "GET" => Some(Operation::Read),
-            "DELETE" => Some(Operation::ResetAll),
             _ => None,
         };
     }
@@ -38,23 +36,13 @@ fn known_field(id: &str) -> bool {
     matches!(field, "visible" | "instructions")
         && matches!(
             key,
-            "git.commit.generate"
-                | "git.pr.generate"
-                | "git.conflict.resolve"
-                | "git.integrate.cherrypick.resolve"
-                | "github.pr.review"
-                | "github.issue.review"
-                | "github.pr.checks.review"
-                | "github.pr.comments.review"
-                | "github.pr.comment.single"
-                | "session.explore"
+            "session.explore"
                 | "session.summary"
                 | "session.review"
                 | "session.craftGoal"
                 | "session.catchup"
                 | "session.debug"
                 | "session.weigh"
-                | "session.fusion"
         )
 }
 
@@ -83,7 +71,6 @@ impl Operation {
                 overrides.retain(|key, _| known_field(key));
                 return Ok(data);
             }
-            Self::ResetAll => overrides.retain(|key, _| !known_field(key)),
             Self::Reset(id) => {
                 overrides.remove(&id);
             }

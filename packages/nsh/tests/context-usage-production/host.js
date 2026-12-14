@@ -130,7 +130,7 @@ export function createHost(player) {
       if (goal) {
         route.expect('POST', ['location[directory]'], ['location[directory]']);
         if (JSON.stringify(input.body) !== JSON.stringify({ input: { sessionID } })) throw new Error('Invalid context Goal read');
-        goalReads++; return ok({ output: { id: 'context-goal', objective: 'Read-only synthetic Goal', status: 'active', rounds: 1, maxRounds: 5, boot: 'fixture', updatedAt: 1 } });
+        goalReads++; return ok({ output: { id: 'context-goal', objective: 'Read-only synthetic Goal', status: 'active', rounds: 1, activeMs: 0, boot: 'fixture', updatedAt: 1 } });
       }
       if (path === '/api/gcode/history-import/jobs') {
         route.expect('GET');

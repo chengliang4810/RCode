@@ -139,9 +139,6 @@ vi.mock('./desktop-theme', () => ({
     rightSidebarDefaultWidth: 240,
     rightSidebarMinWidth: 200,
     rightSidebarMaxWidth: 420,
-    bottomTerminalDefaultHeight: 240,
-    bottomTerminalMinHeight: 140,
-    bottomTerminalMaxHeight: 540,
   },
   desktopPalette: () => ({
     dark: true,

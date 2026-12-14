@@ -51,8 +51,6 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
       const resolvedQuestions = new Set();
       let chatStream;
       let globalStream;
-      let smartTitleRequests = 0;
-      let manualTitleWrites = 0;
       let sessionTitle = 'Desktop smoke session';
       let serverPinnedSessionIds = pinnedSessions ? ['ses_pin_gcode', 'ses_pin_tools'] : [];
       const sessionOrder = { revision: 0, sessionOrderByScope: {}, sessionOrderActivityByScope: {} };
@@ -133,9 +131,9 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
             ] };
           } else if (p === '/api/agent' || p === '/api/agent?location%5Bdirectory%5D=%2Fworkspace%2Fgcode') {
             const name = p === '/api/agent' ? 'global-agent' : 'project-agent';
-            body = [{ id: name, name }];
+            body = [{ id: name, name, native: true, scope: p === '/api/agent' ? 'user' : 'project' }];
           } else if (p.startsWith('/api/config/agents/metadata')) {
-            body = { agents: { 'global-agent': { scope: 'user' }, 'project-agent': { scope: 'project' } } };
+            body = { disabled: [], agents: { 'global-agent': { scope: 'user' }, 'project-agent': { scope: 'project' } } };
           } else if (p.startsWith('/api/config/agents/project-agent/config')) {
             body = { scope: 'project', source: 'json', config: {} };
           } else if (p === '/api/gcode/session-index') {
@@ -222,6 +220,8 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
               ses_desk_run: { type: 'running' },
               ...(pinnedSessions ? { ses_pin_gcode: { type: 'running' } } : {}),
             } };
+          } else if (p.startsWith('/api/session/') && p.split('?')[0].endsWith('/todo')) {
+            body = [];
           } else if (longHistoryCount && p.startsWith('/api/session/ses_desk_run/message')) {
             body = { complete: true, data: [
               { id: 'run_usr_2', type: 'user', text: 'Active navigation prompt' },
@@ -379,21 +379,8 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
               location: { directory: '/workspace/gcode' },
               time: { updated: Date.now() - 300_000, archived: Date.now() - 250_000 },
             };
-          } else if (${options?.smartTitle === 'local'} && p === '/api/gcode/sessions/ses_desk_1/metadata' && input.method === 'PUT') {
-            const refresh = input.body?.patch?.gcode?.titleRefresh;
-            if (manualTitleWrites || input.body?.directory !== '/workspace/gcode' || refresh?.lastAutoTitle !== 'Desktop smoke session' || typeof refresh.requestedAt !== 'number') {
-              return { status: 400, body: { error: 'Unexpected smart title request' } };
-            }
-            if (++smartTitleRequests === 1) return { status: 503, body: {} };
-            sessionTitle = 'Title generated from the conversation';
-            const { key, ownerID, expectedHost } = globalStream;
-            player.hostEvent('runtime.event', {
-              key, ownerID, expectedHost,
-              data: JSON.stringify({ directory: '/workspace/gcode', payload: { type: 'session.renamed', properties: { sessionID: 'ses_desk_1', title: sessionTitle } } }),
-            });
-            body = { metadata: {} };
           } else if (p === '/api/session/ses_desk_1' || p.startsWith('/api/session/ses_desk_1?')) {
-            if (input.method === 'PATCH' && input.body?.title) manualTitleWrites++;
+            if (input.method === 'PATCH' && input.body?.title) sessionTitle = input.body.title;
             body = { data: { id: 'ses_desk_1', title: sessionTitle, location: { directory: '/workspace/gcode' }, execution: { type: 'idle' }, model: sessionModel, contextUsage: { percentage: 24, totalTokens: 48000, contextLimit: 200000 } } };
           } else if (p.startsWith('/api/config/catalog/providers')) {
             body = {
@@ -739,7 +726,7 @@ test("steps", async () => {
   const app = await open(${JSON.stringify(entryPath)}, { platform: ${JSON.stringify(options?.platform ?? 'macos')}, width: 1280, height: 800, network: "live", ${draftFile ? 'host: { params: { draftStorage: true } },' : ''} urlScheme: ${JSON.stringify(options?.urlScheme)}${options?.clock ? ', clock: {}' : ''} });
   const TEST_IMAGE_PATH = ${JSON.stringify(imagePath)};
   ${steps}
-});
+}, 55_000);
 `,
           );
           return spawnSync(
@@ -845,7 +832,7 @@ describe('GCode NSH Desktop PC client', () => {
       await app.waitFor('Desktop smoke session');
       await app.press('Desktop smoke session');
       await app.waitFor('Welcome to GCode Desktop NSH');
-      await app.press('id:desktop-header-right-panel-button');
+      await app.press('id:desktop-header-files-button');
       await app.waitFor('index.ts');
       await app.press('id:desktop-right-rail-git');
       await app.waitFor('id:changes-working-index.ts');
@@ -1146,7 +1133,24 @@ describe('GCode NSH Desktop PC client', () => {
       await app.waitFor("Welcome to GCode Desktop NSH");
 
       // Toggle Right Workbench Panel -> Files tree -> open index.ts in native Editor
+      const filesButton = "id:desktop-header-files-button";
+      const filesFrame = app.layout(filesButton);
       await app.press("id:desktop-header-right-panel-button");
+      await app.waitFor("id:desktop-workbench-start-files");
+      const emptyPanel = app.layout("id:desktop-workbench-start");
+      const starts = ["btw", "browser", "terminal", "git", "files"].map(kind => app.layout("id:desktop-workbench-start-" + kind));
+      for (const item of starts) {
+        expect(item.height).toBeGreaterThanOrEqual(40);
+        expect(Math.abs(item.x + item.width / 2 - emptyPanel.x - emptyPanel.width / 2)).toBeLessThanOrEqual(1);
+      }
+      expect(Math.abs((starts[0].y + starts[4].y + starts[4].height) / 2 - emptyPanel.y - emptyPanel.height / 2)).toBeLessThanOrEqual(1);
+      await app.press("id:desktop-workbench-start-files");
+      await app.waitFor("index.ts");
+      expect(app.layout(filesButton)).toEqual(filesFrame);
+      await app.press(filesButton);
+      await app.waitFor("id:desktop-files-tree", { state: "gone" });
+      expect(app.layout(filesButton)).toEqual(filesFrame);
+      await app.press(filesButton);
       await app.waitFor("index.ts");
       await app.press("index.ts");
       await app.waitFor("id:desktop-file-editor-pane");
@@ -1308,81 +1312,6 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'macos' });
   }, 60_000);
 
-  test.each(['windows', 'macos'] as const)('collapses and reopens sidebar and bottom terminal smoothly without layout conflict (%s)', platform => {
-    runDesktopSmoke(`
-      await app.setViewport(1280, 800);
-      await app.waitFor("id:desktop-sidebar");
-      await app.waitFor("Desktop smoke session");
-      await app.press("id:desktop-footer-settings");
-      await app.waitFor("id:settings-general-fontSize");
-      await app.waitFor("id:settings-general-terminal-placement-bottom");
-      await app.press("id:settings-general-terminal-placement-bottom");
-      await app.waitUntil(() => Object.entries(app.storage()).some(([key, value]) => key.startsWith('desktop-appearance-v1.') && JSON.parse(String(value)).terminalPlacement === 'bottom'));
-      await app.press("id:desktop-settings-close");
-      await app.waitFor("id:desktop-settings-window", { state: "gone" });
-
-      await app.press("Desktop smoke session");
-      await app.waitFor("Welcome to GCode Desktop NSH");
-
-      // Open Bottom Terminal Dock
-      await app.press("id:desktop-global-search-button");
-      await app.waitFor("id:desktop-command-palette");
-      await app.press("id:desktop-palette-item-cmd:toggle-terminal");
-      await app.waitFor("id:desktop-terminal-dock");
-      await app.wait(260);
-
-      const openHeader = app.layout("id:desktop-header");
-      if (!openHeader || !(openHeader.x > 0 && openHeader.width < 1280)) {
-        throw new Error("Expected header to sit beside open sidebar: " + JSON.stringify(openHeader));
-      }
-      const openTerm = app.layout("id:desktop-terminal-dock");
-      if (!openTerm || !(openTerm.height >= 180)) {
-        throw new Error("Expected bottom terminal dock to be visible: " + JSON.stringify(openTerm));
-      }
-
-      // Close sidebar and terminal back-to-back without waiting between them
-      await app.press("id:desktop-sidebar-toggle-button");
-      await app.press("id:desktop-terminal-close");
-      await app.wait(320);
-
-      const expandedHeader = app.layout("id:desktop-header");
-      // Collapsed resizable panels keep a one-point divider on each edge.
-      if (!expandedHeader || expandedHeader.x > 1 || expandedHeader.x < 0 || Math.abs(expandedHeader.x + expandedHeader.width - 1280) > 1) {
-        throw new Error("Expected header to expand across full width after sidebar close: " + JSON.stringify(expandedHeader));
-      }
-      const closedSidebar = app.layout("id:desktop-sidebar");
-      if (closedSidebar && !closedSidebar.hidden && closedSidebar.width > 0) {
-        throw new Error("Expected sidebar to settle hidden after close: " + JSON.stringify(closedSidebar));
-      }
-      const closedTerm = app.layout("id:desktop-terminal-dock");
-      if (closedTerm && !closedTerm.hidden && closedTerm.height > 0) {
-        throw new Error("Expected terminal dock to settle hidden after close: " + JSON.stringify(closedTerm));
-      }
-      const chatRoot = app.layout("id:desktop-chat-transcript");
-      if (!chatRoot || !(chatRoot.height > 550)) {
-        throw new Error("Expected transcript to reclaim bottom terminal height: " + JSON.stringify(chatRoot));
-      }
-
-      // Re-open sidebar and terminal cleanly
-      await app.press("id:desktop-sidebar-toggle-button");
-      await app.waitFor("id:desktop-sidebar");
-      await app.press("id:desktop-global-search-button");
-      await app.waitFor("id:desktop-command-palette");
-      await app.press("id:desktop-palette-item-cmd:toggle-terminal");
-      await app.waitFor("id:desktop-terminal-dock");
-      await app.wait(280);
-
-      const restoredHeader = app.layout("id:desktop-header");
-      if (!restoredHeader || !(restoredHeader.x > 0 && restoredHeader.width < 1280)) {
-        throw new Error("Expected header to shift right when sidebar reopens: " + JSON.stringify(restoredHeader));
-      }
-      const restoredTerm = app.layout("id:desktop-terminal-dock");
-      if (!restoredTerm || !(restoredTerm.height >= 180)) {
-        throw new Error("Expected bottom terminal dock to restore full height: " + JSON.stringify(restoredTerm));
-      }
-    `, { platform });
-  }, 60_000);
-
   test('keeps the desktop terminal open during Relay recovery and shows an actual exit', () => {
     runDesktopSmoke(`
       await app.waitFor("Desktop smoke session");
@@ -1534,13 +1463,26 @@ describe('GCode NSH Desktop PC client', () => {
         const button = app.layout(toggle);
         expect(button.x).toBe(initial.x);
         expect(button.y).toBe(initial.y);
-        for (const id of ["desktop-global-search-button", "desktop-header-terminal-button", "desktop-header-right-panel-button", "desktop-header"]) {
+        for (const id of ["desktop-global-search-button", "desktop-header-files-button", "desktop-header-right-panel-button", "desktop-header"]) {
           const item = app.layout("id:" + id);
           expect(Math.abs(item.y + item.height / 2 - button.y - button.height / 2)).toBeLessThanOrEqual(1);
         }
       }
       expect(app.shows("id:desktop-sidebar-brand-button")).toBe(false);
-      await app.press("id:desktop-header-terminal-button");
+      const files = "id:desktop-header-files-button";
+      const panel = "id:desktop-header-right-panel-button";
+      const start = app.layout(files);
+      expect(start.x + start.width).toBeLessThanOrEqual(app.layout(panel).x);
+      await app.press(files);
+      await app.waitFor("id:desktop-files-tree");
+      expect(app.layout(files)).toEqual(start);
+      await app.press(files);
+      await app.waitFor("id:desktop-files-tree", { state: "gone" });
+      expect(app.layout(files)).toEqual(start);
+      await app.press(files);
+      await app.waitFor("id:desktop-files-tree");
+      await app.press("id:desktop-workbench-new-tab");
+      await app.press("id:desktop-workbench-new-terminal");
       await app.waitFor("id:desktop-sidebar-terminal");
       expect(app.shows("id:desktop-terminal-dock")).toBe(false);
       await app.waitFor("id:desktop-terminal-surface-term-1");
@@ -1548,7 +1490,6 @@ describe('GCode NSH Desktop PC client', () => {
       await app.waitFor("Welcome to GCode Desktop NSH");
       await app.press("id:desktop-nav-new-session");
       await app.waitFor("id:desktop-terminal-surface-term-1");
-      await app.press("id:desktop-header-terminal-button");
       expect(app.shows("id:desktop-header-browser-button")).toBe(false);
       await app.press("id:desktop-footer-settings");
       await app.waitFor("id:settings-general-fontSize");
@@ -1642,7 +1583,10 @@ describe('GCode NSH Desktop PC client', () => {
         await app.waitFor("id:desktop-workbench-new-" + kind);
         await app.press("id:desktop-workbench-new-" + kind);
       };
-      await add("browser");
+      await app.waitFor("id:desktop-workbench-start");
+      expect(app.shows("id:desktop-workbench-new-tab")).toBe(false);
+      expect(app.shows("id:desktop-files-tree")).toBe(false);
+      await app.press("id:desktop-workbench-start-browser");
       await app.waitFor("id:desktop-browser-address-input");
       await app.type("id:desktop-browser-address-input", "first.example");
       await add("browser");
@@ -1696,12 +1640,12 @@ describe('GCode NSH Desktop PC client', () => {
       const checkCaption = (id) => {
         expect(app.layout("id:desktop-windows-window-controls")).toBeFalsy();
         const button = app.layout("id:" + id);
-        expect(button.x + button.width).toBeLessThanOrEqual(1280 - 3 * 46);
+        expect(button.x + button.width).toBeLessThanOrEqual(1280 - 3 * 34);
       };
       checkCaption("desktop-header-right-panel-button");
       await app.press("id:test-enter-fullscreen");
       await app.waitUntil(() => app.window("main").state()?.mode === "fullScreen");
-      await app.waitUntil(() => app.layout("id:desktop-header-right-panel-button").x > 1280 - 3 * 46);
+      await app.waitUntil(() => app.layout("id:desktop-header-right-panel-button").x > 1280 - 3 * 34);
       await app.press("id:test-exit-fullscreen");
       await app.waitUntil(() => app.window("main").state()?.mode === "normal");
 
@@ -1733,6 +1677,8 @@ describe('GCode NSH Desktop PC client', () => {
         }
       };
       await app.press("id:desktop-header-right-panel-button");
+      await app.waitFor("id:desktop-workbench-start-files");
+      await app.press("id:desktop-workbench-start-files");
       await app.waitFor("index.ts");
       checkPanel();
       const header = app.layout("id:desktop-header");
@@ -1765,7 +1711,7 @@ describe('GCode NSH Desktop PC client', () => {
         await app.waitFor("id:" + lastActionId);
         const header = app.layout("id:" + headerId);
         const action = app.layout("id:" + lastActionId);
-        expect(action.x + action.width).toBeLessThanOrEqual(header.x + header.width - 3 * 46);
+        expect(action.x + action.width).toBeLessThanOrEqual(header.x + header.width - 3 * 34);
         await app.window(id).pressClose();
         await app.waitUntil(() => !app.windowIds().includes(id));
         expect(app.windowIds()).toEqual(["main"]);
@@ -2207,25 +2153,6 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'macos', clock: true, createSessionDelayMs: 750 });
   }, 60_000);
 
-  test('generates a smart title from inline rename and preserves the draft when the request fails', () => {
-    runDesktopSmoke(`
-      const row = "id:desktop-session-row-ses_desk_1";
-      const input = "id:desktop-session-rename-input";
-      const smartTitle = "id:desktop-session-smart-title";
-      await app.waitFor(row);
-      await app.rightClick(row);
-      await app.chooseMenuItem("Rename");
-      await app.waitFor(input);
-      await app.clear(input);
-      await app.type(input, "Unsaved draft");
-      await app.press(smartTitle);
-      await app.waitUntil(() => app.enabled(smartTitle));
-      expect(app.value(input)).toBe("Unsaved draft");
-      await app.press(smartTitle);
-      await app.waitFor(input, { state: "gone" });
-      await app.waitFor("Title generated from the conversation");
-    `, { platform: 'macos', smartTitle: 'local' });
-  }, 60_000);
 
   test('shows the pin icon, project and known branch for pinned sessions in Projects', () => {
     runDesktopSmoke(`
@@ -2490,7 +2417,7 @@ describe('GCode NSH Desktop PC client', () => {
       await app.waitFor("Welcome to GCode Desktop NSH");
 
       // Open Right Workbench -> Files tree -> GUIDE.md
-      await app.press("id:desktop-header-right-panel-button");
+      await app.press("id:desktop-header-files-button");
       await app.waitFor("GUIDE.md");
       await app.press("GUIDE.md");
       await app.waitFor("id:desktop-file-editor-pane");
@@ -2550,6 +2477,8 @@ describe('GCode NSH Desktop PC client', () => {
 
       // 1. Open Right Workbench -> Files tree -> index.ts, then hide the Files rail so only the document tab remains.
       await app.press("id:desktop-header-right-panel-button");
+      await app.waitFor("id:desktop-workbench-start-files");
+      await app.press("id:desktop-workbench-start-files");
       await app.waitFor("index.ts");
       await app.press("index.ts");
       await app.waitFor("id:desktop-file-editor-pane");

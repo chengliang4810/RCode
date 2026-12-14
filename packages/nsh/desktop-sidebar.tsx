@@ -123,9 +123,6 @@ import {
   DesktopUnifiedTaskCardRow,
   type DesktopSidebarRowEnv,
 } from './desktop-sidebar-rows';
-import { NativeShimmerText } from './text-motion';
-import { createSessionTitleGeneratingSignal as createTitleGeneratingSignal } from './session-title-generation';
-import { requestSmartSessionTitle } from './session-title-actions';
 import { createSessionListMotion, SessionListAnimatedRow } from './session-list-motion';
 import {
   archiveDesktopSessions,
@@ -232,10 +229,6 @@ function buildDesktopExportFilename(sessionTitle?: string | null): string {
   return `${safe || 'session'}-${new Date().toISOString().split('T')[0]}.md`;
 }
 
-function createSessionTitleGeneratingSignal(session: () => Session) {
-  return createTitleGeneratingSignal(() => session().metadata);
-}
-
 const normalizePath = (value: string) => value.replace(/\\/g, '/').replace(/\/+$/, '') || '/';
 
 function formatShortPath(directory: string): string {
@@ -287,9 +280,10 @@ export function formatDesktopRunElapsed(elapsedMs: number): string {
   return remMinutes > 0 ? `${hours}h${remMinutes}m` : `${hours}h`;
 }
 
-/** Tick every second under 1 minute, then every 15 seconds (matching Electron). */
+/** Wake at the next displayed boundary, including a row mounted mid-minute. */
 export function desktopRunElapsedRefreshMs(elapsedMs: number): number {
-  return elapsedMs < 60_000 ? 1_000 : 15_000;
+  const unit = elapsedMs < 60_000 ? 1_000 : 60_000;
+  return Math.max(1, unit - elapsedMs % unit);
 }
 
 /** Formats Line 3 branch footer matching Electron (branch name only, never appending `· folder`). */
@@ -773,9 +767,7 @@ function DesktopTaskRunElapsed(props: {
       setSt('now', current);
       if (!isRunning) return;
       const elapsed = Math.max(0, current - start);
-      const step = desktopRunElapsedRefreshMs(elapsed);
-      const delay = step === 1_000 ? Math.max(100, 1_000 - (elapsed % 1_000)) : step;
-      timer.schedule(tick, delay);
+      timer.schedule(tick, desktopRunElapsedRefreshMs(elapsed));
     };
     tick();
   });
@@ -791,7 +783,7 @@ function DesktopTaskRunElapsed(props: {
   return (
     <View
       testID="desktop-task-running-elapsed"
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 }}
+      style={{ width: 110, maxWidth: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}
     >
       <DesktopBusyRing size={10} color={props.color()} active={spinning()} />
       <Text
@@ -800,7 +792,10 @@ function DesktopTaskRunElapsed(props: {
           fontWeight: '500',
           color: props.color(),
           fontVariant: ['tabular-nums'],
-          flexShrink: 0,
+          flexShrink: 1,
+          minWidth: 0,
+          numberOfLines: 1,
+          textOverflow: 'ellipsis',
         }}
       >
         {label()}
@@ -933,7 +928,6 @@ export function buildDesktopSlotBadgeMaskStyle(input: {
   });
 }
 
-const DESKTOP_FOOTER_ICON_STROKE = 1.5;
 
 export type DesktopConnectedDevice = {
   id: string;
@@ -1010,7 +1004,6 @@ function DesktopFooterIconButton(props: {
       <Icon
         name={props.icon}
         size={props.size ?? 16}
-        strokeWidth={DESKTOP_FOOTER_ICON_STROKE}
         color={desktopFooterIconColor(props.active() || st.hovered())}
       />
     </Button>
@@ -1122,7 +1115,6 @@ function DesktopDeviceConnectionsButton() {
           <Icon
             name="devices-connected"
             size={18}
-            strokeWidth={DESKTOP_FOOTER_ICON_STROKE}
             color={desktopFooterIconColor(st.open() || st.hovered())}
           />
         </View>
@@ -1158,7 +1150,6 @@ function DesktopDeviceConnectionsButton() {
                   <Icon
                     name="devices-connected"
                     size={56}
-                    strokeWidth={1.3}
                     color={desktopColorWithAlpha(p().mutedForeground, 0.45)}
                   />
                 </View>
@@ -1187,7 +1178,6 @@ function DesktopDeviceConnectionsButton() {
                       <Icon
                         name={desktopConnectedDeviceIcon(device().devicePlatform)}
                         size={20}
-                        strokeWidth={DESKTOP_FOOTER_ICON_STROKE}
                         color={p().mutedForeground}
                       />
                     </View>
@@ -1215,7 +1205,7 @@ function DesktopDeviceConnectionsButton() {
             activeStyle={DESKTOP_BUTTON_ACTIVE_STYLE}
             onPress={openAddDevice}
           >
-            <Icon name="add" size={14} strokeWidth={DESKTOP_FOOTER_ICON_STROKE} color={p().foreground} />
+            <Icon name="add" size={14} color={p().foreground} />
             <Text style={{ fontSize: 12, fontWeight: '500', color: p().foreground }}>
               {t('settings.remoteInstances.clientAuth.actions.addDevice')}
             </Text>
@@ -1322,7 +1312,6 @@ function DesktopSidebarUpdateButton() {
           <Icon
             name="restart"
             size={15}
-            strokeWidth={DESKTOP_FOOTER_ICON_STROKE}
             color={p().foreground}
           />
         </If>
@@ -1330,7 +1319,6 @@ function DesktopSidebarUpdateButton() {
           <Icon
             name="download"
             size={15}
-            strokeWidth={DESKTOP_FOOTER_ICON_STROKE}
             color={failed() ? p().error : p().foreground}
           />
         </If>
@@ -1410,7 +1398,6 @@ export function DesktopSidebar(props: {
   const attentionStore = () => resolveActiveProjectsAttention();
   const alive = createActive(() => true, false);
   const hostLane = createDesktopHostLane(alive);
-  const pendingSmartTitles = createKeySet<string>();
   const syncingSessionIds = createKeySet<string>();
   const treeSession = signal<Session | null>(null);
   const cloning = new Set<string>();
@@ -3040,14 +3027,8 @@ export function DesktopSidebar(props: {
     await run(() => work(lane));
   }
 
-  const smartTitleKey = (lane: ScopeLane, sessionID: string) => JSON.stringify([lane.scope?.hostID, lane.scope?.lease, lane.generation, sessionID]);
-  const isSmartTitlePending = (sessionID: string) => {
-    const lane = hostLane.lane();
-    return !!lane && pendingSmartTitles.has(smartTitleKey(lane, sessionID));
-  };
-
   async function commitRename(session: Session) {
-    if (desktopState.renamingSessionId() !== session.id || isSmartTitlePending(session.id)) return;
+    if (desktopState.renamingSessionId() !== session.id) return;
     const nextTitle = desktopState.renameDraft().trim();
     desktopState.renamingSessionId.set(null);
     if (!nextTitle || nextTitle === session.title) return;
@@ -3062,23 +3043,6 @@ export function DesktopSidebar(props: {
         desktopState.activeChat.set({ ...cur, title: nextTitle });
       }
     });
-  }
-
-  async function smartRename(session: Session) {
-    if (desktopState.renamingSessionId() !== session.id) return;
-    const lane = hostLane.lane();
-    if (!lane?.current()) return;
-    const key = smartTitleKey(lane, session.id);
-    if (pendingSmartTitles.peekHas(key)) return;
-    pendingSmartTitles.add(key);
-    try {
-      await run(async () => {
-        await requestSmartSessionTitle(lane.request, session);
-        if (lane.current() && desktopState.renamingSessionId() === session.id) desktopState.renamingSessionId.set(null);
-      }, { current: lane.current });
-    } finally {
-      pendingSmartTitles.delete(key);
-    }
   }
 
   function resolveProjectForSession(session: Session): Project | undefined {
@@ -3641,20 +3605,17 @@ export function DesktopSidebar(props: {
   });
 
   function DesktopInlineRenameInput(renameProps: { session: () => Session; fullWidth?: boolean }) {
-    const pending = () => isSmartTitlePending(renameProps.session().id);
-    const smartTitleLabel = () => t('sessions.sidebar.session.rename.smartTitle');
     return (
       <View style={{ ...(renameProps.fullWidth ? { width: '100%' } : { flex: 1 }), minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
         <Input
           testID="desktop-session-rename-input"
           value={desktopState.renameDraft()}
           onChange={e => desktopState.renameDraft.set(e.value)}
-          disabled={pending()}
           onSubmit={() => { void commitRename(renameProps.session()); }}
           onBlur={() => { void commitRename(renameProps.session()); }}
           captureKeys={['escape']}
           onKeyDown={e => {
-            if (e.key === 'Escape' && !pending()) {
+            if (e.key === 'Escape') {
               desktopState.renamingSessionId.set(null);
               desktopState.renameDraft.set('');
             }
@@ -3673,23 +3634,6 @@ export function DesktopSidebar(props: {
             color: p().foreground,
           }}
         />
-        <View
-          testID="desktop-session-smart-title"
-          role="button"
-          accessible
-          focusable={false}
-          disabled={pending()}
-          accessibilityLabel={smartTitleLabel()}
-          accessibilityState={{ disabled: pending() }}
-          tooltip={smartTitleLabel()}
-          style={desktopIconButtonStyle('ghost', 'sm')}
-          hoverStyle={desktopButtonHoverStyle('ghost')}
-          onPress={() => { void smartRename(renameProps.session()); }}
-        >
-          <If when={pending()} else={<Icon name="pencil-ai" size={16} color={p().foreground} />}>
-            <DesktopSpinner size={14} />
-          </If>
-        </View>
       </View>
     );
   }
@@ -3900,7 +3844,6 @@ export function DesktopSidebar(props: {
     const isActive = computed(() => activeEntityFlags.has(localSessionEntityKey(sessionId())));
     const isRenaming = computed(() => renamingSessionFlags.has(sessionId()));
     const pinned = computed(() => pinnedEntityFlags.has(localSessionEntityKey(sessionId())));
-    const isTitleGenerating = createSessionTitleGeneratingSignal(rowProps.session);
     const slot = computed(() => (desktopModHintsVisible() ? desktopSessionSlotNumber(sessionId(), desktopVisibleSessionSlots()) : null));
     const project = computed(() => resolveProjectForSession(rowProps.session()));
     const projectLabel = computed(() => resolveProjectLabelForSession(rowProps.session(), project()));
@@ -3961,6 +3904,7 @@ export function DesktopSidebar(props: {
               role="button"
               accessible
               focusable
+              accessibilityState={{ selected: isActive() }}
               testID={`desktop-settled-session-${sessionId()}`}
               style={{
                 flex: 1,
@@ -3979,11 +3923,7 @@ export function DesktopSidebar(props: {
               <View style={{ width: 14, height: 14, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
                 <DesktopProjectBadgeIcon project={project} size={14} />
               </View>
-              <NativeShimmerText
-                active={isTitleGenerating()}
-                text={rowProps.session().title || t('sessions.switcher.draftTitle')}
-                shimmerBaseColor={p().sidebarMutedForeground}
-                highlightColor={p().sidebarInk}
+              <Text
                 style={{
                   flex: 1,
                   minWidth: 0,
@@ -3992,15 +3932,14 @@ export function DesktopSidebar(props: {
                   color: titleColor(),
                   numberOfLines: 1,
                   textOverflow: 'ellipsis',
-                }}
-              />
+                }}>{rowProps.session().title || t('sessions.switcher.draftTitle')}</Text>
               <If when={desktopSupportsHoverActionMask() || (!showHoverActions() && slot() === null)}>
                 <View
                   style={{
                     flexShrink: 0,
                     flexDirection: 'row',
                     alignItems: 'center',
-                    opacity: hovered() || slot() !== null ? 0 : 1,
+                    opacity: showHoverActions() || slot() !== null ? 0 : 1,
                     transitionDuration: '0ms',
                   }}
                 >

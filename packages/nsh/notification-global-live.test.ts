@@ -3,7 +3,7 @@ import { runtimeEventFrom, type RuntimeEvent, type Row } from './model';
 import { notificationGlobalAuthority } from './notification-global-live';
 
 const parsed = (type: string, data: Row, id?: string) => runtimeEventFrom({ key: 'global', data: JSON.stringify({ payload: { type, data, ...(id ? { id } : {}), location: { directory: '/project' } } }) })!;
-const goal = { id: 'goal-a', objective: 'private objective', status: 'complete', reason: 'private reason', rounds: 1, maxRounds: 50, boot: 'boot-a', updatedAt: 10 };
+const goal = { id: 'goal-a', objective: 'private objective', status: 'complete', reason: 'private reason', rounds: 1, activeMs: 0, boot: 'boot-a', updatedAt: 10 };
 
 const created = (sessionID: string, id: string) => parsed('form.created', {
   sessionID, form: { sessionID, id, metadata: { kind: 'question' }, fields: [{ key: 'q1', type: 'text', description: 'Private' }] },

@@ -23,6 +23,7 @@ import * as projectSettings from './project-settings';
 import * as projectCore from './settings-projects-core';
 import * as voiceModels from './settings-voice-models-core';
 import * as providerRemoval from './settings-provider-removal';
+import * as providerConfig from './settings-provider-config';
 import * as modelDraft from './settings-model-draft';
 import * as providerProtocols from './shared/contracts/custom-provider-protocol';
 
@@ -37,7 +38,7 @@ type Operation = ReturnType<typeof import('./state').captureHostOperation>;
  * captureHostOperation declaration. Inert JSX observes props; it is not an NSH
  * engine, UIKit renderer, lifecycle bridge, microphone or real Host. */
 async function fixture(options: { covered?: boolean; rootToken?: boolean; legacy?: boolean; throughSettingsPage?: boolean; initialTokenGap?: boolean;
-  surface?: 'collection' | 'git' | 'projects' | 'downloads' | 'archive' | 'providers'; props?: Record<string, unknown>;
+  surface?: 'collection' | 'projects' | 'downloads' | 'archive' | 'providers'; props?: Record<string, unknown>;
   respond?: (path: string, method: string, body: unknown) => Promise<unknown>;
 } = {}) {
   let observer: (() => void) | null = null;
@@ -135,8 +136,8 @@ async function fixture(options: { covered?: boolean; rootToken?: boolean; legacy
     
     './settings-providers': { SettingsProviders: 'SettingsProviders' },
     './settings-provider-removal': providerRemoval, './shared/contracts/custom-provider-protocol': providerProtocols,
-    './settings-model-draft': modelDraft,
-    './settings-collections': { SettingsCollection: 'SettingsCollection' }, './settings-git': { SettingsGit: 'SettingsGit' },
+    './settings-model-draft': modelDraft, './settings-provider-config': providerConfig, './settings-provider-file': { saveProviderFile: async () => 'cancelled' },
+    './settings-collections': { SettingsCollection: 'SettingsCollection' },
     './usage-insights': { UsageInsightsPage: 'UsageInsightsPage' }, './settings-archive': { SettingsArchive: 'SettingsArchive' },
     './settings-magic-prompts': { SettingsMagicPrompts: 'SettingsMagicPrompts' }, './settings-projects': { SettingsProjectsPage: 'SettingsProjectsPage' },
     './settings-voice-schema': { speechDefaults },
@@ -144,14 +145,13 @@ async function fixture(options: { covered?: boolean; rootToken?: boolean; legacy
     './notification-settings': { SettingsNotifications: 'SettingsNotifications' },
     './settings-retention': { SettingsSessionRetentionSection: 'SettingsSessionRetentionSection' },
     './settings-voice-models': { SettingsVoiceModels: 'SettingsVoiceModels' }, './settings-voice-test': { SettingsVoiceTests: 'SettingsVoiceTests' },
-    './settings-target': { SettingsTarget: 'SettingsTarget' }, './settings-defaults': { SettingsDefaults: 'SettingsDefaults' },
-    './settings-sessions': { SettingsSessions: 'SettingsSessions' },
-    './settings-preferences': { SettingsPreferences: 'SettingsPreferences' }, './settings-about': { SettingsAbout: 'SettingsAbout' },
+    './settings-target': { SettingsTarget: 'SettingsTarget' },
+    './settings-about': { SettingsAbout: 'SettingsAbout' },
     './settings-general': { SettingsGeneral: 'SettingsGeneral' }, './settings-mcp-servers': { SettingsMcpServers: 'SettingsMcpServers' },
     './outer-header': { OuterHeader: 'OuterHeader', createOuterHeaderCollapse: () => ({ progress: () => 0, onScroll() {} }), outerHeaderOverlap: (height: number) => ({ marginTop: -height }) },
     './outer-header-core': { outerHeaderHeight: () => 62, outerHeaderContentTop: () => 86 },
     './confirm-dialog': { showNativeConfirm: async () => ({ action: 'confirm' }) },
-    './provider-logo': { NativeProviderLogo: 'NativeProviderLogo' },
+    './provider-logo': { NativeProviderLogo: 'NativeProviderLogo', providerLogoIDs: ['openai', 'deepseek'] },
     './chat-identity': { NativeModelLogo: 'NativeModelLogo' },
     './settings-entries': { SETTINGS_ENTRIES: [], normalizeSettingsPage: (p: string) => p },
     './desktop-theme': {
@@ -221,7 +221,7 @@ async function fixture(options: { covered?: boolean; rootToken?: boolean; legacy
     const module = evaluate<Record<string, (props: Record<string, unknown>) => Node>>('settings-basics.tsx');
     basics = module.SettingsBasics; modules['./settings-basics'] = module;
   }
-  const surfaces = { collection: ['settings-collections.tsx', 'SettingsCollection'], git: ['settings-git.tsx', 'SettingsGit'], projects: ['settings-projects.tsx', 'SettingsProjects'], downloads: ['settings-voice-models.tsx', 'SettingsVoiceModels'], archive: ['settings-archive.tsx', 'SettingsArchive'], providers: ['settings-providers.tsx', 'SettingsProviders'] } as const;
+  const surfaces = { collection: ['settings-collections.tsx', 'SettingsCollection'], projects: ['settings-projects.tsx', 'SettingsProjects'], downloads: ['settings-voice-models.tsx', 'SettingsVoiceModels'], archive: ['settings-archive.tsx', 'SettingsArchive'], providers: ['settings-providers.tsx', 'SettingsProviders'] } as const;
   const [filename, exportName] = options.throughSettingsPage ? ['settings.tsx', 'SettingsPage'] : options.surface ? surfaces[options.surface] : ['settings-basics.tsx', 'SettingsBasics'];
   const page = evaluate<Record<string, (props: Record<string, unknown>) => Node>>(filename)[exportName];
   const tree = page({ page: 'voice', ...options.props, get active() { return active(); }, current: () => ready() && foreground(), get operationToken() { return options.rootToken ? token() : undefined; }, onOpen() {}, onBack() {} });
@@ -404,8 +404,8 @@ describe('persistent Settings page operation recovery (pure production callbacks
   it.each([true, false])('an unknown custom Provider create cannot allocate a second instance after resume and Save retry; same stable identity=%s', async sameIdentity => {
     const reply = deferred<unknown>(); let created = false, providerId = '';
     const page = await fixture({ surface: 'providers', props: { page: 'providers', create: true, directory: '/actual/worktree' }, respond: async (path, method, body) => {
-      if (method === 'POST') { expect(path).toBe('/api/config/providers/custom'); expect(Object.keys(body as object).sort()).toEqual(['apiKey', 'config', 'directory', 'providerId']); providerId = String((body as { providerId: unknown }).providerId); expect(typeof (body as { providerId: unknown }).providerId).toBe('string'); expect(providerId.length).toBeGreaterThan(0); created = true; return reply.promise; }
-      expect(path).toBe('/api/config/catalog/providers?directory=%2Factual%2Fworktree');
+      if (method === 'POST') { expect(path).toBe('/api/config/providers/custom'); expect(Object.keys(body as object).sort()).toEqual(['apiKey', 'config', 'providerId']); providerId = String((body as { providerId: unknown }).providerId); expect(typeof (body as { providerId: unknown }).providerId).toBe('string'); expect(providerId.length).toBeGreaterThan(0); created = true; return reply.promise; }
+      expect(path).toBe('/api/config/catalog/providers');
       return { schemaVersion: 1, providers: created ? [{ id: sameIdentity ? providerId : 'different-server-id', name: 'Provider Name', models: {} }] : [] };
     } });
     const change = (title: string, value: string) => {

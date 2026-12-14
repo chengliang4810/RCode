@@ -85,9 +85,7 @@ import { language, t } from './i18n';
 import { createQuery, createTimeout } from './kit';
 import { createLazyComponent } from './lazy-component';
 import { nameOf, record, text, type ChatTarget, type Project, type Row, type Session } from './model';
-import { createSessionTitleGeneratingSignal } from './session-title-generation';
 import { app, refresh } from './state';
-import { NativeShimmerText } from './text-motion';
 import { createNativeContactDateFormatter } from './transcript-time-core';
 
 const LazyDesktopChat = createLazyComponent<DesktopChatProps>(() =>
@@ -688,7 +686,6 @@ export function DesktopMiniChatSurface(props: MiniChatSurfaceProps) {
     });
   });
 
-  const generating = createSessionTitleGeneratingSignal(() => catalogSession()?.metadata);
   const headerTitle = computed(() => {
     const current = view();
     if (current.mode === 'draft') return t('miniChat.header.newSession');
@@ -808,7 +805,6 @@ export function DesktopMiniChatSurface(props: MiniChatSurfaceProps) {
               <MiniChatSessionSwitcher
                 windowId={winId}
                 title={headerTitle}
-                generating={generating}
                 directory={directory}
                 session={activeSession}
                 projectId={() => {
@@ -874,7 +870,6 @@ const headerButtonStyle = () => ({
 function MiniChatSessionSwitcher(props: {
   windowId: string;
   title: () => string;
-  generating: () => boolean;
   directory: () => string;
   session: () => Session | null;
   projectId: () => string | null;
@@ -997,12 +992,8 @@ function MiniChatSessionSwitcher(props: {
           hoverStyle={desktopGlassToolbarCapsuleHoverStyle(open())}
           activeStyle={desktopGlassToolbarCapsuleActiveStyle()}
         >
-          <NativeShimmerText
+          <Text
             testID="desktop-mini-chat-title"
-            active={props.generating()}
-            text={props.title()}
-            shimmerBaseColor={p().mutedForeground}
-            highlightColor={p().foreground}
             style={{
               fontSize: 13,
               lineHeight: 16,
@@ -1011,8 +1002,7 @@ function MiniChatSessionSwitcher(props: {
               minWidth: 0,
               numberOfLines: 1,
               textOverflow: 'ellipsis',
-            }}
-          />
+            }}>{props.title()}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
             <Text style={{ fontSize: 10.5, lineHeight: 13, color: p().mutedForeground, flexShrink: 1, numberOfLines: 1, textOverflow: 'ellipsis' }}>
               {subtitle().project}

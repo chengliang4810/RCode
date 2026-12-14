@@ -529,7 +529,7 @@ function DesktopTourPairingPanel(props: {
                 {st.error()}
               </Text>
               <DesktopTourGhostCta
-                label={t('chat.questionDelegate.retry')}
+                label={t('common.actionRetry')}
                 icon="refresh"
                 bordered
                 onPress={() => setSt('refreshNonce', st.refreshNonce() + 1)}

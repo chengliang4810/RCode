@@ -40,6 +40,33 @@ export function stageWindowsInput(env, args = []) {
   function inject(file, anchor, code) {
     replace(file, anchor, code + '\n' + anchor);
   }
+  // Keep Win32 hit testing, Snap Layouts and native hover states on the same grid as the toolbar.
+  const sprite = readFileSync(path.join(desktop, '../shared/components/icon/sprite.ts'), 'utf8');
+  const palette = readFileSync(path.join(desktop, '../desktop-theme.ts'), 'utf8');
+  const inks = ['LIGHT', 'DARK'].map(mode => {
+    const color = palette.split(`export const ELECTRON_${mode}_PALETTE:`)[1]?.split('});')[0].match(/mutedForeground: '(#[0-9a-f]{6})'/i)?.[1];
+    if (!color) throw new Error(`Missing desktop ${mode} mutedForeground`);
+    return color;
+  });
+  const icons = ['subtract', 'checkbox-blank', 'file-copy', 'close'].map(name => {
+    const body = sprite.split('"' + name + '": `')[1]?.split('`')[0];
+    if (!body) throw new Error(`Missing caption sprite: ${name}`);
+    return [...inks, '#ffffff'].map(color => `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`);
+  });
+  replace('chrome.rs', 'const BUTTON_WIDTH: f32 = 46.0;', `const BUTTON_WIDTH: f32 = 34.0;
+const CAPTION_SIZE: f32 = 16.0;
+const CAPTION_SVGS: [[&str; 3]; 4] = ${JSON.stringify(icons)};`);
+  replace('chrome.rs', 'use windows_numerics::Vector2;', '');
+  inject('image.rs', '/// Draws an SVG, its longest side `longest` pixels, as premultiplied BGRA.',
+    'pub(crate) fn caption_svg(bytes: &[u8], side: u32) -> Option<Arc<Frame>> { decode_svg(bytes, side).ok().map(|p| p.frame) }');
+  const chrome = readFileSync(path.join(src, 'chrome.rs'), 'utf8').replaceAll('\r\n', '\n');
+  const start = chrome.indexOf('    // Lines one device pixel wide, on pixel centers.');
+  const band = chrome.indexOf('    let (band_top, bottom, right) = caption_band(hwnd);', start);
+  const foreground = chrome.indexOf('        let foreground = if code == HTCLOSE && hovered', band);
+  const menus = chrome.indexOf('// --- Menus ', foreground);
+  if (!(start > 0 && band > start && foreground > band && menus > foreground)) throw new Error('Review NSH Win32 caption rendering');
+  replace('chrome.rs', chrome.slice(start, menus), chrome.slice(band, foreground) + readFileSync(path.join(here, 'caption.rs.inc'), 'utf8'));
+  replace('chrome.rs', '800.0 - 138.0', '800.0 - 3.0 * BUTTON_WIDTH');
   // Preserve the unversioned test dependencies outside the staged workspace.
   for (const dep of ['nsh-engine', 'nsh-testing']) {
     replace('Cargo.toml', `path = "../${dep}"`, dependency

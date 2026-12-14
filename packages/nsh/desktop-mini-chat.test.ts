@@ -182,7 +182,6 @@ function load() {
     },
     './lazy-component': { createLazyComponent: () => 'Lazy' },
     './text-motion': { NativeShimmerText: 'NativeShimmerText' },
-    './session-title-generation': { createSessionTitleGeneratingSignal: () => () => false },
     './transcript-time-core': { createNativeContactDateFormatter: () => () => 'today' },
     './state': {
       app: {

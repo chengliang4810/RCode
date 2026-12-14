@@ -39,6 +39,22 @@ describe('shared ModelPicker & ChatModels controlled mode', () => {
     expect(result.status, result.stdout + result.stderr).toBe(0);
   }
 
+  it('shares a single row between the model and a long custom effort in a narrow picker', () => {
+    run([
+      'await app.setViewport(320, 720);',
+      'await app.waitFor("id:narrow >> text:Second");',
+      'const row = app.layout("id:narrow");',
+      'const model = app.layout("id:narrow >> text:Second");',
+      'const effort = app.layout("id:narrow >> text:Extended-reasoning-high-for-long-running-work");',
+      'expect(row.height).toBe(app.layout("id:regular").height);',
+      'expect(model.width).toBeGreaterThan(0);',
+      'expect(effort.width).toBeGreaterThan(0);',
+      'expect(effort.y).toBe(model.y);',
+      'expect(effort.x).toBeGreaterThan(model.x + model.width);',
+      'expect(effort.x + effort.width).toBeLessThan(row.x + row.width);',
+    ]);
+  }, 75_000);
+
   it('controlled mode loads only preferences, hides variants, clears selection and skips Tab agent cycling', () => {
     run([
       'await app.press("id:summary");',
@@ -74,13 +90,13 @@ describe('shared ModelPicker & ChatModels controlled mode', () => {
   }, 75_000);
 
   it('all settings and editor model selectors delegate to the shared ModelPicker and keep thinking variants enabled except Summary AI', () => {
-    for (const file of ['settings-defaults.tsx', 'settings-projects.tsx', 'settings-basics.tsx', 'features-model-picker.tsx']) {
+    for (const file of ['settings-basics.tsx', 'features-model-picker.tsx']) {
       const content = readFileSync(path.join(directory, file), 'utf8');
       expect(content, file).toContain("from './model-picker'");
       expect(content, file).toContain('<ModelPicker');
       expect(content, `${file} must not disable showVariants globally`).not.toContain('showVariants={false}');
     }
-    expect(readFileSync(path.join(directory, 'settings-defaults.tsx'), 'utf8')).toContain('showVariants={!isSummary}');
+    expect(readFileSync(path.join(directory, 'settings-projects.tsx'), 'utf8')).not.toContain('<ModelPicker');
     const pickerSource = readFileSync(path.join(directory, 'model-picker.tsx'), 'utf8');
     expect(pickerSource).toContain("from './chat-models'");
     expect(pickerSource).toContain('<ChatModels');

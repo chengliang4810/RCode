@@ -20,7 +20,6 @@ function SettingsOuterTestApp() {
   return <If when={boot.mounted()}><View class="flex-1"><View class="gap-2 p-2">
     <View class="flex-row gap-2">
       <Button testID="fixture-skills" disabled={!boot.active()} onPress={() => callbacks.onOpen({ page: 'skills.installed' })}><Text>Skills</Text></Button>
-      <Button testID="fixture-appearance" disabled={!boot.active()} onPress={() => callbacks.onOpen({ page: 'appearance' })}><Text>Appearance</Text></Button>
       <Button testID="fixture-archive" disabled={!boot.active()} onPress={() => callbacks.onOpen({ page: 'archived-sessions' })}><Text>Archived sessions</Text></Button>
     </View>
     <Button testID="settings-project-fixture-open" disabled={!boot.active()} onPress={() => callbacks.onOpen({ page: 'projects' })}><Text>Open project settings</Text></Button>

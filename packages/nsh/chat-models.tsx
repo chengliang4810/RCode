@@ -790,19 +790,19 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
         message: t('common.loading'),
       };
     }
-    if (blockingError()) return { kind: 'unavailable' as const, alert: true, testID: 'model-picker-error', message: t('chat.modelControls.loadFailed'), actionLabel: t('chat.questionDelegate.retry'), actionIcon: 'refresh' as const, actionTestID: 'model-picker-retry', actionDisabled: loading() || pending(), onAction: () => { void retry(); } };
-    if (blockingCatalogEmpty()) { const add = (!!props.onOpenProviders || desktop); return { kind: 'empty' as const, testID: 'model-picker-empty', message: t('chat.modelControls.emptyCatalog'), actionLabel: t(add ? 'chat.modelControls.addNewProvider' : 'chat.questionDelegate.retry'), actionIcon: (add ? 'add' : 'refresh') as 'add' | 'refresh', actionTestID: add ? 'model-picker-open-providers' : 'model-picker-retry', actionDisabled: loading() || pending(), onAction: () => { if (add) { if (props.onOpenProviders) props.onOpenProviders(); else { props.onDone(); openProviders(); } } else void retry(); } }; }
+    if (blockingError()) return { kind: 'unavailable' as const, alert: true, testID: 'model-picker-error', message: t('chat.modelControls.loadFailed'), actionLabel: t('common.actionRetry'), actionIcon: 'refresh' as const, actionTestID: 'model-picker-retry', actionDisabled: loading() || pending(), onAction: () => { void retry(); } };
+    if (blockingCatalogEmpty()) { const add = (!!props.onOpenProviders || desktop); return { kind: 'empty' as const, testID: 'model-picker-empty', message: t('chat.modelControls.emptyCatalog'), actionLabel: t(add ? 'chat.modelControls.addNewProvider' : 'common.actionRetry'), actionIcon: (add ? 'add' : 'refresh') as 'add' | 'refresh', actionTestID: add ? 'model-picker-open-providers' : 'model-picker-retry', actionDisabled: loading() || pending(), onAction: () => { if (add) { if (props.onOpenProviders) props.onOpenProviders(); else { props.onDone(); openProviders(); } } else void retry(); } }; }
     return searchEmpty() ? { kind: 'search' as const, testID: 'model-picker-search-empty', message: t('chat.modelControls.noProvidersOrModelsFound'), actionLabel: t('chat.modelControls.clearSearch'), actionIcon: 'close' as const, actionTestID: 'model-picker-clear-search', onAction: () => { if (current()) updateSearch(''); } } : null;
   };
   const sectionID = (r: PickerRow) => r.section === 'favorite' ? 'model-favorites' : r.section === 'recent' ? 'model-recents' : r.section === 'provider' ? `model-provider-group-${r.providerID}` : undefined;
-  const railButton = (id: string | null, label: string) => {
+  const railButton = (id: string | null, label: string, logo?: () => string) => {
     const sel = () => !hasQuery() && activeProvider() === id;
     return <Button testID={id === null ? 'model-rail-all' : `model-provider-${id}`} ref={n => { if (n) railRefs.set(id, n); else railRefs.delete(id); }}
       class={desktop ? undefined : `h-11 w-11 items-center justify-center rounded-xl ${sel() ? 'bg-secondary' : 'active:bg-accent'}`}
       style={desktop ? { width: 30, height: 30, borderRadius: 9, borderWidth: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: sel() ? desktopGlassActiveFill() : 'transparent', ...desktopRowInstantStyle } : undefined}
       hoverStyle={desktop ? { backgroundColor: sel() ? desktopGlassActiveFill() : desktopGlassHoverFill() } : undefined}
       accessibilityLabel={label} selected={sel()} disabled={hasQuery()} onPress={() => jumpToProvider(id)}>
-      {id === null ? <Icon name="list-unordered" size={16} /> : <NativeProviderLogo providerID={id} size={16} />}
+      {id === null ? <Icon name="list-unordered" size={16} /> : <NativeProviderLogo providerID={logo?.() || (id.startsWith('custom-') ? label : id)} size={16} />}
     </Button>;
   };
   const renderModel = (row: () => PickerRow) => {
@@ -939,7 +939,7 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
   };
 
   const content = <View class={desktop ? 'flex-1' : 'flex-1 gap-3'} style={props.sheet?.native ? { paddingTop: 12 } : undefined}>
-    <NativeToast testID="model-picker-error" active={current()} message={!!loadError() && !blockingError() ? { kind: 'error', title: t('chat.modelControls.loadFailed'), action: loading() || pending() ? undefined : { label: t('chat.questionDelegate.retry'), onPress: () => { void retry(); } } } : null} />
+    <NativeToast testID="model-picker-error" active={current()} message={!!loadError() && !blockingError() ? { kind: 'error', title: t('chat.modelControls.loadFailed'), action: loading() || pending() ? undefined : { label: t('common.actionRetry'), onPress: () => { void retry(); } } } : null} />
     <If when={props.embedded}><NativeModelPickerHandle sheet={props.sheet} /></If>
     <If when={variantTarget()}><NativeModelVariantHeader entry={variantTarget()!} onBack={() => variantTarget.set(null)} onClose={props.onDone} /></If>
     <If when={(!variantTarget() && !blockingEmpty()) || (partial())}>
@@ -956,7 +956,7 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
       <If when={showingModels() && groups().length > 0 && !searchEmpty()}>
         <Scroll class={desktop ? 'w-10 shrink-0' : 'w-11 shrink-0'} contentClass={desktop ? 'items-center gap-1' : 'gap-1'} contentStyle={desktop ? { paddingVertical: 6, paddingHorizontal: 5, paddingBottom: bottomPad() } : { paddingBottom: bottomPad() }} scrollbar={false} accessibilityLabel={t('chat.modelControls.provider')} style={desktop ? { opacity: hasQuery() ? 0.4 : 1, borderRightWidth: 0.5, borderRightColor: desktopGlassDividerColor() } : { opacity: hasQuery() ? 0.4 : 1 }}>
           {railButton(null, t('chat.modelControls.modeValue.all'))}
-          <Each of={groups()}>{g => railButton(g().providerID, text(g().provider.name) || g().providerID)}</Each>
+          <Each of={groups()}>{g => railButton(g().providerID, text(g().provider.name) || g().providerID, () => text(g().provider.logo))}</Each>
         </Scroll>
       </If>
       <Scroll testID="model-results" ref={n => { modelScroll = n; }} class="flex-1" contentClass={blockingEmpty() || searchEmpty() || initialLoading() ? 'grow justify-center' : desktop ? 'p-1 gap-0.5' : 'gap-2'} contentStyle={{ paddingBottom: bottomPad() }} keyboardShouldPersistTaps="handled" onScroll={onModelScroll} onScrollDragStart={() => { railPin = undefined; }}>

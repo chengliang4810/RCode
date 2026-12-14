@@ -153,7 +153,7 @@ export function Chat(props: ChatPageProps) {
         title: t(kind === 'unknown' ? 'chat.chatInput.toast.queueOperationStatusUnknown' : 'chat.chatInput.toast.queueOperationFailed'),
         ...(kind === 'unknown' && edit ? {
           action: {
-            label: t('chat.questionDelegate.retry'),
+            label: t('common.actionRetry'),
             onPress: () => { void chat.editInbox(edit.id).then(ok => { if (ok) focusQueueDraft(); }); },
           },
         } : {}),
@@ -604,7 +604,7 @@ export function Chat(props: ChatPageProps) {
         <If when={pageUi.forkStage()}>{stage => <NativeForkProgress stage={stage} current={liveChat} />}</If>
         {/* Failed prompts are retried from their message; this only covers pending input without one (queue, commands). */}
         <If when={!readOnlyPrompt() && !chat.sending() && !firstAdmissionPending() && !dispatch.failedSend() && ((!!chat.pendingSend() && !uncertainGoal()) || ['unconfirmed', 'error'].includes(dispatch.admissionState()))}>
-          <Button testID="chat-send-retry" class={appClass.quiet} disabled={chat.sending() || dispatch.admissionState() === 'sending'} onPress={() => { if (!readOnlyPrompt()) { if (dispatch.admission && dispatch.admissionState() !== 'complete') void dispatch.admission.run(); else void chat.retrySend(); } }}><Text class="text-foreground">{t('chat.questionDelegate.retry')}</Text></Button>
+          <Button testID="chat-send-retry" class={appClass.quiet} disabled={chat.sending() || dispatch.admissionState() === 'sending'} onPress={() => { if (!readOnlyPrompt()) { if (dispatch.admission && dispatch.admissionState() !== 'complete') void dispatch.admission.run(); else void chat.retrySend(); } }}><Text class="text-foreground">{t('common.actionRetry')}</Text></Button>
         </If>
 
         {/* Transcript area */}
@@ -696,7 +696,7 @@ export function Chat(props: ChatPageProps) {
         {/* Floating indicators & assistant header */}
         <If when={openingHistory()}><View testID="history-initial-loading" class="absolute inset-x-0 items-center" style={{ top: mode.headerBottom() + 8, zIndex: 2, pointerEvents: 'none' }}><NativeHistoryLoading active={statusCurrent()} /></View></If>
         <If when={!openingHistory() && scroll.historyLoadingVisible() && chat.olderLoading() && statusCurrent() && !overlays.resizedComposer() && !sessionSheet.modal() && !overlays.voiceOverlayVisible()}><NativeHistoryLoading topInset={mode.headerBottom()} active={statusCurrent()} /></If>
-        <If when={!!pageUi.focusState() && !['idle', 'loading', 'revealed', 'cancelled'].includes(pageUi.focusState()!.status)}><View class="px-3 py-2 gap-2"><Text testID="history-focus-status" class="text-sm text-muted-foreground">{t(pageUi.focusState()?.status === 'not-found' ? 'chat.history.focusMissing' : pageUi.focusState()?.status === 'hidden' ? 'chat.history.focusHidden' : 'commandPalette.error.messages')}</Text><If when={pageUi.focusState()?.status === 'error'}><Button testID="history-focus-retry" class={appClass.quiet} onPress={() => { void messageFocus.retry(); }}><Text class="text-foreground">{t('chat.questionDelegate.retry')}</Text></Button></If></View></If>
+        <If when={!!pageUi.focusState() && !['idle', 'loading', 'revealed', 'cancelled'].includes(pageUi.focusState()!.status)}><View class="px-3 py-2 gap-2"><Text testID="history-focus-status" class="text-sm text-muted-foreground">{t(pageUi.focusState()?.status === 'not-found' ? 'chat.history.focusMissing' : pageUi.focusState()?.status === 'hidden' ? 'chat.history.focusHidden' : 'commandPalette.error.messages')}</Text><If when={pageUi.focusState()?.status === 'error'}><Button testID="history-focus-retry" class={appClass.quiet} onPress={() => { void messageFocus.retry(); }}><Text class="text-foreground">{t('common.actionRetry')}</Text></Button></If></View></If>
         <If when={!session && !overlays.voiceOverlayVisible()}><AssistantConversationHeader bot={contactBot()} active={chat.active()} pauseAvatar={!!dispatch.contactFlight?.pending()} nativeBack={nativeBotBack} onBack={goBack} onOpenSettings={openSelection} /></If>
 
         {/* Composer dock (read-only / assistant / session) */}
@@ -706,7 +706,7 @@ export function Chat(props: ChatPageProps) {
             modelName={turnModelName}
             busy={chat.busy()}
             onStop={voice.stopReply}
-            onOpenSettings={() => { if (liveChat()) nav.push({ kind: 'settings', route: { page: 'chat', target: 'chat.subagent-read-only-banner' } }); }}
+            onOpenSettings={() => { if (liveChat()) nav.push({ kind: 'settings', route: { page: 'general', target: 'chat.subagent-read-only-banner' } }); }}
             accessories={<>
               <history.Indicator />
               <If when={!!backgroundWork}><NativeChatBackgroundWork directory={props.target.directory} work={backgroundWork!} active={liveChat()} expanded onOpenChat={t => { if (liveChat()) openChildChat(t); }} /></If>

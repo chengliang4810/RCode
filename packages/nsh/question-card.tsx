@@ -42,7 +42,7 @@ const Mark = (p: { selected: boolean; multiple: boolean }) => (
   <View class="shrink-0 items-center justify-center" style={{ width: 20, height: 20, borderRadius: p.multiple ? 6 : 10,
     backgroundColor: p.selected ? token('primary') : 'transparent', borderWidth: p.selected ? 0 : 1,
     borderColor: `color-mix(in srgb, ${token('muted-foreground')} 40%, transparent)` }}>
-    <If when={p.selected}><Icon name="check" size={12} strokeWidth={3} color={String(token('primary-foreground'))} /></If>
+    <If when={p.selected}><Icon name="check" size={12} color={String(token('primary-foreground'))} /></If>
   </View>
 );
 

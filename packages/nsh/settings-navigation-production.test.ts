@@ -11,6 +11,8 @@ import { nativeAgentEditor } from './settings-collections-core';
 import * as collectionsCore from './settings-collections-core';
 import * as collectionOperations from './settings-collection-operations';
 import * as collectionJSONC from './settings-collection-jsonc';
+import * as promptCommands from './prompt-commands';
+import * as magicState from './settings-magic-state';
 import * as settingsSearch from './settings-search-core';
 import * as settingsProtocol from './settings-protocol';
 import * as model from './model';
@@ -190,6 +192,9 @@ function collectionEditorCallbacks(fixture: ReturnType<typeof evaluateHost>, pag
     './i18n': { t: (key: string) => key }, './Icon': { Icon: 'Icon' }, './settings-protocol': settingsProtocol, './settings-collections-core': collectionsCore,
     './navigation-actions': { navigationIconActionClass: () => '' }, './error-notice': { NativeToast: 'NativeToast' },
     './navigation-inset': { androidNavigationHeaderTopInset: () => 0 },
+    './prompt-commands': promptCommands, './settings-magic-state': magicState,
+    './settings-system-command': { SystemCommandEditor: 'SystemCommandEditor' },
+    './settings-magic-prompts': { MagicPromptsEditor: 'MagicPromptsEditor' },
     './settings-collection-operations': collectionOperations, './settings-search-core': settingsSearch,
     './settings-collection-jsonc': collectionJSONC,
     './settings-collection-kv': { SettingsCollectionKV: 'SettingsCollectionKV' }, './settings-collection-picker': { SettingsCollectionPicker: 'SettingsCollectionPicker' },

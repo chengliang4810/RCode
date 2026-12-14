@@ -49,10 +49,6 @@ import { createProjectsLayout } from './projects-layout';
 import { createSessionListMotion, SessionListAnimatedRow } from './session-list-motion';
 import { applyCatalogLiveEvent, applySessionLiveEvent, applySessionMove, isSessionLiveUpdateEvent, readSessionArchiveEvent } from './session-catalog';
 import { sessionIndexOwner, sessionIndexReader } from './session-index-read';
-import { createSessionTitleGeneratingSignal } from './session-title-generation';
-import { putSessionTitleMetadata, requestSmartSessionTitle } from './session-title-actions';
-import { NativeShimmerText } from './text-motion';
-import { readSessionTitleGeneration } from './text-motion-model';
 import { createDebouncedCallback, createKeySet, createPullToRefresh, createRuntimeEvent, createScopeLane, createStore, createTimeout, type ScopeLane, type ScopeLaneRequest } from './kit';
 
 export interface ProjectsNavigation {
@@ -137,7 +133,7 @@ function sessionFrom(value: unknown, directory = ''): ProjectSession {
     ...(text(r.projectID) ? { projectID: text(r.projectID) } : {}), ...(r.metadata ? { metadata: record(r.metadata) } : {}), ...(Number(time.archived) > 0 ? { archivedAt: Number(time.archived) } : {}),
     ...(typeof time.settled === 'number' && Number.isFinite(time.settled) && time.settled > 0 ? { settledAt: time.settled } : {}),
     created: Number(time.created) || 0, changes: formatSessionChangeCounts(readSessionChangeSummary(r)) ?? undefined,
-    activity: Number(record(record(record(r.metadata).gcode).titleRefresh).activityUpdatedAt) || Number(time.updated) || Number(time.created) || 0,
+    activity: Number(time.updated) || Number(time.created) || 0,
   };
 }
 function orderSnapshot(payload: unknown): OrderSnapshot {
@@ -167,10 +163,6 @@ export function projectPathHint(path: string) {
   const clean = path.replace(/\\/g, '/').replace(/\/+$/, ''), parts = clean.split('/').filter(Boolean);
   return parts.length <= 1 ? clean : parts.length === 2 ? parts[0]! : parts.slice(-3, -1).join('/');
 }
-function sameTitleGeneration(a: ProjectSession, b: ProjectSession) {
-  const left = readSessionTitleGeneration(a.metadata), right = readSessionTitleGeneration(b.metadata);
-  return left.active === right.active && left.expiresAt === right.expiresAt;
-}
 function refreshRows(prev: ProjectSession[], next: ProjectSession[]) {
   const latest = new Map(next.map(r => [r.id, r])); let changed = false;
   const rows = prev.map(r => {
@@ -178,7 +170,7 @@ function refreshRows(prev: ProjectSession[], next: ProjectSession[]) {
     if (!v) return r;
     const prevAct = projectSessionActivity(r), nextAct = projectSessionActivity(v);
     if (v.updated < r.updated && nextAct <= prevAct) return r;
-    if (v.updated === r.updated && nextAct <= prevAct && v.title === r.title && sameTitleGeneration(v, r)) return r;
+    if (v.updated === r.updated && nextAct <= prevAct && v.title === r.title) return r;
     changed = true;
     return v;
   });
@@ -712,7 +704,6 @@ export function createProjectsController(active: () => boolean = () => true, tra
       }
       else if (kind === 'rename' && title?.trim()) {
         const trimmed = title.trim();
-        await putSessionTitleMetadata(req, row, { titleAuthority: { sessionID: row.id, title: trimmed, revision: `nsh-title-${Date.now()}-${Math.random().toString(36).slice(2)}`, source: 'manual' }, titleRefresh: { activityUpdatedAt: row.activity ?? row.updated, isGenerating: null, requestedAt: null, lastError: null, failedAt: null } });
         if (!valid()) return; await req(`/api/session/${encodeURIComponent(row.id)}`, 'PATCH', { title: trimmed }); if (!valid()) return;
         const rename = <T extends { id: string; title: string }>(rows: T[]) => rows.map(i => i.id === row.id ? { ...i, title: trimmed } : i);
         patchBuckets(rename); app.sessions.set(rename(app.sessions())); searchResults.set(rename(searchResults())); return true;
@@ -720,7 +711,6 @@ export function createProjectsController(active: () => boolean = () => true, tra
     });
   const loadBranches = (p: Project) => runLane(async (req, valid) => { const v = record(await req(`/api/git/branches?${query(p.path)}`)); if (!Array.isArray(v.all)) throw new Error('Invalid branch catalog'); if (valid()) branches.set(v.all.filter((b): b is string => typeof b === 'string')); });
   const loadRepository = (p: Project) => runLane(async (req, valid) => { const r = record(await req(`/api/git/check?${query(p.path)}`)); if (typeof r.isGitRepository !== 'boolean') throw new Error('Invalid repository status'); if (valid()) return r.isGitRepository; });
-  const smartTitle = (row: ProjectSession) => withPending(row.id, async (req, valid) => { await requestSmartSessionTitle(req, row); if (valid()) return true; });
   const syncMessages = (row: ProjectSession) => running().includes(row.id) ? Promise.resolve() : withPending(row.id, async (req, valid) => {
     if (activeFrom(await req('/api/session/active'), row.id)) throw new Error(t('sessions.sidebar.session.status.active')); if (!valid()) return;
     invalidateSessionHistoryValidation({ kind: 'session', id: row.id, directory: row.directory, title: row.title });
@@ -937,7 +927,7 @@ export function createProjectsController(active: () => boolean = () => true, tra
     loadWorktreeStatus, deleteRemote, undoRows, availableUndo, archiveUndoDeadline, dismissArchiveUndo, archiveFailures, deleteBatches, undoDelete, retryDelete: (id: string) => deletes.retry(id), attention,
     markViewed: (id: string) => { if (current()) projectsAttention.markSessionViewed(attentionKey(), id); }, markUnread: (id: string) => { if (current()) projectsAttention.markSessionUnread(attentionKey(), id); },
     notice, error, loading, pending, sessions, byDirectory, projectOwnership, branchLabel, checkoutFor, taskProjectGit, loadTaskProjectGit, searchResults: () => searchResults().filter(r => !deletedIDs().has(r.id)),
-    searchMore, searching, current, captureWorktreeOperation: () => ops.capture(), refresh, loadOrder, reorder, undoArchive, smartTitle, syncMessages, updateProjectCatalog, syncProject, loadDirectory, search,
+    searchMore, searching, current, captureWorktreeOperation: () => ops.capture(), refresh, loadOrder, reorder, undoArchive, syncMessages, updateProjectCatalog, syncProject, loadDirectory, search,
     cancelSearch: () => { searchRev++; searchCursor = null; searchTerm = ''; searching.set(false); }, loadWorktrees, loadBranches, loadRepository, removeWorktree, mutate, createWorktree, dispose,
   };
 }
@@ -968,7 +958,7 @@ function WorktreeRow(props: { project: Project; tree: Worktree; controller: Cont
       <View ref={n => { headerRef = n; props.geometry?.set(props.tree.path, n); }} {...pan.panHandlers} class={props.home ? 'flex-row items-center bg-transparent' : 'flex-row items-center bg-card'} style={{ transform: [{ translateX: offset() }], height: props.home ? homeGeometry().worktreeHeight : nativeDensity().forms.worktree.minHeight, ...(props.home && props.expanded ? { borderBottomWidth: 1, borderColor: projectHomeDivider(token('foreground'), colorScheme() === 'dark') } : {}) }}>
         <If when={!!gesture}><View testID={`project-worktree-drag-${props.tree.path}`} {...gesture?.handlers} class="min-w-11 min-h-11 items-center justify-center" accessibilityLabel={t('mobile.projectEdit.dragWorktreeAria', { label: props.tree.branch || props.tree.name })}><Icon name="drag-move-2" size={15} /></View></If>
         <View class="flex-1" onLongPress={() => { suppress = true; void menu(); }}><Button testID={`project-worktree-${props.tree.path}`} class={props.home ? 'flex-1 flex-row items-center gap-1.5 px-2.5 py-1.5' : 'flex-1 flex-row gap-2 min-h-11 px-3 py-2 rounded-xl items-center justify-center'} style={props.home ? { minHeight: homeGeometry().worktreeHeight, paddingHorizontal: 10 * nativeDensity().scale, paddingVertical: 6 * nativeDensity().scale, gap: 6 * nativeDensity().scale, ...mobilePressTransition('row') } : { ...nativeDensity().forms.quiet, ...nativeDensity().forms.inline, ...mobilePressTransition('row') }} activeStyle={mobilePressActiveStyle('row')} onPress={() => { if (suppress) { suppress = false; return; } if (offset()) { offset.set(0); return; } Haptics.impact('light'); props.onSelect(); }}><Icon name="git-branch" size={props.home ? 14 : 15} /><Text class={props.home ? 'flex-1 font-semibold text-foreground' : 'flex-1 text-foreground'} style={{ numberOfLines: 1, ...(props.home ? geometry.title : { fontSize: 14 }) }}>{props.tree.branch || props.tree.name}</Text><If when={props.expanded !== undefined}><Text class="text-muted-foreground" style={{ fontSize: props.home ? 11 : 12 }}>{sessionCount(props.controller.byDirectory().get(props.tree.path)?.length ?? 0)}</Text><Icon name={props.expanded ? 'arrow-down-s' : 'arrow-right-s'} size={14} /></If></Button></View>
-        <Button class={props.home ? 'w-9 h-9 items-center justify-center rounded-full' : 'min-h-11 px-3 py-2 rounded-xl items-center justify-center'} style={props.home ? { width: homeGeometry().action, height: homeGeometry().action, ...mobilePressTransition('icon') } : { ...nativeDensity().forms.quiet, ...mobilePressTransition('icon') }} activeStyle={mobilePressActiveStyle('icon')} accessibilityLabel={t('sessions.sidebar.project.actions.projectMenu')} onPress={() => { void menu(); }}><Icon name="more-2" size={props.home ? 14 : 16} /></Button>
+        <Button class={props.home ? 'shrink-0 items-center justify-center rounded-full' : 'min-h-11 px-3 py-2 rounded-xl items-center justify-center'} style={props.home ? { ...homeGeometry().rowMenu, ...mobilePressTransition('icon') } : { ...nativeDensity().forms.quiet, ...mobilePressTransition('icon') }} activeStyle={mobilePressActiveStyle('icon')} accessibilityLabel={t('sessions.sidebar.project.actions.projectMenu')} accessibilityValue={{ text: props.tree.branch || props.tree.name }} onPress={() => { void menu(); }}><Icon name="more-2" size={props.home ? 14 : 16} /></Button>
       </View>
     </View>
     <Sheet open={deleting() && removable()} onOpenChange={e => { if (!pending()) deleting.set(e.open); }} closeOnSwipe={!pending()} closeOnEscape={!pending()} closeOnBackdropPress={!pending()} popupClass="bg-background rounded-t-3xl p-5 gap-3">
@@ -1067,7 +1057,6 @@ function SessionRow(props: { row: ProjectSession; controller: Controller; onOpen
   const swipeActivation = { activeOffsetX: 10, failOffsetY: 12 } as const, revealActivation = { activeOffsetX: 10, failOffsetY: 12, direction: 'left' } as const;
   const actionWidth = () => props.home ? 64 : 56, pinned = () => props.controller.pins().includes(props.row.id);
   const running = () => props.controller.running().includes(props.row.id) || sessionWork().running.has(props.row.id), unread = () => (props.controller.attention().unseenBySession[props.row.id] ?? 0) > 0;
-  const titleGenerating = createSessionTitleGeneratingSignal(() => props.row.metadata);
   const blocking = () => readProjectsBlocking(props.controller.attention().blockingByDirectory, props.row.directory, props.row.id);
   const indicator = () => resolveMobileSessionIndicator({ ...blocking(), running: running(), unread: unread() });
   const archiveAvailable = () => { const b = blocking(); return !running() && !b.hasPendingQuestion; };
@@ -1139,13 +1128,13 @@ function SessionRow(props: { row: ProjectSession; controller: Controller; onOpen
         <Button testID={`project-session-${props.row.id}`} class={props.home ? 'flex-1 flex-row items-center bg-transparent' : 'flex-1 flex-row items-center gap-2 px-3 py-3 min-h-12'} style={props.home ? { minHeight: homeGeometry().rowHeight, ...homeGeometry().sessionMain, ...mobilePressTransition('row') } : { ...nativeDensity().forms.session, ...mobilePressTransition('row') }} activeStyle={mobilePressActiveStyle('row')} onPressDown={() => { if (!props.drag?.claimed(props.row.id)) { swiped = false; if (!offset()) prefetchSessionHistory({ kind: 'session', ...props.row }); } }} onPress={() => { if (props.drag?.consumeClick(props.row.id) || swiped) { swiped = false; return; } if (offset()) return closeRail(); Haptics.impact('light'); props.scroll?.dismissSwipe(); props.controller.markViewed(props.row.id); props.onOpen({ kind: 'session', ...props.row }); }}>
           <ProjectsSessionIndicator indicator={indicator()} sessionID={props.row.id} active={props.controller.current()} />
           <View class="flex-1 min-w-0" style={{ gap: 2 * nativeDensity().scale }}>
-            <View class="flex-row items-center" style={{ gap: 6 * nativeDensity().scale }}><NativeShimmerText active={titleGenerating()} text={props.row.title.trim() || t('mobile.sessions.untitled')} class={props.home ? `text-foreground ${unread() ? 'font-semibold' : 'font-medium'}` : `text-sm font-medium ${props.controller.attention().currentSessionID === props.row.id ? 'text-primary' : 'text-foreground'}`} shimmerBaseColor={String(token('muted-foreground'))} highlightColor={String(token(props.home || props.controller.attention().currentSessionID !== props.row.id ? 'foreground' : 'primary'))} style={{ numberOfLines: 1, flexShrink: 1, color: token(props.home || props.controller.attention().currentSessionID !== props.row.id ? 'foreground' : 'primary'), ...(props.home ? geometry.sessionTitle : {}) }} current={props.controller.current} /><If when={props.row.changes}><Text class="shrink-0 text-muted-foreground" style={props.home ? geometry.sessionMeta : { fontSize: 12 }}>{props.row.changes}</Text></If></View>
+            <View class="flex-row items-center" style={{ gap: 6 * nativeDensity().scale }}><Text  class={props.home ? `text-foreground ${unread() ? 'font-semibold' : 'font-medium'}` : `text-sm font-medium ${props.controller.attention().currentSessionID === props.row.id ? 'text-primary' : 'text-foreground'}`} style={{ numberOfLines: 1, flexShrink: 1, color: token(props.home || props.controller.attention().currentSessionID !== props.row.id ? 'foreground' : 'primary'), ...(props.home ? geometry.sessionTitle : {}) }}>{props.row.title.trim() || t('mobile.sessions.untitled')}</Text><If when={props.row.changes}><Text class="shrink-0 text-muted-foreground" style={props.home ? geometry.sessionMeta : { fontSize: 12 }}>{props.row.changes}</Text></If></View>
             <If when={props.subtitle} else={props.branch ? <View testID={`project-session-branch-${props.row.id}`} class="flex-row items-center min-w-0" style={{ gap: 4 * nativeDensity().scale, opacity: .7 }}><Icon name="git-branch" size={10 * nativeDensity().scale} color={mutedIcon()} /><Text class="flex-1 min-w-0 text-muted-foreground" style={{ ...geometry.branch, numberOfLines: 1 }}>{props.branch}</Text></View> : null}><Text class="text-muted-foreground" style={{ numberOfLines: 1, ...(props.home ? geometry.sessionMeta : { fontSize: 12 }) }}>{props.subtitle}</Text></If>
           </View>
           <If when={(props.row.activity || props.row.updated) > 0}><Text class="shrink-0 text-muted-foreground" style={props.home ? geometry.sessionMeta : { fontSize: 12 }}>{relative(props.row.activity || props.row.updated)}</Text></If>
         </Button>
       </View>
-      <Button testID={`project-session-menu-${props.row.id}`} class={props.home ? 'shrink-0 rounded-full items-center justify-center' : 'min-h-11 min-w-9 items-center justify-center rounded-full'} style={props.home ? { width: 36, height: 36, marginRight: 4 * nativeDensity().scale, ...mobilePressTransition('icon') } : mobilePressTransition('icon')} activeStyle={mobilePressActiveStyle('icon')} accessibilityLabel={t('sessions.sidebar.session.menu.label')} onPress={() => { void menu(); }}><Icon name="more-2" size={props.home ? 14 : 16} color={props.home ? mutedIcon() : undefined} /></Button>
+      <Button testID={`project-session-menu-${props.row.id}`} class={props.home ? 'shrink-0 rounded-full items-center justify-center' : 'min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full'} style={props.home ? { ...homeGeometry().rowMenu, ...mobilePressTransition('icon') } : mobilePressTransition('icon')} activeStyle={mobilePressActiveStyle('icon')} accessibilityLabel={t('sessions.sidebar.session.menu.label')} accessibilityValue={{ text: props.row.title.trim() || t('mobile.sessions.untitled') }} onPress={() => { void menu(); }}><Icon name="more-2" size={props.home ? 14 : 16} color={props.home ? mutedIcon() : undefined} /></Button>
     </View>
     {props.home && props.divider ? <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 1, pointerEvents: 'none', backgroundColor: projectHomeDivider(token('foreground'), colorScheme() === 'dark', 'row') }} /> : null}
     <If when={renameMounted()}><Sheet open={renaming()?.() === true} closeOnSwipe={!props.controller.pending().includes(props.row.id)} closeOnEscape={!props.controller.pending().includes(props.row.id)} closeOnBackdropPress={!props.controller.pending().includes(props.row.id)} onOpenChange={e => { if (!e.open && !props.controller.pending().includes(props.row.id)) renaming.set(null); }} onClose={() => { if (!renaming()) { clearTimeout(renameTimer); renameMounted.set(false); } }} popupClass="bg-background rounded-t-3xl p-5 gap-3">
@@ -1153,7 +1142,6 @@ function SessionRow(props: { row: ProjectSession; controller: Controller; onOpen
       <Input class={field} style={nativeDensity().settings.field} value={title()} onChange={e => title.set(e.value)} accessibilityLabel={t('sessions.sidebar.session.menu.rename')} />
       <If when={props.controller.error()}><Text class="text-sm text-destructive">{props.controller.error()}</Text></If>
       <Button class={action} disabled={!title().trim() || props.controller.pending().includes(props.row.id)} onPress={() => { void (async () => { if (renaming()?.() && await props.controller.mutate(props.row, 'rename', title())) renaming.set(null); })(); }}><Text class="text-foreground">{t('sessions.sidebar.session.rename.save')}</Text></Button>
-      <Button class={quiet} style={nativeDensity().forms.quiet} disabled={props.controller.pending().includes(props.row.id)} onPress={() => { void (async () => { if (renaming()?.() && await props.controller.smartTitle(props.row)) renaming.set(null); })(); }}><Icon name="pencil-ai" size={18} /><Text class="text-foreground">{t('sessions.sidebar.session.rename.smartTitle')}</Text></Button>
       <Button class={quiet} style={nativeDensity().forms.quiet} disabled={props.controller.pending().includes(props.row.id)} onPress={() => renaming.set(null)}><Text class="text-muted-foreground">{t('gitView.common.cancel')}</Text></Button>
     </Sheet></If>
   </View>;
@@ -1452,8 +1440,7 @@ export function ProjectsTaskList(props: { active: boolean; visible?: boolean; co
       const taskDragProps = { dragHandlers: taskDragHandlersFor(scope, itemKey), dragActive: () => taskDraggedKey() === itemKey(), dragMoved: () => taskDrag?.moved(itemKey()) ?? false, consumeDragClick: () => taskDrag?.consumeClick(itemKey()) ?? false, cancelDrag: () => { taskDragScope = null; taskDrag?.cancel(); } };
       const content = (() => {
             const row = () => item().local, d = () => metadata().get(taskArchiveKey(row())), actions = computed(() => taskActions(row())), target = () => ({ kind: 'session' as const, id: row().id, title: row().title, directory: row().directory });
-            const titleGenerating = createSessionTitleGeneratingSignal(() => row().metadata);
-            return <ProjectsTaskCard id={row().id} identity={`${props.filter}:${taskArchiveKey(row())}:${row().archived}`} title={row().title || t('mobile.sessions.untitled')} titleGenerating={titleGenerating()} project={d()?.project} projectIcon={d()?.projectIcon} projectColor={d()?.projectColor} projectMark={d()?.projectMark} branch={d()?.branch} branchState={d()?.branchState} pathLabel={d()?.pathLabel} multiPath={d()?.multiPath} activity={relative(row().activity ?? row().updated)} startedAt={taskStartedAt(row())} observedRunningAt={controller.taskRunObservedAt().get(row().id)} indicator={resolveMobileSessionIndicator({ ...blocking(row()), running: live().has(row().id), unread: isUnread(row()) })} unread={isUnread(row())} pinned={pins().has(row().id)} actions={actions()} current={current()} selected={props.selected?.(target())} revealed={st.revealed()} onReveal={v => setSt('revealed', v)} onMenu={() => openMenu(row())} onAction={id => runTaskAction(row(), id)} onSelect={() => { if (!current()) return; Haptics.impact('light'); if (!row().archived) controller.markViewed(row().id); props.onOpen(target()); }} {...taskDragProps} />;
+            return <ProjectsTaskCard id={row().id} identity={`${props.filter}:${taskArchiveKey(row())}:${row().archived}`} title={row().title || t('mobile.sessions.untitled')} project={d()?.project} projectIcon={d()?.projectIcon} projectColor={d()?.projectColor} projectMark={d()?.projectMark} branch={d()?.branch} branchState={d()?.branchState} pathLabel={d()?.pathLabel} multiPath={d()?.multiPath} activity={relative(row().activity ?? row().updated)} startedAt={taskStartedAt(row())} observedRunningAt={controller.taskRunObservedAt().get(row().id)} indicator={resolveMobileSessionIndicator({ ...blocking(row()), running: live().has(row().id), unread: isUnread(row()) })} unread={isUnread(row())} pinned={pins().has(row().id)} actions={actions()} current={current()} selected={props.selected?.(target())} revealed={st.revealed()} onReveal={v => setSt('revealed', v)} onMenu={() => openMenu(row())} onAction={id => runTaskAction(row(), id)} onSelect={() => { if (!current()) return; Haptics.impact('light'); if (!row().archived) controller.markViewed(row().id); props.onOpen(target()); }} {...taskDragProps} />;
           })();
       return <SessionListAnimatedRow controller={taskMotion} itemKey={itemKey} exiting={() => entry().exiting} slotRef={ref => { if (ref) taskGeometry.set(itemKey(), ref); else taskGeometry.delete(itemKey()); }} style={() => taskDraggedKey() === null ? undefined : ({ opacity: taskDraggedKey() === itemKey() ? .3 : 1, transform: [{ translateY: taskDragShifts().get(itemKey()) ?? 0 }], transitionProperty: 'transform', transitionDuration: taskDraggedKey() ? 200 : 0 })}>{content}</SessionListAnimatedRow>;
     }}</Each></View>
@@ -1463,7 +1450,6 @@ export function ProjectsTaskList(props: { active: boolean; visible?: boolean; co
       <Text class="text-lg font-semibold text-foreground">{t('sessions.sidebar.session.menu.rename')}</Text>
       <Input value={st.draft()} class={field} accessibilityLabel={t('sessions.sidebar.session.menu.rename')} onChange={e => setSt('draft', e.value)} />
       <Button class={action} disabled={!st.draft().trim() || renameBusy()} onPress={() => { void (async () => { const r = renameRow(); if (r && await controller.mutate(r, 'rename', st.draft())) setSt('renaming', null); })(); }}><Text class="text-foreground">{t('sessions.sidebar.session.rename.save')}</Text></Button>
-      <Button class={quiet} disabled={renameBusy()} onPress={() => { void (async () => { const r = renameRow(); if (r && await controller.smartTitle(r)) setSt('renaming', null); })(); }}><Text class="text-foreground">{t('sessions.sidebar.session.rename.smartTitle')}</Text></Button>
     </Sheet>
     <If when={props.active && (isArchived() ? st.archiveBusy() : !display().length && controller.loading())}><View testID="projects-task-loading" class="min-h-8 items-center justify-center" role="progressbar" accessibilityLabel={t('common.loading')}><View accessibilityElementsHidden class={props.active && lifecycle() === 'active' && !reduceMotion() ? 'animate-spin' : undefined}><Icon name="loader-4" size={18} color={token('muted-foreground')} /></View></View></If>
     <If when={props.filter === 'archived' && st.archiveFailure()}><Button testID="projects-task-archive-retry" class={quiet} disabled={st.archiveBusy() || !!st.restoring()} onPress={() => { void loadArchive(st.archiveFailure() !== 'more'); }}><Text class="text-foreground">{t('layout.browserProvider.retry')}</Text></Button></If>
@@ -1596,7 +1582,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                     </View>
                     <View class="shrink-0" style={projectChevronStyle(expanded(), toggleSeq() > 0)}><Icon name="arrow-down-s" size={geometry.chevron} color={mutedIcon()} /></View>
                   </View>
-                  <Button testID={`projects-menu-${project().id}`} class="shrink-0 rounded-full items-center justify-center" style={{ width: homeGeometry().action, height: homeGeometry().action, marginRight: 4 * nativeDensity().scale, ...mobilePressTransition('icon') }} activeStyle={mobilePressActiveStyle('icon')} accessibilityLabel={t('sessions.sidebar.project.actions.projectMenu')} onPress={() => { void projectMenu(project()); }}><Icon name="more-2" size={16} color={mutedIcon()} /></Button>
+                  <Button testID={`projects-menu-${project().id}`} class="shrink-0 rounded-full items-center justify-center" style={{ width: homeGeometry().action, height: homeGeometry().action, marginRight: 4 * nativeDensity().scale, ...mobilePressTransition('icon') }} activeStyle={mobilePressActiveStyle('icon')} accessibilityLabel={t('sessions.sidebar.project.actions.projectMenu')} accessibilityValue={{ text: project().name }} onPress={() => { void projectMenu(project()); }}><Icon name="more-2" size={16} color={mutedIcon()} /></Button>
                 </View>
                 <ProjectsCollapsible expanded={expanded} animateToken={toggleSeq} radius={geometry.radius} style={() => ({ paddingHorizontal: homeGeometry().groupsInset, paddingTop: homeGeometry().groupsTop, paddingBottom: homeGeometry().groupsBottom })}>
                   {() => <ProjectHomeRows project={project()} controller={controller} scroll={scroll} onOpen={props.onOpenChat} showRowOptions={showRowOptions} />}

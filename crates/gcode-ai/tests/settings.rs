@@ -331,3 +331,82 @@ async fn manual_model_exact_endpoint_inherits_catalog_and_keeps_explicit_choices
     assert_eq!(models["unknown"]["capabilities"]["tools"], true);
     assert_eq!(models["unknown"]["capabilities"]["input"], json!(["text"]));
 }
+
+#[tokio::test]
+async fn provider_edit_rebinds_credentials_and_rejects_stale_writes() {
+    use gcode_ai::native::{mutate, query};
+    use serde_json::json;
+    let dir = Directory::create();
+    let mut store = ModelStore::open(&dir.0).unwrap();
+    let catalog = Catalog::open(&dir.0.join("cache")).unwrap();
+    let route = "/api/config/providers/custom";
+    let read = "/api/config/providers/custom/read";
+    let id = json!({"providerId":"existing"});
+    let secret = unique();
+    let mut body = json!({"providerId":"existing","config":{"name":"Before","package":"openai-responses","settings":{"baseURL":"https://example.com"},"models":{"a":{"name":"First"}}}});
+    if cfg!(windows) {
+        body["apiKey"] = json!(secret);
+    }
+    mutate(&mut store, &catalog, "POST", route, &body)
+        .unwrap()
+        .unwrap();
+    let draft = query(&store, &catalog, "POST", read, &id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!draft.to_string().contains(&secret));
+    assert!(draft.get("apiKey").is_none());
+    body.as_object_mut().unwrap().remove("apiKey");
+    body["revision"] = draft["revision"].clone();
+    body["config"]["name"] = json!("After");
+    body["config"]["logo"] = json!("deepseek");
+    body["config"]["models"] = json!({"a":{"preserve":true},"b":{"name":"Second"}});
+    body["config"]["settings"]["baseURL"] = json!("https://other.example.com");
+    body["config"]["package"] = json!("openai-completions");
+    mutate(&mut store, &catalog, "PUT", route, &body)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        mutate(&mut store, &catalog, "PUT", route, &body)
+            .unwrap()
+            .unwrap_err()
+            .status,
+        409
+    );
+    drop(store);
+    let mut store = ModelStore::open(&dir.0).unwrap();
+    let saved = query(&store, &catalog, "POST", read, &id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved["name"], "After");
+    assert_eq!(saved["logo"], "deepseek");
+    assert_eq!(saved["models"]["a"], draft["models"]["a"]);
+    assert_eq!(saved["models"]["b"]["name"], "Second");
+    assert_eq!(saved["hasKey"], cfg!(windows));
+    let export = "/api/config/providers/custom/export";
+    assert!(query(&store, &catalog, "POST", export, &id)
+        .await
+        .unwrap()
+        .is_err());
+    let export_request =
+        json!({"providerId":"existing","includeKey":true,"revision":saved["revision"]});
+    let exported = query(&store, &catalog, "POST", export, &export_request)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        exported["apiKey"],
+        if cfg!(windows) { secret.as_str() } else { "" }
+    );
+    assert_eq!(exported["baseURL"], "https://other.example.com");
+    assert_eq!(exported["package"], "openai-completions");
+    body["revision"] = saved["revision"].clone();
+    body["apiKey"] = json!("");
+    body["config"]["models"] = json!({"renamed":{"name":"Third"}});
+    mutate(&mut store, &catalog, "PUT", route, &body)
+        .unwrap()
+        .unwrap();
+    assert!(!store.has_key("existing"));
+    assert_eq!(store.connections().next().unwrap().models[0].id, "renamed");
+}

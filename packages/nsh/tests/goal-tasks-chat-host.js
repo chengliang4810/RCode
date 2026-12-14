@@ -8,7 +8,7 @@ const objective = 'Synthetic busy Goal objective';
 const queuedText = 'Synthetic ordinary queued follow-up';
 const initialGoal = {
   id: 'goal-synthetic', objective: 'Synthetic existing Goal', status: 'active',
-  rounds: 2, maxRounds: 20, stalls: 0, boot: 'synthetic-process', updatedAt: 1000,
+  rounds: 2, activeMs: 0, stalls: 0, boot: 'synthetic-process', updatedAt: 1000,
   reason: 'Synthetic authoritative Goal reason',
 };
 
@@ -19,7 +19,8 @@ export function createHost(options = {}, player) {
   const modelID = options.modelID ?? 'Native test model';
   const modelName = options.modelName ?? 'Native test model';
   const variant = options.variant ?? 'high';
-  let goal = { ...initialGoal }, revision = 0;
+  const epoch = player ? Date.now() : initialGoal.updatedAt;
+  let goal = { ...initialGoal, updatedAt: epoch }, revision = 0;
   let pauses = 0, resumes = 0, clears = 0, objectives = 0, prompts = 0, selection = 0, faults = 0;
   let goalReadFailed = false;
   let appearanceRevision = 0;
@@ -133,7 +134,7 @@ export function createHost(options = {}, player) {
         objectives++; goal = { ...initialGoal, objective, rounds: 0 };
       }
       revision++;
-      if (goal) goal = { ...goal, updatedAt: 1000 + revision };
+      if (goal) goal = { ...goal, updatedAt: epoch + revision };
       return { status: 204, body: null };
     }
     if (method === 'POST' && path === `${session}/prompt?${scope}`) {
@@ -174,6 +175,7 @@ export function createHost(options = {}, player) {
     if (path === `/api/git/worktrees?${scope}`) return ok([]);
     if (path === '/api/session/active') return ok({ data: { ses_1: { type: 'running' } } });
     if (path === session || path === `${session}?${scope}`) return ok({ data: authority() });
+    if (path === `${session}/todo?${scope}`) return ok([]); // No plan steps, ordinary tasks come from history.
     if (path === `${session}/message?${scope}&limit=20&order=desc`) return ok({ data: history, cursor: { next: null }, complete: true });
     if (path === `${session}/inbox?${scope}`) return ok({ data: [...inbox] });
     if (path === `${session}/form?${scope}` || path === `/api/permission/request?${scope}` || path === '/api/command?location%5Bdirectory%5D=%2Fworkspace%2Fproject') return ok({ data: [] });

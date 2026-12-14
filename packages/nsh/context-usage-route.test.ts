@@ -79,7 +79,7 @@ it('A→B→A global frames retain their real issued lease; retired status/ready
   nativeScope = { hostID: 'fixture', lease: 'second-A' }; await state.loadConnections({ forceReconnect: true }); await flush();
   const current = issuedStream(h.call, 'global');
   expect(current.expectedHost).not.toEqual(oldA.expectedHost); expect(current.expectedHost).not.toEqual(oldB.expectedHost);
-  const goal = { id: 'g', objective: 'Keep current authority', status: 'active', rounds: 1, maxRounds: 20, boot: 'process', updatedAt: 1 };
+  const goal = { id: 'g', objective: 'Keep current authority', status: 'active', rounds: 1, activeMs: 0, boot: 'process', updatedAt: 1 };
   const normal = read; read = path => path.startsWith('/api/rpc/gcode.goal/get?') ? { output: goal } : normal(path);
   const chat = state.createChat(target); await chat.draftReady; chat.goal.observe(); await flush();
   const dispatch = (value: Row) => { for (const listener of h.listeners.get('runtime.event') ?? []) listener(value); };
@@ -336,7 +336,7 @@ describe('production read-only overview route with real Chat authority', () => {
     h.call.mockImplementation(async (name, input) => {
       if (name === 'runtime.request' && input.path.startsWith('/api/rpc/gcode.goal/get?')) {
         expect(input).toMatchObject({ method: 'POST', body: { input: { sessionID: target.id } } });
-        return { status: 200, body: { output: { id: 'real-fixture-goal', objective: 'Existing active goal', status: 'active', rounds: 1, maxRounds: 20, boot: 'fixture', updatedAt: 1 } } };
+        return { status: 200, body: { output: { id: 'real-fixture-goal', objective: 'Existing active goal', status: 'active', rounds: 1, activeMs: 0, boot: 'fixture', updatedAt: 1 } } };
       }
       return call(name, input);
     });

@@ -14,12 +14,9 @@ import { app } from './state';
 import { createStore } from './kit';
 import { SettingsBasics } from './settings-basics';
 import { SettingsCollection, type SettingsCollectionCallbacks, type SettingsCollectionDraft, type SettingsCollectionNavigation } from './settings-collections';
-import { SettingsGit } from './settings-git';
 import { UsageInsightsPage } from './usage-insights';
 import { SettingsArchive } from './settings-archive';
-import { SettingsMagicPrompts } from './settings-magic-prompts';
 import { SettingsProjectsPage } from './settings-projects';
-import { SettingsPreferences } from './settings-preferences';
 import { SettingsGeneral } from './settings-general';
 import { SettingsMcpServers } from './settings-mcp-servers';
 import { SettingsAbout } from './settings-about';
@@ -53,18 +50,14 @@ const settingsTitles = new Map<SettingsPageID, I18nKey>([
   ['assistants', 'settings.page.assistants.title'],
   ['archived-sessions', 'settings.page.archivedSessions.title'],
   ['usage-insights', 'usageInsights.title'],
-  ['magic-prompts', 'settings.page.magicPrompts.title'],
   ['mcp', 'settings.page.mcp.title'],
-  ['appearance', 'settings.page.appearance.title'],
-  ['chat', 'settings.page.chat.title'],
   ['notifications', 'settings.page.notifications.title'],
   ['voice', 'settings.page.voice.title'],
-  ['sessions', 'settings.page.sessions.title'],
 ]);
 const pageTitle = (page: SettingsPageID) => t(settingsTitles.get(page) ?? 'settings.view.home.title');
 
 function entryTrailingValue(page: SettingsPageID): string | undefined {
-  if (page === 'general' || page === 'appearance') return t(`settings.gcode.visual.option.themeMode.${nativeAppearance.current()?.mode ?? 'system'}` as I18nKey);
+  if (page === 'general') return t(`settings.gcode.visual.option.themeMode.${nativeAppearance.current()?.mode ?? 'system'}` as I18nKey);
   if (page === 'projects') return app.projects().length > 0 ? String(app.projects().length) : undefined;
   if (page === 'assistants') return app.bots().length > 0 ? String(app.bots().length) : undefined;
   if (page !== 'about') return undefined;
@@ -118,7 +111,7 @@ export function SettingsHome(props: SettingsCallbacks & { showTitle?: boolean; t
   const hasQuery = computed(() => s.search().trim().length > 0);
   const groups = computed(() =>
     groupSettingsSearchResults(
-      searchSettingsFields(s.search(), t, pageTitle).filter(item => item.id !== 'appearance.terminal-placement'),
+      searchSettingsFields(s.search(), t, pageTitle),
     ),
   );
   const results = computed(() => groups().flatMap(g => g.rows));
@@ -196,17 +189,14 @@ export function SettingsPage(props: SettingsCallbacks & SettingsRoute & { direct
   const collectionNav = signal<SettingsCollectionNavigation>({ blocked: false, back: () => undefined }), header = createSettingsHeader();
   const onCollectionNav = (next: SettingsCollectionNavigation) => { collectionNav.set(next); props.onCollectionNavigation?.(next); };
   const collectionPages: readonly SettingsPageID[] = ['providers', 'agents', 'commands', 'mcp', 'skills.installed'];
-  const dedicatedPages: readonly SettingsPageID[] = ['general', 'mcp-servers', 'appearance', 'chat', 'git', 'usage-insights', 'about', 'archived-sessions', 'magic-prompts', 'projects', ...collectionPages];
+  const dedicatedPages: readonly SettingsPageID[] = ['general', 'mcp-servers', 'usage-insights', 'about', 'archived-sessions', 'projects', ...collectionPages];
   return <NavPage title={pageTitle(props.page)} headerBackTitle="" overlayContent class="flex-1" style={header.canvasStyle?.()} fadeColor={header.fadeColor?.()} headerRight={header.render()}
     popOnBack={!collectionNav().blocked} popOnSwipe={!collectionNav().blocked} onBackPress={() => { if (collectionNav().blocked) collectionNav().back(); }}>
     <If when={props.page === 'general'}><SettingsGeneral {...props} registerHeader={header.register} /></If>
     <If when={props.page === 'mcp-servers'}><SettingsMcpServers {...props} registerHeader={header.register} /></If>
-    <If when={props.page === 'appearance' || props.page === 'chat'}><SettingsPreferences {...props} registerHeader={header.register} onCollectionNavigation={onCollectionNav} /></If>
-    <If when={props.page === 'git'}><SettingsGit {...props} active={props.active} /></If>
     <If when={props.page === 'usage-insights'}><UsageInsightsPage {...props} registerHeader={header.register} active={props.active} /></If>
     <If when={props.page === 'about'}><SettingsAbout target={props.target} active={props.active} /></If>
     <If when={props.page === 'archived-sessions'}><SettingsArchive {...props} registerHeader={header.register} /></If>
-    <If when={props.page === 'magic-prompts'}><SettingsMagicPrompts {...props} registerHeader={header.register} selectedEntity={props.selectedEntity} /></If>
     <If when={collectionPages.includes(props.page)}><SettingsCollection {...props} registerHeader={header.register} active={props.active} selectedEntity={props.selectedEntity} onCollectionNavigation={onCollectionNav} /></If>
     <If when={!dedicatedPages.includes(props.page)}><SettingsBasics {...props} registerHeader={header.register} active={props.active} operationToken={props.operationToken} /></If>
   </NavPage>;

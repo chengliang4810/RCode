@@ -26,7 +26,7 @@ Reader 身份、owner.draft、generation 的编辑 revision、unknown journal、
 
 ## 规范 appearance/application 接缝
 
-以下文件被刻意保持未改动：appearance.tsx、appearance-core.ts、application.tsx、state.ts 和 settings-preferences-core.ts。
+以下文件被刻意保持未改动：appearance.tsx、appearance-core.ts、application.tsx、state.ts。
 
 Main 现已安装并验证 appearance-core 的字段/解析器以及全部三个 application prop。当前源码确认解析器位于 appearance-core.ts:176，props 位于 application.tsx:1406/1523/2142。Main 报告 73 个 appearance-core 测试通过。以下 schema/默认值规则描述该共享所有者的契约；它们不再是待组装的项。Settings capability 元数据仍由 preferences 所有者负责。
 
@@ -56,7 +56,6 @@ Main 现已安装并验证 appearance-core 的字段/解析器以及全部三个
 
    这是对现有根快照的读取，不是请求，也不是第二个 store。若 appearance 所有者改为暴露规范 getter，则通过同一 prop 传入其可空且经校验的值。不要在页面构造时解构/冻结该信号。
 
-4. settings-preferences-core.ts 中的 Settings capability 元数据归 preferences 所有者；本任务不修改它。带有规范状态的历史调用方必须在其现有 HistoricalChange 元数据中包含该状态；对于完整文本对中缺失的元数据，不得根据其空的原始侧进行猜测。
 
 ## 纯逻辑红/绿证据与限制
 

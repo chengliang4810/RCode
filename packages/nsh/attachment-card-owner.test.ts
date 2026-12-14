@@ -380,7 +380,7 @@ it('passes bounded default frameWidth and container maxFrameWidth instead of raw
   await flush();
   const thumbTexts = thumb.nodes().filter(n => n.type === 'Text').flatMap(n => n.children);
   expect(thumbTexts).not.toContain('chat.fileAttachment.image.loadFailed');
-  expect(thumbTexts).toContain('chat.questionDelegate.retry');
+  expect(thumbTexts).toContain('common.actionRetry');
   thumb.dispose();
   await flush();
 });

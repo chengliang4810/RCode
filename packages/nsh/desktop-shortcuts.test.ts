@@ -45,11 +45,7 @@ type DesktopShortcutCommand =
   | 'open-draft-project-picker'
   | 'open-draft-branch-picker'
   | 'toggle-services-menu'
-  | 'open-new-terminal'
-  | 'new-terminal-tab'
-  | 'close-terminal-tab'
-  | 'previous-terminal-tab'
-  | 'next-terminal-tab';
+  | 'toggle-terminal';
 
 interface DesktopShortcutsModule {
   DESKTOP_MOD_HINT_DELAY_MS: number;
@@ -1030,9 +1026,6 @@ describe('desktop zoom shortcuts & state persistence', () => {
             rightSidebarDefaultWidth: 260,
             rightSidebarMinWidth: 200,
             rightSidebarMaxWidth: 420,
-            bottomTerminalDefaultHeight: 220,
-            bottomTerminalMinHeight: 140,
-            bottomTerminalMaxHeight: 520,
           },
         };
       }
@@ -1090,7 +1083,7 @@ describe('desktop zoom shortcuts & state persistence', () => {
     expect(mod.desktopState.zoomFactor()).toBe(mod.DESKTOP_ZOOM_MAX);
   });
 
-  it('tracks terminal focus per window and routes close-terminal-tab with targetWindowId', () => {
+  it('tracks terminal focus per window and routes toggle-terminal with targetWindowId', () => {
     const { mod } = loadDesktopShortcuts();
     const received: Array<[DesktopShortcutCommand, string | undefined]> = [];
     const unsub = mod.subscribeDesktopShortcutCommand((cmd, targetWindowId) => {
@@ -1119,8 +1112,8 @@ describe('desktop zoom shortcuts & state persistence', () => {
     expect(mod.desktopTerminalFocused()).toBe(false);
     expect(mod.isDesktopTerminalFocused('main')).toBe(false);
 
-    mod.emitDesktopShortcutCommand('close-terminal-tab', 'main-2');
-    expect(received).toEqual([['close-terminal-tab', 'main-2']]);
+    mod.emitDesktopShortcutCommand('toggle-terminal', 'main-2');
+    expect(received).toEqual([['toggle-terminal', 'main-2']]);
     unsub();
   });
 
@@ -1228,9 +1221,6 @@ describe('desktop zoom shortcuts & state persistence', () => {
             rightSidebarDefaultWidth: 260,
             rightSidebarMinWidth: 200,
             rightSidebarMaxWidth: 420,
-            bottomTerminalDefaultHeight: 220,
-            bottomTerminalMinHeight: 140,
-            bottomTerminalMaxHeight: 520,
           },
         };
       }
@@ -1406,290 +1396,7 @@ describe('desktop zoom shortcuts & state persistence', () => {
     expect(updatedDiffTab?.turnSource).toBeUndefined();
   });
 
-  it('closes terminal tabs on close-terminal-tab and hides the entire dock on the last tab', async () => {
-    vi.useFakeTimers();
-    const { mod: shortcuts } = loadDesktopShortcuts();
-    const compiledDock = ts.transpileModule(
-      readFileSync(path.join(root, 'desktop-terminal-dock.tsx'), 'utf8'),
-      {
-        fileName: path.join(root, 'desktop-terminal-dock.tsx'),
-        compilerOptions: {
-          module: ts.ModuleKind.CommonJS,
-          target: ts.ScriptTarget.ES2023,
-          jsx: ts.JsxEmit.React,
-          jsxFactory: 'jsx',
-        },
-      },
-    ).outputText;
-
-    const makeSignal = <T,>(initial: T): SignalBox<T> => {
-      let value = initial;
-      const fn = (() => value) as SignalBox<T>;
-      fn.set = (next: T) => {
-        value = next;
-      };
-      fn.update = (updater: (prev: T) => T) => {
-        value = updater(value);
-      };
-      return fn;
-    };
-
-    const bottomTerminalOpen = makeSignal(true);
-    const bottomTerminalExpanded = makeSignal(true);
-    const activeMainTab = makeSignal<'chat' | 'usage'>('chat');
-    const activeChat = makeSignal<{ kind: 'session'; id: string; directory: string } | null>({
-      kind: 'session',
-      id: 'ses-a',
-      directory: '/repo-a',
-    });
-    const draftDirectory = makeSignal('');
-    const persistSpy = vi.fn();
-    const hostCalls: Array<{ name: string; params: Record<string, unknown> }> = [];
-    const cleanups: Array<() => void> = [];
-    const effects: Array<() => void> = [];
-    const rerunEffects = () => {
-      for (const fn of effects) fn();
-    };
-
-    const dockExports: Record<string, unknown> = {};
-    const jsx = (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({
-      type,
-      props: props ?? {},
-      children,
-    });
-    const requireFn = (id: string) => {
-      if (id === 'nsh') {
-        return {
-          batch: (fn: () => void) => fn(),
-          Clipboard: { writeText: async () => {} },
-          cleanup: (fn: () => void) => cleanups.push(fn),
-          computed: <T,>(fn: () => T) => fn,
-          effect: (fn: () => void) => {
-            effects.push(fn);
-            fn();
-          },
-          host: {
-            available: () => true,
-            call: async (name: string, params: Record<string, unknown>) => {
-              hostCalls.push({ name, params });
-              if (name === 'terminal.create') return { sessionId: `pty-${hostCalls.length}` };
-              return {};
-            },
-            on: () => () => {},
-          },
-          Scroll: 'Scroll',
-          signal: <T,>(initial: T) => makeSignal(initial),
-          Text: 'Text',
-          untracked: <T,>(fn: () => T) => fn(),
-          View: 'View',
-        };
-      }
-      if (id === 'nsh/base') return { Button: 'Button', Popover: 'Popover', Terminal: 'Terminal' };
-      if (id === './Icon') return { Icon: 'Icon' };
-      if (id === './i18n') return { t: (k: string) => k };
-      if (id === './kit') {
-        return {
-          createActive: () => () => true,
-          createDebouncedCallback: (fn: () => void) => ({ run: fn, cancel: () => {} }),
-          createInterval: () => {},
-          createKeySet: <T,>() => {
-            const s = new Set<T>();
-            return { add: (v: T) => s.add(v), delete: (v: T) => s.delete(v), has: (v: T) => s.has(v), clear: () => s.clear() };
-          },
-          createStore: <T extends Record<string, unknown>>(initial: T) => {
-            const signals: Record<string, SignalBox<unknown>> = {};
-            for (const [k, v] of Object.entries(initial)) signals[k] = makeSignal(v);
-            const setStore = ((keyOrPartial: string | Record<string, unknown> | ((prev: T) => Partial<T>), value?: unknown) => {
-              if (typeof keyOrPartial === 'function') {
-                const prev = Object.fromEntries(Object.entries(signals).map(([k, sig]) => [k, sig()])) as T;
-                for (const [k, v] of Object.entries(keyOrPartial(prev))) signals[k]?.set(v);
-              } else if (typeof keyOrPartial === 'string') {
-                const sig = signals[keyOrPartial];
-                if (sig) sig.set(typeof value === 'function' ? (value as (p: unknown) => unknown)(sig()) : value);
-              } else {
-                for (const [k, v] of Object.entries(keyOrPartial)) signals[k]?.set(v);
-              }
-            }) as unknown as {
-              (k: unknown, v?: unknown): void;
-              reset: () => void;
-            };
-            setStore.reset = () => {
-              for (const [k, v] of Object.entries(initial)) signals[k]?.set(v);
-            };
-            return [signals, setStore];
-          },
-          createTimeout: () => {
-            let handle: ReturnType<typeof setTimeout> | null = null;
-            return {
-              schedule: (fn: () => void, ms: number) => {
-                if (handle) clearTimeout(handle);
-                handle = setTimeout(() => {
-                  handle = null;
-                  fn();
-                }, ms);
-              },
-              clear: () => {
-                if (handle) {
-                  clearTimeout(handle);
-                  handle = null;
-                }
-              },
-            };
-          },
-        };
-      }
-      if (id === './model') return { record: (v: unknown) => v, text: (v: unknown) => String(v ?? '') };
-      if (id === './state') {
-        return {
-          app: {
-            projects: () => [],
-            connection: () => ({ id: 'local', authorizationID: '' }),
-            runtimeScope: () => 'local',
-          },
-        };
-      }
-      if (id === './appearance') return { nativeAppearance: { current: () => ({ terminalFontSize: 12 }) } };
-      if (id === './desktop-motion') {
-        return {
-          DESKTOP_BTN_TRANSITION: {},
-          DESKTOP_CLOSE_ACTIVE_STYLE: {},
-          DESKTOP_ICON_SPRING_ACTIVE_STYLE: {},
-          DESKTOP_SOLID_ACTIVE_STYLE: {},
-          DesktopSpinner: 'DesktopSpinner',
-          desktopCloseButtonHoverStyle: () => ({}),
-          desktopIconSpringHoverStyle: () => ({}),
-          desktopSpringTransition: () => ({}),
-        };
-      }
-      if (id === './desktop-state') {
-        const actions = {
-          desktopCurrentDirectory: () => activeChat()?.directory || draftDirectory() || '/repo',
-          desktopTerminalScopeKey: (chat: { id?: string } | null, dir: string) =>
-            chat?.id ? `session:${chat.id}` : `draft:${dir || '.'}`,
-          desktopState: {
-            bottomTerminalOpen,
-            bottomTerminalExpanded,
-            activeMainTab,
-            activeChat,
-            draftDirectory,
-          },
-          desktopToggleBottomTerminal: () => bottomTerminalOpen.set(!bottomTerminalOpen()),
-          schedulePersistDesktopLayout: persistSpy,
-          useDesktopWindowState: () => ({ windowId: 'main' }),
-        };
-        return { ...actions, useDesktopWindowActions: () => actions };
-      }
-      if (id === './desktop-theme') {
-        return {
-          desktopColorWithAlpha: (c: string) => c,
-          desktopElevatedPaneStyle: () => ({}),
-          desktopGlassDividerColor: () => '#222',
-          desktopGlassHoverFill: () => '#222',
-          desktopGlassPopoverStyle: () => ({}),
-          desktopPalette: () => ({
-            background: '#000',
-            border: '#222',
-            foreground: '#fff',
-            mutedForeground: '#888',
-            selection: '#333',
-            hover: '#222',
-            card: '#111',
-            buttonSolid: '#333',
-            buttonSolidHover: '#444',
-            error: '#f00',
-            success: '#0f0',
-            warning: '#fa0',
-          }),
-        };
-      }
-      if (id === './desktop-shortcuts') return shortcuts;
-      if (id === 'radashi') return radashi;
-      throw new Error(`Unexpected desktop-terminal-dock require: ${id}`);
-    };
-
-    vm.runInNewContext(
-      `(function(exports, require, module, jsx, setTimeout, clearTimeout) {\n${compiledDock}\n})`,
-      { console, Date, Math, Set, Map, JSON, Number, Array, Object, Promise, If: 'If', Each: 'Each' },
-    )(dockExports, requireFn, { exports: dockExports }, jsx, setTimeout, clearTimeout);
-
-    const tree = (dockExports.DesktopTerminalDock as () => {
-      props: { testID?: string; onFocusIn?: () => void; onFocusOut?: () => void };
-    })();
-
-    expect(tree.props.testID).toBe('desktop-terminal-dock');
-    expect(typeof tree.props.onFocusIn).toBe('function');
-    expect(typeof tree.props.onFocusOut).toBe('function');
-
-    // Initial effect spawns tab 1; spawn a second tab via shortcut command.
-    tree.props.onFocusIn?.();
-    expect(shortcuts.isDesktopTerminalFocused('main')).toBe(true);
-    shortcuts.emitDesktopShortcutCommand('new-terminal-tab', 'main');
-
-    // Commands aimed at another window are ignored.
-    shortcuts.emitDesktopShortcutCommand('close-terminal-tab', 'main-2');
-    expect(bottomTerminalOpen()).toBe(true);
-
-    // First close-terminal-tab closes tab 2; terminal stays open and preserves focus across unmount onFocusOut.
-    shortcuts.emitDesktopShortcutCommand('close-terminal-tab', 'main');
-    tree.props.onFocusOut?.();
-    expect(bottomTerminalOpen()).toBe(true);
-    expect(shortcuts.isDesktopTerminalFocused('main')).toBe(true);
-
-    // The frame-delayed refocus attempt does not end the handoff: an onFocusOut arriving after it keeps focus.
-    vi.advanceTimersByTime(32);
-    tree.props.onFocusOut?.();
-    expect(shortcuts.isDesktopTerminalFocused('main')).toBe(true);
-    tree.props.onFocusIn?.();
-    expect(shortcuts.isDesktopTerminalFocused('main')).toBe(true);
-
-    // A handoff whose focus never comes back settles to the real (unfocused) state.
-    shortcuts.emitDesktopShortcutCommand('new-terminal-tab', 'main');
-    tree.props.onFocusOut?.();
-    expect(shortcuts.isDesktopTerminalFocused('main')).toBe(true);
-    vi.advanceTimersByTime(600);
-    expect(shortcuts.isDesktopTerminalFocused('main')).toBe(false);
-    tree.props.onFocusIn?.();
-    shortcuts.emitDesktopShortcutCommand('close-terminal-tab', 'main');
-    expect(bottomTerminalOpen()).toBe(true);
-    tree.props.onFocusIn?.();
-
-    // Second close-terminal-tab closes the last tab and collapses the entire terminal dock.
-    shortcuts.emitDesktopShortcutCommand('close-terminal-tab', 'main');
-    expect(bottomTerminalOpen()).toBe(false);
-    expect(bottomTerminalExpanded()).toBe(false);
-    expect(shortcuts.isDesktopTerminalFocused('main')).toBe(false);
-    expect(persistSpy).toHaveBeenCalled();
-
-    // Session isolation: open a terminal in ses-a, switch to ses-b, open & close ses-b's terminal,
-    // then switch back to ses-a and verify ses-a's terminal tab is still intact and isolated.
-    bottomTerminalOpen.set(true);
-    rerunEffects();
-    shortcuts.emitDesktopShortcutCommand('new-terminal-tab', 'main');
-
-    // Switch to ses-b with its own terminal open -> spawns ses-b's own tab without showing ses-a's tabs.
-    activeChat.set({ kind: 'session', id: 'ses-b', directory: '/repo-b' });
-    bottomTerminalOpen.set(true);
-    rerunEffects();
-    tree.props.onFocusIn?.();
-
-    // Closing the single tab in ses-b closes ses-b's dock, even though ses-a still has 2 tabs retained.
-    shortcuts.emitDesktopShortcutCommand('close-terminal-tab', 'main');
-    expect(bottomTerminalOpen()).toBe(false);
-
-    // Switching back to ses-a restores ses-a's 2 retained tabs: first close keeps dock open, second closes it.
-    activeChat.set({ kind: 'session', id: 'ses-a', directory: '/repo-a' });
-    bottomTerminalOpen.set(true);
-    rerunEffects();
-    tree.props.onFocusIn?.();
-    shortcuts.emitDesktopShortcutCommand('close-terminal-tab', 'main');
-    expect(bottomTerminalOpen()).toBe(true);
-    shortcuts.emitDesktopShortcutCommand('close-terminal-tab', 'main');
-    expect(bottomTerminalOpen()).toBe(false);
-
-    for (const fn of cleanups) fn();
-  });
-
-  it('isolates right sidebar and bottom terminal open state per session on session switches', () => {
+  it('isolates right sidebar open state per session on session switches', () => {
     vi.useFakeTimers();
     const storageMap = new Map<string, string>();
     const compiledState = ts.transpileModule(
@@ -1784,9 +1491,6 @@ describe('desktop zoom shortcuts & state persistence', () => {
             rightSidebarDefaultWidth: 260,
             rightSidebarMinWidth: 200,
             rightSidebarMaxWidth: 420,
-            bottomTerminalDefaultHeight: 220,
-            bottomTerminalMinHeight: 140,
-            bottomTerminalMaxHeight: 520,
           },
         };
       }
@@ -1814,7 +1518,6 @@ describe('desktop zoom shortcuts & state persistence', () => {
       desktopOpenNewSession: () => void;
       desktopOpenRightSidebar: (tab: 'files' | 'git') => void;
       desktopOpenContextTab: (tab: { id: string; kind: 'file'; title: string; path: string }) => void;
-      desktopToggleBottomTerminal: () => void;
       desktopResetForHostSwitch: () => void;
       desktopState: {
         contextPanelOpen: SignalBox<boolean>;
@@ -1823,8 +1526,6 @@ describe('desktop zoom shortcuts & state persistence', () => {
         rightSidebarTab: SignalBox<'files' | 'git'>;
         contextTabs: SignalBox<Array<{ id: string }>>;
         activeContextTabId: SignalBox<string | null>;
-        bottomTerminalOpen: SignalBox<boolean>;
-        bottomTerminalExpanded: SignalBox<boolean>;
       };
     };
 
@@ -1838,14 +1539,11 @@ describe('desktop zoom shortcuts & state persistence', () => {
     // Open tabs + terminal in Session A.
     mod.desktopOpenContextTab({ id: 'file:/repo/a.ts', kind: 'file', title: 'a.ts', path: '/repo/a.ts' });
     mod.desktopOpenContextTab({ id: 'file:/repo/b.ts', kind: 'file', title: 'b.ts', path: '/repo/b.ts' });
-    mod.desktopToggleBottomTerminal();
-    expect(mod.desktopState.bottomTerminalOpen()).toBe(true);
     expect(mod.desktopState.contextTabs().map(t => t.id)).toEqual(['file:/repo/a.ts', 'file:/repo/b.ts']);
 
     // Re-opening the same session leaves its sidebar and terminal untouched.
     mod.desktopOpenSession({ id: 'ses-a', title: 'Session A', directory: '/repo' });
     expect(mod.desktopState.contextPanelOpen()).toBe(true);
-    expect(mod.desktopState.bottomTerminalOpen()).toBe(true);
     expect(mod.desktopState.contextTabs()).toHaveLength(2);
 
     // Switching to Session B (same directory) hides Session A's sidebar, tabs, and terminal.
@@ -1854,14 +1552,12 @@ describe('desktop zoom shortcuts & state persistence', () => {
     expect(mod.desktopState.rightSidebarOpen()).toBe(false);
     expect(mod.desktopState.contextTabs()).toEqual([]);
     expect(mod.desktopState.activeContextTabId()).toBeNull();
-    expect(mod.desktopState.bottomTerminalOpen()).toBe(false);
 
     // Open Git sidebar + c.ts in Session B (terminal remains closed).
     mod.desktopOpenRightSidebar('git');
     mod.desktopOpenContextTab({ id: 'file:/repo/c.ts', kind: 'file', title: 'c.ts', path: '/repo/c.ts' });
     expect(mod.desktopState.contextPanelOpen()).toBe(true);
     expect(mod.desktopState.rightSidebarTab()).toBe('git');
-    expect(mod.desktopState.bottomTerminalOpen()).toBe(false);
 
     // Switching back to Session A restores Session A's exact sidebar, tabs, and open terminal.
     mod.desktopOpenSession({ id: 'ses-a', title: 'Session A', directory: '/repo' });
@@ -1870,13 +1566,11 @@ describe('desktop zoom shortcuts & state persistence', () => {
     expect(mod.desktopState.rightSidebarTab()).toBe('files');
     expect(mod.desktopState.contextTabs().map(t => t.id)).toEqual(['file:/repo/a.ts', 'file:/repo/b.ts']);
     expect(mod.desktopState.activeContextTabId()).toBe('file:/repo/b.ts');
-    expect(mod.desktopState.bottomTerminalOpen()).toBe(true);
 
     // Leaving Session A for New Session Draft hides both sidebar and terminal.
     mod.desktopOpenNewSession();
     expect(mod.desktopState.contextPanelOpen()).toBe(false);
     expect(mod.desktopState.contextTabs()).toEqual([]);
-    expect(mod.desktopState.bottomTerminalOpen()).toBe(false);
 
     // Switching back to Session B restores Session B's Git rail & c.ts tab with terminal still closed.
     mod.desktopOpenSession({ id: 'ses-b', title: 'Session B', directory: '/repo' });
@@ -1884,15 +1578,12 @@ describe('desktop zoom shortcuts & state persistence', () => {
     expect(mod.desktopState.rightSidebarOpen()).toBe(true);
     expect(mod.desktopState.rightSidebarTab()).toBe('git');
     expect(mod.desktopState.contextTabs().map(t => t.id)).toEqual(['file:/repo/c.ts']);
-    expect(mod.desktopState.bottomTerminalOpen()).toBe(false);
 
     // Host switch clears snapshots and panels cleanly.
     mod.desktopResetForHostSwitch();
     expect(mod.desktopState.contextPanelOpen()).toBe(false);
-    expect(mod.desktopState.bottomTerminalOpen()).toBe(false);
     mod.desktopOpenSession({ id: 'ses-a', title: 'Session A', directory: '/repo' });
     expect(mod.desktopState.contextTabs()).toEqual([]);
-    expect(mod.desktopState.bottomTerminalOpen()).toBe(false);
   });
 
 

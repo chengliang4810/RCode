@@ -26,7 +26,7 @@ export function NativeCommandSuggestions(props: { scope: ReferenceScope; keyboar
   const rows = computed(() => nativeCommandRows(props.commands, query(), props.scope, t, props.context));
   effect(() => { props.keyboard.commandCore.rows({ scope: props.scope, query: query() }, rows(), status.loading()); });
   return <View testID="command-suggestions" style={{ ...nativeAutocompleteSurface, ...androidFloatingSurface(), paddingVertical: 4 }}>
-    <If when={status.failure()}><Button testID="command-retry" class="min-h-8 px-3 py-1" onPress={() => { if (!flight) { attempted = false; retry.set(retry() + 1); } }}><Text class="text-xs text-muted-foreground">{t('chat.questionDelegate.retry')}</Text></Button></If>
+    <If when={status.failure()}><Button testID="command-retry" class="min-h-8 px-3 py-1" onPress={() => { if (!flight) { attempted = false; retry.set(retry() + 1); } }}><Text class="text-xs text-muted-foreground">{t('common.actionRetry')}</Text></Button></If>
     <NativeAutocompleteList testID="command-list" rows={rows()} active={() => props.keyboard.commandState()} maxHeight={props.maxHeight} rowTestID={row => `command-${row.command.name}`} onSelect={row => props.keyboard.chooseCommand(row.presentation.id)}>{row => <>
       <View class="flex-row items-center gap-2"><NativeAutocompleteRowText value={row().presentation.title} query={query()} /><Text class="text-muted-foreground" style={{ ...referenceDescriptionStyle, numberOfLines: 1 }}>{row().presentation.badge}</Text></View>
       <If when={!!row().presentation.subtitle}><NativeAutocompleteRowText description value={row().presentation.subtitle!} query={query()} /></If>

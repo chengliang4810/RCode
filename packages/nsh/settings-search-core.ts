@@ -9,14 +9,12 @@ type SearchPage =
   | 'projects'
   | 'instances'
   | 'providers'
-  | 'summary-ai'
   | 'behavior'
   | 'agents'
   | 'commands'
   | 'mcp-servers'
   | 'about'
-  | 'mcp'
-  | 'sessions';
+  | 'mcp';
 
 export type SettingsSearchItem = {
   page: SearchPage;
@@ -71,7 +69,6 @@ export const settingsSearchItems: readonly SettingsSearchItem[] = [
     ['general', 'appearance.light-theme', 'settings.gcode.visual.field.lightTheme', 'light theme color palette 浅色 主题 配色'],
     ['general', 'appearance.dark-theme', 'settings.gcode.visual.field.darkTheme', 'dark theme color palette 深色 主题 配色'],
     ['general', 'appearance.language', 'settings.appearance.language.label', 'locale language 语言 語言', 'settings.appearance.language.description'],
-    ['general', 'appearance.terminal-placement', 'settings.terminal.placement', 'terminal sidebar bottom 终端 侧边栏 底部'],
     ['general', 'appearance.code-font', 'settings.gcode.visual.field.codeFont', 'mono code font family 代码 字体'],
     ['general', 'appearance.font-size', 'settings.gcode.visual.field.interfaceFontSize', 'font size scale 界面 字号 字体 大小'],
     ['general', 'appearance.code-font-size', 'settings.gcode.visual.field.codeFontSize', 'code font size 代码 字号 字体'],
@@ -94,13 +91,7 @@ export const settingsSearchItems: readonly SettingsSearchItem[] = [
     ['instances', 'instances.add', 'mobile.instances.addTitle', 'add pairing QR link 配对 扫码 链接'],
 
     // AI & Models
-    ['summary-ai', 'summary-ai.configuration', 'settings.gcode.defaults.summary.providerModel', 'summary model provider 摘要 模型', 'settings.gcode.defaults.summary.description'],
-    ['summary-ai', 'summary-ai.test-connection', 'settings.gcode.defaults.summary.testConnection', 'test connection 连接 测试'],
-    ['summary-ai', 'summary-ai.commit-prompt', 'settings.gcode.defaults.summary.commitPrompt', 'git commit prompt 提交 提示词'],
-    ['summary-ai', 'summary-ai.title-prompt', 'settings.gcode.defaults.summary.sessionTitlePrompt', 'session title prompt 标题 提示词'],
-    ['behavior', 'behavior.builtin-prompts', 'settings.page.magicPrompts.title', 'built-in prompts GitHub fusion 内置提示词 融合'],
-    ['behavior', 'behavior.system-prompt', 'settings.behavior.page.section.systemPrompt', 'AGENTS.md global instructions system prompt 全局 提示词 行为'],
-    ['behavior', 'behavior.responseStylePreset', 'settings.behavior.page.section.responseStyle', 'response style tone concise 回复 风格 行为'],
+    ['behavior', 'behavior.system-prompt', 'settings.behavior.page.section.systemPrompt', 'AGENTS.md global instructions system prompt 全局 提示词 个性化'],
 
     ['mcp-servers', 'mcp-servers.mcp', 'settings.page.mcp.title', 'mcp servers tools status 服务 工具 状态'],
 

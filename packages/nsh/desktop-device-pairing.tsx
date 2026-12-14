@@ -868,7 +868,6 @@ export function DesktopAddDeviceDialog(props: {
                   <Icon
                     name="devices-connected"
                     size={64}
-                    strokeWidth={1.3}
                     color={p().mutedForeground}
                   />
                 </View>

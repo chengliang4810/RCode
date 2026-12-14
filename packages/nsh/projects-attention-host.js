@@ -2,13 +2,15 @@ import { fixtureRequest } from './tests/new-session-request.js';
 
 /** Isolated synthetic Host. It never opens a socket, filesystem or real Host. */
 export function createHost(player) {
+  const runtimeScope = { hostID: 'attention-fixture', lease: 'fixture-only' };
   const directory = '/fixture/repo';
   const root = { id: 'root', title: 'Attention root', location: { directory }, time: { created: 1, updated: 30 } };
   let forms = [{ id: 'frm_fixture', sessionID: 'root', metadata: { kind: 'question' }, title: 'Fixture question', fields: [] }];
   let failure = false, rejectedRequests = 0, sequence = 0, serial = 0;
   const reads = [];
-  const emit = (type, data) => player.hostEvent('runtime.event', { key: 'global', data: JSON.stringify({ directory, payload: { type, data, id: `attention-event-${++serial}` } }) });
+  const emit = (type, data) => player.hostEvent('runtime.event', { key: 'global', expectedHost: runtimeScope, data: JSON.stringify({ directory, payload: { type, data, id: `attention-event-${++serial}` } }) });
   return { call(name, input) {
+    if (name === 'connection.list') return { selected: runtimeScope.hostID, connections: [{ id: runtimeScope.hostID, label: 'Fixture', url: 'https://host.example', lastUsedAt: 0 }], runtimeScope };
     if (name === 'projects.attention.fixture') {
       if (!input || Object.keys(input).length !== 1 || !['question', 'fail', 'recover', 'audit'].includes(input.action)) throw new Error('Invalid attention fixture action');
       if (input.action === 'audit') return { attentionAudit: ++sequence, reads: [...reads], rejectedRequests };
@@ -26,6 +28,7 @@ export function createHost(player) {
       const reply = body => ({ status: 200, body });
       reads.push(input.path);
       if (path === '/api/gcode/session-unread') { route.expect('GET'); return { status: 404, body: {} }; }
+      if (path === '/api/config/settings') { route.expect('GET'); return reply({ projects: [{ id: 'fixture', name: 'Attention fixture', path: directory }] }); }
       if (path === '/api/debug/location') { route.expect('GET'); return reply([{ directory }]); }
       if (path === '/api/form') {
         route.expect('GET', ['location[directory]'], ['location[directory]']);

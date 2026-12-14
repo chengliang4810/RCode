@@ -10,6 +10,8 @@ describe('native Projects uses the mobile layout', () => {
     const geometry = projectHomeDensityGeometry(padding);
     expect(geometry.pageInset).toBe(18);
     expect(geometry.groupGap).toBe(10);
+    expect(geometry.rowMenu.alignSelf).toBe('stretch');
+    expect(geometry.rowMenu.width).toBeGreaterThanOrEqual(44);
     expect(geometry.pageGap).toBeCloseTo(20 * Math.sqrt(padding / 100));
   });
 

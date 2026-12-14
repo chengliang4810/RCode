@@ -24,8 +24,6 @@ import { createStore } from './kit';
 import type { Session } from './model';
 import { projectChevronStyle } from './projects-collapsible';
 import { PINNED_SESSION_ORDER_SCOPE } from './session-order';
-import { createSessionTitleGeneratingSignal } from './session-title-generation';
-import { NativeShimmerText } from './text-motion';
 
 function smallActionBtnStyle(): ViewStyle {
   return {
@@ -281,6 +279,7 @@ export function DesktopUnifiedProjectHeaderRow(props: {
       >
         <Button
           testID={`desktop-project-row-${projectId()}`}
+          accessibilityState={{ expanded: !collapsed() }}
           style={{
             flex: 1,
             height: '100%',
@@ -377,7 +376,6 @@ export function DesktopUnifiedSessionRow(props: {
   const unread = computed(() => props.env.isUnread(entityKey()));
   const pinned = computed(() => props.env.isPinned(entityKey()));
   const inPinnedSection = () => props.dragScope() === PINNED_SESSION_ORDER_SCOPE;
-  const isTitleGenerating = createSessionTitleGeneratingSignal(() => props.item().metadata);
   const slot = computed(() => (props.env.modHintsVisible() ? props.env.slotNumber(props.item()) : null));
   const subtitle = computed(() =>
     inPinnedSection() ? props.env.resolveTaskSubtitle(props.item()) : props.env.resolveTreeSubtitle(props.item()),
@@ -473,6 +471,7 @@ export function DesktopUnifiedSessionRow(props: {
             accessible
             focusable
             testID={testID()}
+            accessibilityState={{ selected: isActive() }}
             style={{
               flex: 1,
               height: '100%',
@@ -508,11 +507,7 @@ export function DesktopUnifiedSessionRow(props: {
                     <Icon name="pushpin" size={12} color={p().mutedForeground} />
                   </View>
                 </If>
-                <NativeShimmerText
-                  active={isTitleGenerating()}
-                  text={props.item().title || t('sessions.switcher.draftTitle')}
-                  shimmerBaseColor={p().sidebarMutedForeground}
-                  highlightColor={p().sidebarInk}
+                <Text
                   style={{
                     flex: 1,
                     minWidth: 0,
@@ -521,8 +516,7 @@ export function DesktopUnifiedSessionRow(props: {
                     color: p().sidebarInk,
                     numberOfLines: 1,
                     textOverflow: 'ellipsis',
-                  }}
-                />
+                  }}>{props.item().title || t('sessions.switcher.draftTitle')}</Text>
               </View>
               <If when={inPinnedSection()}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
@@ -622,7 +616,7 @@ export function DesktopUnifiedSessionRow(props: {
                   flexShrink: 0,
                   flexDirection: 'row',
                   alignItems: 'center',
-                  opacity: hovered() || slot() !== null ? 0 : 1,
+                  opacity: showHoverActions() || slot() !== null ? 0 : 1,
                   transitionDuration: '0ms',
                 }}
               >
@@ -639,7 +633,7 @@ export function DesktopUnifiedSessionRow(props: {
                   <DesktopBusyRing
                     size={14}
                     color={p().primary}
-                    active={!hovered() && slot() === null && props.env.sidebarOpen() && props.env.alive()}
+                    active={!showHoverActions() && slot() === null && props.env.sidebarOpen() && props.env.alive()}
                   />
                 </If>
               </View>
@@ -696,7 +690,6 @@ export function DesktopUnifiedTaskCardRow(props: {
   const unread = computed(() => props.env.isUnread(entityKey()));
   const pinned = computed(() => props.env.isPinned(entityKey()));
   const runStartedAt = computed(() => props.env.runStartedAt(props.item()));
-  const isTitleGenerating = createSessionTitleGeneratingSignal(() => props.item().metadata);
   const slot = computed(() => (props.env.modHintsVisible() ? props.env.slotNumber(props.item()) : null));
   const projectLabel = computed(() => props.env.resolveTaskProjectLabel(props.item()));
   const blocking = computed(() => props.env.blockingState(props.item()));
@@ -775,6 +768,7 @@ export function DesktopUnifiedTaskCardRow(props: {
             role="button"
             accessible
             focusable
+            accessibilityState={{ selected: isActive() }}
             style={{ flex: 1, minWidth: 0, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', gap: 4 }}
             onPress={e => {
               hoverCard.close();
@@ -819,7 +813,7 @@ export function DesktopUnifiedTaskCardRow(props: {
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 4,
-                opacity: hovered() || slot() !== null ? 0 : 1,
+                opacity: showHoverActions() || slot() !== null ? 0 : 1,
                 transitionDuration: '0ms',
               }}
             >
@@ -846,7 +840,7 @@ export function DesktopUnifiedTaskCardRow(props: {
                   >
                     {props.env.renderRunElapsed(
                       runStartedAt,
-                      () => !hovered() && slot() === null && props.env.sidebarOpen() && props.env.alive(),
+                      () => !showHoverActions() && slot() === null && props.env.sidebarOpen() && props.env.alive(),
                     )}
                   </If>
                 )}
@@ -874,6 +868,7 @@ export function DesktopUnifiedTaskCardRow(props: {
             accessible
             focusable
             testID={`desktop-session-row-${sessionId()}`}
+            accessibilityState={{ selected: isActive() }}
             style={{ width: '100%', minWidth: 0, flexDirection: 'column', gap: 1 }}
             onPress={e => {
               hoverCard.close();
@@ -881,11 +876,7 @@ export function DesktopUnifiedTaskCardRow(props: {
               props.env.onOpenSession(props.item(), e, { rowKey: props.rowKey() });
             }}
           >
-            <NativeShimmerText
-              active={isTitleGenerating()}
-              text={props.item().title || t('sessions.switcher.draftTitle')}
-              shimmerBaseColor={p().sidebarMutedForeground}
-              highlightColor={p().sidebarInk}
+            <Text
               style={{
                 width: '100%',
                 fontSize: 13,
@@ -894,8 +885,7 @@ export function DesktopUnifiedTaskCardRow(props: {
                 color: p().sidebarInk,
                 numberOfLines: 1,
                 textOverflow: 'ellipsis',
-              }}
-            />
+              }}>{props.item().title || t('sessions.switcher.draftTitle')}</Text>
 
             <View style={{ height: 14, width: '100%', minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <If

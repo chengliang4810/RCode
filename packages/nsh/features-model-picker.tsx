@@ -37,7 +37,7 @@ export function FeaturesModelPicker(props: Props) {
       disabled={props.disabled}
       allowClear
       showVariants
-      emptyLabel={t('settings.agents.modelSelector.notSelected')}
+      emptyLabel={t(props.botSettings ? 'settings.agents.modelSelector.notSelected' : 'settings.gcode.defaults.summary.providerModelDefault')}
       accessibilityLabel={t('chat.modelControls.selectModel')}
       onChange={next => props.onChange({ providerID: next.providerID, modelID: next.modelID, variant: next.variant ?? '' })}
     />

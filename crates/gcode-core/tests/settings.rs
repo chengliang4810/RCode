@@ -283,3 +283,82 @@ fn concurrent_workspace_creates_retain_every_project() -> io::Result<()> {
     assert_eq!(settings["projects"][0]["id"], settings["activeProjectId"]);
     Ok(())
 }
+
+#[test]
+fn retired_preferences_are_hidden_and_reject_writes() -> io::Result<()> {
+    let home = Home::create()?;
+    let app = Application::open(&home.0)?;
+    let keys = [
+        "autoCreateWorktree",
+        "collapsedModelProviders",
+        "defaultFileViewerPreview",
+        "desktopKeepAwakeEnabled",
+        "desktopLanAccessEnabled",
+        "desktopMinimizeToTrayEnabled",
+        "desktopWindowControlsPosition",
+        "directoryShowHidden",
+        "gitModelId",
+        "gitProviderId",
+        "globalBehaviorPrompt",
+        "homeDirectory",
+        "inputSpellcheckEnabled",
+        "markdownDisplayMode",
+        "maxLastMessageLength",
+        "notificationTemplates",
+        "pinnedDirectories",
+        "recentAgents",
+        "recentEfforts",
+        "showExpandedBashTools",
+        "showSplitAssistantMessageActions",
+        "showSubagentTaskDetails",
+        "showToolFileIcons",
+        "skillCatalogs",
+        "splashBgDark",
+        "splashBgLight",
+        "splashFgDark",
+        "splashFgLight",
+        "stickyUserHeader",
+        "summarizeLastMessage",
+        "toolCallExpansion",
+        "typographySizes",
+        "uiLanguage",
+        "userMessageRenderingMode",
+        "questionAutoDelegateEnabled",
+        "sessionTitleRefreshEnabled",
+        "responseStyleEnabled",
+        "responseStylePreset",
+        "responseStyleCustomInstructions",
+        "summaryCustomBaseURL",
+        "summaryCustomModelID",
+        "summaryLength",
+        "summaryModelID",
+        "summaryModelMode",
+        "summaryProviderID",
+        "summaryThreshold",
+        "summaryCommitPrompt",
+        "summarySessionTitlePrompt",
+        "defaultGitIdentityId",
+        "gitChangesViewMode",
+        "gitmojiEnabled",
+        "filesViewShowGitignored",
+        "inputBarOffset",
+        "mobileKeyboardMode",
+        "reportUsage",
+        "smallModelUseDefault",
+        "smallModelOverride",
+        "showDeletionDialog",
+    ];
+    let mut stored = json!({"defaultModel": "selected"});
+    for key in keys {
+        stored[key] = json!(true);
+    }
+    fs::create_dir_all(home.0.join(".gcode"))?;
+    fs::write(home.0.join(".gcode/settings.json"), stored.to_string())?;
+    let visible = app.settings("GET", &Value::Null)?;
+    assert_eq!(visible["defaultModel"], "selected");
+    for key in keys {
+        assert!(visible.get(key).is_none(), "{key}");
+        assert!(app.settings("PUT", &json!({(key): true})).is_err(), "{key}");
+    }
+    Ok(())
+}

@@ -10,7 +10,7 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
+import android.widget.ImageButton;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -363,7 +363,7 @@ public final class ResourceWebPreviewBridge {
         LinearLayout bar = new LinearLayout(activity);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(0xff1b1b1b);
-        Button back = button("‹");
+        ImageButton back = button(R.drawable.action_back, R.string.preview_back);
         back.setVisibility(View.GONE);
         back.setOnClickListener(ignored -> {
             if (content.canGoBack()) {
@@ -371,9 +371,9 @@ public final class ResourceWebPreviewBridge {
                 back.setVisibility(View.VISIBLE);
             }
         });
-        Button close = button("✕");
+        ImageButton close = button(R.drawable.action_close, R.string.preview_close);
         close.setOnClickListener(ignored -> terminate(ticket, null));
-        Button retry = button("⟳");
+        ImageButton retry = button(R.drawable.action_retry, R.string.preview_retry);
         retry.setOnClickListener(ignored -> {
             if (!ownership.matches(ticket)) return;
             terminate(ticket, ResourceWebPreviewScope.unchecked(new ResourceFailure("cancelled")));
@@ -386,13 +386,13 @@ public final class ResourceWebPreviewBridge {
         bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         if (ticket.request.url != null) {
             final String urlToCopy = ticket.request.url;
-            Button copy = button("⧉");
+            ImageButton copy = button(R.drawable.action_copy, android.R.string.copy);
             copy.setOnClickListener(ignored -> {
                 ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
                 if (clipboard != null) {
                     clipboard.setPrimaryClip(ClipData.newPlainText("url", urlToCopy));
-                    copy.setText("✓");
-                    main.postDelayed(() -> copy.setText("⧉"), 1500);
+                    copy.setImageResource(R.drawable.action_check);
+                    main.postDelayed(() -> copy.setImageResource(R.drawable.action_copy), 1500);
                 }
             });
             bar.addView(copy);
@@ -403,11 +403,13 @@ public final class ResourceWebPreviewBridge {
         return bar;
     }
 
-    private Button button(String label) {
-        Button button = new Button(activity);
-        button.setText(label);
+    private ImageButton button(int icon, int label) {
+        ImageButton button = new ImageButton(activity);
+        int size = Math.round(48 * activity.getResources().getDisplayMetrics().density);
+        button.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+        button.setImageResource(icon);
+        button.setContentDescription(activity.getString(label));
         button.setBackgroundColor(0x00000000);
-        button.setTextColor(0xffffffff);
         return button;
     }
 
