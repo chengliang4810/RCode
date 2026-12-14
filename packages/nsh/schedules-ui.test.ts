@@ -182,8 +182,13 @@ test('without a pin, schedule detail shows and sends to the first visible contac
   expect(result.status, result.stdout + result.stderr).toBe(0);
 }, 75_000);
 
-test.each(['detail', 'editor'])('schedule %s sends the pinned assistant the existing task identity', page => {
-  const result = runSettingsEngineFixture(directory, 'schedules-test-app.tsx', 'tests/schedules-host.js', [
+test.each([
+  ['detail', 'schedules-host', 'pinned'],
+  ['editor', 'schedules-host', 'pinned'],
+  ['detail', 'schedules-bound-host', 'recent'],
+  ['editor', 'schedules-bound-host', 'recent'],
+])('schedule %s using %s sends the existing task identity to %s', (page, host, recipient) => {
+  const result = runSettingsEngineFixture(directory, 'schedules-test-app.tsx', `tests/${host}.js`, [
     'await app.waitFor("text:Native daily schedule");',
     'await app.press("text:Native daily schedule");',
     'await app.waitFor("id:scheduled-task-edit");',
@@ -191,8 +196,18 @@ test.each(['detail', 'editor'])('schedule %s sends the pinned assistant the exis
     'await app.waitFor("id:scheduled-assistant-avatar");',
     'await app.type("id:scheduled-script-ai-prompt", "改成每天早上八点");',
     'await app.press("id:scheduled-script-ai-submit");',
-    'await app.waitFor("text:pinned");',
+    `await app.waitFor("text:${recipient}");`,
   ], 60_000, [], 'ios');
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+}, 75_000);
+
+test('a disabled task owner cannot be replaced by the pinned assistant', () => {
+  const result = runSettingsEngineFixture(directory, 'schedules-test-app.tsx', 'tests/schedules-bound-host.js', [
+    'await app.waitFor("text:Native paused schedule");',
+    'await app.press("text:Native paused schedule");',
+    'await app.waitFor("id:scheduled-assistant-unavailable");',
+    'expect(app.shows("id:scheduled-script-ai-submit")).toBe(false);',
+  ], 60_000, [], 'android');
   expect(result.status, result.stdout + result.stderr).toBe(0);
 }, 75_000);
 

@@ -2,14 +2,14 @@ import { scriptMethods } from './schedules-methods';
 import { settingsEngineFixtureScope } from './settings-engine-fixture-scope.js';
 import { fixtureRequest } from './new-session-request.js';
 /** Scheduled-task native engine fixture; never loaded by the production Host. */
-export function createHost({ unpinned = false } = {}) {
+export function createHost({ unpinned = false, bound = false } = {}) {
   const scope = settingsEngineFixtureScope('schedule-host');
   let retryID;
   let requests = 0, toggles = 0, runs = 0, deletes = 0, auditReads = 0, scriptApiReads = 0;
   const makeTask = (id, name, enabled) => ({
     id, name, enabled,
     schedule: { kind: 'daily', times: ['09:00'], timezone: 'UTC' },
-    execution: { kind: 'script', source: 'return "Inspect native scheduled task history";' },
+    execution: { ...(bound ? { assistantID: id === 'daily' ? 'recent' : 'other' } : {}), kind: 'script', source: 'return "Inspect native scheduled task history";' },
     state: { lastStatus: 'success', lastRunAt: 1700000000000, nextRunAt: Date.now() + 7200000 },
   });
   let tasks = [makeTask('daily', 'Native daily schedule', true), makeTask('paused', 'Native paused schedule', false)];
@@ -32,12 +32,12 @@ export function createHost({ unpinned = false } = {}) {
     if (path === '/api/gcode/assistants/snapshot') {
       route.expect('GET');
       return { status: 200, body: { enabled: true, revision: 2, assistants: [
-        { id: 'other', name: 'Other', revision: 1 },
-        { id: 'pinned', name: 'Morning Bot', revision: 1, pinnedAt: unpinned ? null : 5, effectiveWorkspacePath: '/morning' },
-        { id: 'recent', name: 'Recent Bot', revision: 1, latestMessagePreview: { text: 'Hello', createdAt: 9 } },
+        { id: 'other', name: 'Other', enabled: false, revision: 1 },
+        { id: 'pinned', name: 'Morning Bot', enabled: true, revision: 1, pinnedAt: unpinned ? null : 5, effectiveWorkspacePath: '/morning' },
+        { id: 'recent', name: 'Recent Bot', enabled: true, revision: 1, latestMessagePreview: { text: 'Hello', createdAt: 9 } },
       ] } };
     }
-    if (path === `/api/gcode/assistants/${unpinned ? 'recent' : 'pinned'}/messages`) {
+    if (path === `/api/gcode/assistants/${bound || unpinned ? 'recent' : 'pinned'}/messages`) {
       route.expect('POST');
       const content = body.parts[0].text;
       if (!body.messageID) throw new Error('Missing message ID');

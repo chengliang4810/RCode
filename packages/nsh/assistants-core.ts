@@ -1,4 +1,4 @@
-import { list, messagesFrom, record, text, type Row } from './model';
+import { list, record, text, type Row } from './model';
 import { getAssistantMessagePreview } from './shared/components/assistants/assistantMessagePreview';
 
 export type AssistantWire = (path: string, method?: string, body?: unknown) => Promise<unknown>;
@@ -108,7 +108,7 @@ export function assistantScheduledTasks(page: Row, previous: Row[] = []) {
   const valid = rows.filter(e => {
     const task = record(e.task), exec = record(task.execution);
     // projectId '' identifies a global script task.
-    return typeof e.projectId === 'string' && !!text(task.id) && typeof task.name === 'string' && typeof task.enabled === 'boolean' && ['daily', 'weekly', 'once', 'cron'].includes(text(record(task.schedule).kind)) && (exec.kind === 'script' ? typeof exec.source === 'string' : ['prompt', 'providerID', 'modelID'].every(k => typeof exec[k] === 'string'));
+    return typeof e.projectId === 'string' && !!text(task.id) && typeof task.name === 'string' && typeof task.enabled === 'boolean' && ['daily', 'weekly', 'once', 'cron', 'interval'].includes(text(record(task.schedule).kind)) && (exec.kind === 'script' ? typeof exec.source === 'string' : ['prompt', 'providerID', 'modelID'].every(k => typeof exec[k] === 'string'));
   });
   const incomplete = valid.length !== rows.length, idOf = (e: Row) => pairKey(e.projectId, record(e.task).id), known = new Set(valid.map(idOf));
   const tasks = [...valid, ...(incomplete ? previous.filter(e => !known.has(idOf(e))) : [])].sort((l, r) => {
@@ -118,11 +118,20 @@ export function assistantScheduledTasks(page: Row, previous: Row[] = []) {
   return { tasks, incomplete };
 }
 
-/** Same old-Host recovery as Web: contact schedule cards identify actual global tasks. */
-export function assistantScheduledFallback(contact: Row, global: Row, previous: Row[] = []) {
-  if (!Array.isArray(global.tasks) || global.tasks.some(e => typeof record(e).projectId !== 'string' || !text(record(record(e).task).id)) || global.failedProjectIds !== undefined && (!Array.isArray(global.failedProjectIds) || global.failedProjectIds.some(id => typeof id !== 'string'))) throw new Error('invalid_response');
-  const refs = messagesFrom(contact, true).messages.flatMap(m => m.cards).filter(c => c.cardType === 'schedule' && typeof c.projectID === 'string' && text(c.taskID));
-  const ids = new Set(refs.map(c => pairKey(c.projectID, c.taskID))), failedIDs = Array.isArray(global.failedProjectIds) ? global.failedProjectIds.filter((id): id is string => typeof id === 'string') : [];
-  const tasks = list(global.tasks).filter(e => ids.has(pairKey(e.projectId, record(e.task).id)) && !failedIDs.includes(text(e.projectId)));
-  return assistantScheduledTasks({ tasks: [...tasks, ...refs.filter(c => failedIDs.includes(text(c.projectID))).map(c => ({ projectID: c.projectID, taskID: c.taskID, task: null }))] }, previous);
+export function hasScheduleAssistant(item: Row): boolean {
+  const execution = record(record(item.task).execution);
+  return 'assistantID' in execution || 'assistantId' in execution;
+}
+
+export function scheduleAssistant(snapshot: Row, item?: Row) {
+  const execution = record(record(item?.task).execution);
+  if ('assistantId' in execution) return null;
+  const owner = execution.assistantID;
+  const bots = snapshot.enabled ? snapshotBots(snapshot) : [];
+  if (!('assistantID' in execution)) {
+    const first = orderedAssistants(bots)[0];
+    return first && first.enabled !== false && !first.tombstoneAt ? first : null;
+  }
+  if (typeof owner !== 'string' || !owner.trim()) return null;
+  return bots.find(bot => bot.id === owner && bot.enabled === true && !bot.tombstoneAt) ?? null;
 }

@@ -16,7 +16,8 @@ import { app } from './state';
 import { createInterval, createPullToRefresh, createQuery, createRuntimeEvent, createStore } from './kit';
 import { createScheduledCatalog, createScheduledHistory, fetchScheduledTask, findScheduledTask, isScriptRun, isScriptTask, scheduledRunTarget, scheduledStatusLabel, scheduleSummary, sortScheduledTasks, taskIdentity, taskKey, taskPaths, type ScheduledTaskRun, type TaskIdentity } from './schedules-state';
 import { foldRuns, runStatusLabel, skipReasonText } from './schedules-script';
-import { readScheduleAssistant, ScheduleAssistantRequest, ScheduleCode, ScheduleRunGroupDetail } from './schedules-script-ui';
+import { readAssistantSnapshot, scheduleAssistant } from './assistants-core';
+import { ScheduleAssistantRequest, ScheduleCode, ScheduleRunGroupDetail } from './schedules-script-ui';
 import { ScheduledHistoryEmpty } from './features-history';
 import { AssistantAvatar } from './assistants-avatar-live';
 import { formatCompactRunDuration, resolveRunDurationMs } from './shared/lib/scheduledTaskRunDuration';
@@ -185,12 +186,13 @@ function ScheduleAssistantButton(props: { bot: Row; active: boolean; onPress: ()
 }
 
 function ScheduleAssistant(props: { current: () => boolean; onOpen: (target: ChatTarget) => void }) {
-  const query = createQuery<Row | null>({
+  const query = createQuery<Row>({
     active: props.current, key: () => ['schedule-assistant'],
     invalidateOn: { events: ['assistants-changed', 'gcode:assistants-changed', 'reconnected'], debounceMs: 120 },
-    queryFn: readScheduleAssistant,
+    queryFn: readAssistantSnapshot,
   });
-  return <Each of={query.data() ? [query.data()!] : []} key={bot => text(bot.id)}>{bot => <ScheduleAssistantButton bot={bot()} active={query.lane.current()} onPress={() => { const v = bot(); if (query.lane.current()) props.onOpen({ kind: 'assistant', id: text(v.id), title: text(v.name), directory: text(v.effectiveWorkspacePath) }); }} />}</Each>;
+  const selected = () => query.data() ? scheduleAssistant(query.data()!) : null;
+  return <If when={!query.error()} else={() => <Text role="alert" class="text-xs" style={{ color: token('destructive') }}>{t('assistants.composer.disabledPlaceholder')}</Text>}><Each of={selected() ? [selected()!] : []} key={bot => text(bot.id)}>{bot => <ScheduleAssistantButton bot={bot()} active={query.lane.current()} onPress={() => { const v = bot(); if (query.lane.current()) props.onOpen({ kind: 'assistant', id: text(v.id), title: text(v.name), directory: text(v.effectiveWorkspacePath) }); }} />}</Each></If>;
 }
 
 function ScopedHome(props: ScheduledHomeProps) {

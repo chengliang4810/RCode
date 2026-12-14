@@ -3,7 +3,7 @@ import { createHost as schedulesHost } from './tests/schedules-host.js';
 import { createHost as assistantsHost } from './tests/assistants-host.js';
 import { createHost as settingsHost } from './tests/assistants-settings-host.js';
 import { bindRequest } from './runtime';
-import { assistantPreview, assistantScheduledTasks, clearAssistantHistory, mutateAssistant, orderedAssistants, readAssistantSnapshot, snapshotBots, toggleAssistantPin } from './assistants-core';
+import { assistantPreview, assistantScheduledTasks, scheduleAssistant, clearAssistantHistory, mutateAssistant, orderedAssistants, readAssistantSnapshot, snapshotBots, toggleAssistantPin } from './assistants-core';
 import { readBotCreationDefaults } from './features-bot-defaults';
 import { record } from './model';
 
@@ -20,6 +20,20 @@ function fixture(create: typeof schedulesHost) {
   } };
   return { host, send, fence };
 }
+
+it('keeps the bound owner even when another assistant is pinned and rejects missing or disabled owners', async () => {
+  const f = fixture(schedulesHost);
+  const snapshot = await readAssistantSnapshot(f.fence);
+  const task = (assistantID: string) => ({ task: { execution: { assistantID } } });
+  expect(scheduleAssistant(snapshot)?.id).toBe('pinned');
+  expect(scheduleAssistant(snapshot, task('recent'))?.id).toBe('recent');
+  expect(scheduleAssistant(snapshot, task('other'))).toBeNull();
+  expect(scheduleAssistant(snapshot, task('missing'))).toBeNull();
+  expect(scheduleAssistant(snapshot, task(''))).toBeNull();
+  expect(scheduleAssistant(snapshot, { task: { execution: { assistantId: 'recent' } } })).toBeNull();
+  expect(scheduleAssistant(snapshot, { task: { execution: { assistantID: null } } })).toBeNull();
+  expect(scheduleAssistant({ ...snapshot, enabled: false }, task('recent'))).toBeNull();
+});
 
 it('schedule catalog, two toggles, opaque paging, session directories, run and delete keep exact synthetic wire and counts', async () => {
   const f = fixture(schedulesHost), catalog = record(await f.send('/api/gcode/scheduled-tasks'));

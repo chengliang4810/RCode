@@ -1,5 +1,4 @@
 import type { I18nKey } from './en';
-import { assistantAutomationMessages } from './assistant-automation';
 import { scheduledScriptMessages } from './scheduled-scripts';
 import { usageInsightsMessages } from './usage-insights';
 import { settingsDict } from './zh-CN.settings';
@@ -11,7 +10,6 @@ export const dict: Record<I18nKey, string> = {
   'native.feedback.projects': '项目列表加载失败',
   'native.feedback.assistants': '助理列表加载失败',
   'native.feedback.invalidList': '服务器返回的列表不完整或格式有误，请刷新重试。',
-  ...assistantAutomationMessages['zh-CN'],
   ...scheduledScriptMessages['zh-CN'],
   ...usageInsightsMessages['zh-CN'],
   'chat.find.label': '搜索已加载的对话',

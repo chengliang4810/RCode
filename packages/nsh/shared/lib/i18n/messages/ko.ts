@@ -1,5 +1,4 @@
 import type { I18nKey } from './en';
-import { assistantAutomationMessages } from './assistant-automation';
 import { scheduledScriptMessages } from './scheduled-scripts';
 import { usageInsightsMessages } from './usage-insights';
 import { settingsDict } from './ko.settings';
@@ -11,7 +10,6 @@ export const dict: Record<I18nKey, string> = {
   'native.feedback.projects': '프로젝트를 불러오지 못했습니다',
   'native.feedback.assistants': '도우미를 불러오지 못했습니다',
   'native.feedback.invalidList': '서버에서 받은 목록이 불완전하거나 형식이 잘못되었습니다. 새로고침해 주세요.',
-  ...assistantAutomationMessages['ko'],
   ...scheduledScriptMessages['ko'],
   ...usageInsightsMessages.ko,
   'chat.find.label': '불러온 대화 검색',

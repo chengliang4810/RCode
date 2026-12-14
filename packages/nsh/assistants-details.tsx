@@ -1,12 +1,11 @@
 import { showNativeConfirm } from './confirm-dialog';
 import { BotEditor } from './features';
-import { AssistantAutomation } from './assistants-triggers';
-import { assistantRequest, assistantScheduledFallback, assistantScheduledTasks, assistantURL, clearAssistantHistory } from './assistants-core';
+import { assistantRequest, assistantScheduledTasks, assistantURL, clearAssistantHistory } from './assistants-core';
 import { t } from './i18n';
 import { record, text, type Row } from './model';
 import { createMutation, createQuery, createQueryClient, createScopeLane } from './kit';
-import { scheduledStatusLabel } from './schedules-state';
-import { SettingsFeedback } from './settings-controls';
+import { scheduleSummary, scheduledStatusLabel } from './schedules-state';
+import { SettingsFeedback, SettingsGroup, SettingsRow } from './settings-controls';
 
 export type AssistantDetailsProps = {
   bot: Row; onDone: () => void; onOpenTask?: (item: Row) => void; active?: boolean;
@@ -23,17 +22,8 @@ export function AssistantDetails(props: AssistantDetailsProps) {
   const tasksQuery = createQuery<{ tasks: Row[]; incomplete: boolean }>({
     lane, client: createQueryClient(), staleTime: 0, initialData: { tasks: [], incomplete: false },
     key: () => ['assistant-tasks', text(props.bot.id)],
-    queryFn: async ctx => {
-      const prev = ctx.previous?.tasks ?? [];
-      try { return assistantScheduledTasks(await assistantRequest(ctx, assistantURL(text(props.bot.id), '/scheduled-tasks')), prev); }
-      catch {
-        if (!ctx.current()) return ctx.previous ?? { tasks: [], incomplete: true };
-        try {
-          const [contact, global] = await Promise.all([assistantRequest(ctx, assistantURL(text(props.bot.id), '/contact/messages?limit=30')), assistantRequest(ctx, '/api/gcode/scheduled-tasks')]);
-          return { tasks: assistantScheduledFallback(contact, global, prev).tasks, incomplete: true };
-        } catch { /* Failed fallback leaves the last valid tasks and the incomplete state intact. */ return { tasks: prev, incomplete: true }; }
-      }
-    },
+    invalidateOn: { events: ['gcode:scheduled-tasks-changed', 'gcode:scheduled-task-ran', 'reconnected'] },
+    queryFn: async ctx => assistantScheduledTasks(await assistantRequest(ctx, assistantURL(text(props.bot.id), '/scheduled-tasks')), ctx.previous?.tasks),
   });
   lane.onRetire(() => tasksQuery.invalidate());
 
@@ -52,23 +42,27 @@ export function AssistantDetails(props: AssistantDetailsProps) {
     },
   });
 
-  const load = () => tasksQuery.refetch(true), clearHistory = async () => { if (props.historyActions) await clearMut.mutateAsync(undefined); };
+  const clearHistory = async () => { if (props.historyActions) await clearMut.mutateAsync(undefined); };
   const clearing = clearMut.isPending, historyError = clearMut.error, historyNotice = clearMut.notice;
-  const tasks = () => tasksQuery.data()?.tasks ?? [], loading = tasksQuery.isFetching, incomplete = () => tasksQuery.data()?.incomplete === true;
+  const tasks = () => tasksQuery.data()?.tasks ?? [], loading = tasksQuery.isFetching, incomplete = () => !!tasksQuery.error() || tasksQuery.data()?.incomplete === true;
   const taskStatus = (task: Row) => task.enabled === false ? t('sessions.scheduledTasks.dialog.taskToggle.paused') : scheduledStatusLabel(record(task.state).lastStatus);
 
   return <BotEditor bot={props.bot} active={props.active !== false && lane.displayCurrent()} onDone={props.onDone}
     footerActions={props.historyActions ? [{ id: 'clear-history', testID: 'assistant-clear-history', label: props.historyActions.clearLabel, tone: 'destructive', disabled: clearing() || !lane.current(), onPress: () => { void clearHistory(); } }] : undefined}
     overlay={<SettingsFeedback testID="assistant-history-feedback" state={{ error: historyError, notice: historyNotice }} />}>
-    <AssistantAutomation
-      bot={props.bot}
-      active={props.active !== false && lane.displayCurrent()}
-      tasks={tasks()}
-      tasksLoading={loading()}
-      tasksIncomplete={incomplete()}
-      taskStatus={taskStatus}
-      canOpenTask={lane.current()}
-      onOpenTask={props.onOpenTask}
-    />
+    <SettingsGroup testID="assistant-automation" label={t('assistants.settings.scheduledTasks.title')}>
+      <Each of={tasks()}>{(entry, idx) => (
+        <SettingsRow
+          label={text(record(entry().task).name)}
+          separated={idx() > 0}
+          description={`${scheduleSummary(record(entry().task), true, true)} · ${taskStatus(record(entry().task))}`}
+          labelDisabled={!props.onOpenTask || !lane.current()}
+          accessibilityLabel={t('assistants.settings.scheduledTasks.open', { name: text(record(entry().task).name) })}
+          onLabelPress={() => { if (lane.current()) props.onOpenTask?.(entry()); }}
+        />
+      )}</Each>
+      <If when={incomplete()}><SettingsRow testID="assistant-tasks-error" description={t('sessions.scheduledTasks.dialog.toast.loadFailed')} /></If>
+      <If when={!loading() && !incomplete() && !tasks().length}><SettingsRow testID="assistant-automation-empty" description={t('assistants.settings.scheduledTasks.empty')} /></If>
+    </SettingsGroup>
   </BotEditor>;
 }

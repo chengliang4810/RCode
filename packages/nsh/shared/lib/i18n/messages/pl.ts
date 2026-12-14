@@ -1,5 +1,4 @@
 import type { I18nKey } from './en';
-import { assistantAutomationMessages } from './assistant-automation';
 import { scheduledScriptMessages } from './scheduled-scripts';
 import { usageInsightsMessages } from './usage-insights';
 import { settingsDict } from './pl.settings';
@@ -11,7 +10,6 @@ export const dict: Record<I18nKey, string> = {
   'native.feedback.projects': 'Nie udało się wczytać projektów',
   'native.feedback.assistants': 'Nie udało się wczytać asystentów',
   'native.feedback.invalidList': 'Serwer zwrócił niepełną lub nieprawidłowo sformatowaną listę. Odśwież stronę, aby spróbować ponownie.',
-  ...assistantAutomationMessages['pl'],
   ...scheduledScriptMessages['pl'],
   ...usageInsightsMessages.pl,
   'chat.find.label': 'Szukaj we wczytanej rozmowie',

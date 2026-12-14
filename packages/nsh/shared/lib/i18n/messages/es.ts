@@ -1,5 +1,4 @@
 import type { I18nKey } from './en';
-import { assistantAutomationMessages } from './assistant-automation';
 import { scheduledScriptMessages } from './scheduled-scripts';
 import { usageInsightsMessages } from './usage-insights';
 import { settingsDict } from './es.settings';
@@ -11,7 +10,6 @@ export const dict: Record<I18nKey, string> = {
   'native.feedback.projects': 'No se pudieron cargar los proyectos',
   'native.feedback.assistants': 'No se pudieron cargar los asistentes',
   'native.feedback.invalidList': 'El servidor devolvió una lista incompleta o con un formato incorrecto. Actualiza la página para volver a intentarlo.',
-  ...assistantAutomationMessages['es'],
   ...scheduledScriptMessages['es'],
   ...usageInsightsMessages.es,
   'mobile.files.media.playAria': 'Reproducir contenido multimedia',

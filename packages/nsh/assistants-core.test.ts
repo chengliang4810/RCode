@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { admitAssistantMutation, assistantContacts, assistantPreview, assistantRequest, assistantScheduledFallback, assistantScheduledTasks, clearAssistantHistory, markAssistantCatalogRead, mutateAssistant, toggleAssistantPin, orderedAssistants, readAssistantSnapshot, type AssistantFence } from './assistants-core';
+import { admitAssistantMutation, assistantContacts, assistantPreview, assistantRequest, assistantScheduledTasks, clearAssistantHistory, markAssistantCatalogRead, mutateAssistant, toggleAssistantPin, orderedAssistants, readAssistantSnapshot, type AssistantFence } from './assistants-core';
 import { record, type Row } from './model';
 
 const bot = { id: 'bot/a', revision: 7, name: 'Research', pinnedAt: null };
@@ -140,32 +140,16 @@ describe('native assistant contracts', () => {
     expect(result.tasks.map(entry => [entry.projectId, record(entry.task).id])).toEqual([['p /', 'a'], ['p /', 'z'], ['p /', 'paused']]);
   });
   it('keeps global script tasks (projectID "") linked to an assistant', () => {
-    const script = { id: 'g', name: 'Global', enabled: true, schedule: { kind: 'daily' }, execution: { kind: 'script', source: 'return 1' } };
+    const script = { id: 'g', name: 'Global', enabled: true, schedule: { kind: 'interval', seconds: 60 }, execution: { kind: 'script', source: 'return 1' } };
     const result = assistantScheduledTasks({ tasks: [{ projectID: '', taskID: 'g', task: script }] });
     expect(result.incomplete).toBe(false);
     expect(result.tasks.map(entry => [entry.projectId, record(entry.task).id])).toEqual([['', 'g']]);
-    const contact = { messages: [{ id: 'm', type: 'assistant', content: [{ type: 'card', cardType: 'schedule', projectID: '', taskID: 'g' }] }] };
-    const fallback = assistantScheduledFallback(contact, { tasks: [{ projectId: '', task: script }, { projectId: 'p', task: script }], failedProjectIds: [] });
-    expect(fallback.tasks.map(entry => entry.projectId)).toEqual(['']);
   });
   it('keeps previous linked tasks during unresolved partial results, but successful empty clears them', () => {
     const previous = [{ projectId: 'p', task: { id: 'old', name: 'Old', enabled: true } }];
     expect(assistantScheduledTasks({ tasks: [{ projectID: 'p', taskID: 'old', task: null }] }, previous)).toEqual({ tasks: previous, incomplete: true });
     expect(assistantScheduledTasks({ tasks: [] }, previous)).toEqual({ tasks: [], incomplete: false });
     expect(() => assistantScheduledTasks({ tasks: null }, previous)).toThrow('invalid_response');
-  });
-  it('recovers old-Host linked schedules from real contact cards without confusing identical ids across projects', () => {
-    const contact = { messages: [{ id: 'm', type: 'assistant', content: [{ type: 'card', cardType: 'schedule', projectID: 'p', taskID: 'same' }] }] };
-    const task = { id: 'same', name: 'Linked', enabled: true, schedule: { kind: 'daily' }, execution: { prompt: '', providerID: 'p', modelID: 'm' } };
-    const fallback = assistantScheduledFallback(contact, { tasks: [{ projectId: 'other', task }, { projectId: 'p', task }], failedProjectIds: [] });
-    expect(fallback.incomplete).toBe(false); expect(fallback.tasks.map(entry => entry.projectId)).toEqual(['p']);
-  });
-  it('keeps prior linked schedules if their referenced project fails during fallback, never treating malformed pages as empty', () => {
-    const previous = [{ projectId: 'p', task: { id: 'same', name: 'Old', enabled: true } }];
-    const contact = { messages: [{ id: 'm', type: 'assistant', content: [{ type: 'card', cardType: 'schedule', projectID: 'p', taskID: 'same' }] }] };
-    expect(assistantScheduledFallback(contact, { tasks: [], failedProjectIds: ['p'] }, previous)).toEqual({ tasks: previous, incomplete: true });
-    expect(() => assistantScheduledFallback({ messages: null }, { tasks: [] }, previous)).toThrow();
-    expect(() => assistantScheduledFallback(contact, { tasks: [{}] }, previous)).toThrow();
   });
   it('preserves per-contact failures and sends click-time watermark, not guessed latest id', async () => {
     const a: Row = { id: 'a', unreadCount: 1, readTip: { generation: 2, ordinal: 8, messageID: 'exact-a' } };

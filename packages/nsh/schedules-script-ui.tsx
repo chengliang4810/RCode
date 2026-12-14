@@ -1,7 +1,7 @@
 import { computed, lifecycle, locale, signal, Text, View } from 'nsh';
 import { token } from './appearance-colors';
 import { StaticAssistantAvatar } from './assistants-avatar-live';
-import { orderedAssistants, assistantRequest, assistantURL, readAssistantSnapshot, snapshotBots, type AssistantFence } from './assistants-core';
+import { assistantRequest, assistantURL, readAssistantSnapshot, snapshotBots, scheduleAssistant, hasScheduleAssistant } from './assistants-core';
 import { Editor, type EditorDecoration, type EditorRef } from 'nsh/base';
 import { nativeChatTextStyle } from './appearance';
 import { language, t } from './i18n';
@@ -16,20 +16,17 @@ import { app } from './state';
 
 const completionTriggers = ['.'];
 
-export async function readScheduleAssistant(fence: AssistantFence) {
-  const snapshot = await readAssistantSnapshot(fence);
-  return snapshot.enabled ? orderedAssistants(snapshotBots(snapshot))[0] ?? null : null;
-}
-
 export function ScheduleAssistantRequest(props: {
   item?: Row; active: boolean; disabled: boolean;
   submit?: (work: () => Promise<void>) => void; onOpen: (target: ChatTarget) => void;
 }) {
-  const recipient = createQuery<Row | null>({
+  const recipient = createQuery<Row>({
     active: () => props.active, key: () => ['schedule-assistant'], keepPreviousData: false,
     invalidateOn: { events: ['assistants-changed', 'gcode:assistants-changed', 'reconnected'], debounceMs: 120 },
-    queryFn: readScheduleAssistant,
+    queryFn: readAssistantSnapshot,
   });
+  const selected = computed(() => recipient.data() ? scheduleAssistant(recipient.data()!, props.item) : null);
+  const unavailable = () => !!recipient.error() || (!!recipient.data() && !selected() && !!props.item && hasScheduleAssistant(props.item));
   const prompt = signal(''), failed = signal(false), sending = signal(false);
   const disabled = () => props.disabled || sending() || !props.active;
   const taskName = () => text(record(props.item?.task).name);
@@ -52,10 +49,11 @@ export function ScheduleAssistantRequest(props: {
       const fence = recipient.lane.capture();
       sending.set(true);
       failed.set(false);
-      let current: Row | null;
+      let current: Row | null = null;
       try {
-        current = await readScheduleAssistant(fence);
-        if (!props.active || !current || current.id !== botID) { recipient.invalidate(); return; }
+        current = scheduleAssistant(await readAssistantSnapshot(fence), props.item);
+        if (!props.active) return;
+        if (!current || current.id !== botID) { failed.set(true); recipient.invalidate(); return; }
         if (pending?.botID !== botID || pending.content !== content) pending = { botID, content, messageID: id() };
         const { messageID } = pending;
         const ack = await assistantRequest(fence, assistantURL(botID, '/messages'), 'POST', {
@@ -63,7 +61,7 @@ export function ScheduleAssistantRequest(props: {
         });
         if (ack.admitted !== true || ack.messageID !== messageID) throw new Error('invalid_admission');
       } catch {
-        if (fence.current()) failed.set(true);
+        if (fence.current()) { failed.set(true); if (!current) recipient.invalidate(); }
         return;
       } finally {
         sending.set(false);
@@ -75,23 +73,26 @@ export function ScheduleAssistantRequest(props: {
     if (props.submit) props.submit(deliver);
     else void deliver();
   }
-  return <Each of={recipient.data() ? [recipient.data()!] : []} key={bot => text(bot.id)}>{bot =>
-    <SettingsGroup testID="scheduled-assistant-request">
-      <View class="p-3 gap-3">
-        <SettingsTextInput testID="scheduled-script-ai-prompt" value={prompt()} multiline disabled={disabled()}
-          inputStyle={{ height: 72, paddingHorizontal: 6, paddingVertical: 4 }}
-          placeholder={placeholder(bot())} accessibilityLabel={placeholder(bot())}
-          onChange={value => { prompt.set(value); failed.set(false); }} />
-        <View class="flex-row items-center gap-2">
-          <StaticAssistantAvatar testID="scheduled-assistant-avatar" bot={bot()} size={28} />
-          <Text class="flex-1 min-w-0 text-sm" style={{ color: token('foreground'), numberOfLines: 1, textOverflow: 'ellipsis' }}>{text(bot().name)}</Text>
-          <SettingsActionButton testID="scheduled-script-ai-submit" compact spinning={sending()} disabled={disabled() || !prompt().trim()}
-            label={t(failed() ? 'sessions.scheduledTasks.history.retry' : 'chat.dictation.send')} onPress={() => send(bot())} />
+  return <>
+    <If when={unavailable()}><SettingsGroup><SettingsRow testID="scheduled-assistant-unavailable" description={t('assistants.composer.disabledPlaceholder')} /></SettingsGroup></If>
+    <Each of={!unavailable() && selected() ? [selected()!] : []} key={bot => text(bot.id)}>{bot =>
+      <SettingsGroup testID="scheduled-assistant-request">
+        <View class="p-3 gap-3">
+          <SettingsTextInput testID="scheduled-script-ai-prompt" value={prompt()} multiline disabled={disabled()}
+            inputStyle={{ height: 72, paddingHorizontal: 6, paddingVertical: 4 }}
+            placeholder={placeholder(bot())} accessibilityLabel={placeholder(bot())}
+            onChange={value => { prompt.set(value); failed.set(false); }} />
+          <View class="flex-row items-center gap-2">
+            <StaticAssistantAvatar testID="scheduled-assistant-avatar" bot={bot()} size={28} />
+            <Text class="flex-1 min-w-0 text-sm" style={{ color: token('foreground'), numberOfLines: 1, textOverflow: 'ellipsis' }}>{text(bot().name)}</Text>
+            <SettingsActionButton testID="scheduled-script-ai-submit" compact spinning={sending()} disabled={disabled() || !prompt().trim()}
+              label={t(failed() ? 'sessions.scheduledTasks.history.retry' : 'chat.dictation.send')} onPress={() => send(bot())} />
+          </View>
+          <If when={failed()}><Text testID="scheduled-script-ai-error" role="alert" class="text-xs" style={{ color: token('destructive') }}>{t('sessions.scheduledTasks.script.assistant.failed')}</Text></If>
         </View>
-        <If when={failed()}><Text testID="scheduled-script-ai-error" role="alert" class="text-xs" style={{ color: token('destructive') }}>{t('sessions.scheduledTasks.script.assistant.failed')}</Text></If>
-      </View>
-    </SettingsGroup>
-  }</Each>;
+      </SettingsGroup>
+    }</Each>
+  </>;
 }
 
 export function ScheduleCode(props: { source: string; label: string; onChange?: (source: string) => void; active?: boolean; disabled?: boolean; line?: number; trace?: ScheduledTaskRun['trace']; minRows?: number; maxRows?: number }) {
@@ -183,6 +184,7 @@ export function ScheduleRunDetail(props: { initial: ScheduledTaskRun; active: ()
       cancelling.set(true); cancelError.set(false);
       void cancel.mutateAsync().then(result => { cancelError.set(result === undefined || !!cancel.error()); refresh(); }).finally(() => cancelling.set(false));
     }} /></If>
+    <If when={!!assistantsQuery.error() && runMentionsAssistant(run())}><Text role="alert" class="text-sm" style={{ color: token('destructive') }}>{t('assistants.state.unavailable')}</Text></If>
     <If when={cancelError()}><Text class="text-sm" style={{ color: token('destructive') }}>{t('native.feedback.operation')}</Text></If>
     <ScheduleRunReport run={run()} snapshot assistants={assistantsQuery.data()} onOpenSession={props.onOpenSession} />
   </View>;

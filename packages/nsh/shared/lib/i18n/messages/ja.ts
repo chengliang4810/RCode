@@ -1,5 +1,4 @@
 import type { I18nKey } from './en';
-import { assistantAutomationMessages } from './assistant-automation';
 import { scheduledScriptMessages } from './scheduled-scripts';
 import { usageInsightsMessages } from './usage-insights';
 import { settingsDict } from './ja.settings';
@@ -11,7 +10,6 @@ export const dict: Record<I18nKey, string> = {
   'native.feedback.projects': 'プロジェクトを読み込めませんでした',
   'native.feedback.assistants': 'アシスタントを読み込めませんでした',
   'native.feedback.invalidList': 'サーバーから返された一覧が不完全か、形式が正しくありません。再読み込みしてください。',
-  ...assistantAutomationMessages['ja'],
   ...scheduledScriptMessages['ja'],
   ...usageInsightsMessages.ja,
   'chat.find.label': '読み込み済みの会話を検索',

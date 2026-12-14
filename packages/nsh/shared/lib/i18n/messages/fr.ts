@@ -1,5 +1,4 @@
 import { settingsDict } from './fr.settings';
-import { assistantAutomationMessages } from './assistant-automation';
 import { scheduledScriptMessages } from './scheduled-scripts';
 import { usageInsightsMessages } from './usage-insights';
 import { tourMessages } from './tour';
@@ -10,7 +9,6 @@ export const dict = {
   'native.feedback.projects': 'Impossible de charger les projets',
   'native.feedback.assistants': 'Impossible de charger les assistants',
   'native.feedback.invalidList': 'Le serveur a renvoyé une liste incomplète ou mal formatée. Actualisez la page pour réessayer.',
-  ...assistantAutomationMessages['fr'],
   ...scheduledScriptMessages['fr'],
   ...usageInsightsMessages.fr,
   'chat.find.label': 'Rechercher dans la conversation chargée',
