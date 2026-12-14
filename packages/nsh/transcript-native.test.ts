@@ -70,7 +70,8 @@ test('the transcript Host rejects stale and missing write scopes before changing
   expect(host.call('runtime.request', { path: '/api/session/ses_1/message?', method: 'GET' }).body.data).toHaveLength(3);
   expect(host.call('runtime.request', { path, method: 'POST', body, expectedHost: scope }).status).toBe(200);
   expect(() => host.call('runtime.request', { path: '/api/session/ses_1/revert?', method: 'DELETE' })).toThrow('Missing synthetic chat scope');
-  expect(host.call('runtime.request', { path: '/api/session/ses_1/message?', method: 'GET' }).body.data).toEqual([]);
+  expect(host.call('runtime.request', { path: '/api/session/ses_1?', method: 'GET' }).body.revert).toEqual({ messageID: 'history-user', files: [] });
+  expect(host.call('runtime.request', { path: '/api/session/ses_1/message?', method: 'GET' }).body.data).toHaveLength(3);
   expect(host.call('runtime.request', { path: '/api/git/remotes?directory=%2Fworkspace%2Fproject', method: 'GET' }).body).toEqual([]);
 });
 
@@ -198,7 +199,7 @@ test('production transcript uses forward reading order with initialScrollAtEnd a
   expect(page.slice(page.indexOf('export function Chat('), page.indexOf('testID="transcript"')).includes('<If when={chat.more()}>')).toBe(false);
 });
 
-test('production transcript keeps redo outside the removed history and preserves draft attachments for recovery (fixture headless only)', () => {
+test('production transcript protects an unsent draft across edit cancellation, revert and redo (fixture headless only)', () => {
   run([
     'await app.type("id:composer", "Original unsent draft");',
     'await app.press("id:history-edit-history-user");',
@@ -212,8 +213,23 @@ test('production transcript keeps redo outside the removed history and preserves
     'await app.press("id:history-revert-history-user");',
     'await app.waitFor("id:history-revert-indicator");',
     'await app.waitUntil(() => !app.shows("id:history-edit-history-user"));',
+    'expect(app.value("id:composer")).toBe("Original unsent draft");',
+    'expect(app.texts()).not.toContain("upload.txt");',
+    'await app.press("id:history-redo");',
+    'await app.waitFor("text:Historical answer");',
+    'expect(app.shows("id:history-revert-indicator")).toBe(false);',
+    'expect(app.value("id:composer")).toBe("Original unsent draft");',
+  ]);
+}, 75_000);
+
+test('production transcript keeps redo outside the removed history and preserves draft attachments for recovery (fixture headless only)', () => {
+  run([
+    'expect(app.value("id:composer")).toBe("");',
+    'await app.press("id:history-revert-history-user");',
+    'await app.waitFor("id:history-revert-indicator");',
+    'await app.waitUntil(() => !app.shows("id:history-edit-history-user"));',
     'expect(app.shows("text:Historical answer")).toBe(false);',
-    'expect(app.value("id:composer")).toBe("Editable historical input");',
+    'await app.waitUntil(() => app.value("id:composer") === "Editable historical input");',
     'expect(app.texts()).toContain("upload.txt");',
     'await app.press("id:history-redo");',
     'await app.waitFor("id:history-edit-history-user");',

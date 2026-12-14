@@ -134,7 +134,7 @@ export function createHost(options = {}, player) {
           id: 'submitted-reply', parentID: submitted.id, type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'The final reply' }],
         });
       }
-      return { status: 200, body: { data: revert ? [] : data, cursor: { next: null } } };
+      return { status: 200, body: { data, cursor: { next: null } } };
     }
     if (path.startsWith('/api/session/ses_1?')) return { status: 200, body: { id: 'ses_1', model: { id: 'current-other', providerID: 'fixture', variant: 'low' }, agent: 'plan', execution: { type: 'idle' }, revert } };
     if (path.startsWith('/api/session/child-session?')) return { status: 200, body: { id: 'child-session', directory: '/workspace/project', title: 'Authoritative child session', execution: { type: 'idle' } } };
