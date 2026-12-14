@@ -308,6 +308,49 @@ impl Drop for Graphics {
     }
 }
 
+struct CursorShape {
+    handle: HCURSOR,
+    width: i32,
+    height: i32,
+    hot_x: u32,
+    hot_y: u32,
+}
+
+impl CursorShape {
+    fn read(handle: HCURSOR) -> Option<Self> {
+        let mut info = ICONINFO::default();
+        let mut bitmap = BITMAP::default();
+        let size = size_of::<BITMAP>() as i32;
+        unsafe {
+            if GetIconInfo(handle, &mut info) == 0 {
+                return None;
+            }
+            let mono = info.hbmColor.is_null();
+            let image = if mono { info.hbmMask } else { info.hbmColor };
+            let read = GetObjectW(image, size, (&raw mut bitmap).cast());
+            for owned in [info.hbmColor, info.hbmMask] {
+                if !owned.is_null() {
+                    DeleteObject(owned);
+                }
+            }
+            if read != size {
+                return None;
+            }
+            // A monochrome cursor stores AND and XOR planes vertically in one mask.
+            if mono {
+                bitmap.bmHeight /= 2;
+            }
+        }
+        (bitmap.bmWidth > 0 && bitmap.bmHeight > 0).then_some(Self {
+            handle,
+            width: bitmap.bmWidth,
+            height: bitmap.bmHeight,
+            hot_x: info.xHotspot,
+            hot_y: info.yHotspot,
+        })
+    }
+}
+
 struct Surface {
     dc: HDC,
     bitmap: HBITMAP,
@@ -315,6 +358,7 @@ struct Surface {
     pixels: *mut c_void,
     width: i32,
     height: i32,
+    cursor: Option<CursorShape>,
 }
 fn dimensions() -> (i32, i32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
@@ -369,7 +413,39 @@ impl Surface {
                 pixels,
                 width,
                 height,
+                cursor: None,
             })
+        }
+    }
+    fn draw_cursor(&mut self, cursor: &CURSORINFO, (width, height): (i32, i32)) {
+        if self
+            .cursor
+            .as_ref()
+            .is_none_or(|s| s.handle != cursor.hCursor)
+        {
+            self.cursor = CursorShape::read(cursor.hCursor);
+        }
+        let Some(shape) = &self.cursor else { return };
+        let scale_x = self.width as f64 / width as f64;
+        let scale_y = self.height as f64 / height as f64;
+        let w = ((shape.width as f64 * scale_x).round() as i32).max(1);
+        let h = ((shape.height as f64 * scale_y).round() as i32).max(1);
+        let x = (cursor.ptScreenPos.x as f64 * scale_x).round()
+            - (shape.hot_x as f64 * w as f64 / shape.width as f64).round();
+        let y = (cursor.ptScreenPos.y as f64 * scale_y).round()
+            - (shape.hot_y as f64 * h as f64 / shape.height as f64).round();
+        unsafe {
+            DrawIconEx(
+                self.dc,
+                x as i32,
+                y as i32,
+                cursor.hCursor,
+                w,
+                h,
+                0,
+                null_mut(),
+                DI_NORMAL,
+            );
         }
     }
     fn capture(&mut self, (width, height): (i32, i32)) -> Result<&[u8]> {
@@ -403,19 +479,7 @@ impl Surface {
                 ..Default::default()
             };
             if GetCursorInfo(&mut cursor) != 0 && cursor.flags == CURSOR_SHOWING {
-                let x = cursor.ptScreenPos.x * self.width / width;
-                let y = cursor.ptScreenPos.y * self.height / height;
-                DrawIconEx(
-                    self.dc,
-                    x,
-                    y,
-                    cursor.hCursor,
-                    GetSystemMetrics(SM_CXCURSOR) * self.width / width,
-                    GetSystemMetrics(SM_CYCURSOR) * self.height / height,
-                    0,
-                    null_mut(),
-                    DI_NORMAL,
-                );
+                self.draw_cursor(&cursor, (width, height));
             }
             if GdiFlush() == 0 {
                 return Err(FAILED);
@@ -697,6 +761,75 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn system_cursor_hotspots_align_on_scaled_offscreen_surfaces() {
+        const SIDE: i32 = 192;
+        let mut actual = Surface::new((SIDE, SIDE)).unwrap();
+        let expected = Surface::new((SIDE, SIDE)).unwrap();
+        let pixels = |surface: &Surface| unsafe {
+            assert_ne!(GdiFlush(), 0);
+            std::slice::from_raw_parts(surface.pixels.cast::<u32>(), (SIDE * SIDE) as usize)
+                .to_vec()
+        };
+        for id in [IDC_CROSS, IDC_IBEAM, IDC_ARROW] {
+            let handle = unsafe { LoadCursorW(null_mut(), id) };
+            assert!(!handle.is_null());
+            let mut info = ICONINFO::default();
+            unsafe {
+                assert_ne!(GetIconInfo(handle, &mut info), 0);
+                for bitmap in [info.hbmMask, info.hbmColor] {
+                    if !bitmap.is_null() {
+                        assert_ne!(DeleteObject(bitmap), 0);
+                    }
+                }
+            }
+            for source in [SIDE, SIDE * 3 / 2, SIDE * 2] {
+                let mut cursor = CURSORINFO {
+                    hCursor: handle,
+                    ..Default::default()
+                };
+                cursor.ptScreenPos.x = source / 2;
+                cursor.ptScreenPos.y = source / 4;
+                unsafe {
+                    for dc in [actual.dc, expected.dc] {
+                        assert_ne!(PatBlt(dc, 0, 0, SIDE, SIDE, WHITENESS), 0);
+                    }
+                }
+                let blank = pixels(&actual);
+                actual.draw_cursor(&cursor, (source, source));
+                let shape = actual.cursor.as_ref().unwrap();
+                assert_eq!(shape.handle, handle);
+                let scale = |n: i32| (n * SIDE + source / 2) / source;
+                let (w, h) = (scale(shape.width), scale(shape.height));
+                let left = SIDE / 2 - (info.xHotspot as i32 * w + shape.width / 2) / shape.width;
+                let top = SIDE / 4 - (info.yHotspot as i32 * h + shape.height / 2) / shape.height;
+                let (w, h) = if source == SIDE { (0, 0) } else { (w, h) };
+                unsafe {
+                    assert_ne!(
+                        DrawIconEx(
+                            expected.dc,
+                            left,
+                            top,
+                            handle,
+                            w,
+                            h,
+                            0,
+                            null_mut(),
+                            DI_NORMAL
+                        ),
+                        0
+                    );
+                }
+                let reference = pixels(&expected);
+                assert!(reference != blank);
+                assert!(
+                    pixels(&actual) == reference,
+                    "cursor mismatch at source width {source}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn system_codec_encodes_a_generated_surface() {
         let graphics = Graphics::open().unwrap();

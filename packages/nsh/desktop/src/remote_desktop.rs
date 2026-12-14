@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,6 +19,7 @@ const FRAME_TYPE_JPEG: u8 = 0x02;
 const MAX_JSON_FRAME_BYTES: usize = 96 * 1024;
 const MAX_JPEG_FRAME_BYTES: usize = 512 * 1024;
 const TICKET_BYTES: usize = 32;
+pub(crate) const FRAME_DEADLINE: Duration = Duration::from_secs(30);
 const TICKET_TTL: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -730,33 +730,29 @@ async fn handle_stream_connection(host: Arc<RemoteDesktopHost>, mut stream: TcpS
     };
 
     let (mut reader, mut writer) = stream.into_split();
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<(u8, Vec<u8>)>();
-    let writer_closed = Arc::new(AtomicBool::new(false));
-    let writer_closed_clone = Arc::clone(&writer_closed);
-
+    let (out_tx, mut out_rx) = mpsc::channel::<(u8, Vec<u8>)>(4);
     let mut writer_task = tokio::spawn(async move {
         while let Some((kind, payload)) = out_rx.recv().await {
-            if write_frame(&mut writer, kind, &payload).await.is_err() {
+            let write = write_frame(&mut writer, kind, &payload);
+            if !matches!(tokio::time::timeout(Duration::from_secs(3), write).await, Ok(Ok(()))) {
                 break;
             }
         }
-        writer_closed_clone.store(true, Ordering::Release);
     });
 
     let send_json = |val: &Value| {
-        if let Ok(bytes) = serde_json::to_vec(val) {
-            let _ = out_tx.send((FRAME_TYPE_JSON, bytes));
-        }
+        serde_json::to_vec(val).is_ok_and(|bytes| out_tx.try_send((FRAME_TYPE_JSON, bytes)).is_ok())
     };
 
+    let mut streaming = false;
+    let mut deadline = tokio::time::Instant::now() + FRAME_DEADLINE;
     let mut last_frame_sent_at: Option<Instant> = None;
     let mut incoming_frame=Box::pin(read_frame(&mut reader));
 
     loop {
-        if writer_closed.load(Ordering::Acquire) {
-            break;
-        }
         tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => break,
+            _ = out_tx.closed() => break,
             changed = cancel_rx.changed() => {
                 if changed.is_err() || *cancel_rx.borrow() {
                     send_json(&json!({ "type": "error", "code": "disabled" }));
@@ -766,19 +762,23 @@ async fn handle_stream_connection(host: Arc<RemoteDesktopHost>, mut stream: TcpS
             ev = native_rx.recv() => {
                 match ev {
                     Some(platform_rd::NativeEvent::Ready { width, height }) => {
-                        send_json(&json!({
+                        if !send_json(&json!({
                             "type": "ready",
                             "width": width,
                             "height": height,
                             "zoomQuality": true,
-                        }));
+                        })) { break; }
                         // Signal Web clients to switch immediately to the low-latency binary JPEG stream
                         // without waiting for a WebRTC timeout. iOS/Android NSH ignore rtc-failed idempotently.
-                        send_json(&json!({ "type": "rtc-failed" }));
+                        if !send_json(&json!({ "type": "rtc-failed" })) { break; }
                     }
                     Some(platform_rd::NativeEvent::Frame(jpeg_bytes)) => {
+                        if last_frame_sent_at.is_some() || jpeg_bytes.len() > MAX_JPEG_FRAME_BYTES {
+                            break;
+                        }
                         last_frame_sent_at = Some(Instant::now());
-                        if out_tx.send((FRAME_TYPE_JPEG, jpeg_bytes)).is_err() {
+                        deadline = tokio::time::Instant::now() + FRAME_DEADLINE;
+                        if out_tx.try_send((FRAME_TYPE_JPEG, jpeg_bytes)).is_err() {
                             break;
                         }
                     }
@@ -801,12 +801,14 @@ async fn handle_stream_connection(host: Arc<RemoteDesktopHost>, mut stream: TcpS
                             continue;
                         };
                         match msg_type {
-                            "fallback" => {
-                                send_json(&json!({ "type": "transport", "transport": "tunnel" }));
+                            "fallback" if !streaming => {
+                                if !send_json(&json!({ "type": "transport", "transport": "tunnel" })) { break; }
+                                streaming = true;
                                 native_session.begin_streaming();
                             }
                             "ack" => {
                                 if let Some(sent) = last_frame_sent_at.take() {
+                                    deadline = tokio::time::Instant::now() + FRAME_DEADLINE;
                                     native_session.ack(sent.elapsed().as_secs_f64() * 1000.0);
                                 }
                             }

@@ -2,6 +2,7 @@ use crate::{
     local_server::LocalServerManager,
     native_http::{Reply, json_reply},
     pairing::DeviceAccess,
+    remote_desktop::FRAME_DEADLINE,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt};
@@ -32,7 +33,6 @@ static SESSION: Semaphore = Semaphore::const_new(1);
 const SIGNAL: usize = 96 * 1024;
 const JPEG: usize = 512 * 1024;
 const DEADLINE: Duration = Duration::from_secs(3);
-const IDLE: Duration = Duration::from_secs(30);
 const LOST: &str = "connection_failed";
 const INVALID: &str = "invalid_message";
 const REVOKED: &str = "authentication_required";
@@ -80,7 +80,7 @@ pub fn upgrade(req: Request<Incoming>, grant: DeviceAccess) -> Reply {
                     .await
                     .map_err(|_| LOST)?
                     .map_err(|_| LOST)?;
-                bridge(&mut socket, &mut desktop, &grant)
+                bridge(&mut socket, &mut desktop, &grant, FRAME_DEADLINE)
                     .await
                     .map_err(String::from)
             })
@@ -264,6 +264,7 @@ async fn bridge<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
     desktop: &mut TcpStream,
     grant: &DeviceAccess,
+    frame_deadline: Duration,
 ) -> Outcome<()> {
     let (mut reader, mut writer) = desktop.split();
     let mut limits = Limits {
@@ -272,7 +273,9 @@ async fn bridge<S: AsyncRead + AsyncWrite + Unpin>(
         ice: 0,
         pointer_down: false,
     };
-    let mut idle = Instant::now() + IDLE;
+    let mut idle = Instant::now() + frame_deadline;
+    let mut fallback = false;
+    let mut awaiting_ack = false;
     loop {
         // Preserve partial length headers across incoming control messages.
         let read = frame(&mut reader);
@@ -283,6 +286,11 @@ async fn bridge<S: AsyncRead + AsyncWrite + Unpin>(
                 result=&mut read=>{
                     let msg=result?;
                     if !grant.valid(){return Err(REVOKED);}
+                    if msg.is_binary() {
+                        if awaiting_ack {return Err(INVALID);}
+                        awaiting_ack=true;
+                        idle=Instant::now()+frame_deadline;
+                    }
                     send(socket,msg).await?;
                     break;
                 }
@@ -295,8 +303,12 @@ async fn bridge<S: AsyncRead + AsyncWrite + Unpin>(
                         Some(Ok(Message::Pong(_)))=>continue,
                         _=>return Err(INVALID)
                     };
-                    idle=Instant::now()+IDLE;
                     let Some(signal)=limits.signal(&text)? else{continue;};
+                    if signal["type"]=="fallback" && std::mem::replace(&mut fallback,true) {continue;}
+                    if signal["type"]=="ack" {
+                        if !std::mem::take(&mut awaiting_ack){continue;}
+                        idle=Instant::now()+frame_deadline;
+                    }
                     if signal["type"]=="ping"{
                         send(socket,Message::text(r#"{"type":"pong"}"#)).await?;
                         continue;
@@ -380,7 +392,7 @@ mod tests {
             let grant = pairing.watch_device(device.id(), true).unwrap();
             let session = tokio::spawn(async move {
                 grant
-                    .while_paired(bridge(&mut socket, &mut desktop, &grant))
+                    .while_paired(bridge(&mut socket, &mut desktop, &grant, FRAME_DEADLINE))
                     .await
             });
             host.write_all(&[2, 0, 0]).await.unwrap();
@@ -405,6 +417,11 @@ mod tests {
             let command = frame(&mut host).await.unwrap();
             let value: Value = serde_json::from_str(command.to_text().unwrap()).unwrap();
             assert_eq!(value, json!({"type":"scroll","dx":1000.0,"dy":-1000.0}));
+            send(&mut phone, Message::text(r#"{"type":"ack"}"#))
+                .await
+                .unwrap();
+            let ack = frame(&mut host).await.unwrap();
+            assert_eq!(ack.to_text().unwrap(), r#"{"type":"ack"}"#);
             host.write_all(&[2, 0, 0, 32, 0]).await.unwrap();
             host.write_all(&[0; 8192]).await.unwrap();
             // Leave a binary frame larger than the duplex buffer in flight.
@@ -421,6 +438,90 @@ mod tests {
             let mut remaining = Vec::new();
             phone.get_mut().read_to_end(&mut remaining).await.unwrap();
             assert!(remaining.len() < 8192);
+            std::fs::remove_dir_all(root).unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn duplicate_fallback_and_keepalives_do_not_extend_frame_deadlines() {
+        timeout(Duration::from_secs(6), async {
+            let root = std::env::temp_dir().join(random_uuid());
+            let pairing = Pairing::open(&root).unwrap();
+            let device = pairing.pair_test_device(true);
+            for frames in 0..=2 {
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+                let addr = listener.local_addr().unwrap();
+                let mut desktop = TcpStream::connect(addr).await.unwrap();
+                let (mut host, _) = listener.accept().await.unwrap();
+                let client = TcpStream::connect(addr).await.unwrap();
+                let (server, _) = listener.accept().await.unwrap();
+                let mut phone = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+                let mut socket = WebSocketStream::from_raw_socket(server, Role::Server, None).await;
+                let grant = pairing.watch_device(device.id(), true).unwrap();
+                let session = tokio::spawn(async move {
+                    bridge(
+                        &mut socket,
+                        &mut desktop,
+                        &grant,
+                        Duration::from_millis(450),
+                    )
+                    .await
+                });
+                host.write_all(b"\x01\x00\x00\x00\x10{\"type\":\"ready\"}")
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    phone.next().await.unwrap().unwrap().into_text().unwrap(),
+                    r#"{"type":"ready"}"#
+                );
+                for _ in 0..3 {
+                    send(&mut phone, Message::text(r#"{"type":"fallback"}"#))
+                        .await
+                        .unwrap();
+                }
+                assert_eq!(
+                    frame(&mut host).await.unwrap().to_text().unwrap(),
+                    r#"{"type":"fallback"}"#
+                );
+                for i in 0..frames {
+                    host.write_all(&[2, 0, 0, 0, 4, 255, 216, 255, 217])
+                        .await
+                        .unwrap();
+                    assert!(phone.next().await.unwrap().unwrap().is_binary());
+                    if i == 0 && frames == 2 {
+                        send(&mut phone, Message::text(r#"{"type":"ack"}"#))
+                            .await
+                            .unwrap();
+                        assert_eq!(
+                            frame(&mut host).await.unwrap().to_text().unwrap(),
+                            r#"{"type":"ack"}"#
+                        );
+                    }
+                }
+                let ping = async {
+                    loop {
+                        if send(&mut phone, Message::text(r#"{"type":"ping"}"#))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                        if frames == 0 {
+                            let _ = send(&mut phone, Message::text(r#"{"type":"ack"}"#)).await;
+                        }
+                        if !matches!(phone.next().await, Some(Ok(Message::Text(_)))) {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                };
+                let (result, _) = tokio::join!(session, ping);
+                assert_eq!(result.unwrap(), Err(LOST));
+                assert_eq!(host.read(&mut [0u8; 1]).await.unwrap(), 0);
+            }
+            drop(pairing);
             std::fs::remove_dir_all(root).unwrap();
         })
         .await
