@@ -1,3 +1,30 @@
+/** Snap shared module boundaries once. Rounding widths separately can paint over adjacent light modules. */
+export function pairingQrEdges(count: number, size: number, padding: number, scale: number): number[] {
+  const pixels = Math.round(size * scale);
+  const preferred = Math.round((pixels - 2 * Math.round(padding * scale)) / count);
+  const step = Math.min(preferred, Math.floor(pixels / (count + 8)));
+  // Keep four quiet modules on each side. On dense codes use the available pixels
+  // rather than shrinking every module to one pixel, reserving half a module for rounding.
+  const span = step >= 2 ? step * count : pixels - 2 * Math.ceil(4.5 * pixels / (count + 9));
+  const margin = Math.floor((pixels - span) / 2);
+  return Array.from({ length: count + 1 }, (_, index) => (margin + Math.round(index * span / count)) / scale);
+}
+
+export function drawPairingQrModules(
+  grid: boolean[][], edges: number[],
+  fill: (x: number, y: number, width: number, height: number) => void,
+) {
+  for (let r = 0; r < grid.length; r++) {
+    const row = grid[r]!, y = edges[r]!;
+    for (let c = 0; c < row.length; c++) {
+      if (!row[c]) continue;
+      const x = edges[c]!;
+      while (row[c + 1]) c++;
+      fill(x, y, edges[c + 1]! - x, edges[r + 1]! - y);
+    }
+  }
+}
+
 /** Standard QR byte-mode, versions 1–40-L, mask 0.
  * This path keeps native QR generation independent of Canvas/DOM and Node.
  * Oversized input is rejected rather than displaying an unscannable code.

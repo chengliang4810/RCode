@@ -6,6 +6,7 @@ import {
   effect,
   lifecycle,
   openUrl,
+  pixelRatio,
   Scroll,
   Storage,
   Text,
@@ -19,7 +20,7 @@ import {
   type PairingEndpointCandidate,
 } from './shared/lib/connectionPayload';
 import { formatRelativeShort } from './shared/lib/time-format-core';
-import { assistantQRMatrix } from './assistants-qr';
+import { assistantQRMatrix, drawPairingQrModules, pairingQrEdges } from './assistants-qr';
 import { Icon } from './Icon';
 import { t } from './i18n';
 import { createInterval, createScopeLane, createStore } from './kit';
@@ -104,21 +105,9 @@ function DesktopPairingQrCanvas(props: { value: string; size?: number }) {
         cx.roundRect(0, 0, w, h, 12);
         cx.fill();
         if (!grid) return;
-        const pad = 16;
-        const cell = (Math.min(w, h) - pad * 2) / grid.length;
+        const edges = pairingQrEdges(grid.length, Math.min(w, h), 16, pixelRatio());
         cx.fillStyle = '#090D16';
-        for (let r = 0; r < grid.length; r++) {
-          const row = grid[r]!;
-          for (let c = 0; c < row.length; c++) {
-            if (!row[c]) continue;
-            cx.fillRect(
-              pad + c * cell,
-              pad + r * cell,
-              Math.ceil(cell * 1.03),
-              Math.ceil(cell * 1.03),
-            );
-          }
-        }
+        drawPairingQrModules(grid, edges, (x, y, width, height) => cx.fillRect(x, y, width, height));
       }}
     />
   );
