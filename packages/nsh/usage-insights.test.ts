@@ -48,6 +48,7 @@ import {
   summarizeSeriesShares,
   summarizeUsageHero,
   usagePeakCost,
+  desktopUsageAxis,
   usageBarLayout,
   usageAxisTicks,
 } from './usage-insights-core';
@@ -271,6 +272,25 @@ describe('NSH usage-insights core & Settings entry', () => {
       expect(controller.state().analytics?.summary.costUsd).toBe(0);
       expect(readCachedUsageHeroSummary(id)?.costUsd).toBe(0);
     } finally { controller.dispose(); vi.useRealTimers(); }
+  });
+
+  it('uses a single scale for the desktop bar height, gridlines and labels', () => {
+    expect(desktopUsageAxis(0, 'sessions', 'USD')).toEqual({ ceiling: 0, labels: ['0'] });
+    expect(desktopUsageAxis(1, 'sessions', 'CNY')).toEqual({ ceiling: 1, labels: ['1', '0'] });
+    expect(desktopUsageAxis(3, 'sessions', 'USD')).toEqual({ ceiling: 4, labels: ['4', '2', '0'] });
+    expect(desktopUsageAxis(0.01 / 7.25, 'cost', 'CNY').labels).toEqual(['¥0.01', '¥0.005', '0']);
+    expect(desktopUsageAxis(0.016, 'cost', 'USD').labels).toEqual(['$0.016', '$0.008', '0']);
+    for (const currency of ['CNY', 'USD'] as const) {
+      for (const max of [1e-9, 0.00004, 0.000175, 0.0018, 0.015, 0.02, 2.46, 157, 9287, 1_234_567]) {
+        const { ceiling, labels } = desktopUsageAxis(max, 'cost', currency);
+        expect(ceiling).toBeGreaterThanOrEqual(max);
+        expect(new Set(labels).size).toBe(3);
+        expect(labels.every(label => label.length <= 8)).toBe(true);
+        const displayed = ceiling * (currency === 'CNY' ? 7.25 : 1);
+        expect(Number(labels[0]!.slice(1)) / displayed).toBeCloseTo(1, 10);
+        expect(Number(labels[1]!.slice(1)) / displayed).toBeCloseTo(0.5, 10);
+      }
+    }
   });
 
   it('keeps host dates and hours, compacting dates only within a year', () => {

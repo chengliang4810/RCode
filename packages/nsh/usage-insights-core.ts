@@ -114,6 +114,23 @@ export function formatInsightsShare(share: number | null): string {
   return pct === 0 ? '0%' : pct < 1 ? '<1%' : `${Math.round(pct)}%`;
 }
 
+export function desktopUsageAxis(max: number, metric: 'cost' | 'sessions', currency: UsageAnalyticsCurrency) {
+  if (max <= 0 || !fin(max)) return { ceiling: 0, labels: ['0'] };
+  if (metric === 'sessions' && max === 1) return { ceiling: 1, labels: ['1', '0'] };
+  const { amount: rate, sym } = currencyScale(1, currency);
+  const multiplier = metric === 'cost' ? rate : 1;
+  const half = max * multiplier / 2;
+  const exponent = Math.floor(Math.log10(half));
+  const step = metric === 'cost' ? 10 ** exponent : 10 ** Math.max(0, exponent - 2);
+  const middle = Math.ceil(Number((half / step).toPrecision(14))) * step;
+  const label = (value: number) => {
+    const n = Number(value.toPrecision(12));
+    const digits = n < 0.0001 || n >= 1_000_000 ? n.toExponential().replace('e+', 'e') : String(n);
+    return metric === 'cost' ? sym + digits : digits;
+  };
+  return { ceiling: Math.max(max, middle * 2 / multiplier), labels: [label(middle * 2), label(middle), '0'] };
+}
+
 export function usageBarLayout(width: number, count: number, preferredGap: number) {
   const gap = count > 1 ? Math.min(preferredGap, width / count / 3) : 0;
   const step = (width + gap) / Math.max(1, count);

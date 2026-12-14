@@ -31,7 +31,7 @@ import {
   formatInsightsCompact,
   formatInsightsCurrency,
   formatInsightsDelta,
-  formatInsightsShare, hasSpendShares, usageAxisTicks, usageBarLayout, resolveScrubSlotIndex, zeroUsageLabel,
+  formatInsightsShare, hasSpendShares, desktopUsageAxis, usageAxisTicks, usageBarLayout, resolveScrubSlotIndex, zeroUsageLabel,
   resolveHeatmapGridCell,
   summarizeSeriesShares,
 } from './usage-insights-core';
@@ -448,6 +448,7 @@ function AppleBarPlot(props: {
   groupBy: () => UsageAnalyticsGroupBy;
   modelProviders: () => ReadonlyMap<string, string>;
   metric: 'cost' | 'sessions';
+  currency: () => UsageAnalyticsCurrency;
   formatValue: (val: number, unpricedCalls?: number) => string;
   describeBucket: (bucket: UsageAnalyticsBucket) => string;
   emptyLabel: string;
@@ -461,7 +462,7 @@ function AppleBarPlot(props: {
   reveal: () => number;
 }) {
   const PLOT_H = 118;
-  const AXIS_W = 44;
+  const AXIS_W = 68;
   const [plotWidth, setPlotWidth] = createStore({ width: 520 });
 
   const isGrouped = computed(() => {
@@ -522,7 +523,7 @@ function AppleBarPlot(props: {
   });
 
   const zeroLabel = computed(() => zeroUsageLabel(props.buckets(), props.emptyLabel, props.formatValue, solo()));
-  const scaleMax = computed(() => Math.max(1e-6, maxVal() * 1.12));
+  const axis = computed(() => desktopUsageAxis(maxVal(), props.metric, props.currency()));
   const lastIndex = computed(() => props.buckets().length - 1);
 
   const inspected = computed(() => {
@@ -550,7 +551,7 @@ function AppleBarPlot(props: {
     if (n === 0 || maxVal() <= 0) return '';
     const w = plotWidth.width();
     const h = PLOT_H;
-    const sMax = scaleMax();
+    const sMax = axis().ceiling;
     const { step, slotWidth: slotW, barWidth: barW } = layout();
     const activeIdx = props.activeIndex();
     const hoveredSeries = props.hoveredKey();
@@ -690,9 +691,9 @@ function AppleBarPlot(props: {
             <View style={{ flex: 1, height: PLOT_H, position: 'relative' }}>
               {/* Horizontal Gridlines */}
               <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: PLOT_H, justifyContent: 'space-between', pointerEvents: 'none' }}>
-                <View style={{ height: 0.5, backgroundColor: u().sep }} />
-                <View style={{ height: 0.5, backgroundColor: u().sep }} />
-                <View style={{ height: 0.5, backgroundColor: u().sep }} />
+                <Each of={axis().labels} key={(_, i) => i}>
+                  {() => <View style={{ height: 0.5, backgroundColor: u().sep }} />}
+                </Each>
               </View>
 
               {/* Floating Apple Dark Tooltip */}
@@ -799,9 +800,9 @@ function AppleBarPlot(props: {
 
             {/* Right Y-Axis Labels */}
             <View style={{ width: AXIS_W, height: PLOT_H + 12, marginTop: -6, paddingLeft: 7, justifyContent: 'space-between' }}>
-              <Text style={txt(10, u().l3, { ...TABULAR, ...ELLIPSIS })}>{props.formatValue(maxVal())}</Text>
-              <Text style={txt(10, u().l3, { ...TABULAR, ...ELLIPSIS })}>{props.formatValue(maxVal() / 2)}</Text>
-              <Text style={txt(10, u().l3, TABULAR)}>0</Text>
+              <Each of={axis().labels} key={(_, i) => i}>
+                {label => <Text style={txt(10, u().l3, { ...TABULAR, numberOfLines: 1 })}>{label()}</Text>}
+              </Each>
             </View>
           </View>
 
@@ -1761,6 +1762,7 @@ export function DesktopUsageView() {
                         groupBy={seriesGroupBy}
                         modelProviders={modelProviders}
                         metric="cost"
+                        currency={s.currency}
                         formatValue={formatCost}
                         describeBucket={describeCostBucket}
                         emptyLabel={t('usageInsights.empty.noRangeData')}
@@ -1795,6 +1797,7 @@ export function DesktopUsageView() {
                         groupBy={seriesGroupBy}
                         modelProviders={modelProviders}
                         metric="sessions"
+                        currency={s.currency}
                         formatValue={formatInt}
                         describeBucket={describeSessionBucket}
                         emptyLabel={t('usageInsights.empty.noRangeData')}
