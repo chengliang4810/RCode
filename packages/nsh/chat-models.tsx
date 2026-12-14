@@ -795,6 +795,7 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
     return searchEmpty() ? { kind: 'search' as const, testID: 'model-picker-search-empty', message: t('chat.modelControls.noProvidersOrModelsFound'), actionLabel: t('chat.modelControls.clearSearch'), actionIcon: 'close' as const, actionTestID: 'model-picker-clear-search', onAction: () => { if (current()) updateSearch(''); } } : null;
   };
   const sectionID = (r: PickerRow) => r.section === 'favorite' ? 'model-favorites' : r.section === 'recent' ? 'model-recents' : r.section === 'provider' ? `model-provider-group-${r.providerID}` : undefined;
+  const providerIcons = computed(() => new Map(providers().map(p => [p.id, text(p.logo)])));
   const railButton = (id: string | null, label: string) => {
     const sel = () => !hasQuery() && activeProvider() === id;
     return <Button testID={id === null ? 'model-rail-all' : `model-provider-${id}`} ref={n => { if (n) railRefs.set(id, n); else railRefs.delete(id); }}
@@ -802,7 +803,7 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
       style={desktop ? { width: 30, height: 30, borderRadius: 9, borderWidth: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: sel() ? desktopGlassActiveFill() : 'transparent', ...desktopRowInstantStyle } : undefined}
       hoverStyle={desktop ? { backgroundColor: sel() ? desktopGlassActiveFill() : desktopGlassHoverFill() } : undefined}
       accessibilityLabel={label} selected={sel()} disabled={hasQuery()} onPress={() => jumpToProvider(id)}>
-      {id === null ? <Icon name="list-unordered" size={16} /> : <NativeProviderLogo providerID={id} size={16} />}
+      {id === null ? <Icon name="list-unordered" size={16} /> : <NativeProviderLogo providerID={providerIcons().get(id) || id} size={16} />}
     </Button>;
   };
   const renderModel = (row: () => PickerRow) => {

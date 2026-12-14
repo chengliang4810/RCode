@@ -29,7 +29,8 @@ import zhipu from './assets/provider-logos/zhipuai-coding-plan.svg';
 import { Icon } from './Icon';
 
 const artwork: Record<string, typeof openai> = { anthropic, 'bailian-coding-plan': bailian, cursor, deepseek, evroc, 'github-copilot': copilot, gocode, google, 'kimi-for-coding': kimi, lmstudio, meta, 'minimax-coding-plan': minimax, 'minimax-cn-coding-plan': minimaxCN, 'nano-gpt': nano, ollama, openai, openrouter, qoder, trae, 'wafer.ai': wafer, workbuddy, xai, 'zai-coding-plan': zai, 'zhipuai-coding-plan': zhipu };
-const available = new Set(Object.keys(artwork));
+export const providerLogoIDs = Object.keys(artwork);
+const available = new Set(providerLogoIDs);
 const maxProviderLogoCache = 128;
 const providerLogoCache = new Map<string, typeof openai | undefined>();
 
