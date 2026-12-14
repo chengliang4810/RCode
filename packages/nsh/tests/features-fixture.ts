@@ -6,6 +6,7 @@ import * as model from '../model';
 import * as cron from '../features-cron';
 import * as scheduleDate from '../features-schedule-date';
 import * as botDefaults from '../features-bot-defaults';
+import * as avatarRecipe from '../shared/lib/assistant-avatar/recipe';
 import * as taskDefaults from '../task-editor-defaults';
 import { createFeatureReceipt } from '../features-receipt';
 import * as calendar from '../features-calendar';
@@ -148,6 +149,7 @@ export function featureFixture(options: {
     } },
     './assistants-core': { admitAssistantMutation: async () => {} },
     './assistants-avatar': { AssistantAvatarPicker: 'AssistantAvatarPicker' },
+    './shared/lib/assistant-avatar/recipe': avatarRecipe,
     './schedules-state': {
       isScriptTask: (item: Row) => model.record(model.record(item.task).execution).kind === 'script',
       noteScheduledCatalogWrite: () => order.push('invalidate'),

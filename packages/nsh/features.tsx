@@ -13,6 +13,7 @@ import { app, captureHostRequest, epoch, refresh } from "./state";
 import { createActive, createConfirmAction, createForm, createStore } from './kit';
 import { admitAssistantMutation } from "./assistants-core";
 import { AssistantAvatarPicker } from "./assistants-avatar";
+import { createDefaultAssistantAvatarSeed } from "./shared/lib/assistant-avatar/recipe";
 import { isScriptTask, noteScheduledCatalogWrite, taskPaths } from "./schedules-state";
 import { newScriptTemplate } from './schedules-script';
 import { ScheduleAssistantRequest, ScheduleCode, ScheduleDryRun } from './schedules-script-ui';
@@ -208,7 +209,8 @@ export type BotEditorAction = { id: string; label: string; onPress: () => void; 
 export function BotEditor(props: { bot?: Row; onDone: () => void; children?: JSX.Element; footerActions?: readonly BotEditorAction[]; overlay?: JSX.Element; defaultContext?: { directory?: string; selection?: BotDefaultSelection }; active?: boolean; headerBackVisible?: boolean }) {
   const state = editorState(props.onDone, `bot:${text(props.bot?.id) || 'new'}`, () => props.active !== false), original = props.bot ?? {};
   const [meta, setMeta] = createStore({ botID: text(original.id), revision: original.revision, defaultsLoading: false, defaultsError: '' });
-  const form = createForm({ name: text(original.name), prompt: text(original.defaultPrompt), workspace: text(original.workspacePath), avatarSeed: text(original.avatarSeed) || text(original.id) });
+  const avatarSeed = text(original.avatarSeed) || text(original.id) || createDefaultAssistantAvatarSeed(id().replace(/_/g, '-'));
+  const form = createForm({ name: text(original.name), prompt: text(original.defaultPrompt), workspace: text(original.workspacePath), avatarSeed });
   const f = form.values, c = modelCatalog(state, original), baseline = { name: f.name(), providerID: c.providerID(), modelID: c.modelID(), variant: c.variant() };
   const initialVal = (k: keyof typeof baseline, v: string) => v === baseline[k] ? null : v, directory = () => f.workspace() || text(original.managedWorkspacePath) || null;
   const draft = () => ({ ...form.peek(), providerID: c.providerID(), modelID: c.modelID(), variant: c.variant() });

@@ -1,10 +1,45 @@
 import { describe, expect, it } from 'vitest';
 import { createBotCreationContext, readBotCreationDefaults, resolveBotDefaultModel } from './features-bot-defaults';
-import { featureFixture, settle } from './tests/features-fixture';
+import { bot, featureFixture, settle } from './tests/features-fixture';
+import { resolveAssistantAvatar } from './shared/lib/assistant-avatar/recipe';
+import { record } from './model';
 
 const providers = [{ id: 'z', models: { second: { id: 'second' }, first: { id: 'first' } } }];
 const current = { providerID: 'selected', modelID: 'actual', variant: 'medium' };
 describe('Bot creation native defaults', () => {
+  it('saves the exact preview seed across renames and reload and generates a separate seed for each new assistant', async () => {
+    const create = () => featureFixture({ request: async call => {
+      if (call.path === '/api/config/settings') return { defaultModel: 'provider/model' };
+      if (call.path === '/api/config') return {};
+      if (call.path.includes('catalog')) return { schemaVersion: 1, providers: [] };
+      if (call.path.endsWith('/snapshot')) return { assistants: [] };
+      if (call.method === 'POST') return { ...record(call.body), id: 'created', revision: 1 };
+      throw new Error('Unexpected request');
+    } });
+    const first = create(), page = first.element('bot');
+    await settle();
+    const preview = first.find(page, node => node.type === 'AssistantAvatarPicker').props.seed;
+    expect(typeof preview).toBe('string');
+    expect(resolveAssistantAvatar(String(preview))).toMatchObject({ shape: 'round', eyes: 'capsule' });
+    (first.find(page, node => node.props.testID === 'features-bot-name').props.onChange as (value: string) => void)('Renamed');
+    (first.header(page, 'features-bot-save').props.onPress as () => void)();
+    await settle();
+    const body = record(first.calls.find(call => call.method === 'POST')?.body);
+    expect(body).toMatchObject({ name: 'Renamed', avatarSeed: preview });
+    const reopened = featureFixture({ bot: { ...body, id: 'created', revision: 1 } });
+    expect(reopened.find(reopened.element('bot'), node => node.type === 'AssistantAvatarPicker').props.seed).toBe(preview);
+    const second = create();
+    expect(second.find(second.element('bot'), node => node.type === 'AssistantAvatarPicker').props.seed).not.toBe(preview);
+  });
+  it.each(['custom-avatar-key', ''])('preserves an existing assistant avatar or its ID fallback on rename (%s)', async avatarSeed => {
+    const f = featureFixture({ bot: { ...bot, avatarSeed } }), page = f.element('bot');
+    await settle();
+    expect(f.find(page, node => node.type === 'AssistantAvatarPicker').props.seed).toBe(avatarSeed || bot.id);
+    (f.find(page, node => node.props.testID === 'features-bot-name').props.onChange as (value: string) => void)('Renamed');
+    (f.header(page, 'features-bot-save').props.onPress as () => void)();
+    await settle();
+    expect(f.calls.find(call => call.method === 'PATCH')?.body).toMatchObject({ name: 'Renamed', avatarSeed: avatarSeed || bot.id });
+  });
   it('captures only a real composer context and rejects it after a Host generation change', () => {
     let generation = 1;
     const context = createBotCreationContext(() => generation);
