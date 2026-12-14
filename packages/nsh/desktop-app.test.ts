@@ -1969,6 +1969,30 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'macos', longHistoryCount: 8 });
   }, 60_000);
 
+  test('restores one Windows workspace with its session after repeated tray hides and reopens', () => {
+    runDesktopSmoke(`
+      await app.waitFor('Desktop smoke session');
+      await app.press('Desktop smoke session');
+      await app.waitFor('Welcome to GCode Desktop NSH');
+      await app.keyboard.press('ctrl+shift+n');
+      await app.waitUntil(() => app.window('main-2').state()?.visible, { timeout: 4000 });
+      await app.window('main-2').pressClose();
+      await app.waitUntil(() => app.window('main-2').state() === null, { timeout: 3000 });
+      await app.type('id:desktop-composer-input', 'unsent tray draft');
+      for (let i = 0; i < 3; i++) {
+        await app.window('main').pressClose();
+        await app.waitUntil(() => app.window('main').state()?.visible === false, { timeout: 3000 });
+        await app.reopen();
+        await app.reopen();
+        await app.waitUntil(() => app.window('main').state()?.visible, { timeout: 3000 });
+        expect(app.windowIds()).toEqual(['main']);
+        expect(app.window('main').state().focused).toBe(true);
+        await app.waitFor('Welcome to GCode Desktop NSH', { timeout: 3000 });
+        expect(app.value('id:desktop-composer-input')).toBe('unsent tray draft');
+      }
+    `, { platform: 'windows', localConnection: true });
+  }, 60_000);
+
   test('keeps the session title opaque above scrolling Windows history in both themes', () => {
     runDesktopSmoke(`
       await app.setViewport(1100, 700);

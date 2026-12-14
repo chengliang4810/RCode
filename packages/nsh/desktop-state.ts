@@ -848,6 +848,15 @@ export function createDesktopWindowState(
     return existing;
   }
 
+  const instance = buildDesktopWindowState(normalizedId, options);
+  windowRegistry.set(normalizedId, instance);
+  return instance;
+}
+
+function buildDesktopWindowState(
+  normalizedId: string,
+  options?: { initialConnectionId?: string | null; placement?: unknown },
+): DesktopWindowState {
   const isMain = normalizedId === MAIN_WINDOW_ID;
   const layoutStorageKey = isMain ? STORAGE_KEY : `${STORAGE_KEY}:${normalizedId}`;
   const draftTargetStorageKey = isMain
@@ -1110,16 +1119,12 @@ export function createDesktopWindowState(
     dispose,
   });
 
-  windowRegistry.set(normalizedId, instance);
   return instance;
 }
 
-function ensureMainWindowState(): DesktopWindowState {
-  return windowRegistry.get(MAIN_WINDOW_ID) ?? createDesktopWindowState(MAIN_WINDOW_ID);
-}
-
-// Initialize the default main window up front so legacy callers work out of the box.
-ensureMainWindowState();
+createDesktopWindowState(MAIN_WINDOW_ID);
+// Background appearance and host reads must never register a closed window again.
+let backgroundState: DesktopWindowState | undefined;
 
 export function getDesktopWindowState(windowId: string): DesktopWindowState | undefined {
   return windowRegistry.get(windowId);
@@ -1198,7 +1203,7 @@ function resolveDesktopWindowState(): DesktopWindowState {
     const focused = windowRegistry.get(focusedDesktopWindowId);
     if (focused) return focused;
   }
-  return windowRegistry.values().next().value ?? ensureMainWindowState();
+  return windowRegistry.values().next().value ?? (backgroundState ??= buildDesktopWindowState('background'));
 }
 
 export function useDesktopWindowState(): DesktopWindowState {
