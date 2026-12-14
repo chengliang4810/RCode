@@ -8,6 +8,7 @@ import * as protocol from './settings-protocol';
 import * as model from './model';
 import * as custom from './shared/contracts/custom-provider-protocol';
 import * as removal from './settings-provider-removal';
+import * as providerConfig from './settings-provider-config';
 import * as modelDraft from './settings-model-draft';
 import { nativeLayoutDensity } from './native-density';
 import { getDefaultTheme } from './shared/lib/theme/themes';
@@ -43,6 +44,7 @@ function fixture(options?: { desktop?: boolean }) {
   };
   const captureHostOperation = () => { const captured = generation(); return { generation: captured, scope: { hostID: 'synthetic', lease: String(captured) }, current: () => captured === generation() && foreground(), request }; };
   const modules: Record<string, unknown> = {
+    './runtime': { native: async () => ({ cancelled: true }) },
     './appearance': { nativeDensity: () => nativeLayoutDensity(), nativeAppearance: { current: () => null } },
     './shared/lib/theme/themes': { getDefaultTheme },
     nsh: { signal, effect, untracked, cleanup() {}, Keyboard: { dismiss() {} }, colorScheme: () => 'light', token: () => 'synthetic-color', lifecycle: () => foreground() ? 'active' : 'inactive', platform: { os: options?.desktop ? 'macos' : 'ios', desktop: options?.desktop === true }, Scroll: 'Scroll', Text: 'Text', View: 'View' },
@@ -56,8 +58,8 @@ function fixture(options?: { desktop?: boolean }) {
     './navigation-inset': { androidNavigationHeaderTopInset: () => 0 },
     './settings-search-core': { createSettingsTargetNavigation: () => ({ onScroll() {}, reveal() {} }) },
     './shared/contracts/custom-provider-protocol': custom, './settings-provider-removal': removal,
-    './settings-model-draft': modelDraft,
-    './provider-logo': { NativeProviderLogo: 'NativeProviderLogo' },
+    './settings-model-draft': modelDraft, './settings-provider-config': providerConfig,
+    './provider-logo': { NativeProviderLogo: 'NativeProviderLogo', providerLogoIDs: ['openai', 'deepseek'] },
     './chat-identity': { NativeModelLogo: 'NativeModelLogo' },
     './desktop-theme': {
       DESKTOP_BUTTON_ACTIVE_STYLE: {}, desktopButtonHoverStyle: () => ({}), desktopButtonStyle: () => ({}),
@@ -410,7 +412,7 @@ it('Mobile Providers view renders header add button, pill search, logo list grou
   expect(f.nodes(deepseekItem).some(node => node.type === 'NativeProviderLogo' && node.props.providerID === 'deepseek')).toBe(true);
   const deepseekTexts = f.nodes(deepseekItem).flatMap(node => node.children).filter(v => typeof v === 'string');
   expect(deepseekTexts).toContain('DeepSeek');
-  expect(deepseekTexts).toContain('settings.providers.page.auth.apiKeyLabel');
+  expect(deepseekTexts).not.toContain('settings.providers.page.auth.apiKeyLabel');
   expect(deepseekTexts).toContain('2');
 
   f.press(list, 'settings-provider-add');
@@ -427,7 +429,8 @@ it('Mobile Providers view renders header add button, pill search, logo list grou
   expect(f.nodes(f.find(detail, 'settings-provider-identity')).some(node => node.type === 'NativeProviderLogo' && node.props.providerID === 'openai')).toBe(true);
   const detailNodes = f.nodes(detail);
   const connectionGroup = detailNodes.find(node => node.type === 'SettingsGroup' && node.props.label === 'settings.providers.page.connectionDetails.title');
-  expect(connectionGroup).toBeTruthy();
+  expect(connectionGroup).toBeUndefined();
+  expect(f.find(detail, 'settings-provider-config-edit')).toBeTruthy();
   expect(detailNodes.some(node => node.type === 'Integration')).toBe(false);
   expect(detailNodes.some(node => node.props.testID === 'settings-provider-delete-metadata-retry')).toBe(false);
   const editIDs = detailNodes.filter(node => typeof node.props.testID === 'string' && node.props.testID.startsWith('settings-provider-edit-')).map(node => node.props.testID);
@@ -455,7 +458,7 @@ it('adapts provider fields to desktop pane width and masks credentials again on 
   const f = fixture({ desktop: true });
   const page = f.open({ create: true }); await flush();
   const fields = () => f.nodes(page).filter(node => node.type === 'SettingsFormField');
-  expect(fields().map(field => field.props.stacked)).toEqual([false, false, false, false]);
+  expect(fields().map(field => field.props.stacked)).toEqual([false, false, false, false, false]);
   for (const width of [390, 620]) {
     f.find(page, 'settings-provider-form').props.onLayout({ bounds: { size: { width } } });
     expect(fields().every(field => field.props.stacked === (width === 390))).toBe(true);
@@ -468,4 +471,27 @@ it('adapts provider fields to desktop pane width and masks credentials again on 
   expect(key().props.masked).toBe(true);
   f.change(page, 'settings-provider-url', 'https://example.com/custom#');
   expect(f.find(page, 'settings-provider-sync').props.disabled).toBe(true);
+});
+
+it('edits the same provider and retains the stored credential across endpoint changes', async () => {
+  const f = fixture({ desktop: true });
+  const original = { id: 'fixture', name: 'Example', package: 'openai-completions', revision: 'one', models: { coder: { name: 'Coder' } } };
+  f.setProviders([original]);
+  let submitted: model.Row | undefined;
+  f.setResponse(async (path, method, body) => {
+    if (path.endsWith('/custom/read')) return { ...original, baseURL: 'https://example.com', hasKey: true };
+    if (method === 'PUT') {
+      submitted = body;
+      f.setProviders([{ ...original, revision: 'two' }]);
+      return { providerId: original.id, revision: 'two' };
+    }
+  });
+  const page = f.open({ entity: original.id }); await flush();
+  f.press(page, 'settings-provider-config-edit'); await flush();
+  expect(f.find(page, 'settings-provider-key').props.value).toBe('');
+  f.change(page, 'settings-provider-url', 'https://api.example.com');
+  f.press(page, 'settings-provider-save'); await flush();
+  expect(submitted).toMatchObject({ providerId: original.id, revision: 'one', config: { models: { coder: { preserve: true } } } });
+  expect(submitted).not.toHaveProperty('apiKey');
+  expect(f.find(page, 'settings-provider-config-edit')).toBeDefined();
 });

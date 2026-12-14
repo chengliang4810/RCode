@@ -23,6 +23,7 @@ import * as projectSettings from './project-settings';
 import * as projectCore from './settings-projects-core';
 import * as voiceModels from './settings-voice-models-core';
 import * as providerRemoval from './settings-provider-removal';
+import * as providerConfig from './settings-provider-config';
 import * as modelDraft from './settings-model-draft';
 import * as providerProtocols from './shared/contracts/custom-provider-protocol';
 
@@ -135,7 +136,7 @@ async function fixture(options: { covered?: boolean; rootToken?: boolean; legacy
     
     './settings-providers': { SettingsProviders: 'SettingsProviders' },
     './settings-provider-removal': providerRemoval, './shared/contracts/custom-provider-protocol': providerProtocols,
-    './settings-model-draft': modelDraft,
+    './settings-model-draft': modelDraft, './settings-provider-config': providerConfig,
     './settings-collections': { SettingsCollection: 'SettingsCollection' },
     './usage-insights': { UsageInsightsPage: 'UsageInsightsPage' }, './settings-archive': { SettingsArchive: 'SettingsArchive' },
     './settings-magic-prompts': { SettingsMagicPrompts: 'SettingsMagicPrompts' }, './settings-projects': { SettingsProjectsPage: 'SettingsProjectsPage' },
@@ -150,7 +151,7 @@ async function fixture(options: { covered?: boolean; rootToken?: boolean; legacy
     './outer-header': { OuterHeader: 'OuterHeader', createOuterHeaderCollapse: () => ({ progress: () => 0, onScroll() {} }), outerHeaderOverlap: (height: number) => ({ marginTop: -height }) },
     './outer-header-core': { outerHeaderHeight: () => 62, outerHeaderContentTop: () => 86 },
     './confirm-dialog': { showNativeConfirm: async () => ({ action: 'confirm' }) },
-    './provider-logo': { NativeProviderLogo: 'NativeProviderLogo' },
+    './provider-logo': { NativeProviderLogo: 'NativeProviderLogo', providerLogoIDs: ['openai', 'deepseek'] },
     './chat-identity': { NativeModelLogo: 'NativeModelLogo' },
     './settings-entries': { SETTINGS_ENTRIES: [], normalizeSettingsPage: (p: string) => p },
     './desktop-theme': {
