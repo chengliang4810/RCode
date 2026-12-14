@@ -59,7 +59,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
 fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     run_git(dir, args, None)
 }
-fn run_git(dir: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>> {
+fn git_output(dir: &Path, args: &[&str], index: Option<&Path>) -> Result<std::process::Output> {
     let mut cmd = Command::new("git");
     if matches!(args.first(), Some(&"diff" | &"ls-files" | &"add" | &"reset")) {
         cmd.env("GIT_LITERAL_PATHSPECS", "1")
@@ -96,8 +96,7 @@ fn run_git(dir: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>> {
     if let Some(path) = index {
         cmd.env("GIT_INDEX_FILE", path);
     }
-    let result = cmd
-        .current_dir(dir)
+    cmd.current_dir(dir)
         .stdin(Stdio::null())
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
@@ -111,7 +110,10 @@ fn run_git(dir: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>> {
             "core.quotePath=false",
         ])
         .args(args)
-        .output()?;
+        .output()
+}
+fn run_git(dir: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>> {
+    let result = git_output(dir, args, index)?;
     if !result.status.success() {
         let reason = String::from_utf8_lossy(&result.stderr);
         if reason.contains("not a git repository") {
@@ -343,6 +345,28 @@ fn read_status(dir: &Path, query: &str) -> Result<Value> {
     Ok(revision::snapshot(dir, &raw, result, query))
 }
 
+#[cfg(windows)]
+fn worktree_path_too_long(primary: &Path, target: &Path) -> Result<bool> {
+    // Git for Windows can create the branch before rejecting the new checkout's GIT_DIR.
+    let path = target.to_str().ok_or_else(|| invalid("invalid path"))?;
+    let probe = git_output(
+        primary,
+        &[&format!("--git-dir={path}/.git"), "rev-parse", "--git-dir"],
+        None,
+    )?;
+    let reason = String::from_utf8_lossy(&probe.stderr);
+    if reason
+        .lines()
+        .any(|line| line == "fatal: '$GIT_DIR' too big")
+    {
+        return Ok(true);
+    }
+    if !probe.status.success() && !reason.contains("not a git repository") {
+        return Err(Error::other("Git 工作树路径检查失败"));
+    }
+    Ok(false)
+}
+
 fn create(dir: &Path, data: &Path, input: &Value, validate: bool) -> Result<Value> {
     let existing = match field(input, "mode")? {
         "new" => false,
@@ -393,6 +417,14 @@ fn create(dir: &Path, data: &Path, input: &Value, validate: bool) -> Result<Valu
         .is_err()
     {
         errors.push(json!({"code":"branch_start","message":"起始提交不可用"}));
+    }
+    #[cfg(windows)]
+    if errors.is_empty() && worktree_path_too_long(primary, &target)? {
+        let message = "工作树路径过长，请缩短工作树名称或数据目录路径";
+        if !validate {
+            return Err(invalid(message));
+        }
+        errors.push(json!({"code":"worktree_path_too_long","message":message}));
     }
     if validate {
         return Ok(json!({"ok":errors.is_empty(),"errors":errors}));

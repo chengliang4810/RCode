@@ -254,6 +254,35 @@ fn check_before_repository_initialization() -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+#[ignore = "需要明确授权在独立临时仓库中执行 Git 命令"]
+fn long_path_rejected_before_creating_a_branch() -> io::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let primary = sandbox.0.join("project");
+    initialize(&primary)?;
+    let data = sandbox.0.join("数据".repeat(21));
+    fs::create_dir(&data)?;
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("directory", primary.to_str().unwrap())
+        .finish();
+    let input = json!({"mode":"new","branchName":"feature/one","worktreeName":"feature-one"});
+    let call =
+        |action: &str| route(&data, "POST", &format!("/api/git/{action}?{query}"), &input).unwrap();
+    let before = sandbox.call("GET", "branches", Value::Null)?;
+    let validation = call("worktrees/validate")?;
+    assert_eq!(validation["ok"], false);
+    assert_eq!(validation["errors"][0]["code"], "worktree_path_too_long");
+    let error = call("worktrees").unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    assert!(error.to_string().contains("工作树路径过长"));
+    assert_eq!(validation["errors"][0]["message"], error.to_string());
+    assert_eq!(sandbox.call("GET", "branches", Value::Null)?, before);
+    assert!(!primary.join(".git/worktrees").exists());
+    assert!(!data.join("worktrees").exists());
+    Ok(())
+}
+
 #[test]
 #[ignore = "需要明确授权在独立临时仓库中执行 Git 命令"]
 fn linked_tree_lifecycle() -> io::Result<()> {
