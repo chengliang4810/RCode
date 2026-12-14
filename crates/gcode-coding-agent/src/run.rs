@@ -46,6 +46,9 @@ impl<'a> Run<'a> {
         }
         let mut available = tools(self.profile, self.progress).map_err(Error::other)?;
         if !self.control.is_child() {
+            if self.control.questions.is_some() {
+                available.push(crate::question::definition());
+            }
             available.push(delegate::definition(
                 self.control,
                 self.profile,
@@ -57,8 +60,10 @@ impl<'a> Run<'a> {
             && self.profile.mode == gcode_agent::delegation::Mode::Execute
         {
             for tool in self.mcp.iter().flat_map(|client| client.tools()) {
-                if matches!(tool.name.as_str(), "update_goal" | "create_goal")
-                    || available.iter().any(|t| t.name == tool.name)
+                if matches!(
+                    tool.name.as_str(),
+                    "update_goal" | "create_goal" | "question"
+                ) || available.iter().any(|t| t.name == tool.name)
                 {
                     return Err(Error::other("duplicate MCP tool name"));
                 }
@@ -517,6 +522,16 @@ impl<'a> Run<'a> {
                         edited |= edit.persist(objective, self.session, &mut emit);
                     }
                     goal::apply(objective, call, edited, self.session, &mut emit)?
+                } else if call.name == "question" {
+                    crate::question::execute(
+                        self.control,
+                        &self.session.header().id,
+                        &self.profile.directory,
+                        &assistant_id,
+                        call,
+                        &mut emit,
+                    )
+                    .await
                 } else if call.name == "subagent" {
                     delegate::execute(
                         delegate::Parent {

@@ -16,6 +16,7 @@ pub mod billing;
 pub mod delegate;
 pub mod goal;
 pub mod ponytail;
+pub mod question;
 mod run;
 
 pub fn attachment(path: &std::path::Path) -> std::io::Result<serde_json::Value> {
@@ -55,6 +56,7 @@ pub struct Queue {
 pub const GOAL_INSTRUCTIONS: &str = "Continue working until this objective is verified. Do not declare success based on partial progress.";
 
 pub struct Control {
+    pub questions: Option<question::Questions>,
     pub hook_failure: Option<Arc<dyn Fn(gcode_context::hooks::HookFailure) + Send + Sync>>,
     pub plan_instructions: String,
     pub goal_instructions: String,
@@ -80,6 +82,7 @@ impl Control {
     pub fn new(inbox: Inbox<Pending>) -> Self {
         Self {
             initial_id: None,
+            questions: None,
             hook_failure: None,
             agent: String::new(),
             role_prompt: String::new(),
@@ -110,6 +113,9 @@ impl Control {
     }
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
+        if let Some(questions) = &self.questions {
+            questions.stop();
+        }
         self.notify.notify_one();
         self.delegation.cancel_all();
     }
@@ -123,6 +129,11 @@ impl Control {
     }
 }
 pub enum Event {
+    FormOpened(serde_json::Value),
+    FormClosed {
+        form: serde_json::Value,
+        cancelled: bool,
+    },
     CompactStarted(String),
     AutoCompactStarted(String),
     CompactEnded(String, String),

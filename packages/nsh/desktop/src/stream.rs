@@ -72,7 +72,6 @@ impl SseParser {
 
 fn is_urgent_sse_payload(data: &str) -> bool {
     data.contains("\"session.error\"")
-        || data.contains("\"permission.")
         || data.contains("\"question.")
         || data.contains("\"form.")
 }
@@ -126,7 +125,7 @@ pub fn spawn_event_stream(
                 if let Some(owner) = &owner_id { msg["ownerID"] = json!(owner); }
                 match events.recv().await {
                     Ok((directory, event)) => {
-                        if !global && params.get("directory").is_some_and(|v| v.as_ref() != directory) { continue; }
+                        if !global && params.get("directory").is_some_and(|v| !crate::core_host::same_event_directory(v, &directory)) { continue; }
                         if params.get("includeReasoning").is_some_and(|v| v == "false")
                             && event["type"].as_str().is_some_and(|v| v.starts_with("session.reasoning.")) { continue; }
                         msg["data"] = Value::String(if global {
@@ -859,8 +858,9 @@ mod tests {
         assert!(!is_urgent_sse_payload(r#"{"type":"session.status"}"#));
         assert!(!is_urgent_sse_payload(r#"{"type":"session.idle"}"#));
         assert!(is_urgent_sse_payload(r#"{"type":"session.error"}"#));
-        assert!(is_urgent_sse_payload(r#"{"type":"permission.asked"}"#));
         assert!(is_urgent_sse_payload(r#"{"type":"question.asked"}"#));
-        assert!(is_urgent_sse_payload(r#"{"type":"form.asked"}"#));
+        for kind in ["form.created", "form.replied", "form.cancelled"] {
+            assert!(is_urgent_sse_payload(&json!({"type":kind}).to_string()));
+        }
     }
 }

@@ -153,6 +153,9 @@ impl Application {
         body: &Value,
         emit: impl Fn(String, Event) + Send + Sync + 'static,
     ) -> Option<Result<Value>> {
+        if let Some(result) = self.form_route(method, path, body) {
+            return Some(result);
+        }
         let path = path.split_once('?').map_or(path, |(path, _)| path);
         if let Some(sid) = path
             .strip_prefix("/api/sessions/")

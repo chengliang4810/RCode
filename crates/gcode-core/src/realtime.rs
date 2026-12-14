@@ -159,6 +159,15 @@ impl Realtime {
                     json!({"childID":id,"childSessionID":child,"status":status}),
                 );
             }
+            Event::FormOpened(form) => batch.push("form.created", json!({"form":form})),
+            Event::FormClosed { form, cancelled } => batch.push(
+                if cancelled {
+                    "form.cancelled"
+                } else {
+                    "form.replied"
+                },
+                json!({"form":form}),
+            ),
             Event::HookError(error) => {
                 batch.push("gcode:session-hook-error", json!({"message":error}))
             }
