@@ -1,5 +1,10 @@
+import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import vm from "node:vm";
 import * as radashi from "radashi";
+
+mkdirSync(join(tmpdir(), "gcode"), { recursive: true });
 
 const wrapSandbox = <T extends Record<string, unknown> | undefined>(sandbox: T): T => {
   if (!sandbox || typeof sandbox !== "object" || typeof sandbox.require !== "function") {
