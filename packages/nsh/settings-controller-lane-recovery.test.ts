@@ -79,13 +79,14 @@ describe('retained Settings controller lanes', () => {
 
   it('Retention retains a failed preference readback and resumes through GET with no automatic save', async () => {
     const preferences = { autoDeleteEnabled: false, autoDeleteAfterDays: 35, sessionRetentionAction: 'archive' as const };
-    let host: Record<string, unknown> = {}, fail = false;
-    const wire = transport(async (_path, method, body) => {
-      if (method === 'PUT') { host = body as Record<string, unknown>; fail = true; return {}; }
+    let host: Record<string, unknown> = { ...preferences, autoDeleteAfterDays: 30 }, fail = false;
+    const wire = transport(async (path, method, body) => {
+      if (path.endsWith('/status')) return { lastRunAt: null, results: [] };
+      if (method === 'PUT') { host = { ...host, ...(body as Record<string, unknown>) }; fail = true; return {}; }
       if (fail) throw new Error('Synthetic Retention read failure'); return host;
     });
-    const initial = wire.capture(), storage = new Map<string, string>();
-    const owner = createRetentionController({ send: initial.request, current: initial.current, scope: 'synthetic-host', protectedIDs: () => new Set(), storage: { getItem: async key => storage.get(key) ?? null, setItem: async (key, value) => { storage.set(key, value); } } });
+    const initial = wire.capture();
+    const owner = createRetentionController({ send: initial.request, current: initial.current, protectedIDs: () => new Set() });
     await owner.load(); await owner.save(preferences); expect(owner.snapshot().hostSynced).toBe(false);
     wire.retire(); owner.replaceLane(null); fail = false; owner.replaceLane(wire.capture()); await owner.resume();
     expect(owner.snapshot()).toMatchObject({ preferences, hostSynced: true, busy: false });

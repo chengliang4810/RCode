@@ -24,7 +24,6 @@ import { SettingsAbout } from './settings-about';
 import { SettingsNotifications } from './notification-settings';
 import { SettingsVoiceModels } from './settings-voice-models';
 import { speechDefaults } from './settings-voice-schema';
-import { SettingsSessionRetentionSection } from './settings-retention';
 import type { RetentionController } from './settings-retention-controller';
 import { SettingsVoiceTests } from './settings-voice-test';
 import { createSettingsVoiceConfirmation } from './settings-voice-confirm';
@@ -346,7 +345,6 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
     <If when={!!state.error() || !!state.notice()}><SettingsFeedback state={state} /></If>
     <If when={props.page === 'summary-ai'}><SettingsDefaults {...props} onReveal={reveal} /></If>
     <If when={props.page === 'sessions'}><SettingsSessions operation={state.operation} active={pageActive} target={props.target} onReveal={reveal} /></If>
-    <If when={props.page === 'sessions' && !!props.retention}><SettingsSessionRetentionSection controller={props.retention!} active={props.active === true} target={props.target} onReveal={reveal} /></If>
     <If when={props.page === 'instances'}><SettingsConnections {...props} state={state} active={pageActive} onReveal={reveal} /></If>
     <If when={props.page === 'assistants'}><SettingsField layout="stacked"><SettingsActionButton label={t('mobile.tabs.assistant')} onPress={() => props.onAssistants?.()} /></SettingsField></If>
     <If when={props.page === 'behavior' && state.ready()}>

@@ -70,7 +70,6 @@ function productionPages() {
     './settings-defaults-core': defaults, './chat-models-helpers': models,
     './settings-target': { SettingsTarget: 'SettingsTarget' },
     './settings-retention-controller': retention,
-    './settings-retention-scheduler': { createRetentionScheduler: () => { throw new Error('Unexpected scheduler'); } },
     './shared/lib/session-retention-policy': { RETENTION_DEFAULT_DAYS: 30, RETENTION_MIN_DAYS: 1, RETENTION_MAX_DAYS: 365 },
     './native-action-menu': { NativeActionMenuButton: 'NativeActionMenuButton' },
     
@@ -303,11 +302,11 @@ describe('Settings constructor-captured request migration', () => {
     const page = productionPages();
     const { createNativeRetentionOwner } = page.evaluate<typeof import('./settings-retention')>('settings-retention.tsx');
     expect(page.captureHostRequest).not.toHaveBeenCalled();
-    page.respond(async () => ({}));
+    page.respond(async ({ path }) => path.endsWith('/status') ? { lastRunAt: null, results: [] } : { autoDeleteEnabled: false, autoDeleteAfterDays: 20, sessionRetentionAction: 'archive' });
     const options = { current: () => true, active: () => true, protectedIDs: () => new Set<string>() };
-    const first = createNativeRetentionOwner({ ...options, scope: 'root-A' }); await flush();
+    const first = createNativeRetentionOwner(options); await first.load();
     page.select('B');
-    const second = createNativeRetentionOwner({ ...options, scope: 'root-B' }); await flush();
+    const second = createNativeRetentionOwner(options); await second.load();
     expect(page.captureHostOperation).toHaveBeenCalledTimes(4);
     const preferences = { autoDeleteEnabled: false, autoDeleteAfterDays: 30, sessionRetentionAction: 'archive' as const };
     await first.save(preferences); await first.save(preferences);
@@ -324,30 +323,30 @@ describe('Settings constructor-captured request migration', () => {
     const { createNativeRetentionOwner, SettingsSessionRetentionSection } = page.evaluate<typeof import('./settings-retention')>('settings-retention.tsx');
     let catalogUnavailable = false;
     page.respond(async ({ path }) => {
-      if (path === '/api/config/settings') return {};
-      if (path === '/api/session?limit=500') {
+      if (path === '/api/config/settings') return { autoDeleteEnabled: false, autoDeleteAfterDays: 30, sessionRetentionAction: 'archive' };
+      if (path.endsWith('/status')) return { lastRunAt: null, results: [] };
+      if (path.endsWith('/preview')) {
         if (catalogUnavailable) throw new Error('catalog unavailable');
-        return { data: [], cursor: {} };
+        return { lastRunAt: null, results: [], count: 0, action: 'archive', planID: 'plan' };
       }
-      if (path === '/api/session/active') return { data: {} };
       throw new Error('Unexpected request: ' + path);
     });
-    const controller = createNativeRetentionOwner({ scope: 'settings-entry', current: () => true, active: () => true, protectedIDs: () => new Set() });
+    const controller = createNativeRetentionOwner({ current: () => true, active: () => true, protectedIDs: () => new Set() });
     await flush();
     SettingsSessionRetentionSection({ controller, active: true });
     await flush();
-    expect(page.calls.map(call => call.path)).toEqual(['/api/config/settings']);
+    expect(page.calls.map(call => call.path)).toEqual(['/api/config/settings', '/api/session/retention/status']);
     expect(controller.snapshot()).toMatchObject({ ready: true, error: '', count: null });
 
     const refresh = page.button('settings.gcode.sessionRetention.actions.scan');
     refresh(); await flush();
-    expect(page.calls.slice(1).map(call => call.path)).toEqual(['/api/session?limit=500', '/api/session/active']);
-    expect(controller.snapshot()).toMatchObject({ error: '', count: 0, admission: 'server-atomic-required' });
+    expect(page.calls.slice(2).map(call => call.path)).toEqual(['/api/session/retention/preview']);
+    expect(controller.snapshot()).toMatchObject({ error: '', count: 0 });
 
     catalogUnavailable = true;
     refresh(); await flush();
     expect(controller.snapshot()).toMatchObject({ error: 'catalog', count: null });
-    expect(page.calls.every(call => call.method === 'GET')).toBe(true);
+    expect(page.calls.every(call => call.method === 'GET' || call.path.endsWith('/preview') && call.method === 'POST')).toBe(true);
     page.dispose();
   });
 });

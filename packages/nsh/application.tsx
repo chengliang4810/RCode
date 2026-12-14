@@ -20,7 +20,8 @@ import { BotEditor, TaskEditor } from './features';
 import { observeAndroidGlassMotion } from './glass-surface';
 import { language, t } from './i18n';
 import { installIosLiveActivity } from './ios-live-activity';
-import { createStore, createTimeout } from './kit';
+import { createScopeLane, createStore, createTimeout } from './kit';
+import { createRetentionProtection } from './settings-retention-protection';
 import { MobileConnectionWelcome, StartupConnectionSplash } from './mobile-welcome';
 import { connectionLabel, nameOf, record, text, type Connection } from './model';
 import { NativeTabBar } from './native-tab-bar';
@@ -128,7 +129,15 @@ function Home() {
 
 function NativeRetentionRoot(props: { hostID: string; generation: number }) {
   const current = () => app.connection()?.id === props.hostID && epoch() === props.generation;
-  const controller = createNativeRetentionOwner({ scope: props.hostID, current, active: () => current() && lifecycle() === 'active', autoRun: true, protectedIDs: () => new Set(nav.routes().map(displayedRoute).flatMap(r => r?.kind === 'chat' && r.target.kind === 'session' ? [r.target.id] : [])) });
+  const active = () => current() && lifecycle() === 'active';
+  const protectedIDs = () => new Set(nav.routes().map(displayedRoute).flatMap(route => route?.kind === 'chat' && route.target.kind === 'session' ? [route.target.id] : []));
+  const protection = createRetentionProtection(), scope = createScopeLane({ requireLifecycleActive: false });
+  effect(() => {
+    const lane = scope.lane(), ids = active() ? protectedIDs() : new Set<string>();
+    untracked(() => protection.update(lane, ids));
+  });
+  cleanup(() => protection.dispose());
+  const controller = createNativeRetentionOwner({ current, active, protectedIDs });
   retentionController.set(controller);
   cleanup(() => { if (retentionController() === controller) retentionController.set(undefined); });
   return <></>;

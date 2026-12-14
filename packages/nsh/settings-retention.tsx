@@ -1,61 +1,62 @@
-import { cleanup, effect, platform, Storage, Text, untracked, View, type ViewRef } from 'nsh';
+import { cleanup, effect, platform, Text, untracked, View, type ViewRef } from 'nsh';
 import { Button } from 'nsh/base';
 import { showNativeConfirm } from './confirm-dialog';
 import { t } from './i18n';
 import { Icon } from './Icon';
 import { createStore, SettingsConfirmButton, SettingsErrorToast, SettingsField, SettingsGroup, SettingsRow, SettingsSelect, SettingsTextInput, SettingsToggleRow, SettingsValue, settingsAction, settingsPageLifetime } from './settings-controls';
 import { SettingsTarget } from './settings-target';
-import { createRetentionController, type RetentionController, type RetentionPreferences, type RetentionResult, type RetentionStorage } from './settings-retention-controller';
-import { createRetentionScheduler } from './settings-retention-scheduler';
+import { createRetentionController, type RetentionController, type RetentionPreferences, type RetentionResult } from './settings-retention-controller';
 import type { RetentionAction, RetentionRequest } from './settings-retention-core';
 import { RETENTION_DEFAULT_DAYS, RETENTION_MAX_DAYS, RETENTION_MIN_DAYS } from './shared/lib/session-retention-policy';
 
-const nativeOwners = new Map<string, () => boolean>();
-
-/** Call once in the captured Host root. Only this owner may opt into automatic cleanup. */
-export function createNativeRetentionOwner(options: { scope: string; current: () => boolean; active: () => boolean; protectedIDs: () => ReadonlySet<string>; autoRun?: boolean; send?: RetentionRequest; storage?: RetentionStorage; now?: () => number }) {
-  if (nativeOwners.get(options.scope)?.()) throw new Error('Retention Host root already owned');
-  let alive = true;
+export function createNativeRetentionOwner(options: { current: () => boolean; active: () => boolean; protectedIDs: () => ReadonlySet<string>; send?: RetentionRequest }) {
   const lifetime = settingsPageLifetime(), op = lifetime.operation();
-  const current = () => alive && (options.send ? options.current() : lifetime.current());
-  nativeOwners.set(options.scope, current);
-  const controller = createRetentionController({ ...options, send: options.send ?? op?.request ?? (async () => { throw new Error('Runtime changed'); }), storage: options.storage ?? Storage, current: options.send ? current : op?.current ?? (() => false), available: options.send ? options.active : lifetime.current });
-  lifetime.observeOperation(next => { if (!options.send) { controller.replaceLane(next); if (next) { if (controller.snapshot().ready) void controller.resume(); else void controller.load(); } } });
-  const scheduler = options.autoRun === true ? createRetentionScheduler(controller, { now: options.now ?? Date.now, set: (delay, run) => setTimeout(run, delay), clear: timer => clearTimeout(timer) }) : null;
-  effect(() => { const active = options.send ? options.active() : lifetime.current(); untracked(() => { scheduler?.update(active); if (active && !controller.snapshot().ready) void controller.load(); }); });
-  cleanup(() => { alive = false; scheduler?.dispose(); if (nativeOwners.get(options.scope) === current) nativeOwners.delete(options.scope); });
+  const controller = createRetentionController({
+    send: options.send ?? op?.request ?? (async () => { throw new Error('Runtime changed'); }),
+    current: options.send ? options.current : op?.current ?? (() => false),
+    protectedIDs: options.protectedIDs,
+    available: () => options.current() && options.active(),
+  });
+  lifetime.observeOperation(next => {
+    if (options.send) return;
+    controller.replaceLane(next);
+    if (next && options.current() && options.active()) void controller.load();
+  });
+  cleanup(() => controller.replaceLane(null));
   return controller;
 }
 
-/** Section only: main keeps Defaults, deletion confirmation and small-model fields in the existing Sessions page. */
 export function SettingsSessionRetentionSection(props: { controller: RetentionController; active: boolean; target?: string; onReveal?: (node: ViewRef) => void }) {
   const controller = props.controller;
   const [s, setS] = createStore({ snap: controller.snapshot(), dirty: false, enabled: false, days: String(RETENTION_DEFAULT_DAYS), action: 'archive' as RetentionAction, formError: false, confirming: false });
   let assigned = controller.captureLane();
   const syncDraft = () => {
     const nextLane = controller.captureLane(), next = controller.snapshot();
-    if (nextLane !== assigned) { assigned = nextLane; setS('confirming', false); }
+    if (nextLane !== assigned || !next.ready) { assigned = nextLane; setS({ confirming: false, dirty: false, formError: false }); }
     setS({ snap: next, ...(!s.dirty() ? { enabled: next.preferences.autoDeleteEnabled, days: String(next.preferences.autoDeleteAfterDays), action: next.preferences.sessionRetentionAction } : {}) });
   };
   cleanup(controller.subscribe(syncDraft)); syncDraft();
   const refresh = async () => {
     const op = controller.captureLane();
     if (!op?.current()) return;
-    if (!controller.snapshot().ready) await controller.load();
+    if (!controller.snapshot().ready || !controller.snapshot().hostSynced) await controller.load();
     if (op.current() && props.active && controller.snapshot().ready) await controller.scan();
   };
-  effect(() => { const active = props.active; untracked(() => { if (!active) controller.cancel(); else if (!controller.snapshot().ready) void controller.load(); }); });
-  const disabled = () => !props.active || s.snap().busy || s.confirming(), controlsDisabled = () => disabled() || !s.snap().ready, admissionBlocked = () => s.snap().admission === 'server-atomic-required';
+  effect(() => {
+    const active = props.active;
+    untracked(() => { if (!active) controller.cancel(); else void controller.load(); });
+  });
+  const disabled = () => !props.active || s.snap().busy || s.confirming(), controlsDisabled = () => disabled() || !s.snap().ready;
   const edit = () => { setS({ dirty: true, formError: false }); controller.cancel(); };
 
   async function save() {
     const op = controller.captureLane(), n = Number(s.days());
     if (!op?.current()) return;
-    if (!s.days().trim() || !Number.isFinite(n) || n < RETENTION_MIN_DAYS || n > RETENTION_MAX_DAYS) { setS('formError', true); return; }
+    if (!s.days().trim() || !Number.isInteger(n) || n < RETENTION_MIN_DAYS || n > RETENTION_MAX_DAYS) { setS('formError', true); return; }
     const prefs: RetentionPreferences = { autoDeleteEnabled: s.enabled(), autoDeleteAfterDays: n, sessionRetentionAction: s.action() };
     await controller.save(prefs);
     const p = controller.snapshot().preferences;
-    if (op.current() && p.autoDeleteAfterDays === n && p.sessionRetentionAction === s.action() && p.autoDeleteEnabled === s.enabled()) setS('dirty', false);
+    if (op.current() && !controller.snapshot().error && p.autoDeleteAfterDays === n && p.sessionRetentionAction === s.action() && p.autoDeleteEnabled === s.enabled()) setS('dirty', false);
   }
   async function confirmAction(selected: RetentionAction, count: number, op: NonNullable<ReturnType<RetentionController['captureLane']>>) {
     const res = await showNativeConfirm({ title: t('settings.gcode.sessionRetention.manualCleanup.title'), description: t(selected === 'archive' ? 'settings.gcode.sessionRetention.confirm.archive' : 'settings.gcode.sessionRetention.confirm.delete', { count }), actions: [{ id: 'cancel', label: t('settings.common.actions.cancel'), role: 'cancel' }, { id: 'clean', label: t(selected === 'archive' ? 'settings.gcode.sessionRetention.action.archive' : 'settings.gcode.sessionRetention.action.delete'), role: selected === 'delete' ? 'destructive' : 'default' }] });
@@ -67,23 +68,19 @@ export function SettingsSessionRetentionSection(props: { controller: RetentionCo
     setS('confirming', true);
     try { await work(op); } finally { if (op.current()) setS('confirming', false); }
   };
-  const run = withConfirm(async op => {
-    if (admissionBlocked()) return;
-    const plan = await controller.prepare();
+  const run = (retry?: RetentionResult) => withConfirm(async op => {
+    if (retry?.status === 'uncertain') { await controller.load(); return; }
+    const plan = await controller.prepare(retry);
     if (!op.current()) return;
-    if (plan && plan.count > 0 && await confirmAction(plan.action, plan.count, op)) { if (op.current()) await controller.confirm(plan); }
-    else if (op.current()) controller.cancel();
-  });
-  const retry = (item: RetentionResult) => withConfirm(async op => {
-    if (item.status === 'failed' && admissionBlocked()) return;
-    if ((item.status !== 'failed' || await confirmAction(item.action, 1, op)) && op.current()) await controller.retry(item.id);
+    if (plan && plan.count > 0 && await confirmAction(plan.action, plan.count, op)) await controller.confirm(plan);
+    else controller.cancel();
   })();
 
-  const errorText = () => { const e = s.snap().error; return e ? t(`settings.gcode.sessionRetention.error.${e === 'host-preferences' ? 'hostPreferences' : e}`) : ''; };
+  const errorText = () => { const e = s.snap().error; return e ? t(`settings.gcode.sessionRetention.error.${e}`) : ''; };
   const countText = () => s.snap().count === null ? t('settings.gcode.sessionRetention.state.unknown') : t(s.snap().preferences.sessionRetentionAction === 'archive' ? 'settings.gcode.sessionRetention.manualCleanup.eligibleArchiveNow' : 'settings.gcode.sessionRetention.manualCleanup.eligibleDeleteNow', { count: s.snap().count ?? 0 });
 
   return <View class="gap-5">
-    <SettingsGroup label={t('settings.gcode.sessionRetention.title')} description={t('settings.gcode.sessionRetention.description.safety')} actions={<SettingsConfirmButton testID="retention-save" label={t('sidebarFilesTree.menu.save')} disabled={controlsDisabled()} onPress={() => { void save(); }} />}>
+    <SettingsGroup label={t('settings.gcode.sessionRetention.title')} description={t('settings.gcode.sessionRetention.description.safety')} actions={<SettingsConfirmButton testID="retention-save" label={t('sidebarFilesTree.menu.save')} disabled={controlsDisabled() || !s.dirty()} onPress={() => { void save(); }} />}>
       <SettingsTarget id="sessions.autoDeleteEnabled" target={props.target} onReveal={props.onReveal}>
         <If when={s.snap().ready} else={() => <SettingsRow label={t('settings.gcode.sessionRetention.field.enableAutoCleanup')} />}>
           <SettingsToggleRow testID="retention-enabled" label={t('settings.gcode.sessionRetention.field.enableAutoCleanup')} accessibilityLabel={t('settings.gcode.sessionRetention.field.enableAutoCleanupAria')} checked={s.enabled()} disabled={controlsDisabled()} onChange={v => { edit(); setS('enabled', v); }} />
@@ -99,17 +96,16 @@ export function SettingsSessionRetentionSection(props: { controller: RetentionCo
       </SettingsRow></SettingsTarget>
     </SettingsGroup>
     <If when={s.formError()}><Text class="text-sm text-destructive">{t('settings.gcode.sessionRetention.error.invalidDays')}</Text></If>
-    <If when={s.snap().ready && !s.snap().hostSynced}><Text testID="retention-unsynced" class="text-sm text-muted-foreground">{t('settings.gcode.sessionRetention.state.unsynced')}</Text></If>
     <SettingsTarget id="sessions.retention-cleanup" target={props.target} onReveal={props.onReveal}>
-      <View testID="retention-count"><SettingsField layout="stacked" label={t('settings.gcode.sessionRetention.manualCleanup.title')} description={countText()} descriptionPlacement="outside" footer={<If when={s.snap().ready && admissionBlocked()}><Text class="text-sm text-muted-foreground">{t('settings.gcode.sessionRetention.error.admission')}</Text></If>}>
+      <View testID="retention-count"><SettingsField layout="stacked" label={t('settings.gcode.sessionRetention.manualCleanup.title')} description={countText()} descriptionPlacement="outside">
         <View class="flex-row flex-wrap justify-end gap-2">
           <Button testID="retention-refresh" class={settingsAction} disabled={disabled() || s.dirty()} onPress={() => { void refresh(); }}><Text class="text-sm font-medium text-foreground">{t('settings.gcode.sessionRetention.actions.scan')}</Text></Button>
-          <Button testID="retention-run" class={settingsAction} disabled={controlsDisabled() || s.dirty() || s.snap().count === null || admissionBlocked()} onPress={() => { void run(); }}><Text class="text-sm font-medium text-foreground">{t(s.snap().busy ? 'settings.gcode.sessionRetention.actions.cleaningUp' : 'settings.gcode.sessionRetention.actions.runCleanupNow')}</Text></Button>
+          <Button testID="retention-run" class={settingsAction} disabled={controlsDisabled() || s.dirty() || !s.snap().count || !s.snap().hostSynced} onPress={() => { void run(); }}><Text class="text-sm font-medium text-foreground">{t(s.snap().busy ? 'settings.gcode.sessionRetention.actions.cleaningUp' : 'settings.gcode.sessionRetention.actions.runCleanupNow')}</Text></Button>
         </View>
       </SettingsField></View>
       <If when={s.snap().results.length > 0}><SettingsGroup><Each of={s.snap().results}>{(item, i) =>
         <SettingsRow testID={`retention-result-${item().id}`} separated={i() > 0} label={item().id} description={t(item().action === 'archive' ? 'settings.gcode.sessionRetention.action.archive' : 'settings.gcode.sessionRetention.action.delete')} footer={<Text class="text-sm text-muted-foreground">{t(`settings.gcode.sessionRetention.result.${item().status}`)}</Text>}>
-          <If when={item().status === 'failed' || item().status === 'uncertain' || item().status === 'ack'}><Button testID={`retention-retry-${item().id}`} class={settingsAction} disabled={disabled() || s.dirty() || item().status === 'failed' && admissionBlocked()} onPress={() => { void retry(item()); }}><Text class="text-sm font-medium text-foreground">{item().status === 'failed' ? t('settings.voice.volcengine.retry') : t('settings.gcode.sessionRetention.actions.verify')}</Text></Button></If>
+          <If when={item().status === 'failed' || item().status === 'uncertain'}><Button testID={`retention-retry-${item().id}`} class={settingsAction} disabled={disabled() || s.dirty() || (item().status === 'failed' && item().action !== s.action())} onPress={() => { void run(item()); }}><Text class="text-sm font-medium text-foreground">{item().status === 'failed' ? t('settings.voice.volcengine.retry') : t('settings.gcode.sessionRetention.actions.verify')}</Text></Button></If>
         </SettingsRow>
       }</Each></SettingsGroup></If>
     </SettingsTarget>

@@ -8,6 +8,7 @@ pub use paging::{ContactHistory, ContactRow};
 pub mod projection;
 mod recovery;
 mod repository;
+pub mod retention;
 mod sqlite;
 pub mod usage;
 pub use repository::{Page, Repository, SessionSummary};

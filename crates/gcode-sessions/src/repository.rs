@@ -33,6 +33,7 @@ pub(super) fn archive_time(data: &Value, timestamp: &str) -> Result<Option<i64>>
 
 #[derive(Clone)]
 pub(crate) struct Storage {
+    pub(super) authority: PathBuf,
     roots: Arc<RwLock<Arc<[PathBuf]>>>,
     namespace: Option<&'static str>,
 }
@@ -61,7 +62,7 @@ impl Storage {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
     pub created_at: String,
@@ -196,7 +197,7 @@ fn unique_roots(roots: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     result.into_iter().flatten().collect()
 }
 
-fn save(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) fn save(path: &Path, bytes: &[u8]) -> Result<()> {
     let temp = path.with_extension(format!("{}.partial", id()?));
     let mut file = File::create_new(&temp)?;
     let result = (|| {
@@ -218,7 +219,7 @@ struct Segments {
     has_tail: bool,
 }
 
-fn key(path: &Path) -> Option<(&str, usize)> {
+pub(super) fn key(path: &Path) -> Option<(&str, usize)> {
     let stem = path.file_stem()?.to_str()?;
     let suffix = stem.split_once('_')?.1;
     let (id, n) = match suffix.split_once('.') {
@@ -264,18 +265,22 @@ impl Repository {
             }
         }
         let roots: Arc<[PathBuf]> = unique_roots(roots).into();
-        Ok(Self {
+        let repository = Self {
             database,
-            config,
+            config: config.clone(),
             namespaces: Vec::new(),
             storage: Storage {
+                authority: config.with_file_name("session-retention-authority.lock"),
                 roots: Arc::new(RwLock::new(roots)),
                 namespace: None,
             },
             index: Mutex::new(cache),
             search: Mutex::default(),
             pages: Mutex::default(),
-        })
+        };
+        // A blocked recovery only disables retention. Unrelated sessions remain accessible.
+        let _ = repository.recover_retention();
+        Ok(repository)
     }
 
     pub fn config_dir(&self) -> &Path {
@@ -293,6 +298,7 @@ impl Repository {
         }
         let mut child = Self::open(&self.config_dir().join(name))?;
         child.storage = Storage {
+            authority: self.storage.authority.clone(),
             roots: self.storage.roots.clone(),
             namespace: Some(name),
         };
@@ -322,6 +328,7 @@ impl Repository {
         if self.storage.namespace.is_some() || !dir.is_absolute() {
             return Err(invalid("relative data root"));
         }
+        let _guard = self.storage.retention_change()?;
         let dir = std::path::absolute(dir)?;
         fs::create_dir_all(&dir)?;
         dir.canonicalize()?;
@@ -485,6 +492,22 @@ impl Repository {
     }
     pub fn rename(&self, id: &str, name: &str) -> Result<()> {
         self.resume(id)?.rename(name)
+    }
+    pub(super) fn retention_files(
+        &self,
+        row: &SessionSummary,
+    ) -> Result<Vec<crate::retention::Stamp>> {
+        let index = self
+            .index
+            .lock()
+            .map_err(|_| invalid("session index unavailable"))?;
+        let cached = index
+            .get(&row.id)
+            .filter(|c| c.summary == *row)
+            .ok_or_else(|| invalid("session changed during retention scan"))?;
+        let mut files = cached.files.clone();
+        files.sort_unstable_by_key(|f| key(&f.0).map(|(_, n)| n));
+        Ok(files)
     }
     pub fn archive(&self, id: &str, archived: bool) -> Result<()> {
         self.resume(id)?.archive(archived)

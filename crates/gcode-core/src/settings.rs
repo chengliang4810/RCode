@@ -13,14 +13,12 @@ pub mod project_icons;
 mod workspaces;
 
 type Settings = Map<String, Value>;
-static WRITES: Mutex<()> = Mutex::new(());
+pub(super) static WRITES: Mutex<()> = Mutex::new(());
 const LIMIT: u64 = 8 * 1024 * 1024;
 const FIELDS: &[&str] = &[
     "activeProjectId",
     "activityRenderMode",
     "autoCreateWorktree",
-    "autoDeleteAfterDays",
-    "autoDeleteEnabled",
     "chatRenderMode",
     "collapsedModelProviders",
     "collapsibleThinkingBlocks",
@@ -78,7 +76,6 @@ const FIELDS: &[&str] = &[
     "projects",
     "promptNavigatorEnabled",
     "providerOrder",
-    "questionAutoDelegateEnabled",
     "recentAgents",
     "recentEfforts",
     "recentModels",
@@ -88,7 +85,6 @@ const FIELDS: &[&str] = &[
     "responseStyleEnabled",
     "responseStylePreset",
     "sessionGoalEnabled",
-    "sessionRetentionAction",
     "sessionTitleRefreshEnabled",
     "shortcutOverrides",
     "showAssistantTps",
@@ -352,6 +348,7 @@ fn expose(data: &Settings) -> Result<Value> {
         _ => "steer",
     };
     out.insert("followUpBehavior".into(), json!(mode));
+    super::retention::stored(data)?.expose(&mut out);
     out.insert(
         "projects".into(),
         match data.get("projects") {
@@ -393,7 +390,27 @@ impl Application {
             return Err(invalid());
         }
         let changes = body.as_object().ok_or_else(invalid)?;
+        let retention = super::retention::FIELDS
+            .iter()
+            .any(|key| changes.contains_key(*key));
+        if retention {
+            let current = super::retention::stored(&data)?;
+            current.verify(&body["expectedRetention"])?;
+            let mut next = Settings::new();
+            current.expose(&mut next);
+            for key in super::retention::FIELDS {
+                if let Some(value) = changes.get(key) {
+                    next.insert(key.into(), value.clone());
+                }
+            }
+            data.insert("sessionRetention".into(), Value::Object(next));
+        }
         for (key, value) in changes {
+            if retention
+                && (key == "expectedRetention" || super::retention::FIELDS.contains(&key.as_str()))
+            {
+                continue;
+            }
             if key == "promoteProjects" && changes.len() == 1 {
                 promote(&mut data, value)?;
                 continue;

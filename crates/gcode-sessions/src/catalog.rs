@@ -52,6 +52,7 @@ impl Repository {
         if !valid_id(id) {
             return Err(invalid("invalid session ID"));
         }
+        let _guard = self.storage.retention_guard()?;
         self.resolve(id)?;
         let field = match action {
             "pin" => "pinned",

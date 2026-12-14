@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, platform, Scroll, Text, untracked, View } from 'nsh';
 import { Button, Input, ResizablePanel, ResizablePanelGroup } from 'nsh/base';
-import { retentionController } from './app-navigation';
+import { createNativeRetentionOwner } from './settings-retention';
 import { AssistantAvatarDirtyProvider } from './assistants-avatar';
 import { AssistantAvatar } from './assistants-avatar-live';
 import { AssistantDetails } from './assistants-details';
@@ -232,6 +232,14 @@ function DesktopSettingsWindowBody(props: {
   onRenameDevice: (target: DesktopRenameDeviceTarget) => void;
 }) {
   const { desktopState } = useDesktopWindowActions();
+  const retention = createNativeRetentionOwner({
+    current: () => desktopState.settingsOpen(),
+    active: () => desktopState.settingsRoute().page === 'general',
+    protectedIDs: () => {
+      const active = desktopState.activeChat();
+      return new Set(active?.kind === 'session' ? [active.id] : []);
+    },
+  });
   const p = () => desktopPalette();
   const navSelection = () => p().dark ? desktopGlassActiveFill() : desktopColorWithAlpha(p().foreground, 0.10);
   const [ui, setUi] = createStore({
@@ -357,7 +365,6 @@ function DesktopSettingsWindowBody(props: {
                   entity={route().entity}
                   target={route().target}
                   directory={undefined}
-                  retention={retentionController()}
                   active
                   onOpen={next => desktopState.settingsRoute.set(next)}
                   onBack={() => desktopState.settingsOpen.set(false)}
@@ -660,7 +667,7 @@ function DesktopSettingsWindowBody(props: {
                             target={route().target}
                             collectionDraft={route().collectionDraft}
                             directory={route().directory}
-                            retention={retentionController()}
+                            retention={retention}
                             active
                             onOpen={next => desktopState.settingsRoute.set(next)}
                             onBack={handleBack}
@@ -788,7 +795,6 @@ function DesktopSettingsMasterDetailLayout(props: {
                   page={page()}
                   directory={resolvedDirectory()}
                   selectedEntity={masterSelectedEntity()}
-                  retention={retentionController()}
                   active
                   onOpen={next => props.onOpen(next)}
                   onBack={props.onClearDetail}
@@ -876,7 +882,6 @@ function DesktopSettingsMasterDetailLayout(props: {
                   target={route().target}
                   collectionDraft={route().collectionDraft}
                   directory={resolvedDirectory()}
-                  retention={retentionController()}
                   active
                   onOpen={next => props.onOpen(next)}
                   onBack={props.onClearDetail}

@@ -11,6 +11,7 @@ pub mod mcp;
 pub mod prompt;
 mod question;
 pub mod realtime;
+mod retention;
 mod roles;
 pub mod schedule_api;
 pub mod session_layout;
@@ -66,6 +67,7 @@ pub struct Application {
     scheduler: Mutex<Scheduler>,
     active: Mutex<HashMap<String, Active>>,
     drafts: Mutex<HashMap<String, stopped_inbox::Drafts>>,
+    retention: retention::State,
     wake: Notify,
 }
 
@@ -162,6 +164,7 @@ impl Application {
             scheduler: Mutex::new(scheduler),
             active: Mutex::default(),
             drafts: Mutex::default(),
+            retention: retention::State::default(),
             wake: Notify::new(),
         })
     }

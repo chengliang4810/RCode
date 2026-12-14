@@ -17,6 +17,7 @@ import {
   type KeyBindingOptions,
   type ScrollRef,
 } from 'nsh';
+import { createRetentionProtection } from './settings-retention-protection';
 import { Button, ResizablePanel, ResizablePanelGroup } from 'nsh/base';
 import {
   Application,
@@ -452,6 +453,13 @@ function DesktopHostScopeBridge(props: {
   const { desktopHasOpenModal, desktopState } = useDesktopWindowActions();
   const hostWin = isDesktopAvailable ? currentWindow() : null;
   const scopeLane = createScopeLane({ requireLifecycleActive: false });
+  const protection = createRetentionProtection();
+  effect(() => {
+    const lane = scopeLane.lane(), chat = desktopState.activeChat();
+    const ids = new Set(chat?.kind === 'session' ? [chat.id] : []);
+    untracked(() => protection.update(lane, ids));
+  });
+  cleanup(() => protection.dispose());
   props.onAttach(scopeLane);
   cleanup(() => props.onDetach(scopeLane));
 

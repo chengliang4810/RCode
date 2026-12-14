@@ -1,3 +1,5 @@
+import { SettingsSessionRetentionSection } from './settings-retention';
+import type { RetentionController } from './settings-retention-controller';
 import { effect, lifecycle, platform, Scroll, Storage, Text, untracked, View, type ScrollRef } from 'nsh';
 import { Button } from 'nsh/base';
 import { CODE_FONT_OPTIONS, DEFAULT_MONO_FONT } from './shared/lib/fontOptions';
@@ -84,7 +86,7 @@ function parseBoundedInt(raw: string, min: number, max: number): number | null {
  * 3) Chat interaction (follow-up, reasoning traces, subagent prompting, question auto-delegate)
  * Notifications and Voice each live on their own dedicated top-level pages.
  */
-export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { active?: boolean }) {
+export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { active?: boolean; retention?: RetentionController }) {
   const desktop = nativeAppearance.desktop?.();
   const confirmedSettings = (row: Row) => desktop ? desktop.merge(row) : row;
   const isDesktop = () => platform?.desktop === true;
@@ -671,6 +673,7 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
             />
           </SettingsTarget>
         </SettingsGroup>
+      <If when={!!props.retention}><SettingsSessionRetentionSection controller={props.retention!} active={pageCurrent()} target={props.target} onReveal={navigation.reveal} /></If>
       </Scroll>
 
       <If when={state.busy() && !state.ready()}>
