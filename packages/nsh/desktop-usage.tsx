@@ -9,10 +9,10 @@ import type {
   UsageAnalyticsRange,
   UsageAnalyticsSeriesItem,
 } from './shared/types/usageAnalytics';
-import { DESKTOP_BTN_TRANSITION, DESKTOP_SOLID_ACTIVE_STYLE, DesktopSpinner, DesktopSpringRefreshIcon } from './desktop-motion';
+import { DESKTOP_BTN_TRANSITION, DESKTOP_ICON_SPRING_ACTIVE_STYLE, DESKTOP_SOLID_ACTIVE_STYLE, DesktopSpinner, DesktopSpringRefreshIcon } from './desktop-motion';
 import { useDesktopWindowActions } from './desktop-state';
 import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
-import { desktopGlassCardStyle, desktopGlassHoverFill, desktopGlassPillStyle, DESKTOP_GLASS_POPOVER_FADE_CLASS, DESKTOP_GLASS_POPOVER_TRANSITION, desktopGlassPopoverStyle, desktopGlassSegmentThumbStyle, desktopGlassSegmentTrackStyle, desktopGlassToolbarCapsuleStyle, desktopPalette } from './desktop-theme';
+import { desktopGlassCardStyle, desktopGlassHoverFill, desktopGlassPillStyle, DESKTOP_GLASS_POPOVER_FADE_CLASS, DESKTOP_GLASS_POPOVER_TRANSITION, desktopGlassPopoverStyle, desktopGlassSegmentThumbStyle, desktopGlassSegmentTrackStyle, desktopIconButtonHoverStyle, desktopIconButtonStyle, desktopPalette } from './desktop-theme';
 import { desktopLeftControlsClearance, titleBarRightInset } from './desktop-titlebar';
 import { Icon } from './Icon';
 import { language, t } from './i18n';
@@ -1520,48 +1520,31 @@ export function DesktopUsageView() {
           paddingBottom: 14,
           paddingLeft: desktopState.sidebarOpen() ? 26 : desktopLeftControlsClearance() + 14,
           paddingRight: 26 + titleBarRightInset(),
-          ...ROW_BETWEEN,
-          flexWrap: 'wrap',
-          gap: 16,
+          ...ROW,
+          gap: 2.5,
           zIndex: 10,
         }}
       >
-        <View desktop={{ windowDrag: false }} style={{ minWidth: 0 }}>
-          <Text style={txt(24, u().l1, { fontWeight: '700', letterSpacing: -0.48, lineHeight: 28, ...ELLIPSIS })}>
-              {t('usageInsights.tabs.overview')}
-          </Text>
-        </View>
-
-        <View desktop={{ windowDrag: false }} style={{ ...ROW, gap: 10 }}>
-          {/* Grouped Floating Liquid Glass Action Capsule */}
-          <View
-            style={{
-              ...desktopGlassToolbarCapsuleStyle(999),
-              height: 36,
-              padding: 3,
-              ...ROW,
-              gap: 2,
-            }}
+        <Text testID="desktop-usage-title" style={txt(24, u().l1, { fontWeight: '700', letterSpacing: -0.48, lineHeight: 28, minWidth: 0, flexShrink: 1, ...ELLIPSIS })}>
+          {t('usageInsights.tabs.overview')}
+        </Text>
+        <View desktop={{ windowDrag: false }} style={{ height: 36, flexShrink: 0, ...CENTER }}>
+          <Button
+            testID="desktop-usage-refresh"
+            tooltip={t('usageInsights.actions.refresh')}
+            accessibilityLabel={t('usageInsights.actions.refresh')}
+            style={{ ...desktopIconButtonStyle('ghost'), width: 30, height: 30 }}
+            hoverStyle={desktopIconButtonHoverStyle('ghost')}
+            activeStyle={DESKTOP_ICON_SPRING_ACTIVE_STYLE}
+            onPress={() => { void handleRefresh(); }}
           >
-            <Button
-              testID="desktop-usage-refresh"
-              tooltip={t('usageInsights.actions.refresh')}
-              accessibilityLabel={t('usageInsights.actions.refresh')}
-              style={{ width: 30, height: 30, borderRadius: 999, backgroundColor: 'transparent', ...CENTER, ...DESKTOP_BTN_TRANSITION }}
-              hoverStyle={{ backgroundColor: desktopGlassHoverFill() }}
-              activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
-              onPress={() => { void handleRefresh(); }}
-            >
-              <DesktopSpringRefreshIcon
-                size={15}
-                color={isRefreshing() ? u().l1 : u().l2}
-                spinning={isRefreshing}
-                spinTrigger={refreshSpin}
-              />
-            </Button>
-
-          </View>
-
+            <DesktopSpringRefreshIcon
+              size={15}
+              color={isRefreshing() ? u().l1 : u().l2}
+              spinning={isRefreshing}
+              spinTrigger={refreshSpin}
+            />
+          </Button>
         </View>
       </View>
 
