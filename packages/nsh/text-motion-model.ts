@@ -69,4 +69,3 @@ export function flipPlan(previous: string, next: string, active: boolean, playin
   if (!active || previous.length === 0) return 'replace';
   return playing ? 'defer' : 'flip';
 }
-

@@ -60,4 +60,3 @@ fn gcode_inline_caption_icons_render_at_windows_dpi_scales() {
         }
     }
 }
-

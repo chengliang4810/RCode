@@ -39,4 +39,3 @@
 已核实的限制：`core-routes.js` 对 register/options、register/verify、list、delete、reset 均调用 `requireSessionAuth`；`ui-auth.js` 的该方法只认完整 session，不认普通 `authenticateClientRequest`。tunnel/unknown-public scope 明确拒绝管理/全登出，status 返回 `tunnelLocked:true`。Swift 仅补注册 UI 仍不足以打通这些能力，必须完成 native 管理授权与同 Host session Cookie 的隔离处理；不能放宽 Host 权限或在 Relay 上伪造 local/private scope。真实 scope 不允许时保留区块与准确失败，不能宣称列表/注册/全登出可用。
 
 注册 verify 丢 ACK 后只按系统已生成的 exact credential ID GET 列表核验，不再 options/register/verify。删除丢 ACK 后只 GET 核验该 ID 缺席。全登出丢 ACK 无可用 durable receipt，明确未确认并禁止盲目重播。CLI reload 同样没有 durable operation receipt，未知状态不可仅凭 settings GET 宣称已重载。
-
