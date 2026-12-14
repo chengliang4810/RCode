@@ -92,3 +92,6 @@ packages/web/server/lib/llm/bridge-plugin.bundle.js
 packages/gateway/src/domains/llm/bridge-plugin.bundle.js
 packages/electron/resources/remote-desktop/
 /target/
+
+# Temporary native test drivers
+/packages/nsh/tests/.*-engine-*/
