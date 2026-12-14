@@ -8,6 +8,21 @@ use std::{fs, io::Result, path::PathBuf};
 struct Scratch(PathBuf);
 
 #[test]
+fn history_replays_original_user_text_without_retired_instructions() -> Result<()> {
+    let scratch = Scratch::create()?;
+    let repo = Repository::open(&scratch.0)?;
+    let mut session = repo.create(&scratch.0)?;
+    session.append_message(json!({
+        "role": "user",
+        "content": "原始消息",
+        "gcodeResponseStyle": "不应再注入的旧指令"
+    }))?;
+    let messages = history(&session)?;
+    assert!(matches!(&messages[..], [Message::User { text, .. }] if text == "原始消息"));
+    Ok(())
+}
+
+#[test]
 fn native_partial_responses_and_out_of_order_tool_results_survive_restart() -> Result<()> {
     use std::process::{Command, Stdio};
     let scratch = Scratch::create()?;
@@ -85,7 +100,7 @@ assert.equal(failed.error,'model stream failed');
 }
 
 #[test]
-fn copies_isolate_session_ownership_style_and_undo_across_reverts() -> Result<()> {
+fn copies_isolate_session_ownership_and_undo_across_reverts() -> Result<()> {
     use gcode_sessions::history::record_submission;
     use gcode_tools::TurnChanges;
     use std::sync::atomic::AtomicBool;
@@ -98,11 +113,11 @@ fn copies_isolate_session_ownership_style_and_undo_across_reverts() -> Result<()
         data: json!({"topic":"review"}),
     })?;
     let root = source.leaf().unwrap().id.clone();
-    let mut input = Message::User {
+    let input = Message::User {
         text: "检查原文".into(),
         images: vec![],
     };
-    let turn = record_submission(&mut source, &mut input, None, None, Some("仅针对旧分支"))?;
+    let turn = record_submission(&mut source, &input, None, None)?;
     let file = scratch.0.join("sample.txt");
     fs::write(&file, "before")?;
     let changes = TurnChanges::open(&repo.data_dir().join("snapshots").join(&sid), &turn)?;
@@ -118,7 +133,7 @@ fn copies_isolate_session_ownership_style_and_undo_across_reverts() -> Result<()
     let reply = source.append_message(json!({"role":"assistant","content":"完成"}))?;
     source.append(Body::Custom {
         custom_type:"gcode.metadata".into(),
-        data:json!({"custom":{"topic":"保留"},"gcode":{"worker":{"parentSessionID":"parent"},"titleAuthority":{"sessionID":sid},"sessionStatus":{"busy":true},"titleRefresh":{"isGenerating":true},"workspaceId":"project","worktree":{"branch":"feature"},"extra":123}}),
+        data:json!({"custom":{"topic":"保留"},"gcode":{"worker":{"parentSessionID":"parent"},"sessionStatus":{"busy":true},"workspaceId":"project","worktree":{"branch":"feature"},"extra":123}}),
     })?;
     source.append(Body::Custom {
         custom_type: "gcode.child.start".into(),
@@ -150,8 +165,6 @@ fn copies_isolate_session_ownership_style_and_undo_across_reverts() -> Result<()
         assert_eq!(info["metadata"]["gcode"]["workspaceId"], "project");
         assert_eq!(info["metadata"]["gcode"]["worktree"]["branch"], "feature");
         assert!(info["metadata"]["gcode"]["worker"].is_null());
-        assert!(info["metadata"]["gcode"]["titleAuthority"].is_null());
-        assert!(info["metadata"]["gcode"]["titleRefresh"].is_null());
         assert!(info["metadata"]["gcode"]["sessionStatus"].is_null());
         assert!(!fs::read_to_string(session.path())?.contains("ses_old"));
         if id == &clone_id {
@@ -162,7 +175,7 @@ fn copies_isolate_session_ownership_style_and_undo_across_reverts() -> Result<()
         }
         assert_eq!(
             serde_json::to_string(&history(&session)?)?
-                .matches("仅针对旧分支")
+                .matches("检查原文")
                 .count(),
             1
         );
@@ -1625,7 +1638,7 @@ fn draft_images_are_returned_only_for_the_selected_user_before_the_boundary() ->
     let selected = source.append_message(json!({"role":"user","content":[
         {"type":"image","mimeType":"image/png","data":data},
         {"type":"image","mimeType":"image/jpeg","data":"c2Vjb25k"}
-    ],"gcodeResponseStyle":"private style","contactParts":[{"type":"file","data":data}]}))?;
+    ],"contactParts":[{"type":"file","data":data}]}))?;
     let reply = source.append_message(json!({"role":"assistant","content":"second reply"}))?;
     drop(source);
     let send = |action: &str, body| {
@@ -1657,7 +1670,6 @@ fn draft_images_are_returned_only_for_the_selected_user_before_the_boundary() ->
     for info in [&branch, &fork] {
         let serialized = info.to_string();
         assert_eq!(serialized.matches(data.as_str()).count(), 1);
-        assert!(!serialized.contains("private style"));
         assert!(!serialized.contains("cHJldmlvdXM="));
         let session = repo.snapshot(info["id"].as_str().unwrap())?;
         assert_eq!(session.leaf().unwrap().id, parent);
@@ -2083,11 +2095,11 @@ fn native_routes_preserve_active_writer_and_conversation_branches() -> Result<()
         send(
             "PUT",
             "/api/gcode/sessions/ses_native/metadata",
-            json!({"patch":{"gcode":{"titleAuthority":{"title":"renamed"}}}}),
+            json!({"patch":{"gcode":{"annotation":{"label":"renamed"}}}}),
         )?;
         assert_eq!(
-            send("GET", "/session/ses_native", json!({}))?["metadata"]["gcode"]["titleAuthority"]
-                ["title"],
+            send("GET", "/session/ses_native", json!({}))?["metadata"]["gcode"]["annotation"]
+                ["label"],
             "renamed"
         );
         send(

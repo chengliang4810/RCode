@@ -36,7 +36,7 @@ pub fn record_with_parts(
     id: &str,
     parts: Option<&Value>,
 ) -> Result<String> {
-    record_with_style(session, message, id, parts, None, None)
+    record_message(session, message, id, parts, None)
 }
 
 pub fn record_delivery(
@@ -46,22 +46,14 @@ pub fn record_delivery(
     parts: Option<&Value>,
     turn: &str,
 ) -> Result<String> {
-    record_with_style(session, input, id, parts, None, Some(turn))
-}
-
-fn apply_style(text: &mut String, style: &str) {
-    text.insert_str(
-        0,
-        &format!("<response_style>\n{style}\n</response_style>\n\n"),
-    );
+    record_message(session, input, id, parts, Some(turn))
 }
 
 pub fn record_submission(
     session: &mut Session,
-    input: &mut Message,
+    input: &Message,
     id: Option<&str>,
     parts: Option<&Value>,
-    style: Option<&str>,
 ) -> Result<String> {
     let generated;
     let id = if let Some(id) = id {
@@ -70,19 +62,14 @@ pub fn record_submission(
         generated = crate::new_message_id()?;
         &generated
     };
-    let turn = record_with_style(session, input, id, parts, style, Some(id))?;
-    if let (Some(style), Message::User { text, .. }) = (style, input) {
-        apply_style(text, style);
-    }
-    Ok(turn)
+    record_delivery(session, input, id, parts, id)
 }
 
-fn record_with_style(
+fn record_message(
     session: &mut Session,
     message: &Message,
     id: &str,
     parts: Option<&Value>,
-    style: Option<&str>,
     turn: Option<&str>,
 ) -> Result<String> {
     if id.len() > 256
@@ -136,9 +123,6 @@ fn record_with_style(
     value["timestamp"] = chrono::Utc::now().timestamp_millis().into();
     if let Some(parts) = parts {
         value["contactParts"] = parts.clone();
-    }
-    if let Some(style) = style {
-        value["gcodeResponseStyle"] = style.into();
     }
     if let Some(turn) = turn {
         if !matches!(message, Message::User { .. }) {
@@ -268,19 +252,5 @@ pub fn history(session: &Session) -> Result<Vec<Message>> {
         messages.push(item);
     }
     flush_results(&mut messages, &mut pending);
-    if let Some(style) = branch
-        .iter()
-        .find_map(|entry| match &entry.body {
-            Body::Message { message } if message["role"] == "user" => {
-                Some(&message["gcodeResponseStyle"])
-            }
-            _ => None,
-        })
-        .and_then(Value::as_str)
-    {
-        if let Some(Message::User { text, .. }) = messages.first_mut() {
-            apply_style(text, style);
-        }
-    }
     Ok(messages)
 }

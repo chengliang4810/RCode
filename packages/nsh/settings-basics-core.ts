@@ -29,12 +29,7 @@ export const settingsVoiceGroups: readonly { label: I18nKey; fields: readonly Se
   ] },
 ];
 
-export const settingsBasicSections: readonly { page: 'sessions' | 'notifications' | 'behavior' | 'voice'; fields: readonly SettingsBasicField[] }[] = [
-  { page: 'sessions', fields: [
-    bf('showDeletionDialog', 'settings.gcode.defaults.field.showDeletionDialog', 'boolean'),
-    bf('smallModelUseDefault', 'settings.gcode.defaults.smallModel.useDefault', 'boolean'),
-    bf('smallModelOverride', 'settings.gcode.defaults.smallModel.overrideModel', 'model'),
-  ] },
+export const settingsBasicSections: readonly { page: 'notifications' | 'voice'; fields: readonly SettingsBasicField[] }[] = [
   { page: 'notifications', fields: [
     bf('nativeNotificationsEnabled', 'settings.notifications.page.delivery.enableLabel', 'boolean'),
     bf('notificationMode', 'settings.notifications.page.delivery.focusedLabel', 'text', { options: ['always', 'hidden-only'] }),
@@ -45,11 +40,6 @@ export const settingsBasicSections: readonly { page: 'sessions' | 'notifications
     bf('notifyOnScheduledTasks', 'settings.notifications.page.events.scheduledTasksLabel', 'boolean'),
     bf('notifyOnAssistants', 'settings.notifications.page.events.assistantsLabel', 'boolean'),
     bf('notifyOnGoals', 'settings.notifications.page.events.goalsLabel', 'boolean'),
-  ] },
-  { page: 'behavior', fields: [
-    bf('responseStyleEnabled', 'settings.behavior.page.responseStyle.enableAria', 'boolean'),
-    bf('responseStylePreset', 'settings.behavior.page.responseStyle.preset', 'text', { options: ['concise', 'detailed', 'mentor', 'pushback', 'noFiller', 'matchEnergy', 'warmPeer', 'custom'] }),
-    bf('responseStyleCustomInstructions', 'settings.behavior.page.responseStyle.customPlaceholder', 'multiline'),
   ] },
   { page: 'voice', fields: settingsVoiceGroups.flatMap(g => g.fields) },
 ];

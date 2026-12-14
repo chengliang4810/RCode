@@ -322,10 +322,7 @@ impl Application {
         let (provider, model_id, level) = session_selection
             .unwrap_or_else(|| (s.connection.clone(), s.model.clone(), s.effort.clone()));
         drop(settings);
-        let first = dispatch.is_none() && !s.session.branch().iter().any(|entry| {
-            matches!(&entry.body, Body::Message { message } if message["role"] == "user")
-        });
-        self.configure_prompts(&mut control, first)?;
+        self.configure_prompts(&mut control)?;
         if let Some(input) = initial {
             control.initial_id = Some(input.id);
             control.allow_goal_creation = input.parts.is_none() && dispatch.is_none();

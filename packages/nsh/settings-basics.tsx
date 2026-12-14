@@ -14,12 +14,10 @@ import { app, loadConnections, switchConnection } from './state';
 import type { SettingsCallbacks, SettingsRoute } from './settings';
 import { confirmSettingsAction, createStore, SettingsActionButton, SettingsCodeEditor, SettingsConfirmButton, SettingsErrorToast, SettingsPageActions, SettingsFeedback, SettingsField, SettingsGroup, SettingsRow, SettingsSelect, SettingsSheetLoading, SettingsSpinner, SettingsTextInput, SettingsToggleRow, SettingsValue, settingsPageContent, settingsPageLifetime, settingsPalette, type SettingsHostOperation, type SettingsOperation } from './settings-controls';
 import { settingsObject } from './settings-protocol';
-import { SettingsDefaults } from './settings-defaults';
 import { androidNavigationHeaderTopInset } from './navigation-inset';
 import { createSettingsTargetNavigation } from './settings-search-core';
 import { settingsBasicFields, settingsBasicFieldVisible, settingsBasicTarget, settingsVoiceGroups } from './settings-basics-core';
 import { SettingsTarget } from './settings-target';
-import { SettingsPreferences } from './settings-preferences';
 import { SettingsAbout } from './settings-about';
 import { SettingsNotifications } from './notification-settings';
 import { SettingsVoiceModels } from './settings-voice-models';
@@ -30,27 +28,16 @@ import { SettingsVoiceTests } from './settings-voice-test';
 import { createSettingsVoiceConfirmation } from './settings-voice-confirm';
 import { createSettingsVoiceRecognitionAdapter } from './settings-voice-recognition';
 import type { VoiceTestAsrAdapter, VoiceTestConfirmation, VoiceTestKind } from './settings-voice-test-core';
-import { SettingsSessions } from './settings-sessions';
 import { parseModelIdentifier } from './shared/lib/modelIdentifier';
 import { ModelPicker } from './model-picker';
 
-const OPTION_LABELS: Record<string, Record<string, I18nKey>> = {
-  sessionRetentionAction: { archive: 'settings.gcode.sessionRetention.action.archive', delete: 'settings.gcode.sessionRetention.action.delete' },
-  followUpBehavior: { steer: 'settings.gcode.visual.option.followUpBehavior.steer.label', queue: 'settings.gcode.visual.option.followUpBehavior.queue.label' },
-  chatRenderMode: { sorted: 'settings.gcode.visual.option.chatRenderMode.sorted.label', live: 'settings.gcode.visual.option.chatRenderMode.live.label' },
-  timeFormatPreference: { auto: 'settings.gcode.visual.option.timeFormat.auto.label', '12h': 'settings.gcode.visual.option.timeFormat.12h.label', '24h': 'settings.gcode.visual.option.timeFormat.24h.label' },
-  weekStartPreference: { auto: 'settings.gcode.visual.option.weekStart.auto.label', sunday: 'settings.gcode.visual.option.weekStart.sunday.label', monday: 'settings.gcode.visual.option.weekStart.monday.label' },
-};
-
 function optionTitle(key: string, value: string) {
-  if (key === 'responseStylePreset') return t(`settings.behavior.page.responseStyle.option.${value}` as I18nKey);
   if (key === 'sttProvider') {
     if (value === 'volcengine') return t('settings.voice.volcengine.name');
     if (value === 'openai-compatible') return t('settings.voice.page.provider.server');
     if (value === 'local') return t(`settings.voice.page.provider.${value}` as I18nKey);
   }
-  const label = OPTION_LABELS[key]?.[value];
-  return label ? t(label) : value === 'openai' ? 'OpenAI' : value;
+  return value === 'openai' ? 'OpenAI' : value;
 }
 
 function SettingsConnections(props: SettingsCallbacks & { state: ReturnType<typeof settingsPageLifetime>; active: () => boolean; target?: string; onReveal: (node: ViewRef) => void }) {
@@ -129,18 +116,17 @@ function SettingsConnections(props: SettingsCallbacks & { state: ReturnType<type
 }
 
 export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { directory?: string; active?: boolean; retention?: RetentionController; operationToken?: SettingsHostOperation | null }) {
-  if (props.page === 'appearance' || props.page === 'chat') return <SettingsPreferences {...props} />;
   if (props.page === 'about') return <SettingsAbout target={props.target} active={props.active} />;
   if (props.page === 'notifications') return <SettingsNotifications target={props.target} active={props.active} />;
   const pageActive = () => props.active !== false && lifecycle() === 'active';
   const state = settingsPageLifetime(pageActive, () => props.operationToken);
-  const [s, setS] = createStore({ data: {} as Row, changes: {} as Row, prompt: '', initialPrompt: '', behaviorReadback: null as Row | null, voiceRevision: 0, voiceTestVersion: 0, localSupported: true, recognitionReady: false, recognitionError: false, recognitionAttempt: 0 });
+  const [s, setS] = createStore({ data: {} as Row, changes: {} as Row, prompt: '', initialPrompt: '', behaviorReadback: null as string | null, voiceRevision: 0, voiceTestVersion: 0, localSupported: true, recognitionReady: false, recognitionError: false, recognitionAttempt: 0 });
   let scroll!: ScrollRef;
   const navigation = createSettingsTargetNavigation(() => scroll, state.current, () => state.operation()?.current ?? (() => false), androidNavigationHeaderTopInset);
   const reveal = (node: ViewRef) => { void navigation.reveal(node); };
   const fieldsDisabled = () => state.busy() || s.behaviorReadback() !== null;
   const pageFields = settingsBasicFields(props.page);
-  const supported = ['instances', 'assistants', 'summary-ai'].includes(props.page) || !!pageFields.length;
+  const supported = ['instances', 'assistants', 'behavior', 'retention'].includes(props.page) || !!pageFields.length;
   const voiceCurrent = () => props.page === 'voice' && props.active === true && lifecycle() === 'active' && state.current();
   const initialOp = state.operation();
   let savedLocalEnabled = false;
@@ -172,7 +158,7 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
     return recognitionCleanup;
   };
   const update = (key: string, value: unknown, defer = false) => {
-    if (!state.operation()?.current() || s.behaviorReadback()) return;
+    if (!state.operation()?.current() || s.behaviorReadback() !== null) return;
     if (voice) { voice.update(key, value); return; }
     if (fieldsDisabled() || s.data()[key] === value) return;
     setS({ data: { ...s.data(), [key]: value }, changes: { ...s.changes(), [key]: value } });
@@ -188,19 +174,18 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
   const load = (captured = state.operation()) => state.perform(async op => {
     if (voice) { await voice.load(); return; }
     if (props.page === 'instances') await loadConnections();
-    else if (props.page === 'assistants' || props.page === 'summary-ai') { /* These pages own their loading or navigation. */ }
-    else if (supported) {
-      const result = settingsObject(await op.request(props.page === 'voice' ? '/api/voice/settings' : '/api/config/settings'));
+    else if (props.page === 'assistants' || props.page === 'retention') { /* These pages own their loading or navigation. */ }
+    else if (props.page === 'behavior') {
+      const { content, revision } = await readBehaviorPrompt(op);
+      if (!op.current()) return;
+      if (s.prompt() === s.initialPrompt() && s.behaviorReadback() === null) {
+        promptRevision = revision;
+        setS({ prompt: content, initialPrompt: content });
+      }
+    } else if (supported) {
+      const result = settingsObject(await op.request('/api/config/settings'));
       if (!op.current()) return;
       setS('data', { ...Object.fromEntries(pageFields.filter(f => f.kind !== 'secret' && f.key in result).map(f => [f.key, result[f.key]])), ...s.changes() });
-      if (props.page === 'behavior') {
-        const { content, revision } = await readBehaviorPrompt(op);
-        if (!op.current()) return;
-        if (s.prompt() === s.initialPrompt() && !('globalBehaviorPrompt' in s.changes())) {
-          promptRevision = revision;
-          setS({ prompt: content, initialPrompt: content });
-        }
-      }
     }
     if (op.current()) state.ready.set(true);
   }, captured);
@@ -250,30 +235,28 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
     }, captured);
     return captured.current() ? receipt : null;
   }
-  async function confirmBehavior(expected: Row, op: SettingsOperation) {
-    let data = s.data(), content: string | undefined;
-    try {
-      const fields = Object.keys(expected).filter(key => key !== 'globalBehaviorPrompt');
-      if (fields.length) {
-        const settings = settingsObject(await op.request('/api/config/settings'));
-        if (fields.some(key => settings[key] !== expected[key])) throw new Error();
-        data = Object.fromEntries(pageFields.filter(f => f.key in settings).map(f => [f.key, settings[f.key]]));
-      }
-      if ('globalBehaviorPrompt' in expected) {
-        const doc = await readBehaviorPrompt(op);
-        if (doc.content !== expected.globalBehaviorPrompt || doc.revision !== promptRevision) throw new Error();
-        content = doc.content;
-      }
-    } catch { throw new Error(t('settings.behavior.page.toast.saveFailed')); }
+  async function savePrompt(op: SettingsOperation) {
+    let expected = s.behaviorReadback();
+    if (expected === null) {
+      if (s.prompt() === s.initialPrompt()) return;
+      if (!promptRevision) throw new Error(t('settings.behavior.page.toast.saveFailed'));
+      expected = s.prompt() && !s.prompt().endsWith('\n') ? s.prompt() + '\n' : s.prompt();
+      const saved = behaviorDocument(await op.transaction(behaviorPath, 'PUT', { content: expected, revision: promptRevision }));
+      if (!op.current()) return;
+      if (saved.content !== expected) throw new Error(t('settings.behavior.page.toast.saveFailed'));
+      promptRevision = saved.revision;
+      setS('behaviorReadback', expected);
+    }
+    const doc = await readBehaviorPrompt(op);
     if (!op.current()) return;
-    setS({ ...(content !== undefined ? { prompt: content, initialPrompt: content } : {}), data, behaviorReadback: null, changes: {} });
+    if (doc.content !== expected || doc.revision !== promptRevision) throw new Error(t('settings.behavior.page.toast.saveFailed'));
+    setS({ prompt: expected, initialPrompt: expected, behaviorReadback: null });
     state.notice.set(t('settings.behavior.page.toast.saved'));
   }
   async function save() {
     if (voice) { await confirmVoice('asr'); return; }
     await state.perform(async op => {
-      const expected = s.behaviorReadback();
-      if (expected) { await confirmBehavior(expected, op); return; }
+      if (props.page === 'behavior') return savePrompt(op);
       const snapshot = { ...s.changes() };
       for (const f of pageFields) if (f.kind === 'number' && f.key in snapshot) {
         const v = Number(snapshot[f.key]);
@@ -281,23 +264,8 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
         snapshot[f.key] = f.max ? Math.round(v) : v;
       }
       if (pageFields.some(f => f.local && f.key in snapshot)) throw new Error(t('settings.view.unavailable.description'));
-      // The Host setting sanitizer omits custom instructions over this limit.
-      if (props.page === 'behavior' && typeof snapshot.responseStyleCustomInstructions === 'string' && snapshot.responseStyleCustomInstructions.length > 200_000) throw new Error(t('settings.behavior.page.toast.saveFailed'));
-      if (props.page === 'behavior' && s.prompt() !== s.initialPrompt()) {
-        const content = s.prompt() && !s.prompt().endsWith('\n') ? s.prompt() + '\n' : s.prompt();
-        if (!promptRevision) throw new Error(t('settings.behavior.page.toast.saveFailed'));
-        const doc = behaviorDocument(await op.transaction(behaviorPath, 'PUT', { content, revision: promptRevision }));
-        if (doc.content !== content) throw new Error(t('settings.behavior.page.toast.saveFailed'));
-        promptRevision = doc.revision;
-        // This document is already committed even if the settings write below fails.
-        setS({ initialPrompt: s.prompt(), changes: { ...s.changes(), globalBehaviorPrompt: content } });
-        snapshot.globalBehaviorPrompt = content;
-      }
-      const patch = { ...snapshot };
-      delete patch.globalBehaviorPrompt;
-      if (Object.keys(patch).length) await op.transaction('/api/config/settings', 'PUT', patch);
+      if (Object.keys(snapshot).length) await op.transaction('/api/config/settings', 'PUT', snapshot);
       if (!op.current()) return;
-      if (props.page === 'behavior') { if (!Object.keys(snapshot).length) return; setS('behaviorReadback', snapshot); await confirmBehavior(snapshot, op); return; }
       const nextData = { ...s.data() };
       for (const f of pageFields) if (f.kind === 'secret') nextData[f.key] = '';
       setS({ data: nextData, changes: {}, initialPrompt: s.prompt() });
@@ -307,8 +275,7 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
 
   const visibleFields = (defs: ReturnType<typeof settingsBasicFields>) => defs.filter(f => !f.managed && settingsBasicFieldVisible(f, s.data()));
   const fields = (defs: ReturnType<typeof settingsBasicFields>) => <Each of={visibleFields(defs)} key={f => f.key}>{(f, i) => {
-    const isCustomResponse = () => f().key === 'responseStyleCustomInstructions';
-    const label = () => isCustomResponse() ? t('settings.behavior.page.responseStyle.option.custom') : t(f().label ?? f().title);
+    const label = () => t(f().label ?? f().title);
     const fieldAX = () => t(f().title), stacked = () => f().kind === 'multiline', desc = () => f().local ? t('settings.view.unavailable.description') : undefined;
     return <SettingsTarget id={settingsBasicTarget(props.page, f())} target={props.target} onReveal={reveal}>
       <If when={f().kind === 'boolean'}><SettingsToggleRow testID={`settings-basics-${f().key}`} label={label()} accessibilityLabel={fieldAX()} checked={s.data()[f().key] === true} separated={i() > 0} disabled={fieldsDisabled()} onChange={next => update(f().key, next)} /></If>
@@ -322,13 +289,13 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
             request={(...args) => { const lane = state.operation(); return lane?.current() ? lane.request(...args) : Promise.reject(new Error('Runtime changed')); }}
             disabled={fieldsDisabled()}
             allowClear
+            emptyLabel={t('settings.gcode.defaults.summary.providerModelDefault')}
             accessibilityLabel={fieldAX()}
             onChange={next => update(f().key, next.providerID && next.modelID ? `${next.providerID}/${next.modelID}${next.variant ? `#${next.variant}` : ''}` : '')}
           />
         </If>
         <If when={!f().local && f().kind !== 'model' && !!f().options}><SettingsSelect testID={`settings-basics-${f().key}`} label={fieldAX()} value={text(s.data()[f().key])} disabled={fieldsDisabled()} searchable items={(f().options ?? []).map(v => ({ value: v, title: optionTitle(f().key, v) }))} onChange={next => update(f().key, next)} /></If>
-        <If when={!f().local && f().kind !== 'model' && !f().options && !(stacked() && props.page === 'behavior')}><SettingsTextInput testID={`settings-basics-${f().key}`} accessibilityLabel={fieldAX()} value={s.data()[f().key] === undefined ? '' : String(s.data()[f().key])} multiline={stacked()} keyboardType={f().kind === 'number' ? 'decimal-pad' : undefined} masked={f().kind === 'secret'} accessibilityDescription={desc()} autoCapitalize="none" autoCorrect={false} disabled={fieldsDisabled()} onBlur={saveOnBlur} onChange={next => update(f().key, next, true)} /></If>
-        <If when={!f().local && f().kind !== 'model' && !f().options && stacked() && props.page === 'behavior'}><View class="w-full" style={{ paddingTop: 4 }}><SettingsCodeEditor testID={`settings-basics-${f().key}`} accessibilityLabel={fieldAX()} placeholder={isCustomResponse() ? t('settings.behavior.page.responseStyle.customPlaceholder') : undefined} value={s.data()[f().key] === undefined ? '' : String(s.data()[f().key])} language="markdown" variant="inset" minRows={4} maxRows={9} maxHeight={200} disabled={fieldsDisabled()} onBlur={saveOnBlur} onChange={next => update(f().key, next, true)} /></View></If>
+        <If when={!f().local && f().kind !== 'model' && !f().options}><SettingsTextInput testID={`settings-basics-${f().key}`} accessibilityLabel={fieldAX()} value={s.data()[f().key] === undefined ? '' : String(s.data()[f().key])} multiline={stacked()} keyboardType={f().kind === 'number' ? 'decimal-pad' : undefined} masked={f().kind === 'secret'} accessibilityDescription={desc()} autoCapitalize="none" autoCorrect={false} disabled={fieldsDisabled()} onBlur={saveOnBlur} onChange={next => update(f().key, next, true)} /></If>
       </SettingsRow></If>
     </SettingsTarget>;
   }}</Each>;
@@ -340,27 +307,18 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
     (props.page === 'behavior' && s.prompt() !== s.initialPrompt()) ||
     s.behaviorReadback() !== null;
   return <View class="flex-1"><Scroll testID="settings-basics-scroll" ref={scroll} onScroll={navigation.onScroll} class="flex-1" contentStyle={settingsPageContent()}>
-    <If when={state.ready() && pageFields.length > 0 && (voice ? !isDesktop() || basicsDirty() : !!s.behaviorReadback() || (!!state.error() && basicsDirty()))}><SettingsPageActions register={props.registerHeader}>
-      <SettingsConfirmButton inNavigationBar={!!props.registerHeader} testID={s.behaviorReadback() ? 'settings-behavior-retry' : 'settings-basics-save'} icon={s.behaviorReadback() ? 'refresh' : 'check'} disabled={state.busy() || (isDesktop() && !basicsDirty())} onPress={() => { void save(); }} label={t(s.behaviorReadback() ? 'settings.voice.volcengine.retry' : 'sidebarFilesTree.menu.save')} />
+    <If when={state.ready() && (props.page === 'behavior' ? basicsDirty() : pageFields.length > 0 && (voice ? !isDesktop() || basicsDirty() : !!state.error() && basicsDirty()))}><SettingsPageActions register={props.registerHeader}>
+      <SettingsConfirmButton inNavigationBar={!!props.registerHeader} testID={s.behaviorReadback() !== null ? 'settings-behavior-retry' : 'settings-basics-save'} icon={s.behaviorReadback() !== null ? 'refresh' : 'check'} disabled={state.busy() || (isDesktop() && !basicsDirty())} onPress={() => { void save(); }} label={t(s.behaviorReadback() !== null ? 'settings.voice.volcengine.retry' : 'sidebarFilesTree.menu.save')} />
     </SettingsPageActions></If>
     <If when={!!state.error() || !!state.notice()}><SettingsFeedback state={state} /></If>
-    <If when={props.page === 'summary-ai'}><SettingsDefaults {...props} onReveal={reveal} /></If>
-    <If when={props.page === 'sessions'}><SettingsSessions operation={state.operation} active={pageActive} target={props.target} onReveal={reveal} /></If>
-    <If when={props.page === 'sessions' && !!props.retention}><SettingsSessionRetentionSection controller={props.retention!} active={props.active === true} target={props.target} onReveal={reveal} /></If>
+    <If when={props.page === 'retention' && !!props.retention}><SettingsSessionRetentionSection controller={props.retention!} active={props.active === true} target={props.target} onReveal={reveal} /></If>
     <If when={props.page === 'instances'}><SettingsConnections {...props} state={state} active={pageActive} onReveal={reveal} /></If>
     <If when={props.page === 'assistants'}><SettingsField layout="stacked"><SettingsActionButton label={t('mobile.tabs.assistant')} onPress={() => props.onAssistants?.()} /></SettingsField></If>
     <If when={props.page === 'behavior' && state.ready()}>
       <SettingsTarget id="behavior.system-prompt" target={props.target} onReveal={reveal}><SettingsGroup label={t('settings.behavior.page.section.systemPrompt')}>
         <SettingsRow separated layout="flush"><SettingsCodeEditor testID="settings-behavior-prompt" accessibilityLabel={t('settings.behavior.page.section.systemPrompt')} placeholder={t('settings.behavior.page.field.systemPromptPlaceholder')} language="markdown" variant="flush" minRows={8} maxRows={16} maxHeight={340} value={s.prompt()} disabled={fieldsDisabled()} onBlur={saveOnBlur} onChange={next => { if (!fieldsDisabled()) setS('prompt', next); }} /></SettingsRow>
       </SettingsGroup></SettingsTarget>
-      <SettingsGroup label={t('settings.behavior.page.section.responseStyle')}>{fields(pageFields)}</SettingsGroup>
-      <SettingsTarget id="behavior.builtin-prompts" target={props.target} onReveal={reveal}><SettingsGroup>
-        <SettingsRow testID="settings-behavior-magic-prompts" label={t('settings.page.magicPrompts.title')} onLabelPress={() => props.onOpen({ page: 'magic-prompts' })}>
-          <Icon name="arrow-right-s" size={16} color={settingsPalette().chevron} />
-        </SettingsRow>
-      </SettingsGroup></SettingsTarget>
     </If>
-    <If when={props.page === 'sessions' && state.ready()}><SettingsGroup label={t('settings.gcode.defaults.title')}>{fields(pageFields)}</SettingsGroup></If>
     <If when={props.page === 'voice' && state.ready()}>
       <Each of={settingsVoiceGroups} key={g => g.label}>{g => <If when={visibleFields(g().fields).length > 0}><SettingsGroup label={t(g().label)}>{fields(g().fields)}</SettingsGroup></If>}</Each>
       <If when={(s.data().sttProvider ?? speechDefaults.sttProvider) === 'local'}>

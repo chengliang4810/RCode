@@ -18,51 +18,29 @@ const LIMIT: u64 = 8 * 1024 * 1024;
 const FIELDS: &[&str] = &[
     "activeProjectId",
     "activityRenderMode",
-    "autoCreateWorktree",
     "autoDeleteAfterDays",
     "autoDeleteEnabled",
     "chatRenderMode",
-    "collapsedModelProviders",
     "collapsibleThinkingBlocks",
     "cornerRadius",
     "darkThemeId",
-    "defaultFileViewerPreview",
-    "defaultGitIdentityId",
     "defaultModel",
     "defaultVariant",
-    "desktopKeepAwakeEnabled",
-    "desktopLanAccessEnabled",
-    "desktopMinimizeToTrayEnabled",
-    "desktopWindowControlsPosition",
     "dictationEnabled",
     "diffLayoutPreference",
-    "directoryShowHidden",
     "draftStarters",
     "favoriteModels",
-    "filesViewShowGitignored",
     "followUpBehavior",
     "fontSize",
-    "gitChangesViewMode",
-    "gitModelId",
-    "gitProviderId",
-    "gitmojiEnabled",
-    "globalBehaviorPrompt",
     "hiddenModels",
-    "homeDirectory",
     "hubProjectLayout",
-    "inputBarOffset",
-    "inputSpellcheckEnabled",
     "lastDirectory",
     "lightThemeId",
-    "markdownDisplayMode",
-    "maxLastMessageLength",
     "messageLimit",
     "messageStreamTransport",
-    "mobileKeyboardMode",
     "monoFont",
     "nativeNotificationsEnabled",
     "notificationMode",
-    "notificationTemplates",
     "notifyOnAssistants",
     "notifyOnCompletion",
     "notifyOnError",
@@ -72,67 +50,31 @@ const FIELDS: &[&str] = &[
     "notifyOnSubtasks",
     "openInAppId",
     "padding",
-    "pinnedDirectories",
     "projectOrderActivity",
     "projectSortOrder",
     "projects",
     "promptNavigatorEnabled",
     "providerOrder",
-    "questionAutoDelegateEnabled",
-    "recentAgents",
-    "recentEfforts",
     "recentModels",
     "recentSearches",
-    "reportUsage",
-    "responseStyleCustomInstructions",
-    "responseStyleEnabled",
-    "responseStylePreset",
     "sessionGoalEnabled",
     "sessionRetentionAction",
-    "sessionTitleRefreshEnabled",
     "shortcutOverrides",
     "showAssistantTps",
-    "showDeletionDialog",
-    "showExpandedBashTools",
     "showReasoningTraces",
-    "showSplitAssistantMessageActions",
-    "showSubagentTaskDetails",
     "showTextJustificationActivity",
-    "showToolFileIcons",
     "showTurnChangedFiles",
     "sidebarView",
-    "skillCatalogs",
-    "smallModelOverride",
-    "smallModelUseDefault",
-    "splashBgDark",
-    "splashBgLight",
-    "splashFgDark",
-    "splashFgLight",
-    "stickyUserHeader",
     "sttLanguage",
     "sttLocalModel",
     "sttModel",
     "sttProvider",
     "sttServerUrl",
-    "summarizeLastMessage",
-    "summaryCommitPrompt",
-    "summaryCustomBaseURL",
-    "summaryCustomModelID",
-    "summaryLength",
-    "summaryModelID",
-    "summaryModelMode",
-    "summaryProviderID",
-    "summarySessionTitlePrompt",
-    "summaryThreshold",
     "terminalFontSize",
     "themeVariant",
     "timeFormatPreference",
-    "toolCallExpansion",
-    "typographySizes",
     "uiFont",
-    "uiLanguage",
     "useSystemTheme",
-    "userMessageRenderingMode",
     "weekStartPreference",
 ];
 
@@ -328,19 +270,6 @@ pub(super) fn write(path: &Path, settings: &Settings) -> Result<()> {
     Ok(())
 }
 
-fn style_preset(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "concise" => "Be concise. Lead with the answer and include only essential details.",
-        "detailed" => "Explain the answer in detail, including relevant reasoning, trade-offs, and examples.",
-        "mentor" => "Act as a mentor. Explain why each important step works and help me apply it independently.",
-        "pushback" => "Challenge unsupported assumptions, explain risks, and suggest better alternatives when warranted.",
-        "noFiller" => "Skip pleasantries, filler, and repetition. Give the answer directly.",
-        "matchEnergy" => "Match my tone, pace, and level of formality.",
-        "warmPeer" => "Respond like a warm, supportive colleague. Be candid and practical.",
-        _ => return None,
-    })
-}
-
 fn expose(data: &Settings) -> Result<Value> {
     let mut out: Settings = data
         .iter()
@@ -402,21 +331,6 @@ impl Application {
                 return Err(invalid());
             }
             match key.as_str() {
-                "responseStyleEnabled" if !value.is_boolean() => return Err(invalid()),
-                "responseStylePreset"
-                    if !value
-                        .as_str()
-                        .is_some_and(|name| name == "custom" || style_preset(name).is_some()) =>
-                {
-                    return Err(invalid())
-                }
-                "responseStyleCustomInstructions"
-                    if !value
-                        .as_str()
-                        .is_some_and(|text| text.encode_utf16().count() <= 200_000) =>
-                {
-                    return Err(invalid())
-                }
                 "hubProjectLayout" => update_layout(&mut data, value)?,
                 "followUpBehavior" if !matches!(value.as_str(), Some("queue" | "steer")) => {
                     return Err(invalid())
@@ -476,11 +390,7 @@ impl Application {
         Ok(json!({"text":saved.unwrap_or(default),"overridden":saved.is_some()}))
     }
 
-    pub(super) fn configure_prompts(
-        &self,
-        control: &mut super::Control,
-        first: bool,
-    ) -> Result<()> {
+    pub(super) fn configure_prompts(&self, control: &mut super::Control) -> Result<()> {
         let _guard = lock(&WRITES)?;
         let settings = read(&self.home.join(".gcode/settings.json"))?;
         if let Some(text) = settings.get("planInstructions").and_then(Value::as_str) {
@@ -489,23 +399,6 @@ impl Application {
         if let Some(text) = settings.get("goalInstructions").and_then(Value::as_str) {
             control.goal_instructions = text.into();
         }
-        if !first || settings.get("responseStyleEnabled") != Some(&Value::Bool(true)) {
-            return Ok(());
-        }
-        let preset = settings
-            .get("responseStylePreset")
-            .and_then(Value::as_str)
-            .unwrap_or("concise");
-        let style = if preset == "custom" {
-            settings
-                .get("responseStyleCustomInstructions")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-        } else {
-            style_preset(preset)
-        };
-        control.response_style = style.map(str::to_owned);
         Ok(())
     }
 

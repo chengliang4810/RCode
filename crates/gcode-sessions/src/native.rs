@@ -179,8 +179,6 @@ impl Session {
                 "smallModel",
                 "llm",
                 "sessionStatus",
-                "titleRefresh",
-                "titleAuthority",
                 "workspaceId",
                 "worktree",
             ] {
