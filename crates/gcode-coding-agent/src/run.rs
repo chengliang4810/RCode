@@ -57,9 +57,7 @@ impl<'a> Run<'a> {
             && self.profile.mode == gcode_agent::delegation::Mode::Execute
         {
             for tool in self.mcp.iter().flat_map(|client| client.tools()) {
-                if matches!(tool.name.as_str(), "update_goal" | "create_goal")
-                    || available.iter().any(|t| t.name == tool.name)
-                {
+                if tool.name == "goal" || available.iter().any(|t| t.name == tool.name) {
                     return Err(Error::other("duplicate MCP tool name"));
                 }
                 available.push(tool.clone());
@@ -108,7 +106,7 @@ impl<'a> Run<'a> {
     }
     async fn drive(
         &mut self,
-        mut input: Message,
+        input: Message,
         mut emit: impl FnMut(Event),
         objective: &mut Option<goal::Goal>,
         mut follow_up: Option<TurnModel<'a>>,
@@ -166,13 +164,13 @@ impl<'a> Run<'a> {
         }
         let mut turn = gcode_sessions::history::record_submission(
             self.session,
-            &mut input,
+            &input,
             self.control.initial_id.as_deref(),
             self.control.contact_parts.as_ref(),
-            self.control.response_style.as_deref(),
         )?;
         if let Some(id) = &self.control.initial_id {
-            if objective.is_some() {
+            if let Some(starting) = objective.as_mut() {
+                starting.begin_run();
                 goal::save(self.session, objective.as_ref(), &mut emit)?;
             }
             self.control
@@ -194,10 +192,12 @@ impl<'a> Run<'a> {
             .goal_edits
             .lock()
             .map_err(|_| Error::other("goal editor unavailable"))? = Some(editor);
-        let can_create = self.control.allow_goal_creation
-            && !self.control.is_child()
-            && objective.is_none()
-            && !goal::load(self.session)?.is_some_and(|g| g.status != goal::Status::Complete);
+        let manage_goals = self.control.allow_goal_creation && !self.control.is_child();
+        let stored_goal = if manage_goals && objective.is_none() {
+            goal::load(self.session)?
+        } else {
+            None
+        };
         let mut remaining = self.control.step_limit;
         loop {
             check()?;
@@ -205,22 +205,22 @@ impl<'a> Run<'a> {
             while let Ok(edit) = edits.try_recv() {
                 edit.persist(objective, self.session, &mut emit);
             }
-            req.tools
-                .retain(|tool| !matches!(tool.name.as_str(), "update_goal" | "create_goal"));
+            req.tools.retain(|tool| tool.name != "goal");
             let active = objective
                 .as_ref()
                 .filter(|g| g.status == goal::Status::Active);
             let disabled = !self.client.supports_tools();
-            if active.is_some() && !final_step && !disabled {
-                req.tools.push(goal::definition());
-            } else if can_create
+            let ordinary = manage_goals
                 && objective.is_none()
-                && !final_step
-                && !disabled
                 && self.progress.mode() == gcode_progress::PlanMode::Normal
-                && self.profile.mode == gcode_agent::delegation::Mode::Execute
-            {
-                req.tools.push(goal::create_definition());
+                && self.profile.mode == gcode_agent::delegation::Mode::Execute;
+            let can_create = ordinary
+                && stored_goal
+                    .as_ref()
+                    .is_none_or(|g| g.status == goal::Status::Complete);
+            if !final_step && !disabled && (active.is_some() || ordinary) {
+                req.tools
+                    .push(goal::definition(active.is_some(), can_create));
             }
             let saved_tools = final_step.then(|| std::mem::take(&mut req.tools));
             let skills = req
@@ -460,6 +460,8 @@ impl<'a> Run<'a> {
             } else {
                 calls
             };
+            let single_call = serial.len() == 1;
+            let mut yield_to_user = false;
             for call in serial {
                 if self.control.stopped() {
                     let skipped = Message::ToolResult {
@@ -506,11 +508,38 @@ impl<'a> Run<'a> {
                 }
                 let todo = call.name == "todo";
                 emit(Event::ToolStarted(call.clone()));
-                let result = if matches!(call.name.as_str(), "update_goal" | "create_goal") {
+                let result = if call.name == "goal" {
                     while let Ok(edit) = edits.try_recv() {
                         edited |= edit.persist(objective, self.session, &mut emit);
                     }
-                    goal::apply(objective, call, edited, self.session, &mut emit)?
+                    let change =
+                        goal::prepare(objective.as_ref(), &call, self.session, can_create, edited);
+                    let change = match change {
+                        Ok(goal::Change::Review(candidate)) if single_call => {
+                            let review = goal::Review {
+                                control: self.control,
+                                client: &inference,
+                                request: &req,
+                                pricing: self.pricing,
+                                turn: &turn,
+                                entry: &entry,
+                            };
+                            let change = review
+                                .run(candidate, objective, &mut edits, self.session, &mut emit)
+                                .await?;
+                            yield_to_user = review.pending_input()?;
+                            if yield_to_user || self.control.stopped() {
+                                Err(Error::other("Review superseded. Process the latest user input before requesting completion."))
+                            } else {
+                                Ok(change)
+                            }
+                        }
+                        Ok(goal::Change::Review(_)) => Err(Error::other(
+                            "Request completion separately after all tool results are available.",
+                        )),
+                        other => other,
+                    };
+                    goal::finish(change, objective, call.id, self.session, &mut emit)?
                 } else if call.name == "subagent" {
                     delegate::execute(
                         delegate::Parent {
@@ -551,7 +580,7 @@ impl<'a> Run<'a> {
                 req.messages.push(result);
             }
             check()?;
-            let checkpoint = if finished {
+            let checkpoint = if finished || yield_to_user {
                 Checkpoint::LoopFinished
             } else {
                 Checkpoint::BeforeInference
@@ -661,8 +690,9 @@ impl<'a> Run<'a> {
             {
                 events.push(HookEvent::Submitted);
                 refresh_memory = true;
-                if replacement.is_some() {
-                    *objective = replacement;
+                if let Some(mut next_goal) = replacement {
+                    next_goal.begin_run();
+                    *objective = Some(next_goal);
                     goal::save(self.session, objective.as_ref(), &mut emit)?;
                 }
                 emit(Event::Delivered(id));
@@ -687,7 +717,7 @@ impl<'a> Run<'a> {
                 let text = if remaining == Some(1) {
                     "Report verified progress and any remaining blockers for the active goal."
                 } else {
-                    "Continue the active goal. Verify progress or report a concrete blocker using update_goal."
+                    "Continue the active goal. Verify progress or report a concrete blocker using goal with action update."
                 };
                 req.messages.push(Message::User {
                     text: text.into(),

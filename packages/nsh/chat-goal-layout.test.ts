@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -168,3 +169,28 @@ test('desktop Goal row, chip, and modal card align with desktop Liquid Glass geo
     expect(f.find(modalCard, 'chat-goal-panel-clear').props.disabled).toBe(false);
   } finally { f.dispose(); }
 });
+
+test('elapsed time expands to days without moving the goal controls at 320pt', () => {
+  const result = spawnSync(process.env.NSH_BIN || 'nsh', ['test', 'chat-goal-fixture.tsx'], {
+    cwd: path.dirname(fileURLToPath(import.meta.url)), encoding: 'utf8', timeout: 60_000,
+    input: [
+      'await app.setViewport(320, 740);',
+      'await app.waitFor("id:chat-goal-elapsed");',
+      'const toggle = app.layout("id:chat-goal-toggle");',
+      'const details = app.layout("id:chat-goal-details");',
+      'const timer = app.layout("id:chat-goal-elapsed");',
+      'expect(details.width).toBeGreaterThan(0);',
+      'await app.press("id:goal-fixture-day");',
+      'await app.waitUntil(() => app.texts().some(text => text.startsWith("1d01h01m")));',
+      'expect(app.layout("id:chat-goal-toggle")).toEqual(toggle);',
+      'expect(app.layout("id:chat-goal-details")).toEqual(details);',
+      'expect(app.layout("id:chat-goal-elapsed")).toEqual(timer);',
+      'await app.press("id:chat-goal-toggle");',
+      'await app.waitFor("text:Paused");',
+      'expect(app.shows("id:chat-goal-elapsed")).toBe(false);',
+      'await app.press("id:chat-goal-toggle");',
+      'await app.waitFor("id:chat-goal-elapsed");',
+    ].join('\n'),
+  });
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+}, 75_000);

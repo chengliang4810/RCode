@@ -56,7 +56,6 @@ pub const GOAL_INSTRUCTIONS: &str = "Continue working until this objective is ve
 pub struct Control {
     pub plan_instructions: String,
     pub goal_instructions: String,
-    pub response_style: Option<String>,
     pub contact_parts: Option<serde_json::Value>,
     pub initial_goal: Option<goal::Goal>,
     pub allow_goal_creation: bool,
@@ -83,7 +82,6 @@ impl Control {
             step_limit: None,
             plan_instructions: gcode_progress::PLAN_INSTRUCTIONS.into(),
             goal_instructions: GOAL_INSTRUCTIONS.into(),
-            response_style: None,
             contact_parts: None,
             initial_goal: None,
             allow_goal_creation: false,

@@ -3,7 +3,25 @@ import { record, slashCommand, type RuntimeEvent } from './model';
 export const SESSION_GOAL_OBJECTIVE_CHAR_LIMIT = 4000;
 type SessionGoalStatus = 'active' | 'paused' | 'complete';
 /** Exact Goal.State wire leaves; Effect/SDK runtimes cannot run in QuickJS. */
-export type NativeGoal = { id: string; objective: string; status: SessionGoalStatus; reason?: string; rounds: number; maxRounds: number; stalls?: number; boot: string; updatedAt: number };
+export type NativeGoal = { id: string; objective: string; status: SessionGoalStatus; reason?: string; rounds: number; activeMs: number; stalls?: number; boot: string; updatedAt: number };
+export function goalElapsedMs(goal: NativeGoal, now: number): number {
+  return goal.activeMs + (goal.status === 'active' ? Math.max(0, now - goal.updatedAt) : 0);
+}
+
+export function formatGoalDuration(ms: number, units: readonly [string, string, string, string]): string {
+  const [day, hour, minute, second] = units;
+  const seconds = Math.floor(ms / 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (seconds < 60) return seconds + second;
+  const minutes = Math.floor(seconds / 60);
+  const tail = pad(seconds % 60) + second;
+  if (minutes < 60) return minutes + minute + tail;
+  const hours = Math.floor(minutes / 60);
+  const rest = pad(minutes % 60) + minute + tail;
+  if (hours < 24) return hours + hour + rest;
+  return Math.floor(hours / 24) + day + pad(hours % 24) + hour + rest;
+}
+
 export type GoalScope = Readonly<{ sessionID: string; directory: string }>;
 export type GoalCommand = { id?: string; name: 'goal'; text: string; edit?: { id: string; boot: string; previous: string; objective: string }; delivery?: 'queue' | 'steer'; files?: Array<{ uri: string; name?: string }>; agents?: Array<{ name: string }>; skills?: Array<{ id: string }> };
 export type GoalTransport = { get: (scope: GoalScope) => Promise<unknown>; command: (scope: GoalScope, command: GoalCommand) => Promise<unknown> };
@@ -27,8 +45,8 @@ export const createGoalTransport = (request: GoalRequest): GoalTransport => ({
 export function decodeNativeGoal(value: unknown): NativeGoal | null {
   if (value === null) return null;
   const g = record(value), num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-  if (typeof g.id !== 'string' || typeof g.objective !== 'string' || typeof g.status !== 'string' || !['active', 'paused', 'complete'].includes(g.status) || !num(g.rounds) || !num(g.maxRounds) || !num(g.updatedAt) || typeof g.boot !== 'string' || (g.reason !== undefined && typeof g.reason !== 'string') || (g.stalls !== undefined && !num(g.stalls))) throw new Error('Invalid Goal.State');
-  return { id: g.id, objective: g.objective, status: g.status as SessionGoalStatus, rounds: g.rounds, maxRounds: g.maxRounds, boot: g.boot, updatedAt: g.updatedAt, ...(typeof g.reason === 'string' ? { reason: g.reason } : {}), ...(num(g.stalls) ? { stalls: g.stalls } : {}) };
+  if (typeof g.id !== 'string' || typeof g.objective !== 'string' || typeof g.status !== 'string' || !['active', 'paused', 'complete'].includes(g.status) || !num(g.rounds) || !num(g.activeMs) || g.activeMs < 0 || !num(g.updatedAt) || typeof g.boot !== 'string' || (g.reason !== undefined && typeof g.reason !== 'string') || (g.stalls !== undefined && !num(g.stalls))) throw new Error('Invalid Goal.State');
+  return { id: g.id, objective: g.objective, status: g.status as SessionGoalStatus, rounds: g.rounds, activeMs: g.activeMs, boot: g.boot, updatedAt: g.updatedAt, ...(typeof g.reason === 'string' ? { reason: g.reason } : {}), ...(num(g.stalls) ? { stalls: g.stalls } : {}) };
 }
 
 /** Call before ordinary queue admission, model routing, or optimistic transcript writes. */

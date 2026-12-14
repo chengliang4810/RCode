@@ -21,7 +21,7 @@ vi.mock('nsh', () => ({
   },
 }));
 const scope = { kind: 'session' as const, id: 's', title: 'Session', directory: '/repo' };
-const initialGoal: NativeGoal = { id: 'g', objective: 'Verify everything', status: 'active', rounds: 1, maxRounds: 20, boot: 'process', updatedAt: 1 };
+const initialGoal: NativeGoal = { id: 'g', objective: 'Verify everything', status: 'active', rounds: 1, activeMs: 0, boot: 'process', updatedAt: 1 };
 const deferred = <T>() => { let resolve!: (value: T) => void, reject!: (failure: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const flush = async () => { for (let count = 0; count < 50; count++) await Promise.resolve(); };
 const emit = (type: string, body: Record<string, unknown> = {}, key = 'chat', directory?: string) => {

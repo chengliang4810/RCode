@@ -90,12 +90,9 @@ fn default_prompt<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
         if let Some(&(_, description, guidelines)) = TOOLS.get(tool_order(name)) {
             tools.push(format!("- {name}: {description}"));
             rules.extend_from_slice(guidelines);
-        } else if name == "create_goal" {
-            tools.push(
-                "- create_goal: Start a goal only when the user explicitly requests it".into(),
-            );
-        } else if name == "update_goal" {
-            tools.push("- update_goal: Update the status of the active goal".into());
+        } else if name == "goal" {
+            tools
+                .push("- goal: Read or manage the session goal using the available actions".into());
         } else {
             tools.push(format!("- {}: MCP tool", crate::xml(name)));
         }
