@@ -18,7 +18,7 @@ import type { SettingsCallbacks, SettingsRoute } from './settings';
 import { SettingsPageActions, SettingsSheetLoading, settingsPageContent } from './settings-controls';
 import {
   createUsageInsightsController, formatInsightsCompact, formatInsightsCompactOrbCurrency,
-  formatInsightsCurrency, formatInsightsDelta, formatInsightsShare, usagePeakCost,
+  formatInsightsCurrency, formatInsightsDelta, formatInsightsShare, usagePeakCost, hasSpendShares, zeroUsageLabel,
   resolveScrubSlotIndex, resolveHeatmapGridCell, resolveHeatmapWeekDay, summarizeSeriesShares,
   type UsageSeriesShare,
 } from './usage-insights-core';
@@ -91,7 +91,7 @@ function createChartScrubPan(opts: { enabled?: () => boolean; onPoint: (x: numbe
 
 type ChartSeries = UsageSeriesShare & { gradient: readonly [string, string] };
 type CanvasContext = Parameters<Parameters<typeof Canvas>[0]['draw']>[0];
-type BreakdownRow = { key: string; seriesKey: string; label: string; unpricedCalls?: number; costUsd: number; tokens: number; share: number; providerId: string | null; selected: boolean; disabled: boolean; onPress: () => void };
+type BreakdownRow = { key: string; seriesKey: string; label: string; unpricedCalls?: number; costUsd: number; tokens: number; share: number | null; providerId: string | null; selected: boolean; disabled: boolean; onPress: () => void };
 
 function PillGroup<T extends string>(props: {
   items: readonly T[]; value: () => T; label: (item: T) => string; onChange: (item: T) => void; testID?: (item: T) => string; containerTestID?: string;
@@ -109,7 +109,7 @@ function PillGroup<T extends string>(props: {
 }
 
 const SPEND_PLOT_HEIGHT = 128, SPEND_AXIS_WIDTH = 44;
-function SpendBarPlot(props: { buckets: () => UsageAnalyticsBucket[]; series: () => ChartSeries[]; selectedTs: () => number | null; onSelect: (ts: number | null) => void; formatAxis: (usd: number) => string; reveal: () => number }) {
+function SpendBarPlot(props: { buckets: () => UsageAnalyticsBucket[]; series: () => ChartSeries[]; selectedTs: () => number | null; onSelect: (ts: number | null) => void; formatAxis: (usd: number) => string; formatCost: (usd: number, unpricedCalls?: number) => string; reveal: () => number }) {
   const visibleBuckets = computed(() => { const all = props.buckets(); return all.length > 30 ? all.slice(all.length - 30) : all; });
   const [plot, setPlot] = createStore({ width: 0 }), maxVal = computed(() => visibleBuckets().reduce((m, b) => Math.max(m, b.totalCostUsd), 0));
   const barGap = computed(() => (visibleBuckets().length > 16 ? 3 : visibleBuckets().length > 10 ? 5 : 10)), barWidth = computed(() => (visibleBuckets().length <= 8 ? 22 : 12));
@@ -132,7 +132,7 @@ function SpendBarPlot(props: { buckets: () => UsageAnalyticsBucket[]; series: ()
   });
   const pan = createChartScrubPan({ enabled: () => visibleBuckets().length > 0, onPoint: (x, _y, toggle) => { const b = visibleBuckets(), i = resolveScrubSlotIndex(x, plot.width(), b.length, barGap()); if (i !== null && b[i]) applySelection(props.selectedTs(), b[i].ts, toggle, props.onSelect); } });
 
-  return <If when={visibleBuckets().length > 0 && maxVal() > 0} else={<NoticeBox kind="dashed" height={SPEND_PLOT_HEIGHT} text={t('usageInsights.empty.noRangeData')} />}>
+  return <If when={visibleBuckets().length > 0 && maxVal() > 0} else={<NoticeBox kind="dashed" height={SPEND_PLOT_HEIGHT} text={zeroUsageLabel(visibleBuckets(), t('usageInsights.empty.noRangeData'), props.formatCost)} />}>
     <View>
       <View class="flex-row">
         <View testID="usage-insights-spend-plot" accessibilityLabel={t('usageInsights.cards.spendAndTokens')} panActivation={visibleBuckets().length > 0 ? { activeOffsetX: 6, failOffsetY: 10 } : undefined} onTouchStart={pan.onTouchStart} {...pan.panHandlers} onLayout={(e) => setPlot('width', e.bounds.size.width)} onPress={pan.onPress} style={{ flex: 1, height: SPEND_PLOT_HEIGHT, position: 'relative' }}>
@@ -300,7 +300,7 @@ export function UsageInsightsPage(props: SettingsCallbacks & SettingsRoute & { d
       gradient: seriesGradient({ key: item.key, label: item.label, providerId: dim === 'model' ? providers.get(item.key) : undefined, dimension: dim }),
     }));
   });
-  const ribbon = computed(() => chartSeries().filter((item) => item.share > 0));
+  const ribbon = computed(() => hasSpendShares(s.analytics()?.summary) ? chartSeries().filter((item) => item.share > 0) : []);
   const gradientForRow = (row: BreakdownRow) => seriesGradient({ key: row.seriesKey, label: row.label, providerId: row.providerId, dimension: breakdownDimension() });
   const selectedBucket = computed(() => (ui.selectedBucketTs() === null ? null : s.analytics()?.buckets.find((b) => b.ts === ui.selectedBucketTs()) ?? null));
   const tokenStats = computed(() => {
@@ -309,7 +309,7 @@ export function UsageInsightsPage(props: SettingsCallbacks & SettingsRoute & { d
   });
   const breakdownRows = computed<BreakdownRow[]>(() => {
     const d = s.analytics(), dim = breakdownDimension(); if (!d) return [];
-    const mapRow = (x: { unpricedCalls?: number; label: string; costUsd: number; totalTokens: number; share: number }, extra: Omit<BreakdownRow, 'label' | 'costUsd' | 'tokens' | 'share'>): BreakdownRow => ({ label: x.label, unpricedCalls: x.unpricedCalls, costUsd: x.costUsd, tokens: x.totalTokens, share: x.share, ...extra });
+    const mapRow = (x: { unpricedCalls?: number; label: string; costUsd: number; totalTokens: number; share: number }, extra: Omit<BreakdownRow, 'label' | 'costUsd' | 'tokens' | 'share'>): BreakdownRow => ({ label: x.label, unpricedCalls: x.unpricedCalls, costUsd: x.costUsd, tokens: x.totalTokens, share: hasSpendShares(d.summary) ? x.share : null, ...extra });
     return dim === 'model' ? d.models.slice(0, 8).map((x) => mapRow(x, { key: `${x.providerId}:${x.id}`, seriesKey: x.id, providerId: x.providerId, selected: s.model() === x.id, disabled: false, onPress: () => owner.setModel(s.model() === x.id ? null : x.id) }))
       : dim === 'project' ? d.projects.slice(0, 8).map((x) => mapRow({ ...x, label: x.label || t('usageInsights.leaderboards.unknownProject') }, { key: x.dir || '__unknown__', seriesKey: x.dir || '__unknown__', providerId: null, selected: Boolean(x.dir) && s.project() === x.dir, disabled: !x.dir, onPress: () => { if (x.dir) owner.setProject(s.project() === x.dir ? null : x.dir); } }))
         : d.providers.slice(0, 8).map((x) => mapRow(x, { key: x.id, seriesKey: x.id, providerId: x.id, selected: s.provider() === x.id, disabled: false, onPress: () => owner.setProvider(s.provider() === x.id ? null : x.id) }));
@@ -373,7 +373,7 @@ export function UsageInsightsPage(props: SettingsCallbacks & SettingsRoute & { d
                 </View>
               </View>
               <If when={ribbon().length > 0}><View class="flex-row" style={{ height: 7, gap: 2.5 }}><Each of={ribbon()} key={i => i.key}>{(item) => <View style={{ flexGrow: Math.max(2, Math.round(item().share * 100)), flexBasis: 0, height: 7, borderRadius: 99, backgroundImage: linear(item().gradient, '90deg') }} />}</Each></View></If>
-              <SpendBarPlot buckets={() => s.analytics()?.buckets ?? []} series={chartSeries} selectedTs={ui.selectedBucketTs} onSelect={(ts) => setUi('selectedBucketTs', ts)} formatAxis={formatAxis} reveal={ui.entranceProgress} />
+              <SpendBarPlot buckets={() => s.analytics()?.buckets ?? []} series={chartSeries} selectedTs={ui.selectedBucketTs} onSelect={(ts) => setUi('selectedBucketTs', ts)} formatAxis={formatAxis} formatCost={formatCost} reveal={ui.entranceProgress} />
               <View class="flex-row items-center justify-between" style={{ borderTopWidth: 0.5, borderTopColor: u().sep, paddingTop: 12, gap: 8 }}>
                 <View class="flex-row items-center flex-1 min-w-0" style={{ gap: 12 }}>
                   <Each of={ribbon().slice(0, 3)} key={i => i.key}>{(item) => <View class="flex-row items-center" style={{ gap: 5, flexShrink: 1, minWidth: 0 }}><View style={{ width: 8, height: 8, borderRadius: 4, backgroundImage: linear(item().gradient, '135deg') }} /><Text style={txt(12, u().l2, { fontWeight: '500', maxWidth: 96, ...ONE_LINE })}>{item().label}</Text></View>}</Each>
@@ -409,7 +409,7 @@ export function UsageInsightsPage(props: SettingsCallbacks & SettingsRoute & { d
                       <If when={row().providerId} else={<View class="items-center justify-center" style={{ width: 36, height: 36, borderRadius: 11, flexShrink: 0, backgroundImage: linear(grad(), '145deg') }}><Icon name="folder-3" size={16} color="#ffffff" /></View>}>{(pid) => <UsageBrandTile providerID={pid()} size={36} dark={isDark()} ink={u().l1} border={u().cardBd} />}</If>
                       <View class="flex-1 min-w-0" style={{ gap: 6 }}>
                         <View class="flex-row items-center justify-between" style={{ gap: 8 }}><Text style={txt(15, u().l1, { flexShrink: 1, fontWeight: '600', ...ONE_LINE })}>{row().label}</Text><Text style={txt(15, u().l1, { flexShrink: 0, fontWeight: '700', ...TABULAR })}>{formatCost(row().costUsd, row().unpricedCalls)}</Text></View>
-                        <View class="flex-row items-center" style={{ gap: 10 }}><View style={{ flex: 1, height: 5, borderRadius: 99, backgroundColor: u().fill2, overflow: 'hidden' }}><View style={{ height: '100%', width: `${Math.max(4, Math.round(row().share * 100 * ui.entranceProgress()))}%`, borderRadius: 99, backgroundImage: linear(grad(), '90deg') }} /></View><Text style={txt(11.5, u().l2, { flexShrink: 0, ...TABULAR })}>{formatInsightsShare(row().share)} · {formatInsightsCompact(row().tokens)}</Text></View>
+                        <View class="flex-row items-center" style={{ gap: 10 }}><View style={{ flex: 1, height: 5, borderRadius: 99, backgroundColor: u().fill2, overflow: 'hidden' }}><View style={{ height: '100%', width: `${Math.round((row().share ?? 0) * 100 * ui.entranceProgress())}%`, borderRadius: 99, backgroundImage: linear(grad(), '90deg') }} /></View><Text style={txt(11.5, u().l2, { flexShrink: 0, ...TABULAR })}>{formatInsightsShare(row().share)} · {formatInsightsCompact(row().tokens)}</Text></View>
                       </View>
                       <Icon name={row().selected ? 'close-circle' : 'arrow-right-s'} size={16} color={row().selected ? u().accentText : u().l3} />
                     </Button>;

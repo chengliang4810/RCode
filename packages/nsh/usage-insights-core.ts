@@ -90,7 +90,26 @@ export function formatInsightsDelta(delta: number | null | undefined): string | 
   return `${r > 0 ? '+' : ''}${r}%`;
 }
 
-export function formatInsightsShare(share: number): string {
+export function zeroUsageLabel(
+  buckets: readonly UsageAnalyticsBucket[], empty: string,
+  format: (value: number, unpricedCalls?: number) => string, series?: string | null,
+): string {
+  let active = false;
+  for (const bucket of buckets) {
+    const row = series ? bucket.breakdown?.[series] : bucket;
+    if (!row) continue;
+    if (row.unpricedCalls) return format(0, row.unpricedCalls);
+    if (row.sessions > 0 || row.turns > 0 || ('tokens' in row ? row.tokens : row.totalTokens) > 0) active = true;
+  }
+  return active ? format(0) : empty;
+}
+
+export function hasSpendShares(total: { costUsd: number; unpricedCalls?: number } | undefined): boolean {
+  return !!total && total.costUsd > 0 && !total.unpricedCalls;
+}
+
+export function formatInsightsShare(share: number | null): string {
+  if (share === null) return '—';
   const pct = clampNum((fin(share) ? share : 0) * 100, 0, 100);
   return pct === 0 ? '0%' : pct < 1 ? '<1%' : `${Math.round(pct)}%`;
 }

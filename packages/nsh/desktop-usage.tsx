@@ -31,7 +31,7 @@ import {
   formatInsightsCompact,
   formatInsightsCurrency,
   formatInsightsDelta,
-  formatInsightsShare,
+  formatInsightsShare, hasSpendShares, zeroUsageLabel,
   resolveHeatmapGridCell,
   summarizeSeriesShares,
 } from './usage-insights-core';
@@ -502,9 +502,10 @@ function AppleBarPlot(props: {
         unpricedCalls,
       };
     });
+    const showShares = grand > 0 && !totals.some(item => item.unpricedCalls > 0);
     return totals.map(item => ({
       ...item,
-      share: grand > 0 ? item.total / grand : 0,
+      share: showShares ? item.total / grand : null,
     }));
   });
 
@@ -520,7 +521,7 @@ function AppleBarPlot(props: {
     return m;
   });
 
-  const hasData = computed(() => props.buckets().length > 0 && maxVal() > 0);
+  const zeroLabel = computed(() => zeroUsageLabel(props.buckets(), props.emptyLabel, props.formatValue, solo()));
   const scaleMax = computed(() => Math.max(1e-6, maxVal() * 1.12));
   const lastIndex = computed(() => props.buckets().length - 1);
 
@@ -681,7 +682,7 @@ function AppleBarPlot(props: {
       </If>
 
       <If
-        when={hasData()}
+        when={maxVal() > 0}
         else={
           <View
             style={{
@@ -695,7 +696,7 @@ function AppleBarPlot(props: {
               ...CENTER,
             }}
           >
-            <Text style={txt(12, u().l3)}>{props.emptyLabel}</Text>
+            <Text style={txt(12, u().l3)}>{zeroLabel()}</Text>
           </View>
         }
       >
@@ -748,7 +749,7 @@ function AppleBarPlot(props: {
                     <If when={isGrouped() && inspected() !== null}>
                       {() => {
                         const rows = legend()
-                          .filter(it => (!solo() || it.key === solo()) && (readSeriesValue(inspected()!, it.key, props.metric) > 0 || (props.metric === 'cost' && (inspected()!.breakdown?.[it.key]?.unpricedCalls ?? 0) > 0)))
+                          .filter(it => (!solo() || it.key === solo()) && (props.metric === 'cost' ? !!inspected()!.breakdown?.[it.key] : readSeriesValue(inspected()!, it.key, props.metric) > 0))
                           .slice(0, 4);
                         return (
                           <If when={rows.length > 0}>
@@ -979,7 +980,7 @@ interface RankRow {
   subtitle: string;
   costText: string;
   metaText: string;
-  share: number;
+  share: number | null;
   barGradient: readonly [string, string];
   providerId?: string;
   selected: boolean;
@@ -1014,7 +1015,7 @@ function AppleLeaderboardCard(props: {
         <View style={{ gap: 6 }}>
           <Each of={props.entries()} key={row => row.key}>
             {row => {
-              const sharePct = computed<`${number}%`>(() => `${Math.max(3, Math.round(row().share * 100))}%`);
+              const sharePct = computed<`${number}%`>(() => `${Math.round((row().share ?? 0) * 100)}%`);
               return (
                 <Button
                   disabled={row().disabled}
@@ -1437,9 +1438,9 @@ export function DesktopUsageView() {
   const spendRibbon = computed(() => {
     const data = s.analytics();
     const dim = seriesGroupBy();
-    if (!data || dim === 'total') return [];
+    if (!data || dim === 'total' || !hasSpendShares(data.summary)) return [];
     const providers = modelProviders();
-    return summarizeSeriesShares(data.buckets, data.series).map((item) => ({
+    return summarizeSeriesShares(data.buckets, data.series).filter(item => item.share > 0).map((item) => ({
       key: item.key,
       share: item.share,
       gradient: seriesGradient({
@@ -1473,6 +1474,7 @@ export function DesktopUsageView() {
     ];
   });
 
+  const spendShare = (value: number) => hasSpendShares(s.analytics()?.summary) ? value : null;
   const modelRows = computed<readonly RankRow[]>(() =>
     (s.analytics()?.models ?? []).slice(0, 8).map((row) => {
       const selected = s.model() === row.id;
@@ -1483,8 +1485,8 @@ export function DesktopUsageView() {
         title: row.label,
         subtitle: `${row.providerLabel} · ${formatInt(row.turns)} ${t('usageInsights.units.turns')} · ${t('usageInsights.tokens.cacheHit')} ${cacheHit}%`,
         costText: formatCost(row.costUsd, row.unpricedCalls),
-        metaText: `${formatInsightsCompact(row.totalTokens)} · ${formatInsightsShare(row.share)}`,
-        share: row.share,
+        metaText: `${formatInsightsCompact(row.totalTokens)} · ${formatInsightsShare(spendShare(row.share))}`,
+        share: spendShare(row.share),
         barGradient: seriesGradient({ key: row.id, label: row.label, providerId: row.providerId, dimension: 'model' }),
         providerId: row.providerId,
         selected,
@@ -1501,8 +1503,8 @@ export function DesktopUsageView() {
         title: row.label || t('usageInsights.leaderboards.unknownProject'),
         subtitle: `${formatInt(row.sessions)} ${t('usageInsights.units.sessions')} · ${formatInt(row.turns)} ${t('usageInsights.units.turns')}`,
         costText: formatCost(row.costUsd, row.unpricedCalls),
-        metaText: `${formatInsightsCompact(row.totalTokens)} · ${formatInsightsShare(row.share)}`,
-        share: row.share,
+        metaText: `${formatInsightsCompact(row.totalTokens)} · ${formatInsightsShare(spendShare(row.share))}`,
+        share: spendShare(row.share),
         barGradient: seriesGradient({ key: row.dir || '__unknown__', label: row.label, dimension: 'project' }),
         selected,
         disabled: !row.dir,

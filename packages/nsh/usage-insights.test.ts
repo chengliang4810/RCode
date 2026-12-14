@@ -35,6 +35,9 @@ import {
   formatInsightsCompact,
   formatInsightsCompactOrbCurrency,
   formatInsightsCurrency,
+  formatInsightsShare,
+  hasSpendShares,
+  zeroUsageLabel,
   publishUsageHeroSummary,
   readCachedUsageHeroSummary,
   resolveHeatmapGridCell,
@@ -266,6 +269,28 @@ describe('NSH usage-insights core & Settings entry', () => {
       expect(controller.state().analytics?.summary.costUsd).toBe(0);
       expect(readCachedUsageHeroSummary(id)?.costUsd).toBe(0);
     } finally { controller.dispose(); vi.useRealTimers(); }
+  });
+
+  it('distinguishes empty chart windows, free records and unknown prices for all and solo series', () => {
+    const blank = { ...makeAnalytics(0).buckets[0]!, sessions: 0, turns: 0, totalTokens: 0, breakdown: {} };
+    const cost = (usd: number, missing?: number) => formatInsightsCurrency(usd, 'USD', missing);
+    expect(zeroUsageLabel([], 'empty', cost)).toBe('empty');
+    expect(zeroUsageLabel([blank], 'empty', cost)).toBe('empty');
+    for (const field of ['sessions', 'turns', 'totalTokens']) {
+      const free = { ...blank, [field]: 1 };
+      expect(zeroUsageLabel([blank, free], 'empty', cost)).toBe('$0.00');
+      expect(zeroUsageLabel([free, { ...free, unpricedCalls: 1 }], 'empty', cost)).toBe('—');
+    }
+    const cell = { costUsd: 0, sessions: 0, turns: 0, tokens: 1 };
+    const mixed = { ...blank, unpricedCalls: 1, breakdown: { free: cell, unknown: { ...cell, unpricedCalls: 1 } } };
+    expect(zeroUsageLabel([mixed], 'empty', cost, 'free')).toBe('$0.00');
+    expect(zeroUsageLabel([mixed], 'empty', cost, 'unknown')).toBe('—');
+    expect(zeroUsageLabel([mixed], 'empty', cost, 'missing')).toBe('empty');
+    expect(hasSpendShares({ costUsd: 0 })).toBe(false);
+    expect(hasSpendShares({ costUsd: 1, unpricedCalls: 1 })).toBe(false);
+    expect(hasSpendShares({ costUsd: 1, unpricedCalls: 0 })).toBe(true);
+    expect(formatInsightsShare(null)).toBe('—');
+    expect(formatInsightsShare(0)).toBe('0%');
   });
 
   it('preserves missing prices in daily totals, peak comparisons and the usage orb', () => {
