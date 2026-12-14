@@ -126,12 +126,12 @@ impl Catalog {
             instructions: instructions(&user, &project)?,
             ..Self::default()
         };
-        if let Some(hooks) = catalog.record(
-            &user.join("hooks.json"),
-            HookRegistry::load(&home, &project),
-        ) {
-            catalog.hooks = hooks;
-        }
+        catalog.hooks = catalog
+            .record(
+                &user.join("hooks.json"),
+                HookRegistry::load(&home, &project),
+            )
+            .unwrap_or_else(HookRegistry::invalid_config);
         let memory = MemoryStore::open(&home, &project)?;
         catalog.memory = memory.prompt(&mut catalog.diagnostics);
         catalog.memory_store = Some(memory);
@@ -185,7 +185,10 @@ impl Catalog {
         })
         .await
         .map_err(io::Error::other)?;
-        Ok((self.prompt_with_memory(&memory, include_skills), diagnostics))
+        Ok((
+            self.prompt_with_memory(&memory, include_skills),
+            diagnostics,
+        ))
     }
 
     fn prompt_with_memory(&self, memory: &str, include_skills: bool) -> String {

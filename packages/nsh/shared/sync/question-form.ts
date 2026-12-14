@@ -1,29 +1,17 @@
-/**
- * Pure question-form mapping shared by Web sync and NSH. No runtime imports.
- */
-
 import type { QuestionRequest } from "../types/question"
 
-export type V2QuestionLike = {
+export type QuestionForm = {
   id: string
   sessionID: string
-  questions?: Array<{
-    question: string
-    header: string
-    options: Array<{ label: string; description: string }>
-    multiple?: boolean
-  }>
-  /** Official 2.0.12 FormInfo fields (question API is gone). */
-  title?: string
-  fields?: ReadonlyArray<{
+  fields: ReadonlyArray<{
     key: string
     type?: string
+    custom?: boolean
     title?: string
     description?: string
     options?: ReadonlyArray<{ label?: string; value?: string; description?: string }>
   }>
   metadata?: Record<string, unknown>
-  tool?: { messageID?: string; id?: string }
 }
 
 /** Official question tool forms (`metadata.kind === "question"`). Other forms stay on FormCard. */
@@ -34,40 +22,28 @@ export function isQuestionFormMetadata(metadata: unknown): boolean {
     && (metadata as { kind?: unknown }).kind === "question"
 }
 
-function toolCallFromQuestionLike(item: V2QuestionLike): QuestionRequest["tool"] | undefined {
+function toolCallFromQuestionLike(item: QuestionForm): QuestionRequest["tool"] | undefined {
   const metadataTool = item.metadata
     && typeof item.metadata.tool === "object"
     && item.metadata.tool
     && !Array.isArray(item.metadata.tool)
     ? item.metadata.tool as { messageID?: unknown; id?: unknown }
     : undefined
-  const messageID = typeof item.tool?.messageID === "string" && item.tool.messageID.length > 0
-    ? item.tool.messageID
-    : typeof metadataTool?.messageID === "string" && metadataTool.messageID.length > 0
-      ? metadataTool.messageID
-      : undefined
-  if (!messageID) return undefined
-  const callID = typeof item.tool?.id === "string"
-    ? item.tool.id
-    : typeof metadataTool?.id === "string"
-      ? metadataTool.id
-      : ""
+  const messageID = metadataTool?.messageID
+  if (typeof messageID !== "string" || !messageID) return undefined
+  const callID = typeof metadataTool?.id === "string" ? metadataTool.id : ""
   return { messageID, callID }
 }
 
-function questionsFromFormFields(item: V2QuestionLike): QuestionRequest["questions"] {
+function questionsFromFormFields(item: QuestionForm): QuestionRequest["questions"] {
   const fields = item.fields
-  if (!fields || fields.length === 0) {
-    const title = typeof item.title === "string" && item.title.length > 0 ? item.title : "Form"
-    return [{ question: title, header: title, options: [] }]
-  }
   return fields.map((field) => {
     const header = (typeof field.title === "string" && field.title.length > 0)
       ? field.title
       : field.key
     const question = (typeof field.description === "string" && field.description.length > 0)
       ? field.description
-      : (typeof item.title === "string" && item.title.length > 0 ? item.title : header)
+      : header
     const options = (field.options ?? []).map((option) => ({
       label: option.label || option.value || "",
       description: typeof option.description === "string" ? option.description : "",
@@ -76,24 +52,14 @@ function questionsFromFormFields(item: V2QuestionLike): QuestionRequest["questio
       question,
       header,
       options,
+      ...(field.custom === false ? { custom: false } : {}),
       ...(field.type === "multiselect" ? { multiple: true as const } : {}),
     }
   })
 }
 
-/**
- * Map v2 form rows (and legacy question.request shapes) onto the local
- * QuestionRequest UI contract. Official 2.0.12 replaced questions with forms.
- */
-export function mapV2QuestionRequest(item: V2QuestionLike): QuestionRequest {
-  const questions = item.questions && item.questions.length > 0
-    ? item.questions.map((question) => ({
-      question: question.question,
-      header: question.header,
-      options: question.options ?? [],
-      ...(question.multiple ? { multiple: true } : {}),
-    }))
-    : questionsFromFormFields(item)
+export function questionRequestFromForm(item: QuestionForm): QuestionRequest {
+  const questions = questionsFromFormFields(item)
   const tool = toolCallFromQuestionLike(item)
   return {
     id: item.id,
@@ -106,7 +72,7 @@ export function mapV2QuestionRequest(item: V2QuestionLike): QuestionRequest {
 /** Build session.form.reply answers with the authoritative field keys and value types. */
 export function answersToFormAnswer(
   answers: string[][],
-  fields: NonNullable<V2QuestionLike["fields"]>,
+  fields: NonNullable<QuestionForm["fields"]>,
 ): Record<string, string | number | boolean | string[]> {
   const answer: Record<string, string | number | boolean | string[]> = {}
   for (let index = 0; index < fields.length; index += 1) {

@@ -147,8 +147,29 @@ impl UserDraft {
         let Message::User { text, images } = decode(message)? else {
             return Err(invalid("invalid user content"));
         };
+        let mut missing = String::new();
+        for skill in message["gcodeSkills"].as_array().into_iter().flatten() {
+            let name = skill
+                .as_str()
+                .ok_or_else(|| invalid("invalid skill reference"))?;
+            let tag = format!("[skill:{name}]");
+            if !text.contains(&tag)
+                && text
+                    .split_whitespace()
+                    .next()
+                    .and_then(|s| s.strip_prefix("/skill:"))
+                    != Some(name)
+            {
+                missing.push_str(&tag);
+                missing.push(' ');
+            }
+        }
         Ok(Self {
-            text,
+            text: if missing.is_empty() {
+                text
+            } else {
+                missing + &text
+            },
             files: user_files(images).collect(),
         })
     }

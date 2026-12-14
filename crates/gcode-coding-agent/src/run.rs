@@ -46,6 +46,9 @@ impl<'a> Run<'a> {
         }
         let mut available = tools(self.profile, self.progress).map_err(Error::other)?;
         if !self.control.is_child() {
+            if self.control.questions.is_some() {
+                available.push(crate::question::definition());
+            }
             available.push(delegate::definition(
                 self.control,
                 self.profile,
@@ -57,7 +60,7 @@ impl<'a> Run<'a> {
             && self.profile.mode == gcode_agent::delegation::Mode::Execute
         {
             for tool in self.mcp.iter().flat_map(|client| client.tools()) {
-                if tool.name == "goal" || available.iter().any(|t| t.name == tool.name) {
+                if matches!(tool.name.as_str(), "goal" | "question") || available.iter().any(|t| t.name == tool.name) {
                     return Err(Error::other("duplicate MCP tool name"));
                 }
                 available.push(tool.clone());
@@ -167,6 +170,7 @@ impl<'a> Run<'a> {
             &input,
             self.control.initial_id.as_deref(),
             self.control.contact_parts.as_ref(),
+            self.control.prompt_source.as_ref(),
         )?;
         if let Some(id) = &self.control.initial_id {
             if let Some(starting) = objective.as_mut() {
@@ -288,6 +292,11 @@ impl<'a> Run<'a> {
                 )
                 .await;
             events.clear();
+            if let Some(report) = &self.control.hook_failure {
+                for failure in hooks.failures {
+                    report(failure);
+                }
+            }
             for error in hooks.errors {
                 emit(Event::HookError(error));
             }
@@ -540,6 +549,16 @@ impl<'a> Run<'a> {
                         other => other,
                     };
                     goal::finish(change, objective, call.id, self.session, &mut emit)?
+                } else if call.name == "question" {
+                    crate::question::execute(
+                        self.control,
+                        &self.session.header().id,
+                        &self.profile.directory,
+                        &assistant_id,
+                        call,
+                        &mut emit,
+                    )
+                    .await
                 } else if call.name == "subagent" {
                     delegate::execute(
                         delegate::Parent {
@@ -632,6 +651,7 @@ impl<'a> Run<'a> {
                                     &item.id,
                                     item.payload.get("contactParts"),
                                     owner,
+                                    item.source.as_ref(),
                                 )
                             })
                             .transpose()

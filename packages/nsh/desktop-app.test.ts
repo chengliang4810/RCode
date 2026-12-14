@@ -11,7 +11,7 @@ const nshRoot = path.dirname(fileURLToPath(import.meta.url));
 mkdirSync(path.join(nshRoot, '.nsh', 'test'), { recursive: true });
 const cli = resolveNshBinSync();
 
-function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; auditGitStatus?: boolean }) {
+function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; auditGitStatus?: boolean }) {
   const temp = mkdtempSync(path.join(tmpdir(), 'gcode-nsh-desktop-smoke-'));
   const hostPath = path.join(temp, 'desktop-host.js');
   const imagePath = path.join(temp, 'shot.png');
@@ -41,12 +41,14 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
       let sessionModel = { id: 'claude-4', providerID: 'anthropic' };
       const connectionId = ${JSON.stringify(options?.localConnection ? 'local' : 'desktop-fixture')};
       const runtimeScope = { hostID: connectionId, lease: 'desktop-lease' };
+      const manualQuestions = ${JSON.stringify(options?.manualQuestions === true)};
       const extraSessionCount = ${JSON.stringify(options?.extraSessionCount ?? 0)};
       const pagedSessions = ${JSON.stringify(options?.pagedSessions === true)};
       const pinnedSessions = ${JSON.stringify(options?.pinnedSessions === true)};
       const savedInstances = ${JSON.stringify(options?.savedInstances === true)};
       const longHistoryCount = ${JSON.stringify(options?.longHistoryCount ?? 0)};
       let recentSearches = [];
+      const resolvedQuestions = new Set();
       let chatStream;
       let globalStream;
       let sessionTitle = 'Desktop smoke session';
@@ -284,6 +286,49 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
                 patch: '@@ -1,1 +1,1 @@\\n-export const turnSnap = 1;\\n+export const turnSnap = 2;\\n',
               },
             };
+          } else if (manualQuestions && p.includes('/form')) {
+            const route = p.split('?')[0];
+            const forms = [
+                {
+                  id: 'frm_q1',
+                  sessionID: 'ses_desk_1',
+                  title: '',
+                  metadata: { kind: 'question' },
+                  fields: [{
+                    key: 'q1',
+                    type: 'select',
+                    custom: false,
+                    title: 'Storage',
+                    description: 'Choose storage backend',
+                    options: [
+                      { label: 'SQLite (Recommended)', value: 'SQLite (Recommended)', description: 'Keep transactional index' },
+                      { label: 'JSON file', value: 'json' },
+                    ],
+                  }],
+                },
+                {
+                  id: 'frm_q2',
+                  sessionID: 'ses_desk_1',
+                  title: '',
+                  metadata: { kind: 'question' },
+                  fields: [{
+                    key: 'q0',
+                    type: 'string',
+                    title: 'Deploy',
+                    description: 'Ship automatically?',
+                    options: [{ label: 'Yes', value: 'yes' }],
+                  }],
+                },
+            ].filter(form => !resolvedQuestions.has(form.id));
+            if (route.endsWith('/form')) body = forms;
+            else if (route.endsWith('/form/frm_q1')) body = forms[0];
+            else if (input.method === 'POST' && route.endsWith('/form/frm_q1/reply') && input.body?.answer?.q1 === 'SQLite (Recommended)') {
+              resolvedQuestions.add('frm_q1');
+              body = {};
+            } else if (input.method === 'POST' && route.endsWith('/form/frm_q2/cancel')) {
+              resolvedQuestions.add('frm_q2');
+              body = {};
+            } else throw new Error('Invalid question action');
           } else if (p.startsWith('/api/session/ses_desk_1/inbox') || p.includes('/permission') || p.includes('/form')) {
             body = { data: [] };
           } else if (p === '/api/session/ses_desk_1/generate' && input.method === 'POST' && input.body.prompt.includes('<NONE>')) {
@@ -1820,6 +1865,30 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'macos', longHistoryCount: 8 });
   }, 60_000);
 
+  test('restores one Windows workspace with its session after repeated tray hides and reopens', () => {
+    runDesktopSmoke(`
+      await app.waitFor('Desktop smoke session');
+      await app.press('Desktop smoke session');
+      await app.waitFor('Welcome to GCode Desktop NSH');
+      await app.keyboard.press('ctrl+shift+n');
+      await app.waitUntil(() => app.window('main-2').state()?.visible, { timeout: 4000 });
+      await app.window('main-2').pressClose();
+      await app.waitUntil(() => app.window('main-2').state() === null, { timeout: 3000 });
+      await app.type('id:desktop-composer-input', 'unsent tray draft');
+      for (let i = 0; i < 3; i++) {
+        await app.window('main').pressClose();
+        await app.waitUntil(() => app.window('main').state()?.visible === false, { timeout: 3000 });
+        await app.reopen();
+        await app.reopen();
+        await app.waitUntil(() => app.window('main').state()?.visible, { timeout: 3000 });
+        expect(app.windowIds()).toEqual(['main']);
+        expect(app.window('main').state().focused).toBe(true);
+        await app.waitFor('Welcome to GCode Desktop NSH', { timeout: 3000 });
+        expect(app.value('id:desktop-composer-input')).toBe('unsent tray draft');
+      }
+    `, { platform: 'windows', localConnection: true });
+  }, 60_000);
+
   test('keeps the session title opaque above scrolling Windows history in both themes', () => {
     runDesktopSmoke(`
       await app.setViewport(1100, 700);
@@ -2472,6 +2541,23 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'macos' });
   }, 90_000);
 
+  test('submits and dismisses manual questions on desktop', () => {
+    runDesktopSmoke(`
+      await app.setViewport(1280, 800);
+      await app.waitFor("GCode Workspace");
+      await app.press("Desktop smoke session");
+      await app.waitFor("Welcome to GCode Desktop NSH");
+
+      await app.waitFor("id:question-card-frm_q1");
+      await app.waitFor("id:question-card-frm_q2");
+      await app.waitFor("id:question-card-frm_q1 >> id:question-option-other", { state: "gone" });
+      await app.press("id:question-option-0:SQLite (Recommended)");
+      await app.press("id:question-card-frm_q1 >> id:question-submit");
+      await app.waitFor("id:question-card-frm_q1", { state: "gone" });
+      await app.press("id:question-card-frm_q2 >> id:question-dismiss");
+      await app.waitFor("id:question-card-frm_q2", { state: "gone" });
+    `, { platform: 'macos', manualQuestions: true });
+  }, 60_000);
 
   test('keeps sidebar scroll position on interior session focus and nudges minimally only near viewport edges', () => {
     runDesktopSmoke(`

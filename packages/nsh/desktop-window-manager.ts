@@ -185,16 +185,26 @@ export function openNewDesktopWindow(options: OpenDesktopWindowOptions = {}): st
 type ConfirmFileDiscard = (windowId: string, count: number) => Promise<boolean>;
 const closingWindows = new WeakSet<DesktopWindowState>();
 
-export async function requestDesktopWindowClose(owner: DesktopWindowState, confirm: ConfirmFileDiscard) {
+export async function requestDesktopWindowClose(
+  owner: DesktopWindowState,
+  confirm: ConfirmFileDiscard,
+  lastWindow: 'hide' | 'close',
+) {
   const id = owner.windowId;
   const ref = getDesktopWindowRef(id);
   if (!ref || getDesktopWindowState(id) !== owner || closingWindows.has(owner)) return;
+  const hideLast = () => {
+    if (lastWindow !== 'hide' || listDesktopWindowIds().some(other => other !== id && Window.get(other))) return false;
+    ref.hide();
+    return true;
+  };
+  if (hideLast()) return;
   closingWindows.add(owner);
   try {
     const drafts = owner.fileDrafts.snapshot();
     if (!drafts.current()) return;
     if (drafts.count && !(await confirm(id, drafts.count))) return;
-    if (getDesktopWindowState(id) === owner && getDesktopWindowRef(id) === ref && drafts.current()) ref.close();
+    if (getDesktopWindowState(id) === owner && getDesktopWindowRef(id) === ref && drafts.current() && !hideLast()) ref.close();
   } finally {
     closingWindows.delete(owner);
   }
@@ -296,24 +306,26 @@ export async function handleDesktopQuitFreeze(): Promise<PersistedDesktopWindowE
   return entries;
 }
 
-export function focusAnyOpenDesktopWindow(): void {
-  if (!isDesktopAvailable) return;
-  const preferredId = getFocusedDesktopWindowId() ?? MAIN_WINDOW_ID;
-  const target = getDesktopWindowRef(preferredId) ?? Window.get(MAIN_WINDOW_ID);
-  if (target) {
-    target.show();
-    target.focus();
-    return;
+export function focusAnyOpenDesktopWindow(): boolean {
+  if (!isDesktopAvailable) return false;
+  const preferred = getFocusedDesktopWindowId();
+  const ids = listDesktopWindowIds();
+  if (preferred && ids.includes(preferred)) ids.unshift(preferred);
+  for (const id of new Set(ids)) {
+    const ref = Window.get(id);
+    if (!ref) continue;
+    ref.show();
+    ref.focus();
+    return true;
   }
-  const openIds = listDesktopWindowIds();
-  for (const id of openIds) {
-    const ref = getDesktopWindowRef(id);
-    if (ref) {
-      ref.show();
-      ref.focus();
-      return;
-    }
-  }
+  return false;
+}
+
+export function restoreDesktopWindow(): void {
+  if (!isDesktopAvailable || focusAnyOpenDesktopWindow()) return;
+  // A second launch delivers reopen and secondInstance before the new window may have mounted.
+  if (untracked(secondaryWindowIdsSignal).some(id => !windowRefs.has(id))) return;
+  openNewDesktopWindow({ connectionId: desktopHostPool.selectedConnectionId() ?? 'local' });
 }
 
 export type DesktopRestoreExecutionResult = {

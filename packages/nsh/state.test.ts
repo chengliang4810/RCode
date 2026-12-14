@@ -1856,6 +1856,24 @@ describe('native chat authority and lifecycle', () => {
       ['/api/session/s/form/frm_2/cancel?directory=%2Frepo', undefined],
     ]);
   });
+  it('refreshes question forms after another device answers or dismisses them', async () => {
+    const state = await import('./state'); await state.loadConnections();
+    const normal = handle;
+    const form = { id: 'frm_q', sessionID: 's', metadata: { kind: 'question' }, fields: [{ key: 'q1', type: 'text' }] };
+    let pending = false;
+    handle = (path, method, body) => path.includes('/form?') ? pending ? [form] : [] : normal(path, method, body);
+    const chat = state.createChat(target); await flush();
+    emit('server.connected', {}); await vi.advanceTimersByTimeAsync(250);
+    for (const type of ['form.replied', 'form.cancelled']) {
+      pending = true;
+      emit('form.created', { sessionID: 's', form }); await vi.advanceTimersByTimeAsync(250);
+      expect(chat.forms()).toEqual([form]);
+      pending = false;
+      emit(type, { sessionID: 's', form }); await vi.advanceTimersByTimeAsync(250);
+      expect(chat.forms()).toEqual([]);
+    }
+    expect(requests().filter(input => input.method === 'POST')).toEqual([]);
+  });
   it('answers a question by reading the authoritative schema and typing the reply', async () => {
     const state = await import('./state'); await state.loadConnections();
     const normal = handle; let replied = false;
@@ -1873,22 +1891,28 @@ describe('native chat authority and lifecycle', () => {
     ]);
     expect(chat.forms()).toEqual([]);
   });
-  it('dismisses a question by interrupting without resume and cancels only when nothing was interrupted', async () => {
+  it('dismisses a question once without interrupting a running session', async () => {
     const state = await import('./state'); await state.loadConnections();
-    const normal = handle; let interrupted = true;
+    const normal = handle;
     handle = (path, method, body) => {
       if (path === '/api/session/active') return { s: { type: 'running', runID: 'run_question' } };
-      if (method === 'POST' && path.includes('/interrupt?')) return { interrupted };
       if (method === 'POST') return null;
-      if (path.includes('/form?')) return [];
       return normal(path, method, body);
     };
     const chat = state.createChat(target); await flush();
-    await chat.dismissQuestion('frm_q');
-    expect(requests().filter(input => input.method === 'POST').map(input => [input.path, input.body])).toEqual([['/api/session/s/interrupt?directory=%2Frepo', { runID: 'run_question', resume: false }]]);
-    interrupted = false; harness.call.mockClear();
-    await chat.dismissQuestion('frm_q');
-    expect(requests().filter(input => input.method === 'POST').map(input => input.path)).toEqual(['/api/session/s/interrupt?directory=%2Frepo', '/api/session/s/form/frm_q/cancel?directory=%2Frepo']);
+    await Promise.all([chat.dismissQuestion('frm_q'), chat.dismissQuestion('frm_q')]);
+    expect(requests().filter(input => input.method === 'POST').map(input => [input.path, input.body])).toEqual([['/api/session/s/form/frm_q/cancel?directory=%2Frepo', {}]]);
+  });
+  it('does not reply to a question after switching away during schema loading', async () => {
+    const state = await import('./state'); await state.loadConnections();
+    const normal = handle;
+    const question = { id: 'frm_q', sessionID: 's', metadata: { kind: 'question' }, fields: [{ key: 'pick', type: 'text' }] };
+    handle = (path, method, body) => path.includes('/form/frm_q?') ? question : normal(path, method, body);
+    const chat = state.createChat(target); await flush();
+    const pending = chat.replyQuestion('frm_q', [['A']]);
+    chat.dispose();
+    await expect(pending).rejects.toThrow();
+    expect(requests().filter(input => input.method === 'POST')).toEqual([]);
   });
   it('drops a question that is no longer pending without masking the failure', async () => {
     const state = await import('./state'); await state.loadConnections();

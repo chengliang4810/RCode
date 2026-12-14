@@ -19,7 +19,10 @@ async fn read_output(reader: impl AsyncRead + Unpin, limit: usize) -> io::Result
         .read_to_end(&mut bytes)
         .await?;
     if bytes.len() > limit {
-        return Err(io::Error::other("hook output limit exceeded"));
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            "hook output limit exceeded",
+        ));
     }
     Ok(bytes)
 }
@@ -90,13 +93,17 @@ async fn exchange(child: &mut Child, payload: Vec<u8>, limit: usize) -> io::Resu
         read_output(stderr, limit)
     )?;
     if stdout.len() + stderr.len() > limit {
-        return Err(io::Error::other("hook output limit exceeded"));
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            "hook output limit exceeded",
+        ));
     }
     let status = child.wait().await?;
     if !status.success() {
         return Err(io::Error::other(format!("hook exited with {status}")));
     }
-    String::from_utf8(stdout).map_err(|_| io::Error::other("invalid hook output encoding"))
+    String::from_utf8(stdout)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid hook output encoding"))
 }
 
 pub(super) async fn run(

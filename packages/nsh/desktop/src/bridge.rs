@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine;
@@ -65,19 +65,6 @@ pub(crate) struct BridgeState {
     voice_invalidator: Option<crate::voice::VoiceInvalidator>,
     browser_proxy: Arc<crate::browser_proxy::BrowserProxyManager>,
     rt: Handle,
-}
-
-fn shared_http_agent() -> &'static ureq::Agent {
-    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_global(Some(Duration::from_secs(60)))
-            .build()
-            .into()
-    })
 }
 
 impl BridgeState {
@@ -406,7 +393,7 @@ pub(crate) async fn perform_http_raw(
     let health_check = path == "/health" && timeout_secs > 0;
     let method_owned = method.to_owned();
     tokio::task::spawn_blocking(move || {
-        let agent = shared_http_agent();
+        let agent = crate::runtime_http::HTTP.agent(&full_url)?;
         let mut resp = match method_owned.as_str() {
             "GET" => {
                 let mut req = agent.get(&full_url);
@@ -2602,7 +2589,7 @@ pub fn register(
                     };
                     let fetch_url = parsed.to_string();
                     let downloaded = tokio::task::spawn_blocking(move || -> Result<(String, Vec<u8>), String> {
-                        let agent = shared_http_agent();
+                        let agent = crate::runtime_http::HTTP.agent(&fetch_url)?;
                         let mut resp = agent
                             .get(&fetch_url)
                             .call()

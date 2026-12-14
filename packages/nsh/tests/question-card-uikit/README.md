@@ -1,6 +1,6 @@
 # Question card UIKit 检查
 
-该 fixture 在 UIKit host 中挂载生产环境的 `QuestionCard`，检查分段步骤、触摸目标、自定义答案、提交进度与防重复提交。
+该 fixture 会在一个小的 UIKit host 中挂载生产环境的 `QuestionCard`，并注册与应用相同的原生玻璃控件。它会截图并检查分段步骤、胶囊触摸目标、next/submit 状态、提交进度，以及自定义答案输入框只在对应卡片内展开。
 
 在已启动的 iOS 26 模拟器上运行：
 

@@ -134,7 +134,7 @@ Windows 构建在独立的 NSH 副本中将窗口按钮的宽度设为 34pt，�
 | `settings-about*.ts*` / `ios/DiagnosticsBridge.swift` | 三版本、Host 更新确认/执行/进度/恢复、默认关闭的有界安全 runtime 事件日志与分享 |
 | `settings-client-update.tsx` / `settings-about-update-view.tsx` / `scripts/build-ota-sdk.mjs` | 客户端签名更新、设备 Beta 偏好，以及客户端和 Host 共用的原生更新半浮层。iOS／Android 共用 NSH 0.8.0 的验签、冷启动试运行和回退，兼容性按原生壳代际隔离。移动端仅在当前运行中的 OTA 包按完整语义版本（含 `-beta.N` 预发布号）已达到或高于目标版本时忽略 `checkForUpdate` 返回的 `shell: true`，既避免重启后把同一版本再推一次，也防止 NSH 忽略预发布号导致同主版本的新 Beta 或正式版原生壳更新被吞掉；桌面端仍可应用内安装。配置与分发见 [README](README.md#生产-ota) |
 | `connection-editor*.ts*` / `ios/connection-editor.swift` | 已保存连接提供一个编辑入口，同页显示名称和地址，使用导航栏保存和脏稿离页保护。改名仅写元数据，替换地址沿用原生重新授权和版本检查 |
-| `blocking.tsx` / `blocking-card.tsx` / `permission-card.tsx` / `permission-model.ts` | `QuestionCard` 与 `PermissionCard` 共用的双层托盘、顶栏、内层分组卡、细分隔线、可展开内联输入行与 `GlassButton` 胶囊底栏原语（`blocking-card.tsx`）；原生权限确认卡（工具徽章、按工具分流的命令/Diff/代码/请求预览与备注草稿）、条件表单、输入校验和答案提交 |
+| `blocking.tsx` / `blocking-card.tsx` / `question-card.tsx` / `question-model.ts` | 桌面和手机共用人工提问卡片。仅 `metadata.kind=question` 使用提问卡片，按字段显示单选、多选和文本，`custom=false` 时隐藏自填入口。提交先读取当前会话的表单详情，再按字段键和值类型发送 `reply`。关闭仅发送当前表单的 `cancel`，停止按钮中断任务。 |
 | `Icon.tsx` | 将现有 GCode 图标路径绘制为 NSH 原生 SVG 图片 |
 | `glass-surface.ts` / `native-tab-bar.tsx` | Android 浮动控件、Tab 和展开的选择面板使用主题纯色与细描边。四 Tab 使用悬浮胶囊与共享 SVG 图标，iOS 使用系统 TabBar。内容末尾按实测 bar 高度留白 |
 | `state.ts` | 按 Host 与页面生命周期隔离的服务端快照、聊天同步、发送与重试 |
@@ -316,7 +316,7 @@ Windows 上，`desktopWorkStatusFits` 按窗口逻辑宽度减去已展开的左
 - 任务卡的运行状态由实时会话、后代和 Shell 决定。会话自身优先使用 Host 的 `session.execution.started` 事件时间，其次复用 WebView 远程任务的会话索引时间。只有后代或 Shell 在运行时，使用当前活跃工作中最早的可用 Host 时间。Host 没有起点时，显示客户端首次确认持续运行后的时长下限（`≥`），实时状态结束后清除该下限。会话覆盖任务页或同一 Host 的应用切后台时保留最近已知状态与起点。后台退役读写和事件租约，回前台用新租约重新确认状态，成功的空快照移除对应的运行标记。切换 Host 或重新授权会清理保留状态。定时器仅在任务页可交互且应用在前台时运行，恢复后从原起点按实际时间计算，到达下一秒或分钟时更新同一个文本节点。
 - 项目首页「置顶」仅展示手动置顶的会话，列表为空时隐藏。运行中和未读状态在会话行显示，置顶区的计数和拖排范围按置顶成员计算。
 - 已归档筛选合并现有 `archived=true` 分页与 Host 索引明确提供的 settled 记录，以已加载记录的归档/settle 时间排序。仅筛选可见时读取；搜索覆盖或切换筛选保留已加载页、游标和失败状态。真实归档卡片复用 `createSettingsArchiveRestore`，按会话自身目录恢复；回读失败保留卡片并在原行显式重试，确认后只移除该卡片，不重置列表游标。
-- 任务列表沿用 Web 的全宽平面行、更多菜单和完成态插画。点击、长按和侧滑共用动作准入：运行、待回答或待授权任务不启动新归档，明确重试才进入已有确认流程；横滑只改变当前行，后一行打开时关闭前一行。分支未加载时显示占位，确认非 Git 才显示项目路径。
+- 任务列表沿用 Web 的全宽平面行、更多菜单和完成态插画。点击、长按和侧滑共用动作准入：运行中或待回答的任务不启动新归档，明确重试才进入已有确认流程；横滑只改变当前行，后一行打开时关闭前一行。分支未加载时显示占位，确认非 Git 才显示项目路径。
 - 普通会话与 WebView 共用 Host 的 `/api/gcode/session-unread` 与 `gcode:session-unread-changed`。前台首次连接、产品事件流就绪、客户端或上游重连、未读版本通知触发快照读取。临时错误最多重试两次，期间保留上一份快照。保留挂载的项目与任务页随前台 Host 代际切换未读订阅；桌面端由各 `HostRuntimeInstance` 独立持有 per-Host 未读与阻塞 attention，多窗口共享同一 Host 订阅且按窗口槽位与焦点状态门控已读确认，不同 Host 互不退役。后台任务结束后，实时完成标记先显示未读，最多保留 15 秒或直到 Host 接手，数量与已提交记录取最大值。当前打开且聚焦的会话只确认所见版本，写入失败恢复 Host 标记，显式手动未读保留到再次打开；远程会话在打开、右键切换及活跃查看期间同步目标 Host 的 `/api/gcode/session-unread`。明确不支持该接口的旧 Host 使用原有本地标记。
 - 任务侧滑读态使用中性 `surface.muted`，归档独立使用 Web `solid-destructive`；全滑第一次越过阈值时由 `nsh/mobile` 给一次中等触感，操作仍在松手后触发。任务「更多」仅改本地内容分组和初始内容高度，继续由 `NativeSheet` 的真实 UIKit dismiss completion 放行已选动作及原目标授权复核。Active 权威空态（含只剩置顶）与 Web 共用插画，CTA 调用 ProjectsHome 已有新建入口。公开会话分享在 Web V2 同样关闭，不用原生单条消息分享替代。
 - 移动 WebView 和 NSH 的未读、已归档筛选确认无结果后，居中显示同一张任务清单插画和「没有符合条件的任务」。新建会话按钮只出现在进行中的空状态。
@@ -484,7 +484,7 @@ macOS 桌面输入框长按听写时，500ms 阈值一到就用鼠标的最新�
 - 最近搜索由 `search-recents.ts` 统一管理，PC 命令面板与移动大搜共用。列表存于 Host 设置 `recentSearches`（最新在前、最多 10 条、忽略大小写去重），经 `/api/config/settings` 多端同步。打开搜索时读取；打开某条结果时记录当前查询，写入前先读回 Host 最新列表再合并，乐观更新，写入失败回退到上次确认的列表。查询为空时显示最近搜索，点按即重新搜索，可单条移除或清除全部。
 - iOS 大搜复用设置搜索的 UIKit `UISearchTextField` 和系统材质，iOS 26 使用交互式 Liquid Glass，旧系统使用系统模糊材质。打开时自动聚焦，系统负责清除、选区和输入法，只有已提交的文本才触发原有查询防抖。点按最近搜索时通过 `setText` 命令写回原生输入框。Android 和未注册该控件的宿主使用 NSH 原生 `Input`，Android 胶囊使用轻量实色材质。
 - 计划页右上角 Bot 进入页面时播放移动 Web 的问候节奏，结束后收回为头像。计划主标签沿用移动 Web 的任务状态筛选。历史以紧凑卡片呈现项目/目录、耗时、状态、开始时间和触发方式，有会话的卡片可整张点开。按任务查看历史时，顶部筛选胶囊可清除。历史列表滚至底部自动读取下一页。iOS 计划页的任务和历史刷新由当前页签图标反馈，列表保留已加载内容，下拉释放后刷新不保留额外顶部 inset。Android 继续使用系统下拉刷新手势。
-- Projects 仅跟踪待回答问题。支持表单的 Host 通过 `/api/debug/location` 和 `/api/form` 提供激活及重连快照。读取失败保留旧值并标记未知。问题卡片由用户手动提交或关闭。仓库内的 Rust Agent 未注册交互式提问工具，本地 Host 未提供这些表单接口。
+- Projects 在初次激活与重连时读取目录的待回答表单快照，按宿主、目录、会话和表单身份处理 `form.created`、`form.replied`、`form.cancelled`。读取失败保留上次结果并标记未知，查看会话只清未读。
 - Projects 正文以 350ms/6pt 长按在当前可见目录或置顶 scope 内拖排。首页不提供额外排序 Sheet、工作树拖柄或项目上下移菜单，ProjectDetail 保留工作树 handle。真实行/viewport/content 测量、边界滚动及 root Scroll 单一手势租约由 `projects-order-touch` 所有，提交携带捕获的 scope/可见 IDs；取消不写入，ACK 后读取失败仅回读。`ProjectsHome`/`ProjectDetail` 的 `active` 必须由装配层提供真实导航顶层状态，覆盖页会退役 page-operation 并释放手势。`ProjectsHome` 另收 `visible`（所在 Tab 正在显示，包括被推入的会话页盖住时），任务列表渲染按 `visible` 实时跟随数据：原生返回、侧滑和分栏布局会在 JS 得到 `routes` 变化前就露出列表，不能停在离开时的旧帧。被盖住时数据仍由根 catalog 的 session-index 快照和会话实时事件更新，controller 不额外补读；拖排、分页、菜单等交互仍只看 `active`。独立 Foundation UIKit 载体见 `tests/projects-order-uikit/README.md`。
 - 首页项目头用 `projects-summary` 一次性汇总所有已知可见根会话，复用 Web `createSessionOwnershipIndex` 的主目录/外部工作树/嵌套项目归属规则。不再只统计主目录，也不从持久排序后的第一行推断最新活动；活动时间取所属记录的最大有限 `updated`。主目录或任何已知工作树仍有更多页，或根 `sessionIssues` 标记其失败/待处理时保留 `+`；客户端已翻到末页不能抹去目录失败。分页、隐藏/失败快照和会话过滤仍归原 controller；summary 不新增 GET、全局存储或输入订阅。未知拓扑、未拉取的远端页面不被宣称为完整目录。
 - 目录显示条数归页面 controller，而非会随折叠卸载的 `DirectoryRows`。每目录默认 3、更多加 7、显式更少恢复 3；目录间独立，页面/连接销毁后释放，不做跨 Host 或跨进程持久化。完整 index 的已缓存行只展开，不因为 `loaded:false` 就另发列表请求；超过已知行且目录仍有远端页时才读取。工作树首次展开可补首个目录页，已加载的工作树重开不隐式取下一页；下一页必须由更多动作接纳。真实局部证据、当前 Host partial 限制见 `PROJECTS-SESSION-ACCEPTANCE.md` 批次 C。

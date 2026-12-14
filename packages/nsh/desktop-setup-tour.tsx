@@ -8,6 +8,7 @@ import {
   Image,
   lifecycle,
   openUrl,
+  pixelRatio,
   platform,
   Scroll,
   Storage,
@@ -25,7 +26,7 @@ import {
 import { parseSpeechSettings, type SpeechSettings } from './settings-voice-schema';
 import type { I18nKey } from './shared/lib/i18n/messages/en';
 import doubaoIcon from './assets/model-icons/doubao.svg';
-import { assistantQRMatrix } from './assistants-qr';
+import { assistantQRMatrix, drawPairingQrModules, pairingQrEdges } from './assistants-qr';
 import { GCodeWordmark } from './branding';
 import { Icon } from './Icon';
 import { t } from './i18n';
@@ -316,21 +317,9 @@ function DesktopTourQrCanvas(props: { value: string; size?: number }) {
         cx.roundRect(0, 0, w, h, 12);
         cx.fill();
         if (!grid) return;
-        const pad = 12;
-        const cell = (Math.min(w, h) - pad * 2) / grid.length;
+        const edges = pairingQrEdges(grid.length, Math.min(w, h), 12, pixelRatio());
         cx.fillStyle = '#090D16';
-        for (let r = 0; r < grid.length; r++) {
-          const row = grid[r]!;
-          for (let c = 0; c < row.length; c++) {
-            if (!row[c]) continue;
-            cx.fillRect(
-              pad + c * cell,
-              pad + r * cell,
-              Math.ceil(cell * 1.03),
-              Math.ceil(cell * 1.03),
-            );
-          }
-        }
+        drawPairingQrModules(grid, edges, (x, y, width, height) => cx.fillRect(x, y, width, height));
       }}
     />
   );

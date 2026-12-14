@@ -598,6 +598,15 @@ describe('Multi-window session persistence, quit-freeze protection, and restart 
     expect(win.state.contextPanelOpen()).toBe(false);
   });
 
+  it('keeps background reads out of the open window registry after the last close', () => {
+    for (const id of listDesktopWindowIds()) disposeDesktopWindowState(id);
+    expect(useDesktopWindowState().state.activeChat()).toBeNull();
+    expect(listDesktopWindowIds()).toEqual([]);
+    const restored = createDesktopWindowState('main-2', { initialConnectionId: 'local' });
+    expect(useDesktopWindowState()).toBe(restored);
+    expect(listDesktopWindowIds()).toEqual(['main-2']);
+  });
+
   it('keeps draft terminal tabs on first send and restores them only in their session', () => {
     const win = createDesktopWindowState('main', { initialConnectionId: 'local' });
     const first = { id: 'first', directory: '/repo', title: 'First', updated: 1 };

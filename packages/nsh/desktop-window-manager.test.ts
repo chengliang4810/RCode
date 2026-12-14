@@ -211,27 +211,27 @@ describe('desktop-window-manager multi-window, multi-host & quit/restart restora
     const save = drafts.save('source', () => new Promise<string>(resolve => { complete = resolve; }));
     drafts.update('source', { ...drafts.read('source')!, content: 'base' });
     const unexpected = async () => { throw new Error('discard before write completion'); };
-    await requestDesktopWindowClose(owner, unexpected);
+    await requestDesktopWindowClose(owner, unexpected, 'close');
     expect(await prepareDesktopQuit(unexpected)).toBe(false);
     expect(mocks.closedWindowIds).toEqual([]);
     expect(isDesktopWindowSessionFrozen()).toBe(false);
     complete('b'.repeat(64));
     await save;
     expect(drafts.read('source')?.content).toBe('base');
-    await requestDesktopWindowClose(owner, async () => true);
+    await requestDesktopWindowClose(owner, async () => true, 'close');
     expect(mocks.closedWindowIds).toEqual(['main']);
   });
 
   test('a cancelled window close and edits during confirmation keep the draft', async () => {
     const owner = dirtyWindow('main');
-    await requestDesktopWindowClose(owner, async () => false);
+    await requestDesktopWindowClose(owner, async () => false, 'close');
     expect(owner.fileDrafts.read('source')?.content).toBe('unsaved text');
     await requestDesktopWindowClose(owner, async () => {
       owner.fileDrafts.update('source', { ...owner.fileDrafts.read('source')!, content: 'later text' });
       return true;
-    });
+    }, 'close');
     expect(mocks.closedWindowIds).toEqual([]);
-    await requestDesktopWindowClose(owner, async () => true);
+    await requestDesktopWindowClose(owner, async () => true, 'close');
     expect(mocks.closedWindowIds).toEqual(['main']);
   });
 
@@ -241,7 +241,7 @@ describe('desktop-window-manager multi-window, multi-host & quit/restart restora
       disposeDesktopWindowState('main');
       dirtyWindow('main');
       return true;
-    });
+    }, 'close');
     closeDesktopMainWindow('main', old);
     expect(mocks.closedWindowIds).toEqual([]);
     expect(getDesktopWindowState('main')?.fileDrafts.read('source')?.content).toBe('unsaved text');

@@ -11,7 +11,7 @@ export const aboutDiagnosticTypes = [
   'session.retry.scheduled', 'session.inbox.delivered', 'session.inbox.cancelled', 'session.instructions.updated', 'session.metadata.updated', 'session.usage.updated',
   'session.revert.staged', 'session.revert.committed', 'session.revert.cleared',
   'message.updated', 'message.removed', 'message.part.updated', 'message.part.removed',
-  'question.asked', 'question.replied', 'question.rejected', 'form.asked', 'form.replied', 'form.cancelled',
+  'form.created', 'form.replied', 'form.cancelled',
   'gcode:session-status', 'gcode:session-index-changed', 'gcode:assistants-changed', 'gcode:scheduled-tasks-changed',
   'gcode:contact-turn-start', 'gcode:contact-turn-end', 'gcode:project-order-changed', 'gcode:worktree-topology-changed',
 ] as const;

@@ -90,6 +90,8 @@ fn default_prompt<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
         if let Some(&(_, description, guidelines)) = TOOLS.get(tool_order(name)) {
             tools.push(format!("- {name}: {description}"));
             rules.extend_from_slice(guidelines);
+        } else if name == "question" {
+            tools.push("- question: Ask the user for a decision or clarification and wait for their response".into());
         } else if name == "goal" {
             tools
                 .push("- goal: Read or manage the session goal using the available actions".into());

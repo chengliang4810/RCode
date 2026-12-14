@@ -1,5 +1,5 @@
 import type { QuestionInfo, QuestionRequest } from './shared/types/question';
-import { isQuestionFormMetadata, mapV2QuestionRequest } from './shared/sync/question-form';
+import { isQuestionFormMetadata, questionRequestFromForm } from './shared/sync/question-form';
 import { list, record, text, type Row } from './model';
 
 export const SUMMARY_TAB = 'summary';
@@ -11,18 +11,18 @@ export const questionScope = (request: Pick<QuestionRequest, 'sessionID' | 'id'>
 const pickStrings = <K extends string>(row: Row, keys: readonly K[]) =>
   Object.fromEntries(keys.flatMap(k => typeof row[k] === 'string' ? [[k, row[k] as string]] : [])) as Partial<Record<K, string>>;
 
-/** Mirrors Web `questionRequestFromFormProperties`: only official question-tool forms become question cards. */
 export function questionFromForm(form: Row): QuestionRequest | null {
   if (!isQuestionForm(form)) return null;
-  const id = text(form.id), sessionID = text(form.sessionID) || text(form.sessionId);
+  const id = text(form.id), sessionID = text(form.sessionID);
   if (!id || !sessionID) return null;
   const fields = list(form.fields).flatMap(field => {
     const key = text(field.key);
     if (!key) return [];
     const options = list(field.options).map(o => pickStrings(o, ['label', 'value', 'description']));
-    return [{ key, ...pickStrings(field, ['type', 'title', 'description']), ...(options.length ? { options } : {}) }];
+    return [{ key, ...(field.custom === false ? { custom: false } : {}), ...pickStrings(field, ['type', 'title', 'description']), ...(options.length ? { options } : {}) }];
   });
-  return mapV2QuestionRequest({ id, sessionID, title: typeof form.title === 'string' ? form.title : undefined, ...(fields.length ? { fields } : {}), metadata: record(form.metadata) });
+  if (!fields.length || fields.length !== list(form.fields).length) return null;
+  return questionRequestFromForm({ id, sessionID, fields, metadata: record(form.metadata) });
 }
 
 export const activeQuestionIndex = (draft: QuestionDraft, count: number) =>
@@ -35,9 +35,9 @@ export function questionTabs(questions: readonly QuestionInfo[], summaryLabel: s
 
 export const customAnswer = (draft: QuestionDraft, index: number) => (draft.customText[index] ?? '').trim();
 export const unansweredIndexes = (questions: readonly QuestionInfo[], draft: QuestionDraft) =>
-  questions.flatMap((_, i) => (draft.customMode[i] ? !customAnswer(draft, i) : (draft.selectedOptions[i] ?? []).length === 0) ? [i] : []);
+  questions.flatMap((q, i) => (q.custom !== false && draft.customMode[i] ? !customAnswer(draft, i) : (draft.selectedOptions[i] ?? []).length === 0) ? [i] : []);
 export const buildAnswers = (questions: readonly QuestionInfo[], draft: QuestionDraft): string[][] =>
-  questions.map((_, i) => draft.customMode[i] ? (customAnswer(draft, i) ? [customAnswer(draft, i)] : []) : (draft.selectedOptions[i] ?? []));
+  questions.map((q, i) => q.custom !== false && draft.customMode[i] ? (customAnswer(draft, i) ? [customAnswer(draft, i)] : []) : (draft.selectedOptions[i] ?? []));
 
 /** Next unanswered question after the active one, wrapping; the Summary tab starts from the first. */
 export function nextUnansweredIndex(count: number, unanswered: readonly number[], draft: QuestionDraft): number | null {
@@ -72,6 +72,4 @@ export const answerDisplay = (draft: QuestionDraft, index: number): string =>
 export const isRecommended = (label: string) => /\(recommended\)/i.test(label);
 /** The card shows a localized badge for the marker; the submitted answer keeps the original label. */
 export const optionTitle = (label: string) => label.replace(/\s*\(recommended\)/i, '').trim() || label;
-/** Matches Web `isQuestionRequestNotFoundError`. */
-export const isQuestionRequestNotFound = (error: unknown): boolean =>
-  record(error).status === 404 || /Question(?:\.)?NotFoundError|Question request not found/i.test(error instanceof Error ? error.message : typeof error === 'string' ? error : '');
+export const isQuestionRequestNotFound = (error: unknown): boolean => record(error).status === 404;

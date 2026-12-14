@@ -244,6 +244,11 @@ async fn command_routes_scoped_model_and_effort_for_one_turn() -> io::Result<()>
             .to_string()
             .contains("Review changes")
     );
+    let saved = app.sessions.snapshot(&id)?;
+    assert_eq!(
+        gcode_sessions::projection::messages(&saved)?[0]["parts"][0]["text"],
+        "[command:review] changes"
+    );
     let next = turn(
         &app,
         &id,
@@ -710,5 +715,136 @@ async fn scheduled_role(name: &str, remove: bool) -> io::Result<()> {
         assert!(!request["tools"].as_array().unwrap().is_empty());
         assert!(request.get("reasoning_effort").is_none());
     }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn skill_expansions_survive_queue_restart_and_copies_without_replacing_user_input(
+) -> io::Result<()> {
+    use gcode_sessions::{
+        history::history,
+        projection::{messages, session_info},
+        Body,
+    };
+    let (dir, app, server) = Project::open()?;
+    let app = Arc::new(app);
+    let sid = app.sessions.create(&dir.0)?.header().id.clone();
+    let path = format!("/api/session/{sid}");
+    let post = format!("{path}/prompt");
+    let skill = "/api/config/skills/review";
+    let secret = "internal-instructions-751";
+    app.skill_request(
+        "POST",
+        skill,
+        &json!({"scope":"user","description":"Review code","instructions":secret}),
+    )
+    .unwrap()?;
+    let raw = "[skill:review] inspect the queue";
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.prompt(
+        "POST",
+        &post,
+        &json!({"id":"first","text":raw,"skills":[{"id":"review"}]}),
+        move |_, event| {
+            if let Event::Finished { error, cancelled } = event {
+                let _ = tx.send((error, cancelled));
+            }
+        },
+    )
+    .await
+    .unwrap()?;
+    let (socket, first) = receive(&server)?;
+    let model_input = first["messages"].as_array().unwrap().last().unwrap()["content"].clone();
+    assert!(model_input.to_string().contains(secret));
+    let queued = "/skill:review next";
+    let receipt = app
+        .prompt(
+            "POST",
+            &post,
+            &json!({"id":"second","text":queued,"delivery":"queue"}),
+            |_, _| {},
+        )
+        .await
+        .unwrap()?;
+    assert_eq!(receipt["payload"]["text"], queued);
+    assert!(!receipt.to_string().contains(secret));
+    respond(socket, json!({"content":"First answer"}))?;
+    let (socket, second) = receive(&server)?;
+    assert!(
+        second["messages"].as_array().unwrap().last().unwrap()["content"]
+            .to_string()
+            .contains(secret)
+    );
+    respond(socket, json!({"content":"Second answer"}))?;
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(8), rx.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        (None, false)
+    );
+    app.skill_request("DELETE", skill, &json!({"scope":"user"}))
+        .unwrap()?;
+    drop(app);
+
+    let app = Arc::new(Application::open(&dir.0)?);
+    let repo = &app.sessions;
+    let visible = repo.snapshot(&sid)?;
+    let rows = messages(&visible)?;
+    assert_eq!(rows[0]["parts"][0]["text"], raw);
+    assert_eq!(rows[2]["parts"][0]["text"], queued);
+    assert_eq!(session_info(&visible)?["title"], raw);
+    assert_eq!(repo.list(None, false, "", 0, 10)?.items[0].name, raw);
+    assert!(!json!(rows).to_string().contains("gcodeModelText"));
+    assert!(!json!(rows).to_string().contains(secret));
+    let Body::Message { message } = &visible
+        .entries()
+        .iter()
+        .find(|e| e.id == "first")
+        .unwrap()
+        .body
+    else {
+        panic!()
+    };
+    assert_eq!(message["gcodeSkills"], json!(["review"]));
+    assert_eq!(message["content"][0]["text"], raw);
+    assert!(message["gcodeModelText"].as_str().unwrap().contains(secret));
+    let call = |action: &str, body: Value| {
+        repo.route("POST", &format!("{path}/{action}"), &body)
+            .unwrap()
+    };
+    let fork = call("fork", json!({"entryID":"second"}))?;
+    assert_eq!(fork["selectedText"], queued);
+    let clone = call("clone", json!({}))?;
+    for info in [&fork, &clone] {
+        let copy = repo.snapshot(info["id"].as_str().unwrap())?;
+        assert_eq!(messages(&copy)?[0]["parts"][0]["text"], raw);
+        assert!(
+            matches!(&history(&copy)?[0],gcode_ai::Message::User{text,..} if text.contains(secret))
+        );
+    }
+    let next = turn(
+        &app,
+        &sid,
+        "prompt",
+        json!({"id":"literal","text":"<skill>literal</skill>"}),
+        &server,
+    )
+    .await?;
+    assert_eq!(
+        next["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] == "user" && m["content"].to_string().contains(secret))
+            .count(),
+        2
+    );
+    assert_eq!(
+        messages(&repo.snapshot(&sid)?)?[4]["parts"][0]["text"],
+        "<skill>literal</skill>"
+    );
+    let draft = call("branch", json!({"entryID":"first"}))?;
+    assert_eq!(draft["editorText"], raw);
     Ok(())
 }

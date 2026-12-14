@@ -50,17 +50,55 @@ pub struct HookInput<'a> {
     pub ponytail: Option<Ponytail>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookFailureKind {
+    Configuration,
+    Timeout,
+    Cancelled,
+    OutputLimit,
+    InvalidEncoding,
+    Unavailable,
+    Execution,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HookFailure {
+    pub event: HookEvent,
+    pub kind: HookFailureKind,
+}
+
 #[derive(Debug, Default)]
 pub struct HookOutput {
     pub context: String,
     pub errors: Vec<String>,
+    pub failures: Vec<HookFailure>,
     pub cancelled: bool,
 }
 
 impl HookOutput {
-    fn append(&mut self, value: io::Result<String>, label: &str) {
+    fn failure(&mut self, event: HookEvent, kind: HookFailureKind) {
+        let failure = HookFailure { event, kind };
+        if !self.failures.contains(&failure) {
+            self.failures.push(failure);
+        }
+    }
+
+    fn append(&mut self, value: io::Result<String>, label: &str, event: HookEvent) {
         match value {
-            Err(err) => self.errors.push(format!("{label}: {err}")),
+            Err(err) => {
+                let kind = match err.kind() {
+                    io::ErrorKind::TimedOut => HookFailureKind::Timeout,
+                    io::ErrorKind::Interrupted => HookFailureKind::Cancelled,
+                    io::ErrorKind::FileTooLarge => HookFailureKind::OutputLimit,
+                    io::ErrorKind::InvalidData => HookFailureKind::InvalidEncoding,
+                    io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied => {
+                        HookFailureKind::Unavailable
+                    }
+                    _ => HookFailureKind::Execution,
+                };
+                self.failure(event, kind);
+                self.errors.push(format!("{label}: {err}"));
+            }
             Ok(body) => {
                 let text = body.trim();
                 if text.is_empty() {
@@ -68,6 +106,7 @@ impl HookOutput {
                 }
                 let separator = if self.context.is_empty() { "" } else { "\n\n" };
                 if self.context.len() + separator.len() + text.len() > MAX_OUTPUT {
+                    self.failure(event, HookFailureKind::OutputLimit);
                     self.errors
                         .push(format!("{label}: hook context exceeds 1 MiB"));
                     return;
@@ -220,6 +259,13 @@ fn integration(config: Option<Integration>, root: &Path, name: &str) -> io::Resu
 }
 
 impl HookRegistry {
+    pub(crate) fn invalid_config() -> Self {
+        Self {
+            issues: vec!["Invalid hook configuration".into()],
+            ..Self::default()
+        }
+    }
+
     pub fn load(home: &Path, project: &Path) -> io::Result<Self> {
         if project.as_os_str().is_empty() || home.as_os_str().is_empty() {
             return Err(invalid("missing home or project path"));
@@ -275,6 +321,9 @@ impl HookRegistry {
             ..HookOutput::default()
         };
         let mut seen = HashSet::new();
+        if !self.issues.is_empty() {
+            output.failure(HookEvent::Context, HookFailureKind::Configuration);
+        }
         for event in std::iter::once(HookEvent::Context).chain(input.events.iter().copied()) {
             for hook in &self.hooks {
                 if cancel.load(Ordering::Acquire) {
@@ -285,7 +334,7 @@ impl HookRegistry {
                     continue;
                 }
                 let result = process::run(&self.project, hook, event, input, cancel).await;
-                output.append(result, &hook.name);
+                output.append(result, &hook.name, event);
             }
         }
         if cancel.load(Ordering::Acquire) {
@@ -297,14 +346,14 @@ impl HookRegistry {
                 "<superpowers>\nThe using-superpowers skill is already loaded. Do not reload it.\n\n{body}\n\n\
                  Use read on SKILL.md for Skill, todo for TodoWrite, and subagent for Task only at the top level. \
                  Use only the tools declared for this request.\n</superpowers>"
-            )),"superpowers");
+            )),"superpowers", HookEvent::Context);
         }
         if let (Some(mode), Some(body)) = (input.ponytail, &self.ponytail) {
             let mode = mode.as_str();
             output.append(Ok(format!(
                 "<ponytail mode=\"{mode}\">\nApply Ponytail's {mode} level rules for this request. \
                  Keep the response concise, avoid speculative edits, and verify changes before claiming success.\n\n{body}\n</ponytail>"
-            )),"ponytail");
+            )),"ponytail", HookEvent::Context);
         }
         output
     }

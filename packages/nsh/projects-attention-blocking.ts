@@ -9,7 +9,7 @@ export type ProjectsAttentionRequest = (path: string) => Promise<unknown>;
 
 const unknownDomain: ProjectsBlockingDomain = { known: false, unknownSessions: new Set(), bySession: {} }, emptyDir: ProjectsBlockingDirectory = { questions: unknownDomain };
 const domains: Domain[] = ['questions'], normDir = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '') || '/';
-const blockingEvents = new Set(['form.created', 'form.replied', 'form.cancelled', 'question.asked', 'question.replied', 'question.rejected', 'session.moved', 'location.shutdown', 'server.instance.disposed']);
+const blockingEvents = new Set(['form.created', 'form.replied', 'form.cancelled', 'session.moved', 'location.shutdown', 'server.instance.disposed']);
 export const isProjectsBlockingEvent = (e: RuntimeEvent) => e.key === 'global' && blockingEvents.has(e.type);
 export const isProjectsBlockingRefreshEvent = (e: RuntimeEvent) => e.key === 'global' && ['reconnected', 'server.connected', 'global.disposed'].includes(e.type);
 export const projectsBlockingSessionID = (e: RuntimeEvent) => text(record(e.body.form ?? e.body).sessionID) || text(record(e.body.form ?? e.body).sessionId);
@@ -55,7 +55,7 @@ export function createProjectsBlocking(changed: (snapshot: ProjectsBlockingSnaps
     }
     if (!sid || dir !== (sessionDirs.get(sid) ?? (knownDirectory ? normDir(knownDirectory) : dir))) return;
     if (event.created !== undefined && event.created <= (shutdownClocks.get(dir) ?? -Infinity)) return;
-    const dom: Domain = 'questions', created = event.type === 'form.created' || event.type === 'question.asked';
+    const dom: Domain = 'questions', created = event.type === 'form.created';
     const id = created ? text(body.id) : text(body.requestID) || text(body.id);
     if (!id || (event.type === 'form.created' && record(body.metadata).kind !== 'question')) return;
     const reqKey = keyOf(dom, sid, id), clockKey = keyOf(dir, dom, sid, id);

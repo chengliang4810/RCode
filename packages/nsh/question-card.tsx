@@ -28,12 +28,11 @@ export type QuestionScope = {
   chat: Pick<ReturnType<typeof createChat>, 'replyQuestion' | 'dismissQuestion'>;
   disabled: () => boolean;
   perform: (work: () => Promise<void>, failure: (message: string) => void) => Promise<void>;
-  /** Host automatic answering; Web enables it for local chats only. */
   /** The custom answer owns the keyboard; the page composer must stay unfocused and docked. */
   onAnswerFocusChange?: (focused: boolean) => void;
 };
 
-// Drafts outlive the card, like Web's questionDraftStore: remounting the transcript must not lose answers.
+// Remounting the transcript must not lose pending answers.
 const drafts = signal<Record<string, QuestionDraft>>({});
 const draftOf = (scope: string) => drafts()[scope] ?? EMPTY_QUESTION_DRAFT;
 const patchDraft = (scope: string, update: (draft: QuestionDraft) => QuestionDraft) => drafts.set({ ...drafts(), [scope]: update(draftOf(scope)) });
@@ -128,7 +127,7 @@ function QuestionBody(props: { request: () => QuestionRequest; scope: QuestionSc
               </View>
             </Button>;
           }}</Each>
-          <BlockingCardInlineInputRow
+          <If when={active()?.custom !== false}><BlockingCardInlineInputRow
             expanded={custom()}
             separated={options().length > 0}
             separatorInset={42}
@@ -142,7 +141,7 @@ function QuestionBody(props: { request: () => QuestionRequest; scope: QuestionSc
             onFocus={() => { reportAnswerFocus(true); }}
             onBlur={() => reportAnswerFocus(false)}
             onChange={value => { patchDraft(scope(), cur => setCustomText(cur, index(), value)); }}
-          />
+          /></If>
         </If>
       </BlockingCardSurface>
       <BlockingCardFailure testID="question-failure" message={ui.failure() ? `${ui.failure()} · ${t('chat.questionCard.tryAgain')}` : ''} />

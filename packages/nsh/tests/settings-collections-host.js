@@ -94,7 +94,7 @@ export function createHost() {
 
     if (path === '/api/config/mcp/imported' + directoryQuery && method === 'POST') {
       if ('oauth' in body || body.description !== 'Team docs' || body.scope !== 'user' || body.type !== 'remote') throw new Error('MCP import lost reviewed options');
-      mcpWrites++; return ok({ ok: true });
+      mcpWrites++; return ok({ success: true, reloadFailed: true });
     }
     if (path === '/api/config/plugins' && method === 'GET') return ok({ entries: [{ id: 'plugin-entry', spec: 'example-plugin@latest', scope: 'user', parsedKind: 'npm', options: { enabled: true } }], files: [] });
     if (path === '/api/plugin' && method === 'GET') return ok(inventory());

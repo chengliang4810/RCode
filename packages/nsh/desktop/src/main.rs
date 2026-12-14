@@ -33,6 +33,7 @@ mod popup_panel_frame;
 mod relay;
 mod remote_desktop;
 mod resources;
+mod runtime_http;
 mod store;
 mod stream;
 mod system_proxy;

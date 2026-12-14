@@ -515,7 +515,7 @@ fn events(host: &CoreHost, grant: StreamAccess, path: String) -> Reply {
                         if kind.starts_with("gcode:") {
                             continue;
                         }
-                        if !global && params.get("directory").is_some_and(|d| *d != directory) {
+                        if !global && params.get("directory").is_some_and(|d| !crate::core_host::same_event_directory(d, &directory)) {
                             continue;
                         }
                         if params.get("includeReasoning").is_some_and(|v| v == "false")

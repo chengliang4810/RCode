@@ -4170,9 +4170,7 @@ export function DesktopChat(props: DesktopChatProps) {
                           </SessionReplyMotionTail>
                         </If>
                         <View style={{ paddingTop: 8 }}>
-                          <BlockingRequests
-                            chat={chat}
-                          />
+                          <BlockingRequests chat={chat} />
                         </View>
                         <View
                           testID="desktop-transcript-composer-inset"

@@ -9,10 +9,10 @@ import type {
   UsageAnalyticsRange,
   UsageAnalyticsSeriesItem,
 } from './shared/types/usageAnalytics';
-import { DESKTOP_BTN_TRANSITION, DESKTOP_SOLID_ACTIVE_STYLE, DesktopSpinner, DesktopSpringRefreshIcon } from './desktop-motion';
+import { DESKTOP_BTN_TRANSITION, DESKTOP_ICON_SPRING_ACTIVE_STYLE, DESKTOP_SOLID_ACTIVE_STYLE, DesktopSpinner, DesktopSpringRefreshIcon } from './desktop-motion';
 import { useDesktopWindowActions } from './desktop-state';
 import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
-import { desktopGlassCardStyle, desktopGlassHoverFill, desktopGlassPillStyle, DESKTOP_GLASS_POPOVER_FADE_CLASS, DESKTOP_GLASS_POPOVER_TRANSITION, desktopGlassPopoverStyle, desktopGlassSegmentThumbStyle, desktopGlassSegmentTrackStyle, desktopGlassToolbarCapsuleStyle, desktopPalette } from './desktop-theme';
+import { desktopGlassCardStyle, desktopGlassHoverFill, desktopGlassPillStyle, DESKTOP_GLASS_POPOVER_FADE_CLASS, DESKTOP_GLASS_POPOVER_TRANSITION, desktopGlassPopoverStyle, desktopGlassSegmentThumbStyle, desktopGlassSegmentTrackStyle, desktopIconButtonHoverStyle, desktopIconButtonStyle, desktopPalette } from './desktop-theme';
 import { desktopLeftControlsClearance, titleBarRightInset } from './desktop-titlebar';
 import { Icon } from './Icon';
 import { language, t } from './i18n';
@@ -31,7 +31,7 @@ import {
   formatInsightsCompact,
   formatInsightsCurrency,
   formatInsightsDelta,
-  formatInsightsShare,
+  formatInsightsShare, hasSpendShares, desktopUsageAxis, usageAxisTicks, usageBarLayout, resolveScrubSlotIndex, zeroUsageLabel,
   resolveHeatmapGridCell,
   summarizeSeriesShares,
 } from './usage-insights-core';
@@ -448,7 +448,8 @@ function AppleBarPlot(props: {
   groupBy: () => UsageAnalyticsGroupBy;
   modelProviders: () => ReadonlyMap<string, string>;
   metric: 'cost' | 'sessions';
-  formatValue: (val: number) => string;
+  currency: () => UsageAnalyticsCurrency;
+  formatValue: (val: number, unpricedCalls?: number) => string;
   describeBucket: (bucket: UsageAnalyticsBucket) => string;
   emptyLabel: string;
   currentSuffix: string;
@@ -461,7 +462,7 @@ function AppleBarPlot(props: {
   reveal: () => number;
 }) {
   const PLOT_H = 118;
-  const AXIS_W = 44;
+  const AXIS_W = 68;
   const [plotWidth, setPlotWidth] = createStore({ width: 520 });
 
   const isGrouped = computed(() => {
@@ -483,7 +484,11 @@ function AppleBarPlot(props: {
     let grand = 0;
     const totals = props.series().map((s) => {
       let sum = 0;
-      for (const b of buckets) sum += readSeriesValue(b, s.key, props.metric);
+      let unpricedCalls = 0;
+      for (const b of buckets) {
+        sum += readSeriesValue(b, s.key, props.metric);
+        if (props.metric === 'cost') unpricedCalls += b.breakdown?.[s.key]?.unpricedCalls ?? 0;
+      }
       grand += sum;
       return {
         key: s.key,
@@ -495,11 +500,13 @@ function AppleBarPlot(props: {
           dimension: dim,
         }),
         total: sum,
+        unpricedCalls,
       };
     });
+    const showShares = grand > 0 && !totals.some(item => item.unpricedCalls > 0);
     return totals.map(item => ({
       ...item,
-      share: grand > 0 ? item.total / grand : 0,
+      share: showShares ? item.total / grand : null,
     }));
   });
 
@@ -515,8 +522,8 @@ function AppleBarPlot(props: {
     return m;
   });
 
-  const hasData = computed(() => props.buckets().length > 0 && maxVal() > 0);
-  const scaleMax = computed(() => Math.max(1e-6, maxVal() * 1.12));
+  const zeroLabel = computed(() => zeroUsageLabel(props.buckets(), props.emptyLabel, props.formatValue, solo()));
+  const axis = computed(() => desktopUsageAxis(maxVal(), props.metric, props.currency()));
   const lastIndex = computed(() => props.buckets().length - 1);
 
   const inspected = computed(() => {
@@ -535,30 +542,17 @@ function AppleBarPlot(props: {
     return 'center';
   });
 
-  const xAxisTicks = computed(() => {
-    const list = props.buckets();
-    const n = list.length;
-    if (n === 0) return [];
-    const step = n <= 8 ? 1 : n <= 16 ? 2 : n <= 24 ? 4 : 6;
-    return list.map((b, idx) => ({
-      ts: b.ts,
-      idx,
-      show: idx === 0 || idx === n - 1 || idx % step === 0,
-      label: b.label,
-      isNow: idx === n - 1,
-    }));
-  });
+  const layout = computed(() => usageBarLayout(plotWidth.width(), props.buckets().length, 2));
+  const xAxisTicks = computed(() => usageAxisTicks(props.buckets(), plotWidth.width(), layout().gap));
 
   const barsSvg = computed(() => {
     const list = props.buckets();
     const n = list.length;
     if (n === 0 || maxVal() <= 0) return '';
-    const w = Math.max(160, plotWidth.width());
+    const w = plotWidth.width();
     const h = PLOT_H;
-    const sMax = scaleMax();
-    const slotGap = 2;
-    const slotW = (w - slotGap * (n - 1)) / n;
-    const barW = Math.max(4, Math.min(20, slotW * 0.56));
+    const sMax = axis().ceiling;
+    const { step, slotWidth: slotW, barWidth: barW } = layout();
     const activeIdx = props.activeIndex();
     const hoveredSeries = props.hoveredKey();
     const grouped = isGrouped();
@@ -574,7 +568,7 @@ function AppleBarPlot(props: {
     let shapes = '';
     for (let i = 0; i < n; i++) {
       const bucket = list[i]!;
-      const slotX = i * (slotW + slotGap);
+      const slotX = i * step;
       const isSelected = activeIdx === i;
       const isNow = i === n - 1;
 
@@ -632,10 +626,7 @@ function AppleBarPlot(props: {
   });
 
   function resolveIdx(x: number): number | null {
-    const n = props.buckets().length;
-    if (n === 0) return null;
-    const w = Math.max(1, plotWidth.width());
-    return Math.max(0, Math.min(n - 1, Math.floor((x / w) * n)));
+    return resolveScrubSlotIndex(x, plotWidth.width(), props.buckets().length, layout().gap);
   }
 
   return (
@@ -666,7 +657,7 @@ function AppleBarPlot(props: {
                 >
                   <View style={{ width: 8, height: 8, borderRadius: 2.5, backgroundColor: item().color, flexShrink: 0 }} />
                   <Text style={txt(11.5, u().l1, { maxWidth: 140, ...ELLIPSIS })}>{item().label}</Text>
-                  <Text style={txt(11.5, u().l1, { fontWeight: '600', ...TABULAR })}>{props.formatValue(item().total)}</Text>
+                  <Text style={txt(11.5, u().l1, { fontWeight: '600', ...TABULAR })}>{props.formatValue(item().total, item().unpricedCalls)}</Text>
                   <Text style={txt(11, u().l2, TABULAR)}>{formatInsightsShare(item().share)}</Text>
                 </Button>
               );
@@ -676,7 +667,7 @@ function AppleBarPlot(props: {
       </If>
 
       <If
-        when={hasData()}
+        when={maxVal() > 0}
         else={
           <View
             style={{
@@ -690,7 +681,7 @@ function AppleBarPlot(props: {
               ...CENTER,
             }}
           >
-            <Text style={txt(12, u().l3)}>{props.emptyLabel}</Text>
+            <Text style={txt(12, u().l3)}>{zeroLabel()}</Text>
           </View>
         }
       >
@@ -700,9 +691,9 @@ function AppleBarPlot(props: {
             <View style={{ flex: 1, height: PLOT_H, position: 'relative' }}>
               {/* Horizontal Gridlines */}
               <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: PLOT_H, justifyContent: 'space-between', pointerEvents: 'none' }}>
-                <View style={{ height: 0.5, backgroundColor: u().sep }} />
-                <View style={{ height: 0.5, backgroundColor: u().sep }} />
-                <View style={{ height: 0.5, backgroundColor: u().sep }} />
+                <Each of={axis().labels} key={(_, i) => i}>
+                  {() => <View style={{ height: 0.5, backgroundColor: u().sep }} />}
+                </Each>
               </View>
 
               {/* Floating Apple Dark Tooltip */}
@@ -743,7 +734,7 @@ function AppleBarPlot(props: {
                     <If when={isGrouped() && inspected() !== null}>
                       {() => {
                         const rows = legend()
-                          .filter(it => (!solo() || it.key === solo()) && readSeriesValue(inspected()!, it.key, props.metric) > 0)
+                          .filter(it => (!solo() || it.key === solo()) && (props.metric === 'cost' ? !!inspected()!.breakdown?.[it.key] : readSeriesValue(inspected()!, it.key, props.metric) > 0))
                           .slice(0, 4);
                         return (
                           <If when={rows.length > 0}>
@@ -756,7 +747,7 @@ function AppleBarPlot(props: {
                                       <Text style={txt(11.5, u().tipFg, ELLIPSIS)}>{r().label}</Text>
                                     </View>
                                     <Text style={txt(11.5, u().tipFg, { fontWeight: '600', ...TABULAR })}>
-                                      {props.formatValue(readSeriesValue(inspected()!, r().key, props.metric))}
+                                      {props.formatValue(readSeriesValue(inspected()!, r().key, props.metric), inspected()!.breakdown?.[r().key]?.unpricedCalls)}
                                     </Text>
                                   </View>
                                 )}
@@ -775,9 +766,9 @@ function AppleBarPlot(props: {
                 style={{ width: '100%', height: PLOT_H, overflow: 'hidden' }}
                 onLayout={e => {
                   const nextW = e.bounds?.size?.width;
-                  if (typeof nextW === 'number' && nextW > 80) {
-                    const quantized = Math.round(nextW / 12) * 12;
-                    if (quantized !== untracked(plotWidth.width)) setPlotWidth('width', quantized);
+                  if (typeof nextW === 'number' && nextW >= 1) {
+                    const width = Math.floor(nextW);
+                    if (width !== untracked(plotWidth.width)) setPlotWidth('width', width);
                   }
                 }}
                 onMouseMove={e => {
@@ -809,27 +800,20 @@ function AppleBarPlot(props: {
 
             {/* Right Y-Axis Labels */}
             <View style={{ width: AXIS_W, height: PLOT_H + 12, marginTop: -6, paddingLeft: 7, justifyContent: 'space-between' }}>
-              <Text style={txt(10, u().l3, { ...TABULAR, ...ELLIPSIS })}>{props.formatValue(maxVal())}</Text>
-              <Text style={txt(10, u().l3, { ...TABULAR, ...ELLIPSIS })}>{props.formatValue(maxVal() / 2)}</Text>
-              <Text style={txt(10, u().l3, TABULAR)}>0</Text>
+              <Each of={axis().labels} key={(_, i) => i}>
+                {label => <Text style={txt(10, u().l3, { ...TABULAR, numberOfLines: 1 })}>{label()}</Text>}
+              </Each>
             </View>
           </View>
 
           {/* X-Axis Labels */}
-          <View style={{ flexDirection: 'row', gap: 2, marginTop: 6, marginRight: AXIS_W, height: 14 }}>
+          <View style={{ position: 'relative', marginTop: 6, marginRight: AXIS_W, height: 14 }}>
             <Each of={xAxisTicks()} key={tick => tick.ts}>
               {tick => (
-                <View style={{ flex: 1, minWidth: 0, alignItems: 'center' }}>
-                  <Text
-                    style={txt(10.5, tick().isNow ? u().l1 : u().l3, {
-                      fontWeight: tick().isNow ? '600' : '400',
-                      ...TABULAR,
-                      numberOfLines: 1,
-                    })}
-                  >
-                    {tick().show ? tick().label : ''}
-                  </Text>
-                </View>
+                <Text style={txt(10.5, tick().isNow ? u().l1 : u().l3, {
+                  position: 'absolute', left: tick().left, width: tick().width, textAlign: 'center',
+                  fontWeight: tick().isNow ? '600' : '400', ...TABULAR, numberOfLines: 1,
+                })}>{tick().label}</Text>
               )}
             </Each>
           </View>
@@ -974,7 +958,7 @@ interface RankRow {
   subtitle: string;
   costText: string;
   metaText: string;
-  share: number;
+  share: number | null;
   barGradient: readonly [string, string];
   providerId?: string;
   selected: boolean;
@@ -1009,7 +993,7 @@ function AppleLeaderboardCard(props: {
         <View style={{ gap: 6 }}>
           <Each of={props.entries()} key={row => row.key}>
             {row => {
-              const sharePct = computed<`${number}%`>(() => `${Math.max(3, Math.round(row().share * 100))}%`);
+              const sharePct = computed<`${number}%`>(() => `${Math.round((row().share ?? 0) * 100)}%`);
               return (
                 <Button
                   disabled={row().disabled}
@@ -1226,7 +1210,7 @@ function AppleActivityHeatmap(props: {
             >
               <Text style={txt(12, u().tipSub, TABULAR)}>{hm.hovered()?.cell.date ?? ''}</Text>
               <Text style={txt(13, u().tipFg, { fontWeight: '600', ...TABULAR })}>
-                {formatInsightsCurrency(hm.hovered()?.cell.costUsd ?? 0, props.currency())}
+                {formatInsightsCurrency(hm.hovered()?.cell.costUsd ?? 0, props.currency(), hm.hovered()?.cell.unpricedCalls)}
               </Text>
               <Text style={txt(11.5, u().tipSub, TABULAR)}>
                 {`${formatInsightsCompact(hm.hovered()?.cell.totalTokens ?? 0)} ${t('usageInsights.units.tokens')} · ${formatInt(hm.hovered()?.cell.sessions ?? 0)} ${t('usageInsights.units.sessions')}`}
@@ -1432,9 +1416,9 @@ export function DesktopUsageView() {
   const spendRibbon = computed(() => {
     const data = s.analytics();
     const dim = seriesGroupBy();
-    if (!data || dim === 'total') return [];
+    if (!data || dim === 'total' || !hasSpendShares(data.summary)) return [];
     const providers = modelProviders();
-    return summarizeSeriesShares(data.buckets, data.series).map((item) => ({
+    return summarizeSeriesShares(data.buckets, data.series).filter(item => item.share > 0).map((item) => ({
       key: item.key,
       share: item.share,
       gradient: seriesGradient({
@@ -1468,6 +1452,7 @@ export function DesktopUsageView() {
     ];
   });
 
+  const spendShare = (value: number) => hasSpendShares(s.analytics()?.summary) ? value : null;
   const modelRows = computed<readonly RankRow[]>(() =>
     (s.analytics()?.models ?? []).slice(0, 8).map((row) => {
       const selected = s.model() === row.id;
@@ -1478,8 +1463,8 @@ export function DesktopUsageView() {
         title: row.label,
         subtitle: `${row.providerLabel} · ${formatInt(row.turns)} ${t('usageInsights.units.turns')} · ${t('usageInsights.tokens.cacheHit')} ${cacheHit}%`,
         costText: formatCost(row.costUsd, row.unpricedCalls),
-        metaText: `${formatInsightsCompact(row.totalTokens)} · ${formatInsightsShare(row.share)}`,
-        share: row.share,
+        metaText: `${formatInsightsCompact(row.totalTokens)} · ${formatInsightsShare(spendShare(row.share))}`,
+        share: spendShare(row.share),
         barGradient: seriesGradient({ key: row.id, label: row.label, providerId: row.providerId, dimension: 'model' }),
         providerId: row.providerId,
         selected,
@@ -1496,8 +1481,8 @@ export function DesktopUsageView() {
         title: row.label || t('usageInsights.leaderboards.unknownProject'),
         subtitle: `${formatInt(row.sessions)} ${t('usageInsights.units.sessions')} · ${formatInt(row.turns)} ${t('usageInsights.units.turns')}`,
         costText: formatCost(row.costUsd, row.unpricedCalls),
-        metaText: `${formatInsightsCompact(row.totalTokens)} · ${formatInsightsShare(row.share)}`,
-        share: row.share,
+        metaText: `${formatInsightsCompact(row.totalTokens)} · ${formatInsightsShare(spendShare(row.share))}`,
+        share: spendShare(row.share),
         barGradient: seriesGradient({ key: row.dir || '__unknown__', label: row.label, dimension: 'project' }),
         selected,
         disabled: !row.dir,
@@ -1535,48 +1520,31 @@ export function DesktopUsageView() {
           paddingBottom: 14,
           paddingLeft: desktopState.sidebarOpen() ? 26 : desktopLeftControlsClearance() + 14,
           paddingRight: 26 + titleBarRightInset(),
-          ...ROW_BETWEEN,
-          flexWrap: 'wrap',
-          gap: 16,
+          ...ROW,
+          gap: 2.5,
           zIndex: 10,
         }}
       >
-        <View desktop={{ windowDrag: false }} style={{ minWidth: 0 }}>
-          <Text style={txt(24, u().l1, { fontWeight: '700', letterSpacing: -0.48, lineHeight: 28, ...ELLIPSIS })}>
-              {t('usageInsights.tabs.overview')}
-          </Text>
-        </View>
-
-        <View desktop={{ windowDrag: false }} style={{ ...ROW, gap: 10 }}>
-          {/* Grouped Floating Liquid Glass Action Capsule */}
-          <View
-            style={{
-              ...desktopGlassToolbarCapsuleStyle(999),
-              height: 36,
-              padding: 3,
-              ...ROW,
-              gap: 2,
-            }}
+        <Text testID="desktop-usage-title" style={txt(24, u().l1, { fontWeight: '700', letterSpacing: -0.48, lineHeight: 28, minWidth: 0, flexShrink: 1, ...ELLIPSIS })}>
+          {t('usageInsights.tabs.overview')}
+        </Text>
+        <View desktop={{ windowDrag: false }} style={{ height: 36, flexShrink: 0, ...CENTER }}>
+          <Button
+            testID="desktop-usage-refresh"
+            tooltip={t('usageInsights.actions.refresh')}
+            accessibilityLabel={t('usageInsights.actions.refresh')}
+            style={{ ...desktopIconButtonStyle('ghost'), width: 30, height: 30 }}
+            hoverStyle={desktopIconButtonHoverStyle('ghost')}
+            activeStyle={DESKTOP_ICON_SPRING_ACTIVE_STYLE}
+            onPress={() => { void handleRefresh(); }}
           >
-            <Button
-              testID="desktop-usage-refresh"
-              tooltip={t('usageInsights.actions.refresh')}
-              accessibilityLabel={t('usageInsights.actions.refresh')}
-              style={{ width: 30, height: 30, borderRadius: 999, backgroundColor: 'transparent', ...CENTER, ...DESKTOP_BTN_TRANSITION }}
-              hoverStyle={{ backgroundColor: desktopGlassHoverFill() }}
-              activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
-              onPress={() => { void handleRefresh(); }}
-            >
-              <DesktopSpringRefreshIcon
-                size={15}
-                color={isRefreshing() ? u().l1 : u().l2}
-                spinning={isRefreshing}
-                spinTrigger={refreshSpin}
-              />
-            </Button>
-
-          </View>
-
+            <DesktopSpringRefreshIcon
+              size={15}
+              color={isRefreshing() ? u().l1 : u().l2}
+              spinning={isRefreshing}
+              spinTrigger={refreshSpin}
+            />
+          </Button>
         </View>
       </View>
 
@@ -1777,6 +1745,7 @@ export function DesktopUsageView() {
                         groupBy={seriesGroupBy}
                         modelProviders={modelProviders}
                         metric="cost"
+                        currency={s.currency}
                         formatValue={formatCost}
                         describeBucket={describeCostBucket}
                         emptyLabel={t('usageInsights.empty.noRangeData')}
@@ -1811,6 +1780,7 @@ export function DesktopUsageView() {
                         groupBy={seriesGroupBy}
                         modelProviders={modelProviders}
                         metric="sessions"
+                        currency={s.currency}
                         formatValue={formatInt}
                         describeBucket={describeSessionBucket}
                         emptyLabel={t('usageInsights.empty.noRangeData')}

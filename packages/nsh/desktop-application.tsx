@@ -86,6 +86,7 @@ import {
   openNewDesktopWindow,
   prepareDesktopQuit,
   registerDesktopWindowRef,
+  restoreDesktopWindow,
   requestDesktopWindowClose,
   restoreDesktopWindowSessionOnStartup,
   secondaryDesktopWindowIds,
@@ -781,13 +782,16 @@ function GCodeDesktopShell(props: {
     deferredCommandTimer.schedule(() => emitDesktopShortcutCommand(cmd, props.windowId), 0);
   };
 
+  const requestWindowClose = () =>
+    requestDesktopWindowClose(winState, confirmWindowFileDiscard, platform.os === 'windows' ? 'hide' : 'close');
+
   // Configure hidden custom titlebar on native desktop window (48px matching Electron)
   const hostWin = isDesktopAvailable ? currentWindow() : null;
   if (hostWin) {
     const win = hostWin;
     registerDesktopWindowRef(props.windowId, win);
     win.set({ closeOnPress: false });
-    cleanup(win.on('closePress', () => { void requestDesktopWindowClose(winState, confirmWindowFileDiscard); }));
+    cleanup(win.on('closePress', () => { void requestWindowClose(); }));
     // The implicit first window has no <Window onOpenChange> callback.
     if (props.isPrimaryWindow) {
       cleanup(win.on('close', () => closeDesktopMainWindow(props.windowId, winState)));
@@ -1345,7 +1349,7 @@ function GCodeDesktopShell(props: {
         if (desktopState.activeMainTab() === 'chat') {
           if (desktopCloseActiveContextPanelTab()) return;
         }
-        void requestDesktopWindowClose(winState, confirmWindowFileDiscard);
+        void requestWindowClose();
       },
       { when: 'always', overFocused: true },
     );
@@ -2464,15 +2468,11 @@ export function GCodeDesktopApp() {
   );
 
   if (isDesktopAvailable) {
-    const restoreWindow = () => {
-      if (listDesktopWindowIds().length) focusAnyOpenDesktopWindow();
-      else openNewDesktopWindow({ connectionId: desktopHostPool.selectedConnectionId() ?? 'local' });
-    };
     if (platform.os === 'windows') {
       Tray.set({
-        onClick: restoreWindow,
+        onClick: restoreDesktopWindow,
         menu: [
-          { label: 'GCode', onSelect: restoreWindow },
+          { label: 'GCode', onSelect: restoreDesktopWindow },
           { type: 'separator' },
           { role: 'quit' },
         ],
@@ -2592,10 +2592,10 @@ export function GCodeDesktopApp() {
       }),
     );
     cleanup(
-      Application.on('reopen', restoreWindow),
+      Application.on('reopen', restoreDesktopWindow),
     );
     cleanup(
-      Application.on('secondInstance', restoreWindow),
+      Application.on('secondInstance', restoreDesktopWindow),
     );
   }
 

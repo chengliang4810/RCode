@@ -35,6 +35,9 @@ import {
   formatInsightsCompact,
   formatInsightsCompactOrbCurrency,
   formatInsightsCurrency,
+  formatInsightsShare,
+  hasSpendShares,
+  zeroUsageLabel,
   publishUsageHeroSummary,
   readCachedUsageHeroSummary,
   resolveHeatmapGridCell,
@@ -44,6 +47,11 @@ import {
   resolveUsageOrbTone,
   summarizeSeriesShares,
   summarizeUsageHero,
+  usagePeakCost,
+  desktopUsageAxis,
+  usageBarLayout,
+  usageAxisTicks,
+  mobileSpendLayout,
 } from './usage-insights-core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -267,6 +275,140 @@ describe('NSH usage-insights core & Settings entry', () => {
     } finally { controller.dispose(); vi.useRealTimers(); }
   });
 
+  it('uses a single scale for the desktop bar height, gridlines and labels', () => {
+    expect(desktopUsageAxis(0, 'sessions', 'USD')).toEqual({ ceiling: 0, labels: ['0'] });
+    expect(desktopUsageAxis(1, 'sessions', 'CNY')).toEqual({ ceiling: 1, labels: ['1', '0'] });
+    expect(desktopUsageAxis(3, 'sessions', 'USD')).toEqual({ ceiling: 4, labels: ['4', '2', '0'] });
+    expect(desktopUsageAxis(0.01 / 7.25, 'cost', 'CNY').labels).toEqual(['¥0.01', '¥0.005', '0']);
+    expect(desktopUsageAxis(0.016, 'cost', 'USD').labels).toEqual(['$0.016', '$0.008', '0']);
+    for (const currency of ['CNY', 'USD'] as const) {
+      for (const max of [1e-9, 0.00004, 0.000175, 0.0018, 0.015, 0.02, 2.46, 157, 9287, 1_234_567]) {
+        const { ceiling, labels } = desktopUsageAxis(max, 'cost', currency);
+        expect(ceiling).toBeGreaterThanOrEqual(max);
+        expect(new Set(labels).size).toBe(3);
+        expect(labels.every(label => label.length <= 8)).toBe(true);
+        const displayed = ceiling * (currency === 'CNY' ? 7.25 : 1);
+        expect(Number(labels[0]!.slice(1)) / displayed).toBeCloseTo(1, 10);
+        expect(Number(labels[1]!.slice(1)) / displayed).toBeCloseTo(0.5, 10);
+      }
+    }
+  });
+
+  it('keeps host dates and hours, compacting dates only within a year', () => {
+    const week = Array.from({ length: 7 }, (_, i) => ({ ts: i, label: '2026-12-' + String(9 + i).padStart(2, '0') }));
+    expect(usageAxisTicks(week, 401, 2).map(t => t.label)).toEqual(['12-09', '12-10', '12-11', '12-12', '12-13', '12-14', '12-15']);
+    const calendar = [{ ts: 0, label: '2026-12-31' }, { ts: 1, label: '2027-01-01' }];
+    expect(usageAxisTicks(calendar, 401, 2).map(t => t.label)).toEqual(calendar.map(t => t.label));
+    expect(usageAxisTicks([{ ts: 0, label: '23:00' }], 120, 2)[0]?.label).toBe('23:00');
+    expect(usageAxisTicks(week, 0, 2)).toEqual([]);
+  });
+
+  it.each([92, 160, 226, 287.5, 320, 401, 520, 950])('keeps narrow bars and axis labels within a %d point plot', width => {
+    for (const [count, preferredGap] of [[7, 2], [24, 2], [30, 2], [90, 2], [7, 10], [24, 3], [30, 3]] as const) {
+      const buckets = Array.from({ length: count }, (_, i) => ({ ts: i, label: count === 24 ? String(i).padStart(2, '0') + ':00' : new Date(Date.UTC(2026, 9, 1 + i)).toISOString().slice(0, 10) }));
+      const { step, gap, slotWidth, barWidth } = usageBarLayout(width, count, preferredGap);
+      expect(barWidth).toBeGreaterThan(0);
+      expect(barWidth).toBeLessThanOrEqual(slotWidth);
+      const ticks = usageAxisTicks(buckets, width, preferredGap);
+      expect(ticks.at(-1)).toMatchObject({ ts: count - 1, isNow: true });
+      let right = -6;
+      for (const tick of ticks) {
+        expect(tick.left).toBeGreaterThanOrEqual(right + 6 - 1e-8);
+        right = tick.left + tick.width;
+        expect(right).toBeLessThanOrEqual(width + 1e-8);
+        const center = tick.ts * step + slotWidth / 2;
+        expect(center).toBeGreaterThanOrEqual(tick.left);
+        expect(center).toBeLessThanOrEqual(right);
+      }
+      for (let i = 0; i < count; i++) {
+        const center = i * step + slotWidth / 2;
+        expect(center - barWidth / 2).toBeGreaterThanOrEqual(-1e-8);
+        expect(center + barWidth / 2).toBeLessThanOrEqual(width + 1e-8);
+        expect(resolveScrubSlotIndex(center, width, count, gap)).toBe(i);
+      }
+    }
+  });
+
+  it.each([160, 212, 286.5, 350, 720])('keeps all 90 selectable mobile days and the first-day peak at width %d', width => {
+    const daily = makeAnalytics().buckets[0]!;
+    const buckets = Array.from({ length: 90 }, (_, index) => {
+      const ts = Date.UTC(2026, 9, 1 + index);
+      return { ...daily, ts, label: new Date(ts).toISOString().slice(0, 10), totalCostUsd: index ? 0 : 19 };
+    });
+    const full = mobileSpendLayout(buckets, width);
+    expect(full.peak).toBe(19);
+    const recent = mobileSpendLayout(buckets.slice(-30), width);
+    expect(recent.peak).toBe(0);
+    expect(recent.ticks[0]?.ts).toBe(buckets[60]!.ts);
+    expect(full.ticks[0]).toMatchObject({ ts: buckets[0]!.ts, label: '10-01' });
+    expect(full.ticks.at(-1)).toMatchObject({ ts: buckets[89]!.ts, label: '12-29' });
+    expect(full.barWidth).toBeGreaterThan(0);
+    expect(full.barWidth * 1.16).toBeLessThanOrEqual(full.slotWidth);
+    expect(full.step * 89 + full.slotWidth).toBeCloseTo(width, 8);
+    expect(resolveScrubSlotIndex(0, width, 90, full.gap)).toBe(0);
+    expect(resolveScrubSlotIndex(width, width, 90, full.gap)).toBe(89);
+    for (let i = 0; i < buckets.length; i++) {
+      const center = i * full.step + full.slotWidth / 2;
+      expect(resolveScrubSlotIndex(center, width, 90, full.gap)).toBe(i);
+    }
+    full.ticks.forEach((tick, i) => {
+      if (i) expect(tick.left).toBeGreaterThanOrEqual(full.ticks[i - 1]!.left + full.ticks[i - 1]!.width + 6 - 1e-8);
+    });
+  });
+
+  it('distinguishes empty chart windows, free records and unknown prices for all and solo series', () => {
+    const blank = { ...makeAnalytics(0).buckets[0]!, sessions: 0, turns: 0, totalTokens: 0, breakdown: {} };
+    const cost = (usd: number, missing?: number) => formatInsightsCurrency(usd, 'USD', missing);
+    expect(zeroUsageLabel([], 'empty', cost)).toBe('empty');
+    expect(zeroUsageLabel([blank], 'empty', cost)).toBe('empty');
+    for (const field of ['sessions', 'turns', 'totalTokens']) {
+      const free = { ...blank, [field]: 1 };
+      expect(zeroUsageLabel([blank, free], 'empty', cost)).toBe('$0.00');
+      expect(zeroUsageLabel([free, { ...free, unpricedCalls: 1 }], 'empty', cost)).toBe('—');
+    }
+    const cell = { costUsd: 0, sessions: 0, turns: 0, tokens: 1 };
+    const mixed = { ...blank, unpricedCalls: 1, breakdown: { free: cell, unknown: { ...cell, unpricedCalls: 1 } } };
+    expect(zeroUsageLabel([mixed], 'empty', cost, 'free')).toBe('$0.00');
+    expect(zeroUsageLabel([mixed], 'empty', cost, 'unknown')).toBe('—');
+    expect(zeroUsageLabel([mixed], 'empty', cost, 'missing')).toBe('empty');
+    expect(hasSpendShares({ costUsd: 0 })).toBe(false);
+    expect(hasSpendShares({ costUsd: 1, unpricedCalls: 1 })).toBe(false);
+    expect(hasSpendShares({ costUsd: 1, unpricedCalls: 0 })).toBe(true);
+    expect(formatInsightsShare(null)).toBe('—');
+    expect(formatInsightsShare(0)).toBe('0%');
+  });
+
+  it('preserves missing prices in daily totals, peak comparisons and the usage orb', () => {
+    const incomplete = { costUsd: 0, unpricedCalls: 1 };
+    const unknown = usagePeakCost([incomplete]);
+    expect(formatInsightsCurrency(unknown.costUsd, 'USD', unknown.unpricedCalls)).toBe('—');
+    const peak = usagePeakCost([{ costUsd: 10 }, incomplete, { costUsd: 4 }]);
+    expect(formatInsightsCurrency(peak.costUsd, 'USD', peak.unpricedCalls)).toBe('≥$10.00');
+    const today = makeAnalytics(0);
+    today.meta.range = 'today';
+    today.meta.startTs = new Date().setHours(0, 0, 0, 0);
+    today.summary.unpricedCalls = 1;
+    const hero = summarizeUsageHero('today-unpriced', today)!;
+    expect(formatInsightsCompactOrbCurrency(hero.costUsd, 'USD', hero.unpricedCalls)).toBe('—');
+    expect(formatInsightsCompactOrbCurrency(12, 'USD', 1)).toBe('≥$12');
+    expect(formatInsightsCompactOrbCurrency(0, 'USD', 0)).toBe('$0');
+    expect(formatInsightsCompactOrbCurrency(0.00004, 'USD', 1)).toBe('>$0');
+    expect(formatInsightsCurrency(0.00004, 'USD', 1)).toBe('>$0');
+    expect(formatInsightsCurrency(0.00004, 'USD')).toBe('<$0.0001');
+    expect(formatInsightsCurrency(0.016, 'USD', 1)).toBe('≥$0.01');
+    expect(formatInsightsCurrency(0.016, 'USD')).toBe('$0.02');
+    expect(formatInsightsCurrency(0.29, 'USD', 1)).toBe('≥$0.29');
+    expect(formatInsightsCurrency(0.016, 'CNY', 1)).toBe('≥¥0.11');
+    expect(formatInsightsCurrency(0.00999, 'USD', 1)).toBe('≥$0.0099');
+    expect(formatInsightsCurrency(112.99, 'USD', 1)).toBe('≥$112.9');
+    expect(formatInsightsCompactOrbCurrency(0.016, 'USD', 1)).toBe('>$0');
+    expect(formatInsightsCompactOrbCurrency(0.09, 'USD', 1)).toBe('>$0');
+    expect(formatInsightsCompactOrbCurrency(0.99, 'USD', 1)).toBe('≥$0.9');
+    expect(formatInsightsCompactOrbCurrency(999.9, 'USD', 1)).toBe('≥$999');
+    expect(formatInsightsCompactOrbCurrency(1999, 'USD', 1)).toBe('≥$1.9K');
+    expect(formatInsightsCompactOrbCurrency(1_999_999, 'USD', 1)).toBe('≥$1.9M');
+  });
+
   it('keeps the local-day orb amount when refreshing rolling 24h details', async () => {
     const identityKey = 'rolling-test', today = makeAnalytics(12), rolling = makeAnalytics(240);
     today.meta.range = 'today';
@@ -288,11 +430,14 @@ describe('NSH usage-insights core & Settings entry', () => {
     const data = makeAnalytics(422);
     data.meta = { ...data.meta, range: '24h', bucketGranularity: 'hour', startTs: midnight - 20 * hour, endTs: midnight + 4 * hour, generatedAt: Date.now() };
     data.buckets = Array.from({ length: 24 }, (_, i) => ({ ...data.buckets[0], ts: data.meta.startTs + i * hour, totalCostUsd: i < 20 ? 18.65 : [9, 12, 24, 4][i - 20], totalTokens: 100 }));
+    data.buckets[19].unpricedCalls = 7;
+    data.buckets[20].unpricedCalls = 1;
+    data.buckets[23].unpricedCalls = 2;
     const controller = createUsageInsightsController({ identityKey: id, current: () => true, send: async () => data });
     try {
       controller.setRange('24h');
       await controller.fetchAnalytics(true);
-      expect(readCachedUsageHeroSummary(id)).toMatchObject({ costUsd: 49, totalTokens: 400 });
+      expect(readCachedUsageHeroSummary(id)).toMatchObject({ costUsd: 49, totalTokens: 400, unpricedCalls: 3 });
       controller.setProvider('filtered');
       data.buckets[23].totalCostUsd = 0;
       await controller.fetchAnalytics(true);
@@ -458,6 +603,8 @@ describe('NSH usage-insights core & Settings entry', () => {
     expect(heroSpendBlock).not.toContain('numberOfLines: 1');
     expect(heroSpendBlock).toContain('letterSpacing: androidUsage ? 0 : -1.2');
     expect(source).toContain('testID="usage-insights-spend-plot"');
+    expect(source).toContain('const visibleBuckets = props.buckets;');
+    expect(source).toContain('mobileSpendLayout(visibleBuckets(), plot.width())');
     expect(source).toContain('...pan.panHandlers');
     expect(source).toContain('...yearPan.panHandlers');
     expect(source).toContain('panActivation={visibleBuckets().length > 0 ? { activeOffsetX: 6, failOffsetY: 10 } : undefined}');

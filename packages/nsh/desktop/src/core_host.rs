@@ -8,14 +8,28 @@ use tokio::{
 
 static INSTANCE: OnceLock<Arc<CoreHost>> = OnceLock::new();
 
+pub(crate) fn same_event_directory(requested: &str, actual: &str) -> bool {
+    requested == actual || std::path::Path::new(requested) == std::path::Path::new(actual)
+}
+
 fn publish(
     events: &tokio::sync::broadcast::Sender<(String, Arc<Value>)>,
     directory: &str,
-    payload: Value,
+    mut payload: Value,
 ) {
-    let refresh = payload["type"].as_str().is_some_and(|kind| {
-        kind.starts_with("session.execution.") || kind == "session.revert.committed"
-    });
+    let kind = payload["type"].as_str().unwrap_or_default();
+    let refresh = kind.starts_with("session.execution.") || kind == "session.revert.committed";
+    if kind.starts_with("form.") {
+        let location = &payload["properties"]["form"]["location"];
+        let directory = location["directory"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .unwrap_or(directory)
+            .to_owned();
+        payload["location"] = json!({"directory":directory});
+        let _ = events.send((directory, Arc::new(payload)));
+        return;
+    }
     let payload = Arc::new(payload);
     let _ = events.send((directory.to_owned(), payload.clone()));
     if refresh {
@@ -269,6 +283,7 @@ impl CoreHost {
             });
         }
         let session = route == "/api/rpc/gcode.goal/get"
+            || route == "/api/form"
             || route == "/api/session"
             || route.starts_with("/api/session/")
             || route.starts_with("/api/sessions/") && route.ends_with("/delivery")
@@ -966,6 +981,90 @@ mod tests {
             }
         }
         assert!(received < large_size);
+        Ok(())
+    }
+
+    async fn paired_forms(
+        host: &CoreHost,
+        port: u16,
+        token: &str,
+        sid: &str,
+        dir: &std::path::Path,
+    ) -> io::Result<()> {
+        async fn frame(socket: &mut TcpStream) -> io::Result<String> {
+            let mut bytes = Vec::new();
+            while !bytes.ends_with(b"\n\n") {
+                bytes.push(socket.read_u8().await?);
+                assert!(bytes.len() < 8192);
+            }
+            Ok(String::from_utf8(bytes).unwrap())
+        }
+        let directory = dir.to_string_lossy().replace('\\', "/");
+        let query = |name: &str| {
+            url::form_urlencoded::Serializer::new(String::new())
+                .append_pair(name, &directory)
+                .finish()
+        };
+        let project = format!("/api/form?{}", query("location[directory]"));
+        let session = format!("/api/session/{sid}/form?{}", query("directory"));
+        for path in [&project, &session] {
+            let local = host.request("GET", path, &Value::Null).await.unwrap();
+            assert_eq!(local, json!({"status":200,"body":[]}));
+            assert_eq!(
+                send(port, "GET", path, token, Value::Null).await?,
+                (200, json!([]))
+            );
+            assert_eq!(send(port, "GET", path, "", Value::Null).await?.0, 401);
+        }
+        for (method, action, body) in [
+            ("GET", "", Value::Null),
+            ("POST", "/reply", json!({"answer":{"q1":"a"}})),
+            ("POST", "/cancel", json!({})),
+        ] {
+            let path = format!("/api/session/{sid}/form/missing{action}");
+            assert_eq!(send(port, method, &path, token, body).await?.0, 404);
+        }
+        let scoped = format!("/api/event?{}", query("directory"));
+        let mut events = transfer_request(port, token, "GET", &scoped, "", &[]).await?;
+        let mut global = transfer_request(port, token, "GET", "/api/global/event", "", &[]).await?;
+        for socket in [&mut global, &mut events] {
+            assert!(frame(socket).await?.ends_with(": connected\n\n"));
+        }
+        let mut local = host.subscribe_events();
+        for (id, kind) in [
+            ("a", "form.created"),
+            ("a", "form.replied"),
+            ("b", "form.created"),
+            ("b", "form.cancelled"),
+        ] {
+            if kind == "form.replied" {
+                drop(events);
+                events = transfer_request(port, token, "GET", &scoped, "", &[]).await?;
+                assert!(frame(&mut events).await?.ends_with(": connected\n\n"));
+            }
+            let form = json!({"id":id,"sessionID":sid,"metadata":{"kind":"question"},
+                "location":{"directory":dir}});
+            publish(
+                &host.events,
+                "ignored",
+                json!({"type":kind,"properties":{"sessionID":sid,"form":form}}),
+            );
+            let (location, event) = local.try_recv().unwrap();
+            assert_eq!(location, dir.to_string_lossy());
+            assert_eq!(event["location"]["directory"], location);
+            assert_eq!(event["type"], kind);
+            for (socket, wrapped) in [(&mut events, false), (&mut global, true)] {
+                let data = frame(socket).await?;
+                let (_, body) = data.split_once("data: ").unwrap();
+                let payload: Value = serde_json::from_str(body)?;
+                if wrapped {
+                    assert_eq!(payload["directory"], location);
+                    assert_eq!(&payload["payload"], event.as_ref());
+                } else {
+                    assert_eq!(&payload, event.as_ref());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -2056,7 +2155,13 @@ mod tests {
         let (status, session) = send(port, "POST", &path, token, json!({})).await?;
         assert_eq!(status, 200);
         assert!(session["id"].is_string());
-        history_events(&host, port, token, session["id"].as_str().unwrap()).await?;
+        let sid = session["id"].as_str().unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            paired_forms(&host, port, token, sid, &dir),
+        )
+        .await??;
+        history_events(&host, port, token, sid).await?;
         let (status, search) = send(
             port,
             "GET",

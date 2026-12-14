@@ -167,7 +167,6 @@ function FormRequest(props: { item: RequestRow; scope: Scope }) {
 
 export function BlockingRequests(props: {
   chat: ReturnType<typeof createChat>;
-  /** Host automatic answering applies to local chats; remote chats keep manual answers only, as on Web. */
   onAnswerFocusChange?: (focused: boolean) => void;
 }) {
   const chat = props.chat, captured = epoch(), pending = signal(false), alive = createActive(undefined, false);
@@ -181,8 +180,8 @@ export function BlockingRequests(props: {
     finally { if (current()) pending.set(false); }
   }
   const scope: Scope = { chat, disabled, perform, onAnswerFocusChange: props.onAnswerFocusChange };
-  const questions = () => chat.forms().filter(isQuestionForm), generic = () => chat.forms().filter(item => !isQuestionForm(item));
   const itemKey = (item: Row) => `${text(item.sessionID)}:${text(item.id)}`;
+  const questions = () => chat.forms().filter(isQuestionForm), generic = () => chat.forms().filter(item => !isQuestionForm(item));
   return <If when={questions().length > 0 || generic().length > 0}>
     <View testID="blocking-requests" class={isDesktop() ? 'pb-1 gap-2' : 'px-3 pb-1 gap-3'}>
       <Each of={questions()} key={itemKey}>{item => <QuestionCard item={item} scope={scope} />}</Each>

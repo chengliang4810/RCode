@@ -61,6 +61,7 @@ impl Application {
                 Pending {
                     id,
                     input: None,
+                    source: None,
                     goal: None,
                     payload: Value::Null,
                 },

@@ -2,7 +2,6 @@ import { list, record, text, type ChatTarget, type Row } from './model';
 import { nativeAttachmentSource } from './attachment-presentation';
 import { resolveResourcePath, resourceAbsolute, resourceKind, resourcePath } from './resources-model';
 import { projectionToolOutput, projectionToolTime } from './shared/sync/session-tool-content';
-import { parseQuestionOutput } from './shared/sync/recover-pending-questions';
 import { isToolPartActive } from './shared/components/chat/message/parts/toolRenderUtils';
 import { isTaskToolName, normalizeTaskToolName, normalizeTaskSummaryEntries, prepareTaskOutputForDisplay, readTaskSessionIdFromOutput, readTaskSessionIdFromRecord, resolveTaskAgentName } from './shared/components/chat/message/parts/taskToolModel';
 import { formatShellCommandFirstLinePreview, readMetadataExitCode } from './shared/components/chat/message/parts/shellOutputModel';
@@ -13,7 +12,7 @@ export type NativeToolField = { key: string; value: string };
 export type NativeSearchFileMatch = { key: string; path: string; displayPath: string; line?: number; preview?: string };
 export type NativeSearchFileGroup = { path: string; displayPath: string; fileName: string; dirPath: string; matches: NativeSearchFileMatch[] };
 export type NativeSearchOutput = { kind: 'content' | 'files'; pattern: string; scopePath: string; rawPath: string; include: string; flags: string[]; matches: NativeSearchFileMatch[]; groups: NativeSearchFileGroup[]; fileCount: number; matchCount: number; truncated: boolean; truncationNote: string; rawOutput: string };
-export type NativeQuestionBody = { kind: 'answers'; items: { question: string; answer: string }[] } | { kind: 'questions'; items: { header: string; question: string; options: string[] }[] } | { kind: 'awaiting' };
+export type NativeQuestionBody = { kind: 'answers'; items: { question: string; answer: string }[] } | { kind: 'questions'; items: { header: string; question: string; options: string[] }[] } | { kind: 'awaiting' } | { kind: 'cancelled' };
 export type NativeMultiFileEntry = { path: string; name: string; added: number | null; removed: number | null };
 
 const set = (s: string) => new Set(s.split(' '));
@@ -161,12 +160,20 @@ export function nativeSearchOutput(details: ReturnType<typeof nativeToolDetails>
   const truncationNote = details.output.split(/\r?\n/).map(l => l.trim()).find(l => !!l && TRUNCATION_LINE.test(l)) ?? '';
   return { kind: matches.some(i => i.line !== undefined || i.preview !== undefined) ? 'content' : 'files', pattern: text(details.input.pattern).trim() || text(details.input.query).trim(), scopePath: rawPath ? shortenPath(rawPath, directory) : '', rawPath, include: text(details.input.include).trim(), flags, matches, groups, fileCount: groups.length, matchCount: matches.length, truncated: !!truncationNote, truncationNote, rawOutput: details.output };
 }
-/** Web ToolPart question-tool body: parsed Q&A, else the asked questions from input, else awaiting. Failed calls have no question body. */
 export function nativeQuestionBody(details: ReturnType<typeof nativeToolDetails>): NativeQuestionBody | null {
   if (details.name !== 'question') return null;
-  if (details.status === 'completed' && details.output) { const parsed = parseQuestionOutput(details.output); if (parsed?.length) return { kind: 'answers', items: parsed }; }
   if (details.status === 'error') return null;
   const items = list(details.input.questions).map(i => ({ header: text(i.header), question: text(i.question), options: list(i.options).map(o => text(o.label)).filter(Boolean) }));
+  if (details.status === 'completed') {
+    const result = inputFrom(details.output);
+    if (result.cancelled === true) return { kind: 'cancelled' };
+    const answers = result.answers;
+    if (Array.isArray(answers) && items.length && answers.length === items.length && answers.every(row =>
+      Array.isArray(row) && row.length && row.every(value => typeof value === 'string'))) {
+      return { kind: 'answers', items: items.map(({ question }, index) => ({ question, answer: answers[index].join(', ') })) };
+    }
+    return items.length ? { kind: 'questions', items } : null;
+  }
   return items.length ? { kind: 'questions', items } : { kind: 'awaiting' };
 }
 const displayCount = (v: number | undefined): number | null => { const n = finiteNum(v); return n !== undefined ? Math.max(0, Math.trunc(n)) : null; }, combineCount = (a: number | null, b: number | null) => a === null ? b : b === null ? a : a + b;

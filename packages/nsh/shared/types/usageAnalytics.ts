@@ -43,6 +43,7 @@ export interface UsageAnalyticsPreviousPeriod {
 }
 
 export interface UsageAnalyticsBreakdownCell {
+  unpricedCalls?: number;
   costUsd: number;
   tokens: number;
   sessions: number;
