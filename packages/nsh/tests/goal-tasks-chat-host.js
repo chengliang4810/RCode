@@ -105,6 +105,15 @@ export function createHost(options = {}, player) {
       if (options.failSpeechPrepare) return { status: 503, body: { error: 'Synthetic speech settings failure' } };
       return { status: 200, body: { dictationEnabled: false, sttProvider: 'local' } };
     }
+    if (method === 'POST' && path === '/api/session/retention/protect') {
+      if (!body || Object.keys(body).sort().join(',') !== 'ownerID,protectedIDs' ||
+        typeof body.ownerID !== 'string' || !/^retention-[a-z0-9]+-[a-z0-9]+$/.test(body.ownerID) ||
+        !Array.isArray(body.protectedIDs) || body.protectedIDs.length > 1 ||
+        body.protectedIDs.some(id => id !== 'ses_1' && !(id && id === options.createdSession?.id))) {
+        return reject('retention protection scope');
+      }
+      return ok({ ok: true });
+    }
     if (method === 'POST' && path === rpc) {
       if (JSON.stringify(body) !== JSON.stringify({ input: { sessionID: 'ses_1' } })) return reject('RPC input');
       if (options.failGoalRead) {

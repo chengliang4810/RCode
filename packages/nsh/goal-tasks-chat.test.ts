@@ -274,6 +274,15 @@ describe('production App Goal/Tasks/Changes (headless engine, not UIKit or real 
 });
 
 describe('Goal/Tasks synthetic Host contract (no NSH engine)', () => {
+  test('allows protection and release only for the current session and host', () => {
+    const host = createHost(), scope = host.call('connection.list').runtimeScope;
+    const protect = (protectedIDs: string[], expectedHost = scope, ownerID = 'retention-first-window') =>
+      host.call('runtime.request', { path: '/api/session/retention/protect', method: 'POST', expectedHost, body: { protectedIDs, ownerID } });
+    for (const ids of [['ses_1'], []]) expect(protect(ids)).toEqual({ status: 200, body: { ok: true } });
+    expect(() => protect(['ses_1'], { ...scope, lease: 'expired' })).toThrow('request scope');
+    expect(() => protect(['ses_2'])).toThrow('retention protection scope');
+    expect(() => protect(['ses_1'], scope, '')).toThrow('retention protection scope');
+  });
   test('supplies native runtime authority and only the exact read-only camera/diagnostic/import bootstrap seams', () => {
     const host = createHost(), scope = host.call('connection.list').runtimeScope;
     expect(scope).toEqual({ hostID: host.call('connection.list').selected, lease: 'synthetic-goal-tasks-lease' });

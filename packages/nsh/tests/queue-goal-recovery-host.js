@@ -3,7 +3,8 @@ import { requireInteractionScope } from './chat-interaction-fixture-scope.js';
 
 /** Isolated production-App recovery fixture. No network, model or filesystem operations. */
 export function createHost(options = {}, player) {
-  const base = createBase(), scope = base.call('connection.list').runtimeScope;
+  const firstSession = { id: '', title: 'First session fixture', directory: '/workspace/project', time: { updated: 6000 } };
+  const base = createBase({ createdSession: firstSession }), scope = base.call('connection.list').runtimeScope;
   const session = '/api/session/ses_1', query = '?directory=%2Fworkspace%2Fproject';
   const file = { uri: 'attachment://queued-fixture', name: 'queued.txt', mime: 'text/plain' };
   const wireFile = { uri: file.uri, name: file.name };
@@ -13,7 +14,6 @@ export function createHost(options = {}, player) {
     { id: 'q-steer', sessionID: 'ses_1', type: 'user', delivery: 'queue', payload: { text: 'Steer queued input' } },
   ];
   let deletes = 0, removals = 0, steers = 0, prompts = 0, promoted, chatOwner;
-  const firstSession = { id: 'ses_first', title: 'First session fixture', directory: '/workspace/project', time: { updated: 6000 } };
   let firstMessage;
   const ok = body => ({ status: 200, body });
   const receipt = () => `QUEUE_RECOVERY delete=${deletes} remove=${removals} steer=${steers} prompt=${prompts}`;
@@ -28,16 +28,21 @@ export function createHost(options = {}, player) {
     requireInteractionScope(input, scope);
     const { path, method = 'GET', body } = input;
     if (options.firstSend) {
-      if (path === '/api/session' && method === 'POST') return new Promise(resolve => setTimeout(() => resolve(ok({ data: firstSession })), 1800));
-      if ((path === '/api/session/ses_first' || path === `/api/session/ses_first${query}`) && method === 'GET') return ok({ data: firstSession });
-      if (path === `/api/session/ses_first/message${query}&limit=20&order=desc`) return ok({ data: firstMessage ? [firstMessage] : [], cursor: { next: null }, complete: true });
-      if (path.startsWith('/api/session/ses_first/message/') && method === 'GET') {
-        return firstMessage && path === `/api/session/ses_first/message/${firstMessage.id}${query}` ? ok(firstMessage) : { status: 404, body: {} };
+      if (path === '/api/session' && method === 'POST') {
+        if (firstSession.id || !/^ses_[a-zA-Z0-9]+$/.test(body?.id) || body.location?.directory !== firstSession.directory ||
+          body.model?.providerID !== 'fixture' || !body.model.id || 'agent' in body) throw new Error('Unexpected first session creation');
+        firstSession.id = body.id;
+        firstSession.model = { ...body.model };
+        return new Promise(resolve => setTimeout(() => resolve(ok({ data: firstSession })), 1800));
       }
-      if (path === `/api/session/ses_first/inbox${query}` || path === `/api/session/ses_first/form${query}`) return ok({ data: [] });
-      if (path === `/api/session/ses_first/model${query}` && method === 'POST') { firstSession.model = body.model; return ok({}); }
-      if (path === `/api/session/ses_first/agent${query}` && method === 'POST') { firstSession.agent = body.agent; return ok({}); }
-      if (path === `/api/session/ses_first/prompt${query}` && method === 'POST') {
+      const first = `/api/session/${firstSession.id}`;
+      if ((path === first || path === `${first}${query}`) && method === 'GET') return ok({ data: firstSession });
+      if (path === `${first}/message${query}&limit=20&order=desc`) return ok({ data: firstMessage ? [firstMessage] : [], cursor: { next: null }, complete: true });
+      if (path.startsWith(`${first}/message/`) && method === 'GET') {
+        return firstMessage && path === `${first}/message/${firstMessage.id}${query}` ? ok(firstMessage) : { status: 404, body: {} };
+      }
+      if (path === `${first}/inbox${query}` || path === `${first}/form${query}`) return ok({ data: [] });
+      if (path === `${first}/prompt${query}` && method === 'POST') {
         if (firstMessage || body.delivery !== 'steer') throw new Error('Unexpected first prompt dispatch');
         firstMessage = { id: body.id, type: 'user', time: { created: 6500 }, content: [{ type: 'text', text: body.text }] };
         return ok({ id: body.id, sessionID: firstSession.id, type: 'user', delivery: 'steer', payload: { text: body.text } });
