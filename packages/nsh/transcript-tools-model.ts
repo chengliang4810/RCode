@@ -92,10 +92,12 @@ const firstNonEmptyLinePreview = (source: string, maxLength = 100): string => {
   const first = source.split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? '';
   return first.length <= maxLength ? first : `${first.slice(0, Math.max(1, maxLength - 1))}…`;
 };
+export function nativeQuestionCount(d: ReturnType<typeof nativeToolDetails>): number | undefined {
+  return d.name === 'question' && Array.isArray(d.input.questions) ? d.input.questions.length : undefined;
+}
+
 /** Display-only shortening never changes the source path passed to navigation. */
 export function nativeToolDescription(d: ReturnType<typeof nativeToolDetails>, directory: string): string {
-  // Web ToolPart summary for the question tool; the wording is not localized there either.
-  if (d.name === 'question' && Array.isArray(d.input.questions)) return `Asked ${d.input.questions.length} question${d.input.questions.length !== 1 ? 's' : ''}`;
   const path = d.path || (d.files.length === 1 ? d.files[0].path : '');
   if (path) return shortenPath(path, directory);
   if (d.command) return formatShellCommandFirstLinePreview(d.command, 100);
@@ -107,7 +109,7 @@ export function nativeToolDescription(d: ReturnType<typeof nativeToolDetails>, d
 }
 /** Matches `nativeToolDescription` branches that render a file or directory path and should keep head + tail via middle ellipsis. */
 export function nativeToolDescriptionIsPath(d: ReturnType<typeof nativeToolDetails>): boolean {
-  if (d.name === 'question' && Array.isArray(d.input.questions)) return false;
+  if (nativeQuestionCount(d) !== undefined) return false;
   if (d.path || (d.files.length === 1 && d.files[0].path)) return true;
   if (d.command || d.code || d.task || SEARCH_TOOLS.has(d.name)) return false;
   return LIST_TOOLS.has(d.name) && !d.description && Boolean(text(d.input.path));

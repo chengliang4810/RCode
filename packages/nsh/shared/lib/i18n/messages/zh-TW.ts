@@ -2477,6 +2477,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.fileAttachment.image.loadManuallyCount': '載入 {count} 張圖片',
   'chat.toolPart.moreErrors': '+{count} 個更多錯誤',
   'chat.toolPart.error': '錯誤：',
+  'chat.toolPart.askedQuestion': '已提出 {count} 個問題',
+  'chat.toolPart.askedQuestions': '已提出 {count} 個問題',
   'chat.toolPart.awaitingResponse': '等待回應...',
   'chat.toolPart.noOutputProduced': '未產生輸出',
   'chat.toolPart.output': '輸出',

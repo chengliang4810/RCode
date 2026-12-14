@@ -2507,6 +2507,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.fileAttachment.image.loadManuallyCount': '이미지 {count}개 불러오기',
   'chat.toolPart.moreErrors': '+오류 {count}개 더 보기',
   'chat.toolPart.error': '오류:',
+  'chat.toolPart.askedQuestion': '질문 {count}개를 했습니다',
+  'chat.toolPart.askedQuestions': '질문 {count}개를 했습니다',
   'chat.toolPart.awaitingResponse': '응답 대기 중…',
   'chat.toolPart.noOutputProduced': '출력 없음',
   'chat.toolPart.output': '출력',

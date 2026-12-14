@@ -2467,6 +2467,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.fileAttachment.image.loadManuallyCount": "Завантажити зображення ({count})",
   "chat.toolPart.moreErrors": "+ ще помилок: {count}",
   "chat.toolPart.error": "Помилка:",
+  "chat.toolPart.askedQuestion": "Кількість поставлених запитань: {count}",
+  "chat.toolPart.askedQuestions": "Кількість поставлених запитань: {count}",
   "chat.toolPart.awaitingResponse": "Очікування відповіді...",
   "chat.toolPart.noOutputProduced": "Вивід відсутній",
   "chat.toolPart.output": "Вивід",

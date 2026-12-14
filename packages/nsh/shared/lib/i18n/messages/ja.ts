@@ -2506,6 +2506,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.fileAttachment.image.loadManuallyCount': '{count}枚の画像を読み込む',
   'chat.toolPart.moreErrors': '+{count}件のエラー',
   'chat.toolPart.error': 'エラー:',
+  'chat.toolPart.askedQuestion': '{count} 件の質問をしました',
+  'chat.toolPart.askedQuestions': '{count} 件の質問をしました',
   'chat.toolPart.awaitingResponse': '応答を待機中...',
   'chat.toolPart.noOutputProduced': '出力は生成されませんでした',
   'chat.toolPart.output': '出力',

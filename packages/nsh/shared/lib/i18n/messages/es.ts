@@ -2467,6 +2467,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.fileAttachment.image.loadManuallyCount": "Cargar {count} imágenes",
   "chat.toolPart.moreErrors": "+{count} errores más",
   "chat.toolPart.error": "Error:",
+  "chat.toolPart.askedQuestion": "{count} pregunta realizada",
+  "chat.toolPart.askedQuestions": "{count} preguntas realizadas",
   "chat.toolPart.awaitingResponse": "Esperando respuesta...",
   "chat.toolPart.noOutputProduced": "No se produjo ninguna salida",
   "chat.toolPart.output": "Salida",

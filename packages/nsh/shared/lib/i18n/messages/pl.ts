@@ -1829,6 +1829,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.fileAttachment.image.retry': 'Ponów wczytywanie obrazu',
   'chat.fileAttachment.image.loadManually': 'Wczytaj obraz',
   'chat.fileAttachment.image.loadManuallyCount': 'Wczytaj obrazy ({count})',
+  'chat.toolPart.askedQuestion': 'Liczba zadanych pytań: {count}',
+  'chat.toolPart.askedQuestions': 'Liczba zadanych pytań: {count}',
   'chat.toolPart.awaitingResponse': 'Oczekiwanie na odpowiedź...',
   'chat.toolPart.error': 'Błąd:',
   'chat.toolPart.moreErrors': '+{count} kolejnych błędów',

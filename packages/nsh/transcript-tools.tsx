@@ -6,7 +6,7 @@ import { chatPressFeedback } from './chat-haptics';
 import { t } from './i18n';
 import { record, text, type ChatTarget, type Row } from './model';
 import { app, sessionWork } from './state';
-import { CODE_EXEC_TOOLS, DIFF_FILE_TOOLS, DIRECT_FILE_TOOLS, SHELL_TOOLS, TODO_TOOLS, isFileSearchToolName, isPathToolName, isWebMarkdownToolName, nativeMultiFileEntries, nativeQuestionBody, nativeReadImagePath, nativeReadImageResult, nativeSearchOutput, nativeToolDescription, nativeToolDescriptionIsPath, nativeToolDetails, nativeToolDuration, nativeToolLineDiffTotals, type NativeQuestionBody, type NativeToolFile } from './transcript-tools-model';
+import { CODE_EXEC_TOOLS, DIFF_FILE_TOOLS, DIRECT_FILE_TOOLS, SHELL_TOOLS, TODO_TOOLS, isFileSearchToolName, isPathToolName, isWebMarkdownToolName, nativeMultiFileEntries, nativeQuestionBody, nativeQuestionCount, nativeReadImagePath, nativeReadImageResult, nativeSearchOutput, nativeToolDescription, nativeToolDescriptionIsPath, nativeToolDetails, nativeToolDuration, nativeToolLineDiffTotals, type NativeQuestionBody, type NativeToolFile } from './transcript-tools-model';
 import { toolIconSpec } from './shared/components/chat/message/parts/toolIconModel';
 import { getSkillNameFromToolPart } from './shared/components/chat/message/parts/skillToolGrouping';
 import { parseShellOutput } from './shared/components/chat/message/parts/shellOutputModel';
@@ -128,7 +128,11 @@ export function NativeToolRow(props: NativeToolRowProps) {
   const grouped = () => props.agentGroup === true && details().task, titleColor = () => grouped() ? palette()?.description : palette()?.title, descriptionColor = () => grouped() ? palette()?.title : palette()?.description;
   const icon = () => toolIconSpec(details().name), skillName = computed(() => details().name === 'skill' ? getSkillNameFromToolPart(props.tool) : null), hasSkillOutput = () => details().name === 'skill' && details().status === 'completed' && !!details().output.trim();
   const filePath = () => { const d = details(); return d.name === 'skill' || isTodo() ? '' : d.path || (d.files.length === 1 ? d.files[0].path : ''); };
-  const descriptionText = () => skillName() || nativeToolDescription(details(), props.target.directory);
+  const descriptionText = () => {
+    const count = nativeQuestionCount(details());
+    if (count !== undefined) return t(count === 1 ? 'chat.toolPart.askedQuestion' : 'chat.toolPart.askedQuestions', { count });
+    return skillName() || nativeToolDescription(details(), props.target.directory);
+  };
   const descriptionIsPath = () => !skillName() && nativeToolDescriptionIsPath(details());
   const totals = computed(() => nativeToolLineDiffTotals(props.tool, details().name));
   const directFile = () => {

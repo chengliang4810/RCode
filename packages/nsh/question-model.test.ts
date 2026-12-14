@@ -3,7 +3,7 @@ import {
   EMPTY_QUESTION_DRAFT, SUMMARY_TAB, answerDisplay, buildAnswers, isQuestionForm, isQuestionRequestNotFound,
   nextUnansweredIndex, optionTitle, questionAction, questionFromForm, questionTabs, selectCustom, setCustomText, toggleOption, unansweredIndexes,
 } from './question-model';
-import { nativeQuestionBody, nativeToolDescription, nativeToolDetails } from './transcript-tools-model';
+import { nativeQuestionBody, nativeQuestionCount, nativeToolDetails } from './transcript-tools-model';
 
 const form = {
   id: 'frm_1', sessionID: 'ses_1', title: 'Pick', metadata: { kind: 'question', tool: { messageID: 'msg_1', id: 'call_1' } },
@@ -98,7 +98,9 @@ describe('question tool transcript row', () => {
   const input = { questions: [{ header: 'Platform', question: 'Which platform?', options: [{ label: 'iOS' }, { label: 'Android' }] }] };
   it('summarizes, lists asked questions, and parses answers', () => {
     const asking = nativeToolDetails(tool({ status: 'running', input }));
-    expect(nativeToolDescription(asking, '/repo')).toBe('Asked 1 question');
+    expect(nativeQuestionCount(asking)).toBe(1);
+    expect(nativeQuestionCount(nativeToolDetails(tool({ status: 'completed', input: { questions: [...input.questions, ...input.questions] } })))).toBe(2);
+    expect(nativeQuestionCount(nativeToolDetails(tool({ status: 'pending', input: {} })))).toBeUndefined();
     expect(nativeQuestionBody(asking)).toEqual({ kind: 'questions', items: [{ header: 'Platform', question: 'Which platform?', options: ['iOS', 'Android'] }] });
     const answered = nativeToolDetails(tool({ status: 'completed', input, output: JSON.stringify({ answers: [['iOS', 'Android']] }) }));
     expect(nativeQuestionBody(answered)).toEqual({ kind: 'answers', items: [{ question: 'Which platform?', answer: 'iOS, Android' }] });

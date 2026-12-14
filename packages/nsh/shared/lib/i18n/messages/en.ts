@@ -2508,6 +2508,8 @@ export const dict = {
   'chat.fileAttachment.image.loadManuallyCount': 'Load {count} images',
   'chat.toolPart.moreErrors': '+{count} more errors',
   'chat.toolPart.error': 'Error:',
+  'chat.toolPart.askedQuestion': 'Asked {count} question',
+  'chat.toolPart.askedQuestions': 'Asked {count} questions',
   'chat.toolPart.awaitingResponse': 'Awaiting response...',
   'chat.toolPart.noOutputProduced': 'No output produced',
   'chat.toolPart.output': 'Output',
