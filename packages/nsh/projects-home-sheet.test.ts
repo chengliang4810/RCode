@@ -16,7 +16,7 @@ function mount(kind: 'edit' | 'directory' | 'worktrees' | 'new-worktree') {
   const props = { intent: kind === 'directory' ? { kind } : { kind, project }, active: true, onReplace: vi.fn(), onClosed: vi.fn(), navigation: { onNewSession: vi.fn(), onOpenChat: vi.fn(), onOpenFiles: vi.fn(), onOpenChanges: vi.fn(), onWorktreeCreated: vi.fn() } };
   const source = ts.createSourceFile('projects-home-sheet.tsx', readFileSync(path.join(root, 'projects-home-sheet.tsx'), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const declaration = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'ProjectsHomeSheet')!.getText(source).replace(/^export /, '');
-  const context = vm.createContext({ props, signal: <T>(initial: T) => { const value = signal(initial); signals.push(value); return value; }, effect: (work: () => void) => work(), untracked: (work: () => void) => work(), epoch: () => generation, app: { connection: () => ({ id: 'host' }) }, t: (key: string) => key,
+  const context = vm.createContext({ props, platform: { os: 'ios' }, signal: <T>(initial: T) => { const value = signal(initial); signals.push(value); return value; }, effect: (work: () => void) => work(), untracked: (work: () => void) => work(), epoch: () => generation, app: { connection: () => ({ id: 'host' }) }, t: (key: string) => key,
     React: { createElement(type: any, values: Record<string, unknown>, ...children: unknown[]) {
       const attributes = { ...values, children: children.length === 1 ? children[0] : children };
       if (typeof type === 'function') return type(attributes);

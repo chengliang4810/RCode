@@ -8,7 +8,7 @@ import { query } from './runtime';
 import { t } from './i18n';
 import type { PageOperation } from './page-operations';
 
-type FieldErrors = { branch: string; folder: string; request: string };
+type FieldErrors = { pathTooLong?: boolean; branch: string; folder: string; request: string };
 const emptyErrors = (): FieldErrors => ({ branch: '', folder: '', request: '' });
 export class WorktreePathError extends Error {
   constructor() { super(t('session.newWorktree.error.worktreePathTooLong')); }
@@ -98,7 +98,7 @@ export function createWorktreeForm(options: { directory: string; hostKey: string
     const serial = ++rev; untracked(() => { queued = undefined; validating.set(false); if (!created && !busy) errors.set(emptyErrors()); });
     if (!on || !loaded || busy || created) return;
     if (rejectedPath && rejectedPath.folder === snap.folder && rejectedPath.mode === snap.mode && rejectedPath.attempt === attempt) {
-      errors.set({ ...emptyErrors(), folder: t('session.newWorktree.error.worktreePathTooLong') });
+      errors.set({ ...emptyErrors(), pathTooLong: true, folder: t('session.newWorktree.error.worktreePathTooLong') });
       return;
     }
     rejectedPath = undefined;
@@ -118,8 +118,10 @@ export function createWorktreeForm(options: { directory: string; hostKey: string
         if (res.ok === false) {
           for (const item of res.errors as unknown[]) {
             const issue = record(item), code = text(issue.code), message = text(issue.message);
-            if (code === 'worktree_path_too_long') result.folder = t('session.newWorktree.error.worktreePathTooLong');
-            else if (code === 'worktree_exists') result.folder ||= message;
+            if (code === 'worktree_path_too_long') {
+              result.pathTooLong = true;
+              result.folder = t('session.newWorktree.error.worktreePathTooLong');
+            } else if (code === 'worktree_exists') result.folder ||= message;
             else if (code.startsWith('branch_')) result.branch ||= message;
             else result.request ||= message;
           }
@@ -142,7 +144,7 @@ export function createWorktreeForm(options: { directory: string; hostKey: string
       if (!active() || !op.current()) return;
       if (f instanceof WorktreePathError) {
         rejectedPath = submitted;
-        errors.set({ ...emptyErrors(), folder: f.message });
+        errors.set({ ...emptyErrors(), pathTooLong: true, folder: f.message });
       } else errors.set({ ...emptyErrors(), request: msg(f) });
     } finally { if (active() && op.current()) submitting.set(false); }
   }

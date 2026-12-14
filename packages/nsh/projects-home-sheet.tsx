@@ -1,5 +1,6 @@
-import { effect, signal, Text, untracked, View } from 'nsh';
+import { effect, platform, signal, Text, untracked, View } from 'nsh';
 import { Button, createNavStack, NavStack } from 'nsh/base';
+import { createModelPickerSheet } from './model-picker-presentation';
 import { NativeSheet } from './native-sheet';
 import { Icon } from './Icon';
 import { t } from './i18n';
@@ -27,7 +28,9 @@ export function ProjectsHomeSheet(props: {
   const requestClose = () => guard().blocked ? guard().back() : close();
   const replace = (intent: ProjectHomeSheetIntent) => { if (current() && open() && !guard().blocked) { guard.set({ blocked: false, back: () => {} }); props.onReplace(intent); } };
   const isNew = () => props.intent.kind === 'new-worktree', title = () => t(titleKeys[props.intent.kind]), s = () => nativeDensity().scale;
+  const worktreeSheet = platform.os === 'android' ? createModelPickerSheet(requestClose, true) : undefined;
   return <NativeSheet testID="projects-home-options-sheet" open={open()} detents={isNew() ? [.72, .98] : [.98]} viewportDetents={isNew()} popupStyle={isNew() ? { paddingTop: 32 * s() } : undefined}
+    footer={worktreeSheet && isNew() ? <Each of={worktreeSheet.footer() ? [worktreeSheet.footer()!] : []}>{entry => entry().render()}</Each> : undefined} footerClass="bg-background"
     closeOnSwipe={!guard().blocked} closeOnBackdropPress={!guard().blocked} closeOnEscape={!guard().blocked}
     onOpenChange={e => { if (!e.open && !guard().blocked) close(); }} onClose={() => { const next = afterClose; afterClose = undefined; props.onClosed(); if (current()) next?.(); }} popupClass="bg-background">
     <If when={props.intent.kind === 'edit'} else={() => <View class="flex-row items-center" style={isNew() ? { paddingHorizontal: 16 * s(), paddingBottom: 8 * s(), minHeight: 40, gap: 8 * s() } : { paddingHorizontal: 20 * s(), paddingBottom: 12 * s(), gap: 12 * s() }}>
@@ -40,7 +43,7 @@ export function ProjectsHomeSheet(props: {
       return <NavStack state={nav} class="flex-1">{() => target.kind === 'directory'
         ? <ProjectDirectoryPage headerVisible={false} onPendingChange={blocked => onNav({ blocked, back: () => {} })}
           onAdded={(project, opts) => { if (opts.openDraft && props.intent === target && current()) close(() => props.navigation.onNewSession?.(project)); }} />
-        : <ProjectDetail {...props.navigation} project={target.project} initialCreateWorktree={target.kind === 'new-worktree'} sheet onSheetClose={() => close()} onPendingChange={blocked => onNav({ blocked, back: () => {} })}
+        : <ProjectDetail {...props.navigation} project={target.project} initialCreateWorktree={target.kind === 'new-worktree'} worktreeSheet={target.kind === 'new-worktree' ? worktreeSheet : undefined} sheet onSheetClose={() => close()} onPendingChange={blocked => onNav({ blocked, back: () => {} })}
           onEditProject={project => replace({ kind: 'edit', project })} onOpenChat={v => close(() => props.navigation.onOpenChat(v))}
           onOpenFiles={dir => close(() => props.navigation.onOpenFiles(dir))} onOpenChanges={dir => close(() => props.navigation.onOpenChanges(dir))}
           onNewSession={project => close(() => props.navigation.onNewSession?.(project))} onWorktreeCreated={(p, dir) => close(() => props.navigation.onWorktreeCreated?.(p, dir))} />}</NavStack>;

@@ -34,6 +34,7 @@ import { nativeAppearance, nativeChatTextStyle, nativeDensity } from './appearan
 import { createOuterHeaderCollapse, OuterHeader, OuterHeaderAction, OuterHeaderAddMenu, outerHeaderOverlap } from './outer-header';
 import { outerHeaderContentTop } from './outer-header-core';
 import { nativeProjectHomeSummaries } from './projects-summary';
+import type { ModelPickerSheet } from './model-picker-presentation';
 import { NativeWorktreeFields } from './projects-worktree-fields';
 import { buildProjectMenuItems, buildSessionMenuItems, type MobileMenuItem } from './shared/mobile/sessionMenuModel';
 import { createWorktreeForm, requestWorktree, WorktreePathError } from './projects-worktree-form';
@@ -58,7 +59,7 @@ export interface ProjectsNavigation {
 }
 /** `visible`: on screen or revealable (covered by a pushed route); `active`: the interactive top page. */
 export type ProjectsHomeProps = ProjectsNavigation & { topInset?: number; bottomInset?: number; visible?: boolean };
-export type ProjectDetailProps = Omit<ProjectsNavigation, 'onOpenProject' | 'onAddProject'> & { project: Project; initialCreateWorktree?: boolean; sheet?: boolean; onSheetClose?: () => void; onPendingChange?: (pending: boolean) => void; onOrderGesture?: (phase: ProjectsOrderGesturePhase) => void };
+export type ProjectDetailProps = Omit<ProjectsNavigation, 'onOpenProject' | 'onAddProject'> & { project: Project; initialCreateWorktree?: boolean; worktreeSheet?: ModelPickerSheet; sheet?: boolean; onSheetClose?: () => void; onPendingChange?: (pending: boolean) => void; onOrderGesture?: (phase: ProjectsOrderGesturePhase) => void };
 function taskRunStartedAt(session: { metadata?: unknown }): number | null {
   const status = record(record(record(session.metadata).gcode).sessionStatus);
   const time = status.changedAt;
@@ -1634,7 +1635,7 @@ export function ProjectDetail(props: ProjectDetailProps) {
     catch (f) { if (controller.current() && started === epoch()) controller.error.set(String(f)); } finally { if (controller.current() && started === epoch()) sessionPending.set(false); }
   }
   const closeCreation = () => { if (!worktreePending()) { if (props.sheet && props.initialCreateWorktree) props.onSheetClose?.(); else creating.set(false); } };
-  const creationForm = () => <NativeWorktreeFields form={form} pending={worktreePending} error={controller.error} title={!props.sheet || !props.initialCreateWorktree} fieldClass={field} quietClass={quiet} actionClass={action} onClose={closeCreation} onSubmit={() => { void form.submit(() => controller.createWorktree(props.project, form.selectedBranch(), form.selectedFolder(), form.source(), form.mode())).then(p => { if (p && controller.current()) { if (!props.sheet) creating.set(false); select(p); props.onWorktreeCreated?.(props.project, p); } }); }} />;
+  const creationForm = () => <NativeWorktreeFields sheet={props.worktreeSheet} form={form} pending={worktreePending} error={controller.error} title={!props.sheet || !props.initialCreateWorktree} fieldClass={field} quietClass={quiet} actionClass={action} onClose={closeCreation} onSubmit={() => { void form.submit(() => controller.createWorktree(props.project, form.selectedBranch(), form.selectedFolder(), form.source(), form.mode())).then(p => { if (p && controller.current()) { if (!props.sheet) creating.set(false); select(p); props.onWorktreeCreated?.(props.project, p); } }); }} />;
   return <NavPage title={props.project.name} popOnSwipe={!scroll.dragging()} headerVisible={!props.sheet} overlayContent={!props.sheet} headerBackTitle="" class="flex-1 bg-background" headerRight={<Button class={navigationIconActionClass()} accessibilityLabel={t('mobile.sessions.newSessionAria')} disabled={sessionPending()} onPress={() => { void create(); }}><Icon name="add" /></Button>}>
     <If when={!props.sheet || !creating()}><Scroll ref={scroll.ref} scrollsToTop={props.active !== false} onScroll={scroll.onScroll} onTouchStartCapture={scroll.onTouchStartCapture} onScrollDragStart={scroll.onScrollDragStart} scrollEventThrottle={16} scrollable={!scroll.dragging()} class="flex-1" refreshing={controller.loading()} onRefresh={() => { void controller.refresh(); void controller.loadDirectory(directory(), true); void controller.loadWorktrees(props.project); }}>
       <View ref={scroll.contentRef} onLayout={scroll.onContentLayout} class="p-4 gap-4" style={androidNavigationHeaderTopInset() > 0 ? { ...nativeDensity().pages.projectDetail, paddingTop: nativeDensity().pages.projectDetail.padding + androidNavigationHeaderTopInset() } : nativeDensity().pages.projectDetail}>

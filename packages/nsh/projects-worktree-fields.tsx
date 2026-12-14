@@ -37,7 +37,7 @@ export function NativeWorktreeFields(props: {
         </View>
         <If when={mode() === 'new'}><View style={formLayout().group}>{branchPicker('source')}<If when={!!source()}><Text testID="projects-worktree-source-hint" class="text-muted-foreground" style={hintStyle()}>{t('session.newWorktree.newBranchFromSource', { source: source() })}</Text></If></View></If>
         <If when={form.errors().request}><Text testID="projects-worktree-validation-error" class="text-destructive" style={labelStyle()}>{form.errors().request}</Text></If>
-        <If when={form.errors().branch || form.errors().folder || form.errors().request}><Button testID="projects-worktree-validation-retry" class={quiet} style={formLayout().control} disabled={worktreePending()} onPress={form.retryValidation}><Text class="text-foreground" style={labelStyle()}>{t('layout.browserProvider.retry')}</Text></Button></If>
+        <If when={!form.errors().pathTooLong && (form.errors().branch || form.errors().folder || form.errors().request)}><Button testID="projects-worktree-validation-retry" class={quiet} style={formLayout().control} disabled={worktreePending()} onPress={form.retryValidation}><Text class="text-foreground" style={labelStyle()}>{t('layout.browserProvider.retry')}</Text></Button></If>
         <If when={props.error()}><Text class="text-destructive" style={labelStyle()}>{props.error()}</Text></If>
       </View>
     </Scroll>

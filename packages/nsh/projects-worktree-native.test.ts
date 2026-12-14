@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -60,6 +61,8 @@ test('path length failures stay on the directory field at preview and submit unt
     'await app.waitFor("id:projects-worktree-folder-error");',
     'await app.waitFor("text:The worktree path is too long. Shorten the worktree name or the data directory path.");',
     'expect(app.texts().join(" ")).not.toContain("Host path diagnostic");',
+    'expect(app.shows("id:projects-worktree-validation-retry")).toBe(false);',
+    'expect(app.shows("id:projects-worktree-validation-error")).toBe(false);',
     'expect(app.enabled("id:projects-worktree-create")).toBe(false);',
     'expect(app.value("id:projects-worktree-branch")).toBe(branch);',
   ];
@@ -162,4 +165,63 @@ test('first-load branch failure remains unknown until explicit recovery, rather 
     'await app.press("id:owner-branches-normal"); await app.waitFor("text:branch mode:normal");',
     'await app.press("id:owner-context-retry"); await app.waitFor("text:branch count:3"); await app.waitFor("text:source:main");',
   ]);
+}, 60000);
+
+
+test('Android homepage worktree sheet keeps existing actions visible with and without the keyboard', () => {
+  const root = path.dirname(fileURLToPath(import.meta.url));
+  withProjectsNativeFixture(root, 'worktree-sheet', (fixture: { directory: string; entry: string; host: string }) => {
+    writeFileSync(path.join(fixture.directory, fixture.entry), `
+import { mount, View } from "nsh";
+import { ProjectsHomeSheet } from ${JSON.stringify(path.join(fixture.directory, 'projects-home-sheet'))};
+import { projectsFixtureAdmission } from ${JSON.stringify(path.join(fixture.directory, 'tests/projects-fixture-admission'))};
+import { language } from ${JSON.stringify(path.join(fixture.directory, 'i18n'))};
+const noop = () => {};
+function Fixture() {
+  language.set("en");
+  const admission = projectsFixtureAdmission();
+  const intent = { kind: "new-worktree", project: { id: "fixture", name: "Fixture", path: "/repo" } } as const;
+  return <View class="flex-1"><If when={admission.ready()}><ProjectsHomeSheet intent={intent} onReplace={noop} onClosed={noop} navigation={{ onOpenChat: noop, onOpenProject: noop, onOpenFiles: noop, onOpenChanges: noop, onAddProject: noop, onEditProject: noop }} /></If></View>;
+}
+mount(Fixture);`);
+    const driver = 'sheet.test.tsx';
+    writeFileSync(path.join(fixture.directory, driver), `
+import { expect, open, test } from "nsh/test";
+test("Android worktree sheet", async () => {
+  const app = await open("App.tsx", { platform: "android" });
+  try {
+    const folder = "id:projects-worktree-folder", create = "id:projects-worktree-create";
+    await app.setViewport(432, 864);
+    await app.waitFor(folder);
+    const check = async (height, keyboard) => {
+      await app.setViewport(432, height);
+      await app.setKeyboardHeight(keyboard);
+      await app.wait(350);
+      for (const target of [create, "id:projects-worktree-cancel"]) {
+        const bounds = app.layout(target);
+        expect(bounds.height).toBeGreaterThan(0);
+        expect(bounds.y).toBeGreaterThan(0);
+        expect(bounds.y + bounds.height).toBeLessThanOrEqual(height - keyboard + 1);
+      }
+    };
+    await check(864, 0);
+    await app.clear(folder); await app.type(folder, "long-preview");
+    await app.waitFor("id:projects-worktree-folder-error");
+    expect(app.shows("id:projects-worktree-validation-retry")).toBe(false);
+    expect(app.enabled(create)).toBe(false);
+    await check(864, 280);
+    await app.clear(folder); await app.type(folder, "short");
+    await app.waitUntil(() => app.enabled(create));
+    await check(864, 0);
+    await check(680, 0);
+    await check(680, 230);
+    await check(680, 0);
+    expect(app.value(folder)).toBe("short");
+    expect(app.enabled(create)).toBe(true);
+  } finally { app.dispose(); }
+});`);
+    const result = spawnSync(process.env.NSH_BIN || 'nsh', ['test', driver, '--web-host', fixture.host], { cwd: fixture.directory, encoding: 'utf8', timeout: 45000 });
+    expect(result.error, result.stdout + result.stderr).toBeUndefined();
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+  });
 }, 60000);
