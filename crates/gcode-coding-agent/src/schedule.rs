@@ -22,7 +22,8 @@ pub(super) fn definition() -> Tool {
                 "schedule":{
                     "type":"object","additionalProperties":false,"required":["kind","timezone"],
                     "properties":{
-                        "kind":{"type":"string","enum":["daily","weekly","once","cron"]},
+                        "kind":{"type":"string","enum":["daily","weekly","once","cron","interval"]},
+                        "seconds":{"type":"integer","minimum":60,"maximum":31622400,"description":"Required for interval. Fixed delay in seconds, from 60 seconds to 366 days."},
                         "timezone":{"type":"string","description":"IANA time zone, e.g. Asia/Shanghai"},
                         "times":{"type":"array","items":{"type":"string"},"description":"Daily and weekly local times in HH:mm"},
                         "weekdays":{"type":"array","items":{"type":"integer","minimum":0,"maximum":6},"description":"Weekly, Sunday=0"},

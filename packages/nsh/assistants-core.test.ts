@@ -145,6 +145,19 @@ describe('native assistant contracts', () => {
     expect(result.incomplete).toBe(false);
     expect(result.tasks.map(entry => [entry.projectId, record(entry.task).id])).toEqual([['', 'g']]);
   });
+  it('accepts only whole second intervals from one minute through 366 days without hiding valid siblings', () => {
+    const item = (seconds: unknown) => ({ projectID: 'p', task: {
+      id: String(seconds), name: 'Interval', enabled: true,
+      schedule: { kind: 'interval', seconds }, execution: { kind: 'script', source: 'return 1' },
+    } });
+    const valid = [60, 31_622_400].map(item);
+    expect(assistantScheduledTasks({ tasks: valid }).incomplete).toBe(false);
+    for (const seconds of [undefined, null, 59, 60.5, '61', 31_622_401]) {
+      const result = assistantScheduledTasks({ tasks: [...valid, item(seconds)] });
+      expect(result.incomplete).toBe(true);
+      expect(result.tasks.map(row => record(row.task).id)).toEqual(['60', '31622400']);
+    }
+  });
   it('keeps previous linked tasks during unresolved partial results, but successful empty clears them', () => {
     const previous = [{ projectId: 'p', task: { id: 'old', name: 'Old', enabled: true } }];
     expect(assistantScheduledTasks({ tasks: [{ projectID: 'p', taskID: 'old', task: null }] }, previous)).toEqual({ tasks: previous, incomplete: true });

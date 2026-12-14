@@ -5,7 +5,7 @@ export function createHost() {
   const scope = settingsEngineFixtureScope('fixture-settings');
   const bot = { id: 'bot/a', name: 'Configuration Bot', revision: 2, defaultPrompt: 'Fixture prompt', providerID: 'fixture', modelID: 'native-model', workspacePath: null, effectiveWorkspacePath: '/workspace/project', managedWorkspacePath: '/workspace/project', pinnedAt: null };
   const other = { ...bot, id: 'bot/b', name: 'Another bot with a long display name that exceeds the width of the settings row' };
-  const task = { id: 'daily', name: 'Linked native schedule', enabled: true, schedule: { kind: 'daily', times: ['09:00'], timezone: 'UTC' }, execution: { prompt: 'Fixture linked schedule prompt', providerID: 'fixture', modelID: 'native-model' }, state: {} };
+  const task = { id: 'daily', name: 'Linked native schedule', enabled: true, schedule: { kind: 'interval', seconds: 90, timezone: 'UTC' }, execution: { prompt: 'Fixture linked schedule prompt', providerID: 'fixture', modelID: 'native-model' }, state: {} };
   let snapshotAttempts = 0, clearAttempts = 0, requests = 0, auditReads = 0, contactReads = 0;
   let resetScenario = 'ack', contactGeneration = 1, contactRevision = 3;
   return { call(name, input) {
@@ -27,7 +27,7 @@ export function createHost() {
     requests++;
     if (path === '/api/gcode/assistants/capability') { route.expect('GET'); return ok({ supported: true, enabled: true }); }
     if (path === '/api/gcode/assistants/snapshot') { route.expect('GET'); return ++snapshotAttempts === 1 ? { status: 503, body: { message: 'fixture_catalog_offline' } } : ok({ enabled: true, revision: 3, assistants: [bot, other] }); }
-    if (path === '/api/gcode/assistants/bot%2Fa/scheduled-tasks') { route.expect('GET'); return ok({ tasks: [{ projectID: 'project', taskID: task.id, task }, { projectID: 'project', taskID: 'unresolved', task: null }], complete: false }); }
+    if (path === '/api/gcode/assistants/bot%2Fa/scheduled-tasks') { route.expect('GET'); return ok({ tasks: [{ projectID: 'project', taskID: task.id, task }, { projectID: 'project', taskID: 'invalid', task: { ...task, id: 'invalid', name: 'Invalid interval', schedule: { kind: 'interval', seconds: 59 } } }], complete: false }); }
     if (path === '/api/gcode/scheduled-tasks') { route.expect('GET'); return ok({ tasks: [{ projectId: 'project', task }], failedProjectIds: [] }); }
     if (path === '/api/gcode/scheduled-task-runs?limit=20&projectId=project&taskId=daily') { route.expect('GET', ['limit', 'projectId', 'taskId']); return ok({ runs: [], complete: true, nextCursor: null }); }
     if (path === '/api/config/catalog/providers' || path === '/api/config/catalog/providers?directory=%2Fworkspace%2Fproject') { route.expect('GET', ['directory']); return ok({ schemaVersion: 1, providers: [{ id: 'fixture', name: 'Fixture', models: { 'native-model': { id: 'native-model', name: 'Native model' } } }] }); }

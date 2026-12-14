@@ -106,9 +106,13 @@ export function assistantScheduledTasks(page: Row, previous: Row[] = []) {
   if (!Array.isArray(page.tasks)) throw new Error('invalid_response');
   const rows: Row[] = list(page.tasks).map(e => ({ ...e, projectId: typeof e.projectID === 'string' ? e.projectID : e.projectId }));
   const valid = rows.filter(e => {
-    const task = record(e.task), exec = record(task.execution);
+    const task = record(e.task), exec = record(task.execution), schedule = record(task.schedule);
+    if (schedule.kind === 'interval') {
+      const seconds = schedule.seconds;
+      if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 60 || seconds > 366 * 86400) return false;
+    } else if (!['daily', 'weekly', 'once', 'cron'].includes(text(schedule.kind))) return false;
     // projectId '' identifies a global script task.
-    return typeof e.projectId === 'string' && !!text(task.id) && typeof task.name === 'string' && typeof task.enabled === 'boolean' && ['daily', 'weekly', 'once', 'cron', 'interval'].includes(text(record(task.schedule).kind)) && (exec.kind === 'script' ? typeof exec.source === 'string' : ['prompt', 'providerID', 'modelID'].every(k => typeof exec[k] === 'string'));
+    return typeof e.projectId === 'string' && !!text(task.id) && typeof task.name === 'string' && typeof task.enabled === 'boolean' && (exec.kind === 'script' ? typeof exec.source === 'string' : ['prompt', 'providerID', 'modelID'].every(k => typeof exec[k] === 'string'));
   });
   const incomplete = valid.length !== rows.length, idOf = (e: Row) => pairKey(e.projectId, record(e.task).id), known = new Set(valid.map(idOf));
   const tasks = [...valid, ...(incomplete ? previous.filter(e => !known.has(idOf(e))) : [])].sort((l, r) => {

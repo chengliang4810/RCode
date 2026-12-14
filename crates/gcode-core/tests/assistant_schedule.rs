@@ -41,6 +41,19 @@ async fn schedule(
     let result = tokio::task::spawn_blocking(move || -> io::Result<String> {
         let (stream, req) = receive(&socket)?;
         assert!(offers_schedule(&req));
+        let tool = req["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["function"]["name"] == "schedule_task")
+            .unwrap();
+        let fields = &tool["function"]["parameters"]["properties"]["schedule"]["properties"];
+        assert!(fields["kind"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("interval")));
+        assert_eq!(fields["seconds"]["minimum"], 60);
+        assert_eq!(fields["seconds"]["maximum"], 366 * 86400);
         respond(
             stream,
             json!({"tool_calls":[{"index":0,"id":call,"type":"function",
@@ -183,5 +196,50 @@ async fn ordinary_coding_request_has_no_assistant_scheduler() -> io::Result<()> 
         timeout(Duration::from_secs(5), rx.recv()).await?,
         Some((None, false))
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn interval_schedule_roundtrips_and_pauses_without_resetting_its_cadence() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    app.settings("PATCH", &json!({"projects":[{"id":"p","path":dir.0}]}))?;
+    let app = Arc::new(app);
+    let bot = app
+        .assistant(
+            "POST",
+            "/api/gcode/assistants",
+            &json!({"name":"巡检","providerID":"connection","modelID":"vendor/model"}),
+            |_, _| {},
+        )
+        .await
+        .unwrap()?;
+    let owner = bot["id"].as_str().unwrap();
+    let create = json!({"action":"create","projectID":"p","name":"巡检","prompt":"检查","schedule":{"kind":"interval","seconds":60,"timezone":"UTC"}});
+    let result: Value =
+        serde_json::from_str(&schedule(&app, &listener, owner, "interval", create, true).await?)?;
+    let task = &result["taskID"];
+    assert_eq!(result["task"]["schedule"]["seconds"], 60);
+    assert!(result["task"]["state"]["nextRunAt"].is_number());
+    let mut update = json!({"action":"update","projectID":"p","taskID":task,"schedule":{"kind":"interval","seconds":366*86400,"timezone":"UTC"}});
+    let changed: Value = serde_json::from_str(
+        &schedule(&app, &listener, owner, "cadence", update.clone(), true).await?,
+    )?;
+    assert_eq!(changed["task"]["schedule"], update["schedule"]);
+    for bad in [json!(59), json!(366 * 86400 + 1), json!(61.5), Value::Null] {
+        update["schedule"]["seconds"] = bad;
+        assert!(app.assistant_schedule(owner, &update).is_err());
+    }
+    let pause = json!({"action":"update","projectID":"p","taskID":task,"enabled":false});
+    let paused: Value =
+        serde_json::from_str(&schedule(&app, &listener, owner, "pause", pause, true).await?)?;
+    assert_eq!(paused["task"]["enabled"], false);
+    assert!(paused["task"]["state"]["nextRunAt"].is_null());
+    drop(app);
+    let reopened = Application::open(&dir.0)?;
+    let saved = reopened.assistant_schedule(owner, &json!({"action":"list"}))?;
+    let row = &saved["tasks"][0]["task"];
+    assert_eq!(row["enabled"], false);
+    assert_eq!(row["schedule"], changed["task"]["schedule"]);
+    assert_eq!(row["execution"], result["task"]["execution"]);
     Ok(())
 }

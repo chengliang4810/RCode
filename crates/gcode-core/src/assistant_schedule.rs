@@ -56,7 +56,7 @@ fn patch(row: &mut Value, args: &Value) -> Result<()> {
     }
     if !matches!(
         text(&row["schedule"], "kind"),
-        "daily" | "weekly" | "once" | "cron"
+        "daily" | "weekly" | "once" | "cron" | "interval"
     ) || text(&row["schedule"], "timezone").trim().is_empty()
         || text(row, "name").trim().is_empty()
     {
