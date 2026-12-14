@@ -14,6 +14,14 @@ const form = {
 };
 
 describe('question form projection', () => {
+  it('keeps restricted questions limited to listed answers', () => {
+    const { questions } = questionFromForm({ ...form, fields: [{ ...form.fields[0], type: 'select', custom: false }] })!;
+    expect(questions[0].custom).toBe(false);
+    const draft = setCustomText(selectCustom(EMPTY_QUESTION_DRAFT, 0), 0, 'other');
+    expect(unansweredIndexes(questions, draft)).toEqual([0]);
+    expect(buildAnswers(questions, draft)).toEqual([[]]);
+    expect(buildAnswers(questions, toggleOption(draft, 0, 'iOS', false))).toEqual([['iOS']]);
+  });
   it('turns only question-tool forms into question requests', () => {
     expect(isQuestionForm({ metadata: { kind: 'form' } })).toBe(false);
     expect(questionFromForm({ ...form, metadata: {} })).toBeNull();

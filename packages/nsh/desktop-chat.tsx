@@ -4171,18 +4171,7 @@ export function DesktopChat(props: DesktopChatProps) {
                           </SessionReplyMotionTail>
                         </If>
                         <View style={{ paddingTop: 8 }}>
-                          <BlockingRequests
-                            chat={chat}
-                            delegation={session}
-                            onNotice={m => {
-                              if (current() && viewActive()) {
-                                showActionToast(
-                                  m.title,
-                                  m.kind === 'error' ? 'error' : m.kind === 'success' ? 'success' : 'info',
-                                );
-                              }
-                            }}
-                          />
+                          <BlockingRequests chat={chat} />
                         </View>
                         <View
                           testID="desktop-transcript-composer-inset"

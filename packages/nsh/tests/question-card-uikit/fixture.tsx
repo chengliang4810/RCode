@@ -35,8 +35,6 @@ function Fixture() {
       dismissQuestion: async (id: string) => { log.set(`${id} dismissed`); },
     },
     disabled: () => pending(),
-    // No Host is connected here: the countdown starts at mount and a pause request fails, which shows the retry strip.
-    delegation: true,
     perform: async (work: () => Promise<void>, failure: (message: string) => void) => {
       pending.set(true);
       try { await work(); } catch (error) { failure(error instanceof Error ? error.message : ''); } finally { pending.set(false); }

@@ -632,7 +632,7 @@ export function Chat(props: ChatPageProps) {
               footer={() => <View>
                 {/* The pending model and status hand their combined footprint to the first reply. */}
                 <If when={session}><SessionReplyMotionTail motion={replyMotion} enabled={!latestIsReply() || enteringSessionReplyKey === latestRowKey()} gap={pendingTailHeader() || (statusInListFooter() && statusBelowRows()) ? 32 : 0}><If when={pendingTailHeader()}>{row => <View style={postFlightRevealStyle()} accessibilityElementsHidden={hidesPostFlightChrome()}>{renderTurnHeader(row)}</View>}</If><If when={statusInListFooter()}>{renderReplyStatus()}</If></SessionReplyMotionTail></If>
-                <BlockingRequests chat={chat} delegation={session} onNotice={m => { if (operations.current()) setPageUi('toast', m); }} onAnswerFocusChange={f => setPageUi('focusedAnswers', prev => Math.max(0, prev + (f ? 1 : -1)))} />
+                <BlockingRequests chat={chat} onAnswerFocusChange={f => setPageUi('focusedAnswers', prev => Math.max(0, prev + (f ? 1 : -1)))} />
                 <If when={!session}><SessionReplyMotionTail motion={replyMotion} enabled gap={0}><If when={chat.active() && chat.busy() && !chat.sending()}><AssistantProcessing bot={contactBot()} active={chat.active()} pauseAvatar={!!dispatch.contactFlight?.pending()} /></If></SessionReplyMotionTail></If>
                 <View testID="transcript-composer-inset" style={{ height: dispatch.sendFlight.composerInset() + 16 }} />
               </View>}

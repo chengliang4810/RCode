@@ -25,7 +25,6 @@ import {
   type Session,
 } from './model';
 import { createProjectsAttention, createProjectsAttentionSource, isProjectsAttentionEvent, projectsAttention } from './projects-attention';
-import { onQuestionDelegateEvent } from './question-delegate-store';
 import { bindRequest, native, type ConnectionSnapshot } from './runtime';
 import { runtimeScopeFrom, sameRuntimeScope, type RuntimeScope } from './runtime-scope';
 import { applyCatalogLiveEvent as applySessionLiveEvent, readSessionArchiveEvent, applySessionMove, indexSessionDirectoryPagination, isSessionLiveUpdateEvent, mergeDirectoryPagedSessions, sessionCatalogFrom, stabilizeSessions, type SessionCatalogIssues, type SessionIndexDirectoryPagination } from './session-catalog';
@@ -1262,10 +1261,6 @@ function createDesktopHostPool() {
         if (isProjectsAttentionEvent(attentionEvent)) {
           activeAttention.accept(activeAttentionScope, attentionEvent);
         }
-      }
-
-      if (event.key === 'global') {
-        runWithHostRuntime(instance, () => onQuestionDelegateEvent(event));
       }
 
       if (eventSubscribers.size > 0) {

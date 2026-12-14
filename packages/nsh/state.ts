@@ -61,7 +61,7 @@ import { sameReferenceScope, validateNativeReferences, type NativeReference, typ
 import { errMsg, activeFrom, activeRunID, applySessionContent, eventBusy, eventSessionID, id, newSessionID, inboxFrom, isSessionContentEvent, list, mergeMessages, messageFrom, messagesFrom, projectOrderFrom, projectsFrom, record, rowsFrom, runtimeEventDataFrom, runtimeEventFrom, sessionTitleUpdate, sessionWorkLifecycleEvent, slashCommand, text, unwrap, type Attachment, type ChatTarget, type CompiledFile, type CompiledSubmission, type Connection, type FormAnswer, type Message, type Project, type ProjectSortOrder, type Row, type RuntimeEvent, type Session, type Submission } from './model';
 import { messageWithComposerQuotes } from './shared/stores/composerQuotes';
 import { answersToFormAnswer } from './shared/sync/question-form';
-import { isQuestionRequestNotFound } from './question-model';
+import { isQuestionForm, isQuestionRequestNotFound } from './question-model';
 import { assistantQueueFrom, queuedAssistantMessage, type AssistantQueue } from './assistants-presentation';
 import { compareContactMessageKeyset, isContactVisiblePart } from './shared/queries/assistantContactMessages';
 import { parseAssistantReadPosition, parseAssistantReadResponse, type AssistantReadPosition } from './shared/queries/assistantDTO';
@@ -2789,19 +2789,25 @@ export function createChat(target: ChatTarget, dependencies: {
   const mutateForm = (formID: string, action: string, body?: unknown) => runSessionMutation(async (lane, curr) => { await lane.request(scoped(`form/${encodeURIComponent(formID)}/${action}`), 'POST', body); if (curr()) dropForm(formID); });
   const replyForm = (formID: string, answer: FormAnswer) => mutateForm(formID, 'reply', { answer });
   const cancelForm = (formID: string) => mutateForm(formID, 'cancel');
-  const runQuestionAction = (formID: string, work: (lane: OperationLane, curr: () => boolean) => Promise<void>) => runSessionMutation(async (lane, curr) => {
-    try { await work(lane, curr); } catch (f) { if (curr() && isQuestionRequestNotFound(f)) dropForm(formID); throw f; }
-    if (curr()) dropForm(formID);
-  });
-  /** Web `respondToQuestion`: read the authoritative schema, then reply with its field keys and value types. */
+  const questionActions = new Map<string, Promise<void>>();
+  const runQuestionAction = (formID: string, work: (lane: OperationLane, curr: () => boolean) => Promise<void>) => {
+    const pending = questionActions.get(formID);
+    if (pending) return pending;
+    const action = runSessionMutation(async (lane, curr) => {
+      try { await work(lane, curr); } catch (f) { if (curr() && isQuestionRequestNotFound(f)) dropForm(formID); throw f; }
+      if (curr()) dropForm(formID);
+    }).finally(() => questionActions.delete(formID));
+    questionActions.set(formID, action);
+    return action;
+  };
   const replyQuestion = (formID: string, answers: string[][]) => runQuestionAction(formID, async (lane, curr) => {
     const form = record(unwrap(await lane.request(scoped(`form/${encodeURIComponent(formID)}`))));
-    if (curr()) await lane.request(scoped(`form/${encodeURIComponent(formID)}/reply`), 'POST', { answer: answersToFormAnswer(answers, list(form.fields) as unknown as Parameters<typeof answersToFormAnswer>[1]) });
+    if (!curr()) throw new Error('Session unavailable');
+    if (form.id !== formID || form.sessionID !== target.id || !isQuestionForm(form) || !Array.isArray(form.fields) || !form.fields.length || answers.length !== form.fields.length) throw new Error('Invalid question form');
+    await lane.request(scoped(`form/${encodeURIComponent(formID)}/reply`), 'POST', { answer: answersToFormAnswer(answers, list(form.fields) as unknown as Parameters<typeof answersToFormAnswer>[1]) });
   });
-  /** Web `dismissQuestion`: stop the run without resuming; only an idle session needs the form cancelled explicitly. */
-  const dismissQuestion = (formID: string) => runQuestionAction(formID, async (lane, curr) => {
-    const interrupted = await interruptCurrent(lane, false);
-    if (curr() && !interrupted) await lane.request(scoped(`form/${encodeURIComponent(formID)}/cancel`), 'POST');
+  const dismissQuestion = (formID: string) => runQuestionAction(formID, async lane => {
+    await lane.request(scoped(`form/${encodeURIComponent(formID)}/cancel`), 'POST', {});
   });
 
   let streamOwnerID: string | undefined, streamKey = 'chat';

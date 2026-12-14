@@ -56,9 +56,8 @@ const expect = (condition, message) => { if (!condition) throw Error(`${message}
 expect(at['1-initial'].segments === 4 && at['1-initial'].segmentLabels.join() === '存储方案,覆盖范围,发布节奏,总结', 'Steps must speak their question headers');
 expect(at['1-initial'].submit === '下一个' && at['1-initial'].enabled, 'An open question must offer the next one');
 expect(at['1-initial'].submitTouchHeight === 44 && at['1-initial'].submitHeight === 36, 'The compact capsule must keep a 44pt touch target');
-expect(at['1-initial'].countdown && !at['1-initial'].delegateRetry, 'An untouched question must count down');
-expect(at['1-initial'].singleCountdown && !at['1-other'].singleCountdown && at['1-other'].countdown, 'Choosing Other must stop only its own countdown');
-expect(!at['2-picked'].countdown, 'Picking an option must stop the countdown');
+expect(!at['1-initial'].singleInput && at['1-other'].singleInput && !at['1-other'].customInput, 'Choosing Other must open only its own text input');
+expect(!at['2-picked'].customInput, 'Picking an option must not expand the custom answer');
 expect(at['3-next'].segment === 1, 'Next must open the second question');
 expect(at['6-summary'].segment === 3 && at['6-summary'].submit === '提交' && at['6-summary'].enabled, 'Answering everything must enable submit');
 expect(at['7-submitting'].busy && !at['7-submitting'].enabled, 'Submitting must show progress and refuse a second press');
