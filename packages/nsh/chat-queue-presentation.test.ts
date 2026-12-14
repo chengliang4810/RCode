@@ -27,7 +27,7 @@ const compaction = signal(false);
 const pending = { id: 'pending', delivery: 'queue', payload: { text: 'Long queue preview '.repeat(25) + '\\r\\nSecond authored line' } };
 const pendingInboxAdmission = signal(null);
 language.set('en');
-const goal = { id:'goal', objective:'A very long first Goal line which must truncate before actions\\nFull second Goal line', status:'active', rounds:1 };
+const goal = { id:'goal', objective:'A very long first Goal line which must truncate before actions\\nFull second Goal line', status:'active', rounds:1, activeMs:1000, updatedAt:Date.now(), boot:'fixture' };
 const owner = {state:()=>({goal, busy:false, readError:null, actionError:null}),controller:{scope:{sessionID:'fixture'},toggle:async()=> 'acknowledged'}};
 const chat = {inbox,pendingInboxAdmission,queueError:error,active:()=>true,queueBusy:()=>'',sending:()=>false,compactionBarrier:compaction,editInbox:async()=>true,steerInbox:async()=>true,cancelInbox:async()=>true};
 mount(() => <View class="flex-1 p-3">
@@ -77,6 +77,10 @@ test('the production composer keeps Changes/Tasks above the shared queue/Goal sh
 });
 
 test.each([320, 375, 402])('native queue/Goal share one compact shell at %ipt, with a one-line preview and no extra queue heading', width => {
+  const goalRow = 40 + 2 * 2, queueRows = 3 * (28 + 2 * 2), dividerWithGaps = 5 + 2 * 4;
+  const shellPaddingAndBorder = 2 * 6 + 1, composerOverlap = 16;
+  const expanded = shellPaddingAndBorder + queueRows + dividerWithGaps + goalRow;
+  const goalOnly = shellPaddingAndBorder + goalRow - composerOverlap;
   run([
     `await app.setViewport(${width},874);`,
     'await app.waitFor("id:chat-queue-shell");',
@@ -100,11 +104,13 @@ test.each([320, 375, 402])('native queue/Goal share one compact shell at %ipt, w
     'expect(app.enabled("id:queue-edit-one")).toBe(true);',
     'expect(app.enabled("id:queue-remove-three")).toBe(true);',
     'await app.waitUntil(()=>Number(app.texts().find(text=>text.startsWith("height:")).slice(7))>0);',
-    'expect(Number(app.texts().find(text=>text.startsWith("height:")).slice(7)) <= 160).toBe(true);',
+    'expect(app.texts().some(text => text.includes("NaN"))).toBe(false);',
+    `expect(app.texts()).toContain("height:${expanded}");`,
     'for(let i=0;i<50;i++) await app.press("id:edit-draft");',
     'expect(app.count("id:chat-queue-shell")).toBe(1);',
     'expect(app.count("id:chat-goal-panel")).toBe(0);',
     'await app.press("id:clear-queue");',
+    `await app.waitFor("text:height:${goalOnly}");`,
     'expect(app.count("id:chat-queue")).toBe(0);',
     'expect(app.count("id:chat-queue-goal-divider")).toBe(0);',
     'expect(app.count("id:chat-queue-shell >> id:chat-goal-row")).toBe(1);',

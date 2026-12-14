@@ -18,7 +18,7 @@ import { runSettingsEngineFixture } from './tests/settings-engine-fixture-runner
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 it.each([
-  ['settings-outer.test.ts', 17, 35_000, 45_000],
+  ['settings-outer.test.ts', 18, 35_000, 45_000],
   ['schedules-ui.test.ts', 11, 60_000, 75_000],
   ['assistants-ui.test.ts', 1, 60_000, 90_000],
   ['assistants-settings-ui.test.ts', 2, 60_000, 75_000],
@@ -36,8 +36,14 @@ it.each([
     'node:url': { fileURLToPath }, 'node:path': { default: path },
     vitest: { expect, test: collect, it: collect },
     './shared/lib/i18n/messages/en': { dict: english },
-    './tests/settings-engine-fixture-runner.mjs': { runSettingsEngineFixture: (_root: string, _entry: string, _host: string, steps: string[], timeout: number) => {
+    './tests/settings-engine-fixture-runner.mjs': { runSettingsEngineFixture: (_root: string, entry: string, host: string, steps: string[], timeout: number, capabilities: string[], platform: string) => {
       expect(timeout).toBe(engineTimeout);
+      if (file === 'settings-outer.test.ts') {
+        expect(entry).toBe('settings-outer-test-app.tsx');
+        expect(host).toBe('tests/settings-outer-native-host.js');
+        expect(capabilities).toContain('connection.select');
+        if (selected.startsWith('paired ')) expect(platform).toBe(selected.split(' ')[1]);
+      }
       const parsed = ts.createSourceFile('driver.tsx', `async function scenario() {\n${steps.join('\n')}\n}`, ts.ScriptTarget.ES2023, true, ts.ScriptKind.TSX);
       expect((parsed as ts.SourceFile & { parseDiagnostics: readonly unknown[] }).parseDiagnostics, selected).toEqual([]);
       inspected++; return { status: 0, stdout: '', stderr: '' };
@@ -49,8 +55,13 @@ it.each([
   expect(scenarios).toHaveLength(count);
   expect(new Set(scenarios.map(scenario => scenario.name)).size).toBe(count);
   if (file === 'settings-outer.test.ts') {
-    expect(scenarios.map(scenario => scenario.name)).toContain('Appearance keeps an unconfirmed font draft across explicit GET retry and reopen without replay or treating equal GET as ACK');
-    expect(scenarios.map(scenario => scenario.name)).toContain('Appearance confirms an acknowledged font write after explicit GET retry and reopens the confirmed Host value without replay');
+    expect(scenarios.map(scenario => scenario.name)).toEqual(expect.arrayContaining([
+      'personalization retries document readback without rewriting AGENTS.md',
+      'model Sheet shows a rejected save in place, preserves the draft and refreshes its catalog after retry',
+      'paired ios shows models without credential or mutation controls',
+      'paired android shows models without credential or mutation controls',
+      'desktop provider form reflows without losing its draft',
+    ]));
   }
   for (const scenario of scenarios) {
     selected = scenario.name;
@@ -63,7 +74,7 @@ it.each([
 });
 it.each([
   ['settings-test-app.tsx', 'tests/settings-host.js', 45_000, []],
-  ['settings-outer-test-app.tsx', 'tests/settings-outer-host.js', 35_000, ['notification.status', 'notification.openSettings', 'notification.configure']],
+  ['settings-outer-test-app.tsx', 'tests/settings-outer-native-host.js', 35_000, ['notification.status', 'notification.openSettings', 'notification.configure', 'connection.select']],
   ['settings-collections-fixture.tsx', 'tests/settings-collections-host.js', 60_000, ['collections.fixture.audit']],
   ['settings-provider-removal-test-app.tsx', 'tests/settings-provider-removal-host.js', 35_000, []],
   ['schedules-test-app.tsx', 'tests/schedules-host.js', 60_000, []],
