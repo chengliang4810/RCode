@@ -20,7 +20,17 @@ rl.on("line", line=>{
  if(params.arguments.wait)return;
  result={content:[{type:"text",text:params.arguments.input.length.toString()}]};break;
  case "resources/list":result=params.cursor?{resources:[{uri:"mem://second"}]}:{nextCursor:"next",resources:[{uri:"mem://first"}]};break;
- case "resources/read": result={contents:[{uri:params.uri,text:params.uri==="mem://second"?process.env.TEST_PASSWORD:"ok"},{uri:"mem://third",text:"third"}]};break;
+ case "resources/read":{
+ const uri=params.uri;
+ const cases={
+ "mem://wrong":[{uri:"mem://other",text:"other"}],
+ "mem://empty":[],
+ "mem://missing":[{uri}],
+ "mem://both":[{uri,text:"text",blob:"eA=="}],
+ "mem://invalid":[{uri,text:"ok"},{uri:"bad URI",text:"wrong"}],
+ "mem://valid":[{uri,blob:"eA=="}],
+ };
+ result={contents:cases[uri]??[{uri,text:uri==="mem://second"?process.env.TEST_PASSWORD:"ok"},{uri:"mem://third",text:"third"}]};break;}
  default:process.exit(1);
  }
  console.log(JSON.stringify({jsonrpc:"2.0",id,result}))
@@ -56,6 +66,24 @@ async fn stdio_tools_resources_and_cancel() {
         .await
         .unwrap();
     assert_eq!(read[1]["uri"], "mem://third");
+    assert_eq!(read[0]["uri"], "mem://first");
+    for uri in [
+        "mem://wrong",
+        "mem://empty",
+        "mem://missing",
+        "mem://both",
+        "mem://invalid",
+        " mem://first",
+    ] {
+        assert_eq!(
+            client.read_resource(uri).await.unwrap_err(),
+            Error::Protocol
+        );
+    }
+    assert_eq!(
+        client.read_resource("mem://valid").await.unwrap(),
+        [json!({"uri":"mem://valid","blob":"eA=="})]
+    );
     assert_eq!(
         client.read_resource("mem://second").await.unwrap_err(),
         Error::Sensitive

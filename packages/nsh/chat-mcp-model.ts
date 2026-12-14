@@ -1,4 +1,5 @@
 import { unique } from 'radashi';
+import { mcpRuntimeDisabled } from './settings-mcp-servers-core';
 import { errMsg, strictRecord } from './model';
 import { createSettingsLaneOwner, scopedSettingsPath, type SettingsRequestLane } from './settings-protocol';
 
@@ -49,7 +50,7 @@ export function createChatMcpModel(directory: string, changed: (value: ChatMcpSn
   }
   async function toggle(name: string, connected: boolean) {
     const lane = transport.capture();
-    if (!lane?.current() || loading || !statusReady || busy.has(name) || uncertain.has(name) || !snapshot().names.includes(name) || !statuses[name] || (statuses[name].status === 'connected') === connected) return;
+    if (!lane?.current() || loading || !statusReady || busy.has(name) || uncertain.has(name) || !snapshot().names.includes(name) || mcpRuntimeDisabled(statuses[name]) || (statuses[name].status === 'connected') === connected) return;
     const pending = { connected, acknowledged: false }; busy.add(name); uncertain.set(name, pending); actionError = ''; publish();
     try { await lane.request(`/api/experimental/mcp/${encodeURIComponent(name)}/${connected ? 'connect' : 'disconnect'}${location}`, 'POST'); pending.acknowledged = true; }
     catch (e) {

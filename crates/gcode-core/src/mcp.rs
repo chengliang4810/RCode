@@ -165,10 +165,11 @@ fn merge(name: &str, old: Option<&Value>, patch: &Value) -> Result<Value> {
     Ok(config)
 }
 
+#[derive(Clone)]
 struct Service {
     config: Value,
     reference: String,
-    client: Mutex<Option<Client>>,
+    client: Arc<Mutex<Option<Client>>>,
     status: watch::Sender<Value>,
     disabled: watch::Sender<bool>,
 }
@@ -178,7 +179,7 @@ impl Service {
         Self {
             config,
             reference,
-            client: Mutex::new(None),
+            client: Arc::new(Mutex::new(None)),
             status: watch::channel(json!({"status":if enabled{"disconnected"}else{"disabled"}})).0,
             disabled: watch::channel(!enabled).0,
         }
@@ -214,7 +215,9 @@ impl Service {
     }
     async fn stop(&self) -> Result<()> {
         self.disabled.send_replace(true);
-        self.status.send_replace(json!({"status":"disconnected"}));
+        if self.config["enabled"] == true {
+            self.status.send_replace(json!({"status":"disconnected"}));
+        }
         if let Some(mut c) = self.client.lock().await.take() {
             c.close().await.map_err(failed)?
         }
@@ -360,6 +363,7 @@ impl Manager {
             return Err(error(409, "MCP_CONFIG_UNAVAILABLE"));
         }
         let mut next = services.clone();
+        let mut reuse = false;
         let new = if method == "DELETE" {
             next.remove(name);
             None
@@ -367,7 +371,35 @@ impl Manager {
             let cfg = merge(name, old.as_ref().map(|s| &s.config), body)?;
             let bytes = serde_json::to_vec(&cfg).map_err(|_| invalid())?;
             let reference = mcp_vault::store(&self.root, &bytes).map_err(|_| storage())?;
-            let server = Arc::new(Service::new(cfg, reference));
+            let server = if let Some(previous) = old.as_deref().filter(|s| {
+                [
+                    "enabled",
+                    "type",
+                    "command",
+                    "environment",
+                    "url",
+                    "headers",
+                    "timeout",
+                ]
+                .iter()
+                .all(|key| s.config[*key] == cfg[*key])
+            }) {
+                reuse = true;
+                Arc::new(Service {
+                    config: cfg,
+                    reference,
+                    ..previous.clone()
+                })
+            } else {
+                let server = Service::new(cfg, reference);
+                if old
+                    .as_ref()
+                    .is_some_and(|s| s.config["enabled"] == true && *s.disabled.borrow())
+                {
+                    server.disabled.send_replace(true);
+                }
+                Arc::new(server)
+            };
             next.insert(name.to_owned(), server.clone());
             Some(server)
         };
@@ -381,12 +413,14 @@ impl Manager {
         drop(services);
         if let Some(s) = old {
             let cleanup = mcp_vault::remove(&self.root, &s.reference);
-            s.stop().await?;
+            if !reuse {
+                s.stop().await?;
+            }
             cleanup.map_err(|_| error(500, "MCP_SAVED_CLEANUP_FAILED"))?;
         }
         let mut failed = false;
         if let Some(s) = new {
-            if s.config["enabled"] == true {
+            if !reuse && !*s.disabled.borrow() {
                 failed = s.connect().await.is_err();
             }
         }
@@ -405,7 +439,7 @@ impl Manager {
                 if s.config["enabled"] != true {
                     return Err(error(409, "MCP_DISABLED"));
                 }
-                s.disabled.send_replace(false);
+                s.disabled.send_if_modified(std::mem::take);
                 s.connect().await?;
                 Ok(json!({"success":true}))
             }

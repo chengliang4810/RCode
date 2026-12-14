@@ -361,9 +361,16 @@ impl Client {
         let Value::Array(contents) = items else {
             return Err(Error::Protocol);
         };
+        if contents.is_empty() || (contents.len() == 1 && contents[0]["uri"] != uri) {
+            return Err(Error::Protocol);
+        }
         for item in &contents {
             validate_uri(&item["uri"])?;
-            if !item["text"].is_string() && !item["blob"].is_string() {
+            if !matches!(
+                (item.get("text"), item.get("blob")),
+                (Some(Value::String(_)), None) | (None, Some(Value::String(_)))
+            ) || item.get("mimeType").is_some_and(|v| !v.is_string())
+            {
                 return Err(Error::Protocol);
             }
         }
@@ -384,6 +391,10 @@ impl Drop for Session {
     }
 }
 fn validate_uri(v: &Value) -> Result<()> {
-    reqwest::Url::parse(v.as_str().ok_or(Error::Protocol)?).map_err(|_| Error::Protocol)?;
+    let uri = v.as_str().ok_or(Error::Protocol)?;
+    if uri.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(Error::Protocol);
+    }
+    reqwest::Url::parse(uri).map_err(|_| Error::Protocol)?;
     Ok(())
 }

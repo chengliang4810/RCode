@@ -1,9 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  mcpRuntimeDisabled,
+  mcpStatusKey,
   readMcpServerRows,
 } from './settings-mcp-servers-core';
 
 describe('settings-mcp-servers-core', () => {
+  it('distinguishes a temporary disconnect from a disabled server or unavailable configuration', () => {
+    expect(mcpRuntimeDisabled({ status: 'disconnected' })).toBe(false);
+    expect(mcpRuntimeDisabled({ status: 'connected' })).toBe(false);
+    expect(mcpRuntimeDisabled({ status: 'failed', error: 'MCP_TIMEOUT' })).toBe(false);
+    expect(mcpRuntimeDisabled({ status: 'failed', error: 'MCP_CONFIG_UNAVAILABLE' })).toBe(true);
+    expect(mcpRuntimeDisabled({ status: 'disabled' })).toBe(true);
+    expect(mcpRuntimeDisabled({ status: 'disconnected', enabled: false })).toBe(true);
+    expect(mcpRuntimeDisabled({ status: '' })).toBe(true);
+    expect(mcpStatusKey('disabled')).not.toBe(mcpStatusKey('disconnected'));
+  });
   it('merges configured and runtime MCP rows and degrades cleanly when runtime read fails', async () => {
     const request = vi.fn(async (path: string) => {
       if (path.startsWith('/api/config/mcp')) {

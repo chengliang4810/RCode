@@ -8,6 +8,16 @@ export type McpServerRow = {
   status: string;
   error?: string;
 };
+export function mcpRuntimeDisabled(row?: { enabled?: boolean; status: string; error?: string }) {
+  return !row?.status || row.enabled === false || row.status === 'disabled' || row.error === 'MCP_CONFIG_UNAVAILABLE';
+}
+
+export function mcpStatusKey(status: string) {
+  if (status === 'disabled') return 'settings.agents.sidebar.badge.disabled';
+  if (status === 'disconnected') return 'settings.mcp.page.toast.disconnected';
+  if (status === 'connected') return 'settings.mcp.page.status.label.connected';
+  return undefined;
+}
 export async function readMcpServerRows(request: SettingsRequest, directory?: string): Promise<McpServerRow[]> {
   const location = directory ? `?location%5Bdirectory%5D=${encodeURIComponent(directory)}` : '';
   const [configuredRes, runtimeRes] = await Promise.allSettled([

@@ -20,7 +20,7 @@ import {
   type ScopeLane,
   type ScopeLaneController,
 } from './kit';
-import { readMcpServerRows } from './settings-mcp-servers-core';
+import { mcpRuntimeDisabled, mcpStatusKey, readMcpServerRows } from './settings-mcp-servers-core';
 import { connectionLabel, record, text, type Connection } from './model';
 import { native } from './runtime';
 import { app } from './state';
@@ -1015,6 +1015,7 @@ function DesktopServicesPopover(props: {
   const mcpLoading = mcpQuery.isFetching;
 
   async function toggleMcpServer(server: ServicesMcpServer) {
+    if (mcpRuntimeDisabled(server) || st.mcpBusyName()) return;
     setSt('mcpBusyName', server.name);
     const connected = server.status === 'connected';
     const dir = props.directory();
@@ -1298,6 +1299,10 @@ function DesktopServicesPopover(props: {
                   {srv => {
                     const isConnected = () => srv().status === 'connected';
                     const isBusy = () => st.mcpBusyName() === srv().name;
+                    const statusLabel = () => {
+                      const key = mcpStatusKey(srv().status);
+                      return srv().error || (key ? t(key) : srv().status || t('mcpDropdown.status.unknown'));
+                    };
                     return (
                       <View
                         style={{
@@ -1336,7 +1341,7 @@ function DesktopServicesPopover(props: {
                             {srv().name}
                           </Text>
                           <Text style={{ fontSize: 11, color: p().mutedForeground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
-                            {srv().error || srv().status || t('mcpDropdown.status.unknown')}
+                            {statusLabel()}
                           </Text>
                         </View>
                         <Button
@@ -1344,7 +1349,7 @@ function DesktopServicesPopover(props: {
                           hoverStyle={desktopIconButtonHoverStyle('ghost')}
                           activeStyle={DESKTOP_BUTTON_ACTIVE_STYLE}
                           accessibilityLabel={t('chat.workStatus.mcp.toggle', { name: srv().name })}
-                          disabled={!srv().status || srv().status === 'disabled' || !!mcpQuery.error()}
+                          disabled={mcpRuntimeDisabled(srv()) || !!st.mcpBusyName() || !!mcpQuery.error()}
                           onPress={() => { if (!isBusy()) void toggleMcpServer(srv()); }}
                         >
                           <If

@@ -152,6 +152,21 @@ export function createHost(initial = {}) {
       if (path === '/api/gcode/assistants/snapshot') { route.expect('GET'); return ok({ assistants: [] }); }
       if (path === '/api/gcode/scheduled-tasks') { route.expect('GET'); return ok({ tasks: [], failedProjectIds: [] }); }
       if (path === '/api/session/active') { route.expect('GET'); return ok({ data: {} }); }
+      if (path === '/api/session/retention/protect') {
+        route.expect('POST');
+        keys(input.body, ['ownerID', 'protectedIDs']);
+        const { ownerID, protectedIDs } = input.body;
+        if (typeof ownerID !== 'string' || !/^retention-[a-z0-9]+-[a-z0-9]+$/.test(ownerID) ||
+          !Array.isArray(protectedIDs) || protectedIDs.length > 1 || protectedIDs.some(id => id !== sessionID)) {
+          throw new Error('Unexpected protected session scope');
+        }
+        return ok({ ok: true });
+      }
+      if (path === '/api/session/' + sessionID + '/todo') {
+        route.expect('GET', ['directory'], ['directory']);
+        scoped(params, 'directory', true);
+        return ok([]);
+      }
       if (path === '/api/debug/location') { route.expect('GET'); return ok([{ directory: actual }, { directory: first }]); }
       if (path === '/api/form') {
         route.expect('GET', ['directory', 'location[directory]']);
@@ -214,7 +229,7 @@ export function createHost(initial = {}) {
         route.expect('POST', ['location[directory]'], ['location[directory]']);
         scoped(params, 'location[directory]', true);
         if (Object.hasOwn(input, 'body') || scopedMcpStatus !== 'connected') throw new Error('Unexpected scoped MCP disconnect');
-        scopedMcpStatus = 'disabled';
+        scopedMcpStatus = 'disconnected';
         return ok({});
       }
       if (['/api/config/agents/build', '/api/config/skills/scope-skill', '/api/config/mcp/scope-mcp'].includes(path)) {

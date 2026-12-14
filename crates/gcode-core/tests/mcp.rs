@@ -216,6 +216,96 @@ async fn mcp_description_round_trips_without_exposing_server_credentials() -> io
 }
 
 #[tokio::test]
+async fn metadata_updates_preserve_live_and_disconnected_servers_and_disabled_survives_restart(
+) -> io::Result<()> {
+    let (dir, app, _) = Project::open()?;
+    let path = "/api/config/mcp/probe";
+    let starts = dir.0.join("started");
+    let program = format!("require('fs').appendFileSync(process.env.STARTS,'x');{PROGRAM}");
+    let config =
+        json!({"type":"local","command":["node","-e",program],"environment":{"STARTS":starts}});
+    let disconnect = "/api/mcp/probe/disconnect";
+    let connect = "/api/mcp/probe/connect";
+    let status = "/api/mcp/status";
+    let m = &app.mcp;
+    assert_eq!(
+        m.route("POST", path, &config).await.unwrap().unwrap()["reloadFailed"],
+        false
+    );
+    let clients = m
+        .clients(Protocol::Chat, &Progress::default(), |e| panic!("{e}"))
+        .await;
+    m.route("PATCH", path, &json!({"description":"first"}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(clients[0].active());
+    m.route("POST", disconnect, &Value::Null)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!clients[0].active());
+    m.route(
+        "PATCH",
+        path,
+        &json!({"description":"second","enabled":true}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        m.route("GET", status, &Value::Null).await.unwrap().unwrap()["probe"]["status"],
+        "disconnected"
+    );
+    assert!(m
+        .clients(Protocol::Chat, &Progress::default(), |e| panic!("{e}"))
+        .await
+        .is_empty());
+    assert_eq!(std::fs::read_to_string(&starts)?, "x");
+    m.route("POST", connect, &Value::Null)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&starts)?, "xx");
+    m.route("PATCH", path, &json!({"enabled":false}))
+        .await
+        .unwrap()
+        .unwrap();
+    m.route("POST", disconnect, &Value::Null)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        m.route("GET", status, &Value::Null).await.unwrap().unwrap()["probe"]["status"],
+        "disabled"
+    );
+    drop(app);
+    let app = Application::open(&dir.0)?;
+    for (method, route) in [("POST", connect), ("GET", "/api/mcp/probe/resources")] {
+        let err = app
+            .mcp
+            .route(method, route, &Value::Null)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.code, "MCP_DISABLED");
+    }
+    assert_eq!(std::fs::read_to_string(&starts)?, "xx");
+    app.mcp
+        .route("PATCH", path, &json!({"enabled":true}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(starts)?, "xxx");
+    app.mcp
+        .route("DELETE", path, &Value::Null)
+        .await
+        .unwrap()
+        .unwrap();
+    Ok(())
+}
+
+#[tokio::test]
 async fn configured_tools_reach_model_and_disabled_client_stops() -> io::Result<()> {
     let (dir, app, listener) = Project::open()?;
     let path = "/api/config/mcp/arithmetic";

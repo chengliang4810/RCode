@@ -9,9 +9,14 @@ import { t } from './i18n';
 import { createScopeLane, createStore } from './kit';
 import { createChatMcpModel, type ChatMcpStatus } from './chat-mcp-model';
 import { nativeAppearance, nativeDensity } from './appearance';
+import { mcpRuntimeDisabled, mcpStatusKey } from './settings-mcp-servers-core';
 
 const statusLabels: Record<string, Parameters<typeof t>[0]> = { connected: 'mcpDropdown.status.connected', failed: 'common.unavailable', needs_auth: 'mcpDropdown.status.needsAuth', needs_client_registration: 'common.unavailable' };
-const statusLabel = (v: ChatMcpStatus | undefined) => !v ? t('mcpDropdown.status.unknown') : statusLabels[v.status] ? t(statusLabels[v.status]) : v.status;
+const statusLabel = (v: ChatMcpStatus | undefined) => {
+  if (!v) return t('mcpDropdown.status.unknown');
+  const key = mcpStatusKey(v.status) ?? statusLabels[v.status];
+  return key ? t(key) : v.status;
+};
 
 export function NativeChatMcp(props: { directory: string; active: boolean; open: boolean; onOpenChange: (open: boolean) => void; onCreate: () => void }) {
   const [sheet, setSheet] = createStore({ interactive: false, createAfterClose: false });
@@ -19,7 +24,7 @@ export function NativeChatMcp(props: { directory: string; active: boolean; open:
   const model = createChatMcpModel(props.directory, v => state.set(v)), state = signal(model.snapshot());
   cleanup(model.dispose);
   effect(() => { const lane = operations.lane(); untracked(() => { model.replaceLane(lane); if (lane) void model.refresh(); }); });
-  const disabled = (name: string) => !operations.current() || !state().statusReady || state().loading || state().busy.includes(name) || state().unconfirmed.includes(name) || !state().statuses[name];
+  const disabled = (name: string) => !operations.current() || !state().statusReady || state().loading || state().busy.includes(name) || state().unconfirmed.includes(name) || mcpRuntimeDisabled(state().statuses[name]);
   const tone = (v: ChatMcpStatus | undefined) => v?.status === 'connected' ? token('success') : v?.status === 'failed' ? token('destructive') : v?.status === 'needs_auth' || v?.status === 'needs_client_registration' ? nativeAppearance.current()?.webTheme?.[colorScheme()].colors.status?.warning ?? token('muted-foreground') : token('muted-foreground');
 
   return <NativeSheet testID="chat-mcp-sheet" open={props.open} detents={[.98]} onOpen={() => setSheet('interactive', true)} onOpenChange={e => props.onOpenChange(e.open)} onClose={() => { const create = sheet.createAfterClose(); setSheet({ interactive: false, createAfterClose: false }); if (create && props.active && operations.displayCurrent()) props.onCreate(); }} popupClass="bg-background gap-2">

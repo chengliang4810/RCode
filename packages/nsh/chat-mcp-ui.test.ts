@@ -31,7 +31,7 @@ return {call(name,input){if(name==='connection.list')return saved;if(name!=='run
 if(input.path==='/fixture/audit')return {status:200,body:'reads:'+reads+' writes:'+writes};
 const config='/api/config/mcp?directory=%2Fworkspace%2Fmcp',status='/api/mcp?location%5Bdirectory%5D=%2Fworkspace%2Fmcp';
 if(input.method==='GET'&&input.path===config){reads++;return {status:200,body:[{name:'Fixture MCP'}]};}
-if(input.method==='GET'&&input.path===status){reads++;return {status:200,body:{data:[{name:'Fixture MCP',status:{status:connected?'connected':'disabled'}}]}};}
+if(input.method==='GET'&&input.path===status){reads++;return {status:200,body:{data:[{name:'Fixture MCP',status:{status:connected?'connected':'disconnected'}},{name:'Disabled MCP',status:{status:'disabled'}}]}};}
 if(input.method==='POST'&&input.path==='/api/experimental/mcp/Fixture%20MCP/connect?location%5Bdirectory%5D=%2Fworkspace%2Fmcp'){writes++;connected=true;return {status:200,body:{}};}
 throw Error('Unexpected MCP path');}};}`);
     const driver = prepareInteractionEngineDriver(directory, entry, host, [
@@ -39,6 +39,8 @@ throw Error('Unexpected MCP path');}};}`);
       'await app.press("id:audit-mcp"); await app.waitFor("text:reads:0 writes:0");',
       'await app.press("id:open-mcp"); await app.waitFor("id:chat-mcp-toggle-Fixture MCP");',
       'await app.waitUntil(()=>app.enabled("id:chat-mcp-toggle-Fixture MCP"));',
+      'await app.waitFor("id:chat-mcp-toggle-Disabled MCP");',
+      'expect(app.enabled("id:chat-mcp-toggle-Disabled MCP")).toBe(false);',
       'await app.press("id:chat-mcp-toggle-Fixture MCP");',
       'await app.waitUntil(()=>app.enabled("id:chat-mcp-toggle-Fixture MCP"));',
       'expect(app.shows("id:chat-mcp-unconfirmed")).toBe(false);',

@@ -19,7 +19,7 @@ function harness() {
   const request = vi.fn(async (path: string, method = 'GET') => {
     if (method === 'POST') { if (writeFailure) throw new Error('Synthetic write uncertain'); connected = path.includes('/connect?'); return {}; }
     if (path.startsWith('/api/config/mcp')) { if (configFailure) throw new Error('Synthetic configs failure'); return [{ name: 'z-config' }, { name: 'a-server' }]; }
-    if (path === `/api/mcp${location}`) { if (statusFailure) throw new Error('Synthetic status failure'); return { data: [{ name: 'a-server', status: { status: connected ? 'connected' : 'disabled' } }, { name: 'b-status', status: { status: 'needs_auth' } }] }; }
+    if (path === `/api/mcp${location}`) { if (statusFailure) throw new Error('Synthetic status failure'); return { data: [{ name: 'a-server', status: { status: connected ? 'connected' : 'disconnected' } }, { name: 'b-status', status: { status: 'needs_auth' } }] }; }
     throw new Error('Unexpected MCP test request');
   });
   const changed = vi.fn(), model = createChatMcpModel(directory, changed);
@@ -56,7 +56,7 @@ describe('Chat MCP sheet authoritative reads and mutation safety', () => {
     expect(h.model.snapshot().unconfirmed).toEqual([]);
     expect(h.request.mock.calls.filter(([, method]) => method === 'POST')).toEqual([[`/api/experimental/mcp/a-server/connect${location}`, 'POST']]);
     await h.model.toggle('a-server', false);
-    expect(h.model.snapshot().statuses['a-server'].status).toBe('disabled');
+    expect(h.model.snapshot().statuses['a-server'].status).toBe('disconnected');
   });
   it('preserves unknown writes across refresh and foreground lease replacement; never blindly replays', async () => {
     const h = harness(); await h.model.refresh(); h.writeFailure(); await h.model.toggle('a-server', true);
@@ -88,7 +88,7 @@ describe('Chat MCP sheet authoritative reads and mutation safety', () => {
     const model = createChatMcpModel(directory, () => {});
     model.replaceLane({ current: () => true, request: async (path, method) => {
       if (method === 'POST') { writes++; throw Object.assign(new Error('Synthetic forbidden'), { status: 403 }); }
-      return path.startsWith('/api/config') ? [{ name: 'server' }] : { data: [{ name: 'server', status: { status: 'disabled' } }] };
+      return path.startsWith('/api/config') ? [{ name: 'server' }] : { data: [{ name: 'server', status: { status: 'disconnected' } }] };
     } });
     await model.refresh(); await model.toggle('server', true); await model.refresh();
     expect(writes).toBe(1); expect(model.snapshot().unconfirmed).toEqual([]);

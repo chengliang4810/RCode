@@ -23,6 +23,8 @@ import { createSettingsTargetNavigation } from './settings-search-core';
 import { SettingsTarget } from './settings-target';
 import {
   readMcpServerRows,
+  mcpRuntimeDisabled,
+  mcpStatusKey,
   type McpServerRow,
 } from './settings-mcp-servers-core';
 
@@ -57,7 +59,7 @@ export function SettingsMcpServers(props: SettingsCallbacks & SettingsRoute & { 
 
   async function toggleMcp(row: McpServerRow) {
     const op = state.operation();
-    if (!op?.current() || s.mcpBusy()) return;
+    if (!op?.current() || s.mcpBusy() || mcpRuntimeDisabled(row)) return;
     const isConnected = row.status === 'connected';
     const action = isConnected ? 'disconnect' : 'connect';
     const location = props.directory ? `?location%5Bdirectory%5D=${encodeURIComponent(props.directory)}` : '';
@@ -72,6 +74,10 @@ export function SettingsMcpServers(props: SettingsCallbacks & SettingsRoute & { 
     } finally {
       if (s.mcpBusy() === row.name) setS('mcpBusy', '');
     }
+  }
+  function statusLabel(status: string) {
+    const key = mcpStatusKey(status);
+    return key ? t(key) : status || undefined;
   }
 
   effect(() => {
@@ -120,7 +126,7 @@ export function SettingsMcpServers(props: SettingsCallbacks & SettingsRoute & { 
                 <SettingsRow
                   separated={index() > 0}
                   label={row().name}
-                  description={row().status || undefined}
+                  description={statusLabel(row().status)}
                   onLabelPress={() => props.onOpen({ page: 'mcp', directory: props.directory, entity: row().name })}
                 >
                   <View class="flex-row items-center gap-2">
@@ -135,7 +141,7 @@ export function SettingsMcpServers(props: SettingsCallbacks & SettingsRoute & { 
                     <SettingsActionButton
                       compact
                       testID={`settings-mcp-servers-mcp-toggle-${row().name}`}
-                      disabled={state.busy() || s.mcpBusy() === row().name}
+                      disabled={state.busy() || !!s.mcpBusy() || mcpRuntimeDisabled(row())}
                       label={t(row().status === 'connected' ? 'settings.mcp.page.actions.disconnect' : 'settings.mcp.page.actions.connect')}
                       onPress={() => { void toggleMcp(row()); }}
                     />
