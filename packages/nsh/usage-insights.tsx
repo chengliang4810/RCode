@@ -18,7 +18,7 @@ import type { SettingsCallbacks, SettingsRoute } from './settings';
 import { SettingsPageActions, SettingsSheetLoading, settingsPageContent } from './settings-controls';
 import {
   createUsageInsightsController, formatInsightsCompact, formatInsightsCompactOrbCurrency,
-  formatInsightsCurrency, formatInsightsDelta, formatInsightsShare, usagePeakCost, hasSpendShares, usageAxisTicks, usageBarLayout, zeroUsageLabel,
+  formatInsightsCurrency, formatInsightsDelta, formatInsightsShare, usagePeakCost, hasSpendShares, mobileSpendLayout, zeroUsageLabel,
   resolveScrubSlotIndex, resolveHeatmapGridCell, resolveHeatmapWeekDay, summarizeSeriesShares,
   type UsageSeriesShare,
 } from './usage-insights-core';
@@ -110,31 +110,27 @@ function PillGroup<T extends string>(props: {
 
 const SPEND_PLOT_HEIGHT = 128, SPEND_AXIS_WIDTH = 44;
 function SpendBarPlot(props: { buckets: () => UsageAnalyticsBucket[]; series: () => ChartSeries[]; selectedTs: () => number | null; onSelect: (ts: number | null) => void; formatAxis: (usd: number) => string; formatCost: (usd: number, unpricedCalls?: number) => string; reveal: () => number }) {
-  const visibleBuckets = computed(() => { const all = props.buckets(); return all.length > 30 ? all.slice(all.length - 30) : all; });
-  const [plot, setPlot] = createStore({ width: 0 }), maxVal = computed(() => visibleBuckets().reduce((m, b) => Math.max(m, b.totalCostUsd), 0));
-  const barGap = computed(() => {
-    const count = visibleBuckets().length;
-    return usageBarLayout(plot.width(), count, count > 16 ? 3 : count > 10 ? 5 : 10).gap;
-  });
-  const barWidth = computed(() => (visibleBuckets().length <= 8 ? 22 : 12));
-  const ticks = computed(() => usageAxisTicks(visibleBuckets(), plot.width(), barGap()));
-  const pan = createChartScrubPan({ enabled: () => visibleBuckets().length > 0, onPoint: (x, _y, toggle) => { const b = visibleBuckets(), i = resolveScrubSlotIndex(x, plot.width(), b.length, barGap()); if (i !== null && b[i]) applySelection(props.selectedTs(), b[i].ts, toggle, props.onSelect); } });
+  const visibleBuckets = props.buckets;
+  const [plot, setPlot] = createStore({ width: 0 });
+  const layout = computed(() => mobileSpendLayout(visibleBuckets(), plot.width()));
+  const maxVal = () => layout().peak;
+  const pan = createChartScrubPan({ enabled: () => visibleBuckets().length > 0, onPoint: (x, _y, toggle) => { const b = visibleBuckets(), i = resolveScrubSlotIndex(x, plot.width(), b.length, layout().gap); if (i !== null && b[i]) applySelection(props.selectedTs(), b[i].ts, toggle, props.onSelect); } });
 
   return <If when={visibleBuckets().length > 0 && maxVal() > 0} else={<NoticeBox kind="dashed" height={SPEND_PLOT_HEIGHT} text={zeroUsageLabel(visibleBuckets(), t('usageInsights.empty.noRangeData'), props.formatCost)} />}>
     <View>
       <View class="flex-row">
         <View testID="usage-insights-spend-plot" accessibilityLabel={t('usageInsights.cards.spendAndTokens')} panActivation={visibleBuckets().length > 0 ? { activeOffsetX: 6, failOffsetY: 10 } : undefined} onTouchStart={pan.onTouchStart} {...pan.panHandlers} onLayout={(e) => setPlot('width', e.bounds.size.width)} onPress={pan.onPress} style={{ flex: 1, height: SPEND_PLOT_HEIGHT, position: 'relative' }}>
           <Each of={[0, 0.5, 1] as const} key={f => f}>{(f) => <View accessible={false} style={{ position: 'absolute', left: 0, right: 0, top: Math.min(SPEND_PLOT_HEIGHT - 0.5, SPEND_PLOT_HEIGHT * f()), borderTopWidth: 0.5, borderStyle: 'dashed', borderColor: u().sep, pointerEvents: 'none' }} />}</Each>
-          <View class="flex-row items-end" style={{ height: SPEND_PLOT_HEIGHT, gap: barGap(), pointerEvents: 'none' }}>
-            <Each of={visibleBuckets()} key={b => b.ts}>{(bucket) => {
+          <View style={{ position: 'relative', height: SPEND_PLOT_HEIGHT, pointerEvents: 'none' }}>
+            <Each of={visibleBuckets()} key={b => b.ts}>{(bucket, index) => {
               const selected = computed(() => props.selectedTs() === bucket().ts), height = computed(() => (maxVal() <= 0 || bucket().totalCostUsd <= 0 ? 0 : Math.max(4, Math.round((bucket().totalCostUsd / maxVal()) * SPEND_PLOT_HEIGHT * props.reveal()))));
               const segments = computed(() => {
                 const total = bucket().totalCostUsd, series = props.series();
                 if (total <= 0 || !series.length) return [{ key: 'total', gradient: u().gradients[0], height: height() }];
                 return series.map((s) => ({ key: s.key, gradient: s.gradient, value: bucket().breakdown?.[s.key]?.costUsd ?? 0 })).filter((s) => s.value > 0).map((s) => ({ key: s.key, gradient: s.gradient, height: Math.max(2.5, (s.value / total) * height()) })).reverse();
               });
-              return <View class="flex-1 h-full justify-end items-center" style={{ opacity: props.selectedTs() !== null && !selected() ? 0.3 : 1, backgroundColor: selected() ? u().fill : 'transparent', borderRadius: 6 }}>
-                <If when={height() > 0}><View style={{ width: '72%', maxWidth: barWidth(), height: height(), borderRadius: 99, overflow: 'hidden', justifyContent: 'flex-end', gap: 1.5, transform: [{ scaleX: selected() ? 1.16 : 1 }] }}><Each of={segments()} key={s => s.key}>{(seg) => <View style={{ width: '100%', height: seg().height, borderRadius: 2, backgroundImage: linear(seg().gradient) }} />}</Each></View></If>
+              return <View class="h-full justify-end items-center" style={{ position: 'absolute', top: 0, left: index() * layout().step, width: layout().slotWidth, opacity: props.selectedTs() !== null && !selected() ? 0.3 : 1, backgroundColor: selected() ? u().fill : 'transparent', borderRadius: 6 }}>
+                <If when={height() > 0}><View style={{ width: layout().barWidth, height: height(), borderRadius: layout().barWidth / 2, overflow: 'hidden', justifyContent: 'flex-end', gap: 1.5, transform: [{ scaleX: selected() ? 1.16 : 1 }] }}><Each of={segments()} key={s => s.key}>{(seg) => <View style={{ width: '100%', height: seg().height, borderRadius: 2, backgroundImage: linear(seg().gradient) }} />}</Each></View></If>
               </View>;
             }}</Each>
           </View>
@@ -143,7 +139,7 @@ function SpendBarPlot(props: { buckets: () => UsageAnalyticsBucket[]; series: ()
           <Each of={[props.formatAxis(maxVal()), props.formatAxis(maxVal() / 2), '0']} key={(_, i) => i}>{(lbl) => <Text style={txt(10.5, u().l3, { ...TABULAR, ...ONE_LINE })}>{lbl()}</Text>}</Each>
         </View>
       </View>
-      <View style={{ marginTop: 6, height: 15, position: 'relative' }}><Each of={ticks()} key={b => b.ts}>{(b) => <Text style={txt(11, u().l3, { ...TABULAR, ...ONE_LINE, position: 'absolute', left: b().left, width: b().width, textAlign: 'center' })}>{b().label}</Text>}</Each></View>
+      <View style={{ marginTop: 6, height: 15, position: 'relative' }}><Each of={layout().ticks} key={b => b.ts}>{(b) => <Text style={txt(11, u().l3, { ...TABULAR, ...ONE_LINE, position: 'absolute', left: b().left, width: b().width, textAlign: 'center' })}>{b().label}</Text>}</Each></View>
     </View>
   </If>;
 }

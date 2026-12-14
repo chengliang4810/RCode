@@ -51,6 +51,7 @@ import {
   desktopUsageAxis,
   usageBarLayout,
   usageAxisTicks,
+  mobileSpendLayout,
 } from './usage-insights-core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -328,6 +329,33 @@ describe('NSH usage-insights core & Settings entry', () => {
     }
   });
 
+  it.each([160, 212, 286.5, 350, 720])('keeps all 90 selectable mobile days and the first-day peak at width %d', width => {
+    const daily = makeAnalytics().buckets[0]!;
+    const buckets = Array.from({ length: 90 }, (_, index) => {
+      const ts = Date.UTC(2026, 9, 1 + index);
+      return { ...daily, ts, label: new Date(ts).toISOString().slice(0, 10), totalCostUsd: index ? 0 : 19 };
+    });
+    const full = mobileSpendLayout(buckets, width);
+    expect(full.peak).toBe(19);
+    const recent = mobileSpendLayout(buckets.slice(-30), width);
+    expect(recent.peak).toBe(0);
+    expect(recent.ticks[0]?.ts).toBe(buckets[60]!.ts);
+    expect(full.ticks[0]).toMatchObject({ ts: buckets[0]!.ts, label: '10-01' });
+    expect(full.ticks.at(-1)).toMatchObject({ ts: buckets[89]!.ts, label: '12-29' });
+    expect(full.barWidth).toBeGreaterThan(0);
+    expect(full.barWidth * 1.16).toBeLessThanOrEqual(full.slotWidth);
+    expect(full.step * 89 + full.slotWidth).toBeCloseTo(width, 8);
+    expect(resolveScrubSlotIndex(0, width, 90, full.gap)).toBe(0);
+    expect(resolveScrubSlotIndex(width, width, 90, full.gap)).toBe(89);
+    for (let i = 0; i < buckets.length; i++) {
+      const center = i * full.step + full.slotWidth / 2;
+      expect(resolveScrubSlotIndex(center, width, 90, full.gap)).toBe(i);
+    }
+    full.ticks.forEach((tick, i) => {
+      if (i) expect(tick.left).toBeGreaterThanOrEqual(full.ticks[i - 1]!.left + full.ticks[i - 1]!.width + 6 - 1e-8);
+    });
+  });
+
   it('distinguishes empty chart windows, free records and unknown prices for all and solo series', () => {
     const blank = { ...makeAnalytics(0).buckets[0]!, sessions: 0, turns: 0, totalTokens: 0, breakdown: {} };
     const cost = (usd: number, missing?: number) => formatInsightsCurrency(usd, 'USD', missing);
@@ -575,6 +603,8 @@ describe('NSH usage-insights core & Settings entry', () => {
     expect(heroSpendBlock).not.toContain('numberOfLines: 1');
     expect(heroSpendBlock).toContain('letterSpacing: androidUsage ? 0 : -1.2');
     expect(source).toContain('testID="usage-insights-spend-plot"');
+    expect(source).toContain('const visibleBuckets = props.buckets;');
+    expect(source).toContain('mobileSpendLayout(visibleBuckets(), plot.width())');
     expect(source).toContain('...pan.panHandlers');
     expect(source).toContain('...yearPan.panHandlers');
     expect(source).toContain('panActivation={visibleBuckets().length > 0 ? { activeOffsetX: 6, failOffsetY: 10 } : undefined}');

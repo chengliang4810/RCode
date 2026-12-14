@@ -160,6 +160,20 @@ export function usageAxisTicks(buckets: readonly Pick<UsageAnalyticsBucket, 'ts'
   return ticks.reverse();
 }
 
+export function mobileSpendLayout(buckets: readonly UsageAnalyticsBucket[], width: number) {
+  const count = buckets.length;
+  const { step, gap, slotWidth } = usageBarLayout(width, count, count > 30 ? 1 : count > 16 ? 3 : count > 10 ? 5 : 10);
+  const barWidth = Math.min(count <= 8 ? 22 : 12, slotWidth * (count > 30 ? 0.85 : 0.72));
+  const peak = buckets.reduce((max, bucket) => Math.max(max, bucket.totalCostUsd), 0);
+  const ticks = usageAxisTicks(buckets, width, gap);
+  if (ticks.length > 1 && ticks[0]!.ts !== buckets[0]!.ts) {
+    const first = buckets[0]!;
+    const short = ticks[0]!.label.length === 5 && first.label.length === 10;
+    ticks[0] = { ...ticks[0]!, ts: first.ts, label: short ? first.label.slice(5) : first.label, left: 0 };
+  }
+  return { step, gap, slotWidth, barWidth, peak, ticks };
+}
+
 /** Resolves a local x coordinate across `count` equally spaced slots with `gap` into a clamped slot index. */
 export function resolveScrubSlotIndex(x: number, width: number, count: number, gap = 0): number | null {
   if (!fin(x) || !fin(width) || width <= 0 || count <= 0) return null;
