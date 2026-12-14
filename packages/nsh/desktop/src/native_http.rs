@@ -498,7 +498,12 @@ fn events(host: &CoreHost, grant: StreamAccess, path: String) -> Reply {
                     Ok(Ok((directory, event))) => {
                         let kind = event["type"].as_str().unwrap_or_default();
                         if catalog {
-                            if kind.starts_with("gcode:") {
+                            if kind.starts_with("gcode:")
+                                || matches!(
+                                    kind,
+                                    "form.created" | "form.replied" | "form.cancelled"
+                                )
+                            {
                                 break format!("data: {event}\n\n");
                             }
                             if !kind.starts_with("session.execution.") {

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createProjectsBlocking, readProjectsBlocking, type ProjectsBlockingSnapshot } from './projects-attention-blocking';
 import { createProjectsAttention, createProjectsAttentionSource } from './projects-attention';
 import { resolveMobileSessionIndicator } from './shared/mobile/projects/mobileSessionIndicator';
-import type { RuntimeEvent } from './model';
+import { runtimeEventFrom, type RuntimeEvent } from './model';
 
 const form = (id: string, sessionID = 'root', kind = 'question') => ({ id, sessionID, metadata: { kind }, title: 'Question', fields: [] });
 const permission = (id: string, sessionID = 'root') => ({ id, sessionID, action: 'shell' });
@@ -17,6 +17,41 @@ function fixture() {
 }
 
 describe('Projects Location-level pending request authority', () => {
+  it('prioritizes raw catalog form frames over running and keeps Windows locations aligned on reconnect', async () => {
+    const attention = createProjectsAttention(), key = 'mobile';
+    attention.activate(key);
+    const sessions = [{ id: 'root', title: 'Test', directory: 'D:/Projects/Sample/', updated: 1 }];
+    const source = createProjectsAttentionSource({ attention, sessions: () => sessions });
+    const directory = 'd:\\Projects\\Sample';
+    const pending = { id: 'frm', sessionID: 'root', metadata: { kind: 'question' }, location: { directory }, fields: [{ key: 'q1', type: 'text' }] };
+    const frame = (type: string) => runtimeEventFrom({ key: 'global', data: JSON.stringify({
+      type, location: { directory }, properties: { sessionID: 'root', form: pending },
+    }) })!;
+    const indicator = (dir = sessions[0].directory) => resolveMobileSessionIndicator({
+      ...readProjectsBlocking(attention.snapshot(key).blockingByDirectory, dir, 'root'), running: true, unread: true,
+    });
+    expect(indicator()).toBe('running');
+    source.accept(key, frame('form.created'));
+    expect(indicator()).toBe('question');
+    expect(indicator('D:/Projects/Other')).toBe('running');
+    expect(indicator('D:/PROJECTS/sample')).toBe('question');
+    attention.setViewedSession(key, 'root');
+    attention.setViewedSession(key, null);
+    expect(indicator()).toBe('question');
+    source.accept(key, frame('form.replied'));
+    expect(indicator()).toBe('running');
+    attention.retire(key); attention.activate(key);
+    const paths: string[] = [];
+    await attention.refreshBlocking(key, async path => {
+      paths.push(path);
+      return path === '/api/debug/location' ? [{ directory }] : [pending];
+    }, () => true);
+    expect(paths).toEqual(['/api/debug/location', route('form', directory)]);
+    expect(indicator()).toBe('question');
+    source.accept(key, frame('form.cancelled'));
+    expect(indicator()).toBe('running');
+  });
+
   it('reads loaded Locations once, aggregates questions and prioritizes requests without history', async () => {
     const f = fixture();
     expect(f.read()).toEqual({ hasPendingQuestion: false, questionsKnown: false });
@@ -27,6 +62,7 @@ describe('Projects Location-level pending request authority', () => {
     expect(send.mock.calls.map(([path]) => path)).toEqual(['/api/debug/location', route('form'), route('form', '/other')]);
     expect(f.read()).toEqual({ hasPendingQuestion: true, questionsKnown: true });
     expect(f.read('generic').hasPendingQuestion).toBe(false);
+    expect(f.read('root', '/REPO').hasPendingQuestion).toBe(false);
     const indicator = () => resolveMobileSessionIndicator({ ...f.read(), running: true, unread: true });
     expect(indicator()).toBe('question');
     f.source.accept(event('form.replied', { sessionID: 'root', id: 'q' })); expect(indicator()).toBe('running');

@@ -1,4 +1,5 @@
 import { unique } from 'radashi';
+import { normalizeDirectoryKey } from './shared/lib/pathNormalization';
 import { record, rowsFrom, text, type RuntimeEvent } from './model';
 
 type Domain = 'questions';
@@ -8,7 +9,11 @@ export type ProjectsBlockingSnapshot = Readonly<Record<string, ProjectsBlockingD
 export type ProjectsAttentionRequest = (path: string) => Promise<unknown>;
 
 const unknownDomain: ProjectsBlockingDomain = { known: false, unknownSessions: new Set(), bySession: {} }, emptyDir: ProjectsBlockingDirectory = { questions: unknownDomain };
-const domains: Domain[] = ['questions'], normDir = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '') || '/';
+const domains: Domain[] = ['questions'];
+function normDir(path: string) {
+  const key = normalizeDirectoryKey(path);
+  return /^(?:[A-Za-z]:(?:\/|$)|\/\/)/.test(key) ? key.replace(/[A-Z]/g, letter => letter.toLowerCase()) : key;
+}
 const blockingEvents = new Set(['form.created', 'form.replied', 'form.cancelled', 'session.moved', 'location.shutdown', 'server.instance.disposed']);
 export const isProjectsBlockingEvent = (e: RuntimeEvent) => e.key === 'global' && blockingEvents.has(e.type);
 export const isProjectsBlockingRefreshEvent = (e: RuntimeEvent) => e.key === 'global' && ['reconnected', 'server.connected', 'global.disposed'].includes(e.type);
@@ -102,17 +107,27 @@ export function createProjectsBlocking(changed: (snapshot: ProjectsBlockingSnaps
       // Only once per flight, so a stream of triggers cannot starve the directory reads.
       let superseded = false;
       do {
-        again = false; const invStart = revision; let dirs: string[];
-        try { const res = await send('/api/debug/location'); if (!valid()) return; if (!Array.isArray(res) || res.some(r => !text(record(r).directory))) throw new Error('Invalid live Location inventory'); dirs = unique(res.map(r => normDir(text(record(r).directory)))); }
+        again = false;
+        const invStart = revision, locations = new Map<string, string>();
+        try {
+          const res = await send('/api/debug/location');
+          if (!valid()) return;
+          if (!Array.isArray(res)) throw new Error('Invalid live Location inventory');
+          for (const row of res) {
+            const directory = text(record(row).directory), key = normDir(directory);
+            if (!key) throw new Error('Invalid live Location directory');
+            if (!locations.has(key)) locations.set(key, directory);
+          }
+        }
         catch { if (valid()) for (const d of Object.keys(snapshot)) for (const dom of domains) failed(d, dom, invStart); return; }
         if (again && !superseded) { superseded = true; continue; }
-        const live = new Set(dirs);
-        for (const d of Object.keys(snapshot)) if (!live.has(d) && domains.every(dom => (touched.get(keyOf(d, dom, '*')) ?? 0) <= invStart && Object.keys(snapshot[d]![dom].bySession).every(id => (touched.get(keyOf(d, dom, id)) ?? 0) <= invStart))) removeDir(d);
+        const dirs = [...locations.keys()];
+        for (const d of Object.keys(snapshot)) if (!locations.has(d) && domains.every(dom => (touched.get(keyOf(d, dom, '*')) ?? 0) <= invStart && Object.keys(snapshot[d]![dom].bySession).every(id => (touched.get(keyOf(d, dom, id)) ?? 0) <= invStart))) removeDir(d);
         let pos = 0;
         const worker = async () => {
           while (pos < dirs.length && valid() && (superseded || !again)) {
             const d = dirs[pos++]!; if (domains.some(dom => (touched.get(keyOf(d, dom, '*')) ?? 0) > invStart)) continue;
-            await Promise.all(domains.map(async dom => { const s = revision; try { const res = await send(`/api/form?location%5Bdirectory%5D=${encodeURIComponent(d)}`); if (valid()) apply(d, dom, res, s); } catch { if (valid()) failed(d, dom, s); } }));
+            await Promise.all(domains.map(async dom => { const s = revision; try { const res = await send(`/api/form?location%5Bdirectory%5D=${encodeURIComponent(locations.get(d)!)}`); if (valid()) apply(d, dom, res, s); } catch { if (valid()) failed(d, dom, s); } }));
           }
         };
         await Promise.all([worker(), worker()]);

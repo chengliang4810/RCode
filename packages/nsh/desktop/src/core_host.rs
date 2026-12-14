@@ -1065,6 +1065,16 @@ mod tests {
             let path = format!("/api/session/{sid}/form/missing{action}");
             assert_eq!(send(port, method, &path, token, body).await?.0, 404);
         }
+        let mut catalog =
+            transfer_request(port, token, "GET", "/api/gcode/events", "", &[]).await?;
+        assert!(
+            frame(&mut catalog)
+                .await?
+                .contains("gcode:event-stream-ready")
+        );
+        for kind in ["form.draft", "session.text.delta"] {
+            publish(&host.events, &directory, json!({"type":kind}));
+        }
         let scoped = format!("/api/event?{}", query("directory"));
         let mut events = transfer_request(port, token, "GET", &scoped, "", &[]).await?;
         let mut global = transfer_request(port, token, "GET", "/api/global/event", "", &[]).await?;
@@ -1094,7 +1104,11 @@ mod tests {
             assert_eq!(location, dir.to_string_lossy());
             assert_eq!(event["location"]["directory"], location);
             assert_eq!(event["type"], kind);
-            for (socket, wrapped) in [(&mut events, false), (&mut global, true)] {
+            for (socket, wrapped) in [
+                (&mut events, false),
+                (&mut global, true),
+                (&mut catalog, false),
+            ] {
                 let data = frame(socket).await?;
                 let (_, body) = data.split_once("data: ").unwrap();
                 let payload: Value = serde_json::from_str(body)?;
@@ -1393,6 +1407,7 @@ mod tests {
         assert_eq!(reset["body"]["extra"], 1);
         let stored: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
         assert_eq!(stored["overrides"], json!({"git.commit.generate":"legacy\nkeep"}));
+        assert_eq!(call("DELETE", route).await.unwrap()["status"], 404);
         for broken in [
             "{",
             r#"{"version":2,"overrides":{}}"#,
@@ -1400,7 +1415,7 @@ mod tests {
         ] {
             std::fs::write(&path, broken)?;
             assert_eq!(call("GET", route).await.unwrap()["status"], 500);
-            assert_eq!(call("DELETE", route).await.unwrap()["status"], 500);
+            assert_eq!(call("DELETE", one).await.unwrap()["status"], 500);
             assert_eq!(std::fs::read_to_string(&path)?, broken);
         }
         drop(host);
