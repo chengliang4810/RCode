@@ -170,7 +170,8 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
               ...(pinnedSessions ? [{ id: 'proj_2', name: 'Tools Workspace', path: '/workspace/tools' }] : []),
             ] };
           } else if (p === '/api/agent' || p === '/api/agent?location%5Bdirectory%5D=%2Fworkspace%2Fgcode') {
-            body = { data: [{ name: p === '/api/agent' ? 'global-agent' : 'project-agent', mode: 'primary' }] };
+            const name = p === '/api/agent' ? 'global-agent' : 'project-agent';
+            body = [{ id: name, name }];
           } else if (p.startsWith('/api/config/agents/metadata')) {
             body = { agents: { 'global-agent': { scope: 'user' }, 'project-agent': { scope: 'project' } } };
           } else if (p.startsWith('/api/config/agents/project-agent/config')) {
@@ -443,7 +444,7 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
             body = { metadata: {} };
           } else if (p === '/api/session/ses_desk_1' || p.startsWith('/api/session/ses_desk_1?')) {
             if (input.method === 'PATCH' && input.body?.title) manualTitleWrites++;
-            body = { data: { id: 'ses_desk_1', title: sessionTitle, location: { directory: '/workspace/gcode' }, execution: { type: 'idle' }, model: sessionModel, agent: 'build', contextUsage: { percentage: 24, totalTokens: 48000, contextLimit: 200000 } } };
+            body = { data: { id: 'ses_desk_1', title: sessionTitle, location: { directory: '/workspace/gcode' }, execution: { type: 'idle' }, model: sessionModel, contextUsage: { percentage: 24, totalTokens: 48000, contextLimit: 200000 } } };
           } else if (p.startsWith('/api/config/catalog/providers')) {
             body = {
               schemaVersion: 1,
@@ -455,7 +456,7 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
           } else if (p.startsWith('/api/config/models/preferences') || p.startsWith('/api/gcode/model-preferences')) {
             body = { favorites: [], recents: [] };
           } else if (p.startsWith('/api/agent?')) {
-            body = { data: [{ id: 'build', name: 'Build', mode: 'primary' }, { id: 'plan', name: 'Plan', mode: 'primary' }] };
+            body = [{ id: 'reviewer', name: 'reviewer', builtin: true, scope: 'builtin' }];
           } else if (p.startsWith('/api/command')) {
             body = { data: [] };
           } else if (p === '/api/session' && (input.method || 'GET') === 'POST') {
@@ -476,7 +477,7 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
             createdMessagesBySession[sid] = createdMessagesBySession[sid] || [];
             createdMessagesBySession[sid].unshift({ id: input.body.id, type: 'user', text: input.body.text });
             body = { id: input.body.id, sessionID: sid, type: 'user', payload: { text: input.body.text } };
-          } else if (/^\\/api\\/session\\/ses_desk_new_\\d+\\/(agent|model)/.test(p) && (input.method || 'GET') === 'POST') {
+          } else if (/^\\/api\\/session\\/ses_desk_new_\\d+\\/model/.test(p) && (input.method || 'GET') === 'POST') {
             body = { ok: true };
           } else if (/^\\/api\\/session\\/ses_desk_new_\\d+\\/message/.test(p)) {
             const sid = p.split('/')[3];
@@ -486,7 +487,7 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
           } else if (/^\\/api\\/session\\/ses_desk_new_\\d+(\\?|$)/.test(p)) {
             const sid = p.split('/')[3].split('?')[0];
             const found = createdSessions.find(s => s.id === sid);
-            body = { data: { id: sid, title: found?.title || sid, execution: { type: 'idle' }, model: sessionModel, agent: 'build' } };
+            body = { data: { id: sid, title: found?.title || sid, execution: { type: 'idle' }, model: sessionModel } };
           } else if (p.startsWith('/api/session?')) {
             if (pagedSessions && p.includes('directory=%2Fworkspace%2Fgcode') && p.includes('cursor=cur_page_2') && !p.includes('search=')) {
               body = {
@@ -1966,6 +1967,41 @@ describe('GCode NSH Desktop PC client', () => {
       await app.waitFor(gutter);
       await checkPreview(1100, 12);
     `, { platform: 'macos', longHistoryCount: 8 });
+  }, 60_000);
+
+  test('keeps the session title opaque above scrolling Windows history in both themes', () => {
+    runDesktopSmoke(`
+      await app.setViewport(1100, 700);
+      await app.waitFor('Desktop smoke session');
+      await app.press('Desktop smoke session');
+      await app.waitFor('Welcome to GCode Desktop NSH', { timeout: 4000 });
+      const header = 'id:desktop-header';
+      const title = 'id:desktop-session-title';
+      await app.waitFor(title);
+      const initialY = app.layout(title).y;
+      for (const color of ['#ffffffff', '#1a1a1aff']) {
+        await app.keyboard.press('mod+/');
+        await app.waitUntil(() => app.viewStyle('id:desktop-app-root').backgroundColor === color, { timeout: 2000 });
+        const check = () => {
+          expect(app.viewStyle(header).backgroundColor).toBe(color);
+          const bar = app.layout(header);
+          const text = app.layout(title);
+          expect(text.y).toBe(initialY);
+          expect(text.y).toBeGreaterThanOrEqual(bar.y);
+          expect(text.y + text.height).toBeLessThanOrEqual(bar.y + bar.height);
+        };
+        check();
+        const jump = 'id:desktop-scroll-to-bottom';
+        await app.waitFor(jump, { state: 'gone', timeout: 3000 });
+        await app.scroll('id:desktop-chat-transcript', -1200);
+        await app.waitFor(jump, { timeout: 3000 });
+        check();
+        await app.press(jump);
+        await app.waitFor(jump, { state: 'gone', timeout: 3000 });
+        await app.waitFor('Welcome to GCode Desktop NSH', { timeout: 3000 });
+        check();
+      }
+    `, { platform: 'windows', longHistoryCount: 8 });
   }, 60_000);
 
   test('runs native send-flight animation after snapping to bottom from detached older history', () => {

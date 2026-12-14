@@ -22,6 +22,7 @@ import {
   type ScopeLane,
   type ScopeLaneController,
 } from './kit';
+import { readMcpServerRows } from './settings-mcp-servers-core';
 import { connectionLabel, record, text, type Connection } from './model';
 import { native } from './runtime';
 import { app } from './state';
@@ -759,25 +760,22 @@ export function DesktopHeader(props: {
         flexShrink: 0,
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: 'transparent',
+        backgroundColor: desktopStageOpaqueColor(),
         paddingLeft: 10,
         paddingRight: isWindows() && !desktopState.contextPanelOpen() ? titleBarRightInset() + 42 : 12,
       }}
     >
-      {/* Soft top edge fade so scrolled messages glide beneath the floating Liquid Glass pills */}
       <View
         accessible={false}
         accessibilityElementsHidden
         style={{
           position: 'absolute',
-          top: 0,
+          top: DESKTOP_GEOMETRY.headerHeight,
           left: 0,
           right: 0,
-          height: p().dark ? 62 : 56,
+          height: p().dark ? 14 : 8,
           pointerEvents: 'none',
-          backgroundImage: p().dark
-            ? `linear-gradient(to bottom, ${desktopColorWithAlpha(p().background, 0.98)} 0%, ${desktopColorWithAlpha(p().background, 0.94)} 14%, ${desktopColorWithAlpha(p().background, 0.56)} 58%, ${desktopColorWithAlpha(p().background, 0)} 100%)`
-            : `linear-gradient(to bottom, ${desktopColorWithAlpha(desktopStageOpaqueColor(), 0.92)} 0%, ${desktopColorWithAlpha(desktopStageOpaqueColor(), 0.68)} 34%, ${desktopColorWithAlpha(desktopStageOpaqueColor(), 0.24)} 74%, ${desktopColorWithAlpha(desktopStageOpaqueColor(), 0)} 100%)`,
+          backgroundImage: `linear-gradient(to bottom, ${desktopStageOpaqueColor()} 0%, ${desktopColorWithAlpha(desktopStageOpaqueColor(), 0)} 100%)`,
         }}
       />
       <View desktop={{ windowDrag: false }} style={{ width: leftSpacerWidth(), flexShrink: 0 }} />
@@ -1022,22 +1020,8 @@ function DesktopServicesPopover(props: {
     initialData: [],
     staleTime: 0,
     queryFn: async ({ request }) => {
-      const dir = props.directory();
-      const qs = dir ? `?directory=${encodeURIComponent(dir)}` : '';
-      const [statusRaw, configRaw] = await Promise.all([
-        request(`/api/mcp/status${qs}`).catch(() => null),
-        request(`/api/config/mcp${qs}`).catch(() => null),
-      ]);
-      const statusMap = record(statusRaw);
-      const configMap = record(record(configRaw).mcp ?? configRaw);
-      const names = new Set<string>([...Object.keys(statusMap), ...Object.keys(configMap)]);
-      return Array.from(names)
-        .sort((a, b) => a.localeCompare(b))
-        .map(name => {
-          const entry = record(statusMap[name]);
-          const err = text(entry.error);
-          return { name, status: text(entry.status) || 'disconnected', error: err || undefined };
-        });
+      const rows = await readMcpServerRows(request, props.directory());
+      return rows.sort((a, b) => a.name.localeCompare(b.name));
     },
   });
 
@@ -1366,13 +1350,14 @@ function DesktopServicesPopover(props: {
                             {srv().name}
                           </Text>
                           <Text style={{ fontSize: 11, color: p().mutedForeground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
-                            {srv().error || srv().status}
+                            {srv().error || srv().status || t('mcpDropdown.status.unknown')}
                           </Text>
                         </View>
                         <Button
                           style={desktopIconButtonStyle('ghost', 'sm')}
                           hoverStyle={desktopIconButtonHoverStyle('ghost')}
                           activeStyle={DESKTOP_BUTTON_ACTIVE_STYLE}
+                          disabled={!srv().status || srv().status === 'disabled' || !!mcpQuery.error()}
                           onPress={() => { if (!isBusy()) void toggleMcpServer(srv()); }}
                         >
                           <If
@@ -1393,7 +1378,7 @@ function DesktopServicesPopover(props: {
           <If when={!mcpLoading() && mcpServers().length === 0}>
             <View style={{ paddingVertical: 14, alignItems: 'center' }}>
               <Text style={{ fontSize: 12.5, color: p().mutedForeground }}>
-                {t('mcpDropdown.empty.configureInConfig')}
+                {mcpQuery.error() ? t('settings.mcp.page.toast.refreshStatusFailed') : t('mcpDropdown.empty.configureInConfig')}
               </Text>
             </View>
           </If>
