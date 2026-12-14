@@ -1446,6 +1446,9 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let (status, body) = try await scopedJSON(request, connection: connection, scope: scope, expectedHost: admission.expectedHost)
         try Task.checkCancellation()
         try checkHost(connection, generation: scope, expected: admission.expectedHost)
+        if let conflict = AttachmentUploadPolicy.projectConflict(projectRoute, status: status, name: name) {
+            return conflict
+        }
         guard status == 200, let result = body as? [String: Any], result["success"] as? Bool == true,
               let hostPath = result["path"] as? String,
               result["sha256"] as? String == digest, result["size"] as? Int == data.count else { throw NativeFailure.message("附件上传失败 (\(status))，请重新选择文件重试") }

@@ -36,6 +36,35 @@ describe('NSH desktop i18n locale resolution & parity', () => {
   beforeAll(async () => {
     await preloadAllLocales();
   });
+  it('localizes mobile upload actions and distinguishes a name conflict from a retryable failure', () => {
+    const previous = { desktop: state.desktop, language: language() };
+    const actions = {
+      en: 'Upload file', 'zh-CN': '上传文件', 'zh-TW': '上傳檔案', ja: 'ファイルをアップロード', ko: '파일 업로드',
+      es: 'Subir archivo', fr: 'Téléverser un fichier', pl: 'Prześlij plik', 'pt-BR': 'Enviar arquivo', uk: 'Завантажити файл',
+    };
+    const keys = ['mobile.files.upload.busy', 'mobile.files.upload.success', 'mobile.files.upload.exists', 'mobile.files.upload.failed'] as const;
+    try {
+      state.desktop = false;
+      language.set('en');
+      const english = keys.map(key => t(key));
+      for (const [locale, label] of Object.entries(actions)) {
+        language.set(locale);
+        expect(t('mobile.files.upload.action')).toBe(label);
+        const messages = keys.map(key => t(key));
+        expect(new Set(messages).size).toBe(keys.length);
+        messages.forEach((message, index) => {
+          expect(message.trim()).not.toBe('');
+          expect(message).not.toContain('mobile.files.upload.');
+          if (locale !== 'en') expect(message).not.toBe(english[index]);
+        });
+      }
+      language.set('zh-CN');
+      expect(t('mobile.files.upload.exists')).toContain('未覆盖原文件');
+    } finally {
+      language.set(previous.language);
+      state.desktop = previous.desktop;
+    }
+  });
   it('refreshes default local host labels across languages without rewriting saved names', () => {
     const previous = { desktop: state.desktop, language: language() };
     const local = Object.freeze({ id: 'local', label: 'This Computer' });

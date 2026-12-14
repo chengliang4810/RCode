@@ -103,6 +103,11 @@ struct AttachmentUploadRequest {
         return path
     }
 
+    static func projectConflict(_ projectRoute: String?, status: Int, name: String) -> [String: Any]? {
+        guard projectRoute != nil, status == 409 else { return nil }
+        return ["status": status, "code": "project_file_exists", "name": name]
+    }
+
     static func projectRoute(_ directory: String, _ name: String) throws -> String {
         guard validName(name), name != ".", !name.contains(":"),
               let root = try projectDirectory(directory).addingPercentEncoding(withAllowedCharacters: component),

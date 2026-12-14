@@ -253,6 +253,11 @@ public final class AttachmentUploadPolicy {
         return path;
     }
 
+    static Map<String, Object> projectConflict(String projectRoute, int status, String name) {
+        if (projectRoute == null || status != 409) return null;
+        return Map.of("status", status, "code", "project_file_exists", "name", name);
+    }
+
     static String projectRoute(String directory, String name) {
         if (name == null || !validName(name) || name.equals(".") || name.contains(":")) throw new Failure(Failure.INVALID);
         return "/api/fs/upload?directory=" + encode(projectDirectory(directory)) + "&path=" + encode(name);

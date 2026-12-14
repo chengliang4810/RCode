@@ -428,6 +428,8 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         request.headers.put("X-GCode-Filename", AttachmentUploadPolicy.encode(name));
         HostLease.JsonResponse response = attachmentJSON(request, connection, admission.generation,
             admission.expectedHost);
+        Map<String, Object> conflict = AttachmentUploadPolicy.projectConflict(projectRoute, response.status, name);
+        if (conflict != null) return conflict;
         String message = "附件上传失败 (" + response.status + ")，请重新选择文件重试";
         if (response.status != 200 || !(response.body instanceof Map)
                 || !Boolean.TRUE.equals(((Map<?, ?>) response.body).get("success"))) {

@@ -519,6 +519,8 @@ macOS 桌面输入框长按听写时，500ms 阈值一到就用鼠标的最新�
 
 ## Wire contracts
 
+手机文件浏览器仅在目录列表显示“上传文件”，搜索时隐藏。上传通过 `runtime.uploadProjectFile` 传入当前目录的绝对路径 `directory`、连接作用域 `expectedHost` 和唯一的 `requestId`。Android 和 iOS 选择单个文件，用原文件名向 `PUT /api/fs/upload` 发送文件内容。桌面端拒绝覆盖已有文件。原生桥校验成功回执中的路径、大小和 SHA-256，取消选择返回 `null`，同名冲突返回 `{status:409, code:'project_file_exists', name}`，其他错误拒绝请求。成功或同名冲突后刷新原目录。离开目录或切换连接时，浏览器通过 `runtime.cancelAttachment` 携带原作用域和请求编号取消操作，忽略过期结果。聊天附件继续使用 `runtime.pickAttachment`。
+
 完整 context overview 的生产接线合同如下。`model.ts` 的 `contextRaw` 保留实际接收记录，`contextContent` 只保留初始 content 引用以识别后续正文覆盖，`contextOrigin/contextLive` 区分 GET 与部分 stream authority。统计复用共享纯 normalizer，不从瘦 `Message.tokens` 补 input/cache/cost。source adapter 在打开和结构变化时读取当前已加载窗口；`createChat.observeMessageCommits` 从原 writer 发送 snapshot 或单批已采用的 touched rows，不增加消息请求、SSE、polling 或逐输入历史扫描。未收到的指标为未知，失败保 prior；raw JSON 保留实际字段，stream/exact-fill 覆盖以明确的 `received/currentContent` 结构展示，不冒充完整上游 wire。
 
 `ContextUsageRoute` 校验实际 Chat 的只读 `messageScope`，只在 overview 前台订阅；暂停取消订阅并 fence metadata 结果，恢复先重建一次 loaded-window snapshot。route 直接只读 session/catalog，显式 Retry 如遇消息读取失败，只委托原 Chat 的 `load(false, ['messages'])` GET lane；不新建消息 transport。统计 owner 同步处理全部 commit，UI 只消费 revision，不会因 signal batch 丢掉前一个 patch。

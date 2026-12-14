@@ -101,11 +101,21 @@ public final class PairedMobile {
                                byte[] payload, byte[] original, int status) throws Exception {
         String digest = AttachmentUploadPolicy.sha256(original);
         String mime = "application/octet-stream";
-        var result = relay.request(AttachmentUploadPolicy.projectRoute(project, name), "PUT",
+        String route = AttachmentUploadPolicy.projectRoute(project, name);
+        var result = relay.request(route, "PUT",
             Map.of("Authorization", auth, "Content-Type", mime, "X-GCode-Mime", mime,
                 "X-GCode-Content-Length", Integer.toString(original.length), "X-GCode-Sha256", digest,
                 "X-GCode-Filename", AttachmentUploadPolicy.encode(name)), payload, 8);
         expect(result, status, "upload");
+        var conflict = AttachmentUploadPolicy.projectConflict(route, result.status, name);
+        if (status == 409) {
+            if (!Map.of("status", 409, "code", "project_file_exists", "name", name).equals(conflict)
+                    || AttachmentUploadPolicy.projectConflict(null, result.status, name) != null) {
+                throw new AssertionError("project file conflict");
+            }
+        } else if (conflict != null) {
+            throw new AssertionError("unexpected conflict");
+        }
         if (status != 200) return;
         var receipt = decode(result.body);
         if (!Boolean.TRUE.equals(receipt.get("success")) || !digest.equals(receipt.get("sha256"))

@@ -110,9 +110,50 @@ function ResourcesBrowserOwner(props: ResourcesBrowserProps & { navigation: Reso
   const { root, directory, search, preview, directPreview } = props.navigation, [state, setState] = createStore({ entries: [] as ResourceEntry[], busy: true, error: '', browserNotice: null as ToastMessage | null });
   const sheet = createSheetAnchor(!!props.sheetClose, expectedHost), fence = resourceFence(epoch), loadTimer = createTimeout();
   const searching = () => !!search().trim(), parent = () => (searching() ? null : resourceParent(directory(), root)), spinClass = () => (state.busy() && active() && !reduceMotion() ? 'animate-spin' : undefined);
-  const resetListing = () => { fence.cancel(); setState({ entries: [], error: '', busy: true }); }, openDirectory = (path: string) => { if (path !== directory()) { resetListing(); search.set(''); directory.set(path); } };
-  props.retirementOwner?.({ retire: async () => { retiring = true; fence.cancel(); loadTimer.clear(); await Promise.all([previewOwner?.retire(), directOwner?.retire()]); } });
-  cleanup(() => { retiring = true; fence.cancel(); });
+  const uploading = signal(false);
+  let pendingUpload: string | undefined;
+  function cancelUpload() {
+    if (!pendingUpload) return;
+    const requestId = pendingUpload;
+    pendingUpload = undefined;
+    uploading.set(false);
+    void native('runtime.cancelAttachment', { expectedHost, requestId }).catch(() => {});
+  }
+  async function upload() {
+    if (!expectedHost || !active() || searching() || pendingUpload || preview() || directPreview()) return;
+    const at = directory(), requestId = id();
+    const current = () => pendingUpload === requestId && !retiring && generation === epoch()
+      && sameRuntimeScope(expectedHost, app.runtimeScope()) && props.active !== false && at === directory();
+    pendingUpload = requestId;
+    uploading.set(true);
+    setState('browserNotice', null);
+    try {
+      const result = await native('runtime.uploadProjectFile', { expectedHost, requestId, directory: at }, { timeout: 0 });
+      if (result === null || !current()) return;
+      const receipt = record(result);
+      if (receipt.status === 409 && receipt.code === 'project_file_exists') {
+        setState('browserNotice', { kind: 'error', title: t('mobile.files.upload.exists') });
+      } else {
+        if (typeof receipt.path !== 'string' || typeof receipt.name !== 'string' || !receipt.name
+          || resourceName(receipt.path) !== receipt.name || typeof receipt.sha256 !== 'string'
+          || !/^[a-f0-9]{64}$/i.test(receipt.sha256) || !Number.isSafeInteger(receipt.size) || Number(receipt.size) < 0) {
+          throw new Error('Invalid project upload receipt');
+        }
+        setState('browserNotice', { kind: 'success', title: t('mobile.files.upload.success') });
+      }
+      await load();
+    } catch {
+      if (current()) setState('browserNotice', { kind: 'error', title: t('mobile.files.upload.failed') });
+    } finally {
+      if (pendingUpload === requestId) {
+        pendingUpload = undefined;
+        uploading.set(false);
+      }
+    }
+  }
+  const resetListing = () => { cancelUpload(); fence.cancel(); setState({ entries: [], error: '', busy: true }); }, openDirectory = (path: string) => { if (path !== directory()) { resetListing(); search.set(''); directory.set(path); } };
+  props.retirementOwner?.({ retire: async () => { retiring = true; cancelUpload(); fence.cancel(); loadTimer.clear(); await Promise.all([previewOwner?.retire(), directOwner?.retire()]); } });
+  cleanup(() => { retiring = true; cancelUpload(); fence.cancel(); });
 
   async function load() {
     if (!active()) return;
@@ -133,6 +174,12 @@ function ResourcesBrowserOwner(props: ResourcesBrowserProps & { navigation: Reso
   }
   const openParent = () => { const p = parent(); if (p && active()) openDirectory(p); };
   const closeButton = (inNav = false) => props.sheetClose || props.onClose ? <ActionBtn testID="session-resource-close" class={inNav ? navigationIconActionClass('group') : sheetIconAction()} label={t('mobile.surface.closeAria')} icon="close" size={18} onPress={props.sheetClose ?? props.onClose} /> : null;
+  const uploadButton = (inNav = false) => <If when={!platform.desktop && !searching()}>
+    <Button testID="resource-upload" class={inNav ? navigationIconActionClass('group') : sheetIconAction()} disabled={uploading() || !active()}
+      accessibilityLabel={t(uploading() ? 'mobile.files.upload.busy' : 'mobile.files.upload.action')} onPress={() => void upload()}>
+      <View class={uploading() && !reduceMotion() ? 'animate-spin' : undefined}><Icon name={uploading() ? 'loader-4' : 'upload'} size={18} /></View>
+    </Button>
+  </If>;
   const refreshButton = (inNav = false) => <Button testID="resource-refresh" class={inNav ? navigationIconActionClass('group') : sheetIconAction()} disabled={state.busy()} accessibilityLabel={t('mobile.files.refreshAria')} onPress={() => void load()}><View class={spinClass()}><Icon name="refresh" size={18} /></View></Button>;
 
   return <View class="flex-1 bg-background">
@@ -141,7 +188,7 @@ function ResourcesBrowserOwner(props: ResourcesBrowserProps & { navigation: Reso
     <Each of={directPreview() ? [directPreview()] : []}>{path => <DirectResourcePreview kind="file" directory={root} path={path()} expectedHost={expectedHost} active={active()} presentationOwner={sheet.owner} presentationReady={sheet.ready} retirementOwner={v => { directOwner = v; }} onClose={() => { if (directPreview() === path()) directPreview.set(''); }} onFallback={() => { if (directPreview() === path()) { directPreview.set(''); preview.set(path()); } }} onError={title => setState('browserNotice', { kind: 'error', title })} />}</Each>
     <Each of={preview() ? [preview()] : []}>{path => <ResourcePreviewOwner kind="file" directory={root} path={path()} sessionId={props.sessionId} expectedHost={expectedHost} active={props.active} sheetClose={props.sheetClose} retirementOwner={v => { previewOwner = v; }} onClose={() => preview.set('')} onOpen={next => { void follow(next).catch(cause => setState('error', String(cause))); }} />}</Each>
     <If when={!preview()}><View class="flex-1">
-      <If when={hasUIKitNavigation() && !!parent()} else={<View class="h-14 flex-row items-center gap-2 px-4">{closeButton()}<If when={!!parent()}><ActionBtn testID="resource-parent" label={t('mobile.files.backToParentAria', { name: resourceName(parent() ?? root) })} icon="arrow-left" size={18} onPress={openParent} /></If><Text class="flex-1 min-w-0 px-1 text-foreground" style={titleStyle()}>{directory() === root ? t('mobile.files.rootDirectory') : resourceName(directory())}</Text>{refreshButton()}</View>}><SubviewNavigation barOnly title={resourceName(directory())} backID="resource-parent" backLabel={t('mobile.files.backToParentAria', { name: resourceName(parent() ?? root) })} onBack={openParent} actions={<View class="flex-row items-center gap-2">{refreshButton(true)}{closeButton(true)}</View>} /></If>
+      <If when={hasUIKitNavigation() && !!parent()} else={<View class="h-14 flex-row items-center gap-2 px-4">{closeButton()}<If when={!!parent()}><ActionBtn testID="resource-parent" label={t('mobile.files.backToParentAria', { name: resourceName(parent() ?? root) })} icon="arrow-left" size={18} onPress={openParent} /></If><Text class="flex-1 min-w-0 px-1 text-foreground" style={titleStyle()}>{directory() === root ? t('mobile.files.rootDirectory') : resourceName(directory())}</Text>{uploadButton()}{refreshButton()}</View>}><SubviewNavigation barOnly title={resourceName(directory())} backID="resource-parent" backLabel={t('mobile.files.backToParentAria', { name: resourceName(parent() ?? root) })} onBack={openParent} actions={<View class="flex-row items-center gap-2">{uploadButton(true)}{refreshButton(true)}{closeButton(true)}</View>} /></If>
       {props.rootChoices ? <View style={{ height: 52 }}><Scroll horizontal contentClass="px-3 py-1 flex-row gap-2 items-center" keyboardShouldPersistTaps="handled"><Each of={props.rootChoices}>{c => <Button testID={`resource-root-${c().root}`} accessibilityLabel={c().root} selected={c().root === root} class={`min-h-11 max-w-full rounded-lg px-3 justify-center ${mobilePressClass('control')} selected:bg-secondary`} onPress={() => { if (active() && !preview()) props.selectRoot?.(c().root); }}><Text class={c().root === root ? 'text-sm font-semibold text-foreground' : 'text-sm text-muted-foreground'} style={titleStyle()}>{c().name}</Text></Button>}</Each></Scroll></View> : null}
       <View class="relative mx-4 pb-2 pt-1">
         <Input testID="resource-search" class="h-11 min-w-0 rounded-lg bg-card pl-9 pr-3 text-foreground android:placeholder:text-foreground/70" style={{ ...nativeChatTextStyle('composer'), placeholderColor: platform.os === 'android' ? undefined : iconColor() }} value={search()} placeholder={t('mobile.files.search.placeholder')} accessibilityLabel={t('mobile.files.search.placeholder')} autoCapitalize="none" autoCorrect={false} returnKeyType="search" onChange={e => { if (e.value !== search()) { resetListing(); search.set(e.value); } }} />

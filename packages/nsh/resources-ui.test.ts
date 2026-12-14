@@ -2,6 +2,36 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { expect, test } from 'vitest';
+test('project uploads use the open folder, refresh on a receipt and cancel with the old lease', () => {
+  const result = spawnSync(process.env.NSH_BIN || 'nsh', ['test', 'resources-test-app.tsx', '--web-host', 'tests/resources-host.js'], {
+    cwd: path.dirname(fileURLToPath(import.meta.url)), encoding: 'utf8', timeout: 45_000,
+    input: [
+      'await app.waitFor("text:sub");',
+      'const upload = "id:resource-upload";',
+      'await app.waitFor(upload);',
+      'await app.type("id:resource-search", "source");',
+      'await app.waitUntil(() => !app.shows(upload));',
+      'await app.clear("id:resource-search");',
+      'await app.press("text:sub"); await app.waitFor("text:note.md");',
+      'await app.press(upload); await app.waitUntil(() => app.enabled(upload));',
+      'expect(app.shows("id:resource-browser-toast")).toBe(false);',
+      'await app.press(upload); await app.waitFor("text:Upload failed. Try again.");',
+      'await app.press(upload); await app.waitUntil(() => app.enabled(upload));',
+      'expect(app.shows("text:File uploaded")).toBe(false);',
+      'await app.press(upload); await app.waitFor("text:File uploaded");',
+      'await app.waitFor("text:mobile + #.bin");',
+      'await app.press(upload); await app.waitFor("text:A file with this name already exists in this folder. The original file was kept.");',
+      'await app.waitFor("id:resource-browser-toast", { state: "gone", timeout: 12000 });',
+      'await app.waitUntil(() => app.enabled(upload));',
+      'await app.press(upload); await app.waitUntil(() => !app.enabled(upload));',
+      'await app.press("id:expire-contact"); await app.waitFor("text:switched.txt");',
+      'expect(app.shows("text:File uploaded")).toBe(false);',
+      'expect(app.shows("text:mobile + #.bin")).toBe(false);',
+    ].join('\n'),
+  });
+  expect(result.error, result.stdout + result.stderr).toBeUndefined();
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+}, 60_000);
 test('native resources navigate directories and render source and Markdown', () => {
   const result = spawnSync(process.env.NSH_BIN || 'nsh', ['test', 'resources-test-app.tsx', '--web-host', 'tests/resources-host.js'], {
     cwd: path.dirname(fileURLToPath(import.meta.url)), encoding: 'utf8', timeout: 60_000,

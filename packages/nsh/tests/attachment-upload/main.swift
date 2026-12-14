@@ -42,6 +42,13 @@ import Foundation
     @MainActor static func main() async throws {
         let projectRoute = try AttachmentUploadPolicy.projectRoute("D:\\work +#&", "\u{4e2d}+%.txt")
         precondition(projectRoute == "/api/fs/upload?directory=D%3A%2Fwork%20%2B%23%26&path=%E4%B8%AD%2B%25.txt")
+        let conflict = AttachmentUploadPolicy.projectConflict(projectRoute, status: 409, name: "中+%.txt")
+        precondition(conflict?.count == 3 && conflict?["status"] as? Int == 409
+            && conflict?["code"] as? String == "project_file_exists" && conflict?["name"] as? String == "中+%.txt")
+        precondition(AttachmentUploadPolicy.projectConflict(nil, status: 409, name: "chat.txt") == nil)
+        for status in [200, 400, 403, 500] {
+            precondition(AttachmentUploadPolicy.projectConflict(projectRoute, status: status, name: "file") == nil)
+        }
         for name in ["../out", "a/b", "a\\b", ".", "x:stream"] {
             precondition((try? AttachmentUploadPolicy.projectRoute("/work", name)) == nil)
         }
