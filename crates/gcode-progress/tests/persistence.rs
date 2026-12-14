@@ -106,6 +106,32 @@ fn reopening_after_branch_changes_recovers_only_selected_progress() {
     assert_eq!(restore(&session), progress);
     session.switch_to(Some(&alternate)).unwrap();
     assert_eq!(restore(&session), other);
+    let mut cleared = restore(&session);
+    assert_eq!(
+        cleared.todo(&json!({"action":"clear"})).unwrap()["details"]["nextId"],
+        2
+    );
+    cleared
+        .todo(&json!({"action":"add","text":"replacement"}))
+        .unwrap();
+    assert_eq!(cleared.todos()[0].id, 2);
+    let replacement = persist(&mut session, &cleared);
+    drop(session);
+    let mut session = Session::open(&path).unwrap();
+    let mut restored = restore(&session);
+    assert!(restored.todo(&json!({"action":"toggle","id":1})).is_err());
+    assert_eq!(restored, cleared);
+    restored.todo(&json!({"action":"toggle","id":2})).unwrap();
+    assert!(restored.todos()[0].done);
+    session.switch_to(Some(&executed)).unwrap();
+    let mut original = restore(&session);
+    assert_eq!(original, progress);
+    assert_eq!(
+        original.todo(&json!({"action":"list"})).unwrap()["details"]["nextId"],
+        2
+    );
+    session.switch_to(Some(&replacement)).unwrap();
+    assert_eq!(restore(&session), cleared);
     drop(session);
     fs::remove_file(path.with_extension("lock")).unwrap();
     fs::remove_file(path).unwrap();

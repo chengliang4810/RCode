@@ -2605,6 +2605,7 @@ export function createChat(target: ChatTarget, dependencies: {
         if (options.delivery === 'queue' && !pub.busy()) throw new Error(t('chat.chatInput.toast.queueOperationStatusUnknown'));
         invalidateSessionValidation(); dispatched = true;
       };
+      const queueGuard = submission.requireRunning ? { requireRunning: true as const } : {};
       let acceptedQueueItem: Row | undefined;
       if (nativeGoal) {
         const goalText = appendPromptAttachmentReminders(submission.command!.text, promptFiles.reminders);
@@ -2614,12 +2615,12 @@ export function createChat(target: ChatTarget, dependencies: {
         if (!goalCommand) throw new Error(t('chat.goal.toast.actionFailed'));
         await writeAhead(); if (!curr()) return false;
         const capturedArm = goalArmCapture?.submissionID === submission.id ? goalArmCapture.snapshot : undefined;
-        if (await goalCore.command(['', 'pause', 'clear'].includes(goalCommand.text.trim()) ? goalCommand : { ...goalCommand, id: submission.id }, capturedArm?.armed === true, { throwOnFailure: true, refreshAfter: goalObservers ? 'background' : false, ...(capturedArm ? { armSnapshot: capturedArm } : {}) }) !== 'acknowledged') throw new Error('Connection changed');
+        if (await goalCore.command(['', 'pause', 'clear'].includes(goalCommand.text.trim()) ? goalCommand : { ...goalCommand, id: submission.id, ...queueGuard }, capturedArm?.armed === true, { throwOnFailure: true, refreshAfter: goalObservers ? 'background' : false, ...(capturedArm ? { armSnapshot: capturedArm } : {}) }) !== 'acknowledged') throw new Error('Connection changed');
       } else {
         await writeAhead();
         if (submission.command) {
           const commandText = appendPromptAttachmentReminders(deliverAttachmentCitations(submission.command.text, citationFiles), promptFiles.reminders);
-          await request(scoped('command'), 'POST', { id: submission.id, name: commandName, text: commandText, delivery: submission.delivery, ...(promptFiles.files.length ? { files: promptFiles.files } : {}) });
+          await request(scoped('command'), 'POST', { id: submission.id, name: commandName, text: commandText, delivery: submission.delivery, ...queueGuard, ...(promptFiles.files.length ? { files: promptFiles.files } : {}) });
         }
         else if (isAssistant) {
           const parts = contactSendParts(sendFiles, { hostID: durable.scope.host, target });
@@ -2629,7 +2630,7 @@ export function createChat(target: ChatTarget, dependencies: {
         } else {
           const files = promptFiles.files;
           if (newInput || retryPending && !submission.uncertain) { try { options.onPromptDispatch?.({ id: submission.id, text: sendText, files, draftRevision: draftAtStart, delivery: submission.delivery }); } catch { /* Presentation cannot prevent a durably prepared send. */ } }
-          const item = inboxFrom([unwrap(await request(scoped('prompt'), 'POST', { id: submission.id, text: sendText, delivery: submission.delivery, ...(submission.requireRunning ? { requireRunning: true } : {}), ...(files.length ? { files } : {}), ...(compiled?.agents?.length ? { agents: compiled.agents } : {}), ...(compiled?.skills?.length ? { skills: compiled.skills } : {}), ...(compiled?.metadata ? { metadata: compiled.metadata } : {}) }))])[0];
+          const item = inboxFrom([unwrap(await request(scoped('prompt'), 'POST', { id: submission.id, text: sendText, delivery: submission.delivery, ...queueGuard, ...(files.length ? { files } : {}), ...(compiled?.agents?.length ? { agents: compiled.agents } : {}), ...(compiled?.skills?.length ? { skills: compiled.skills } : {}), ...(compiled?.metadata ? { metadata: compiled.metadata } : {}) }))])[0];
           if (item?.id !== submission.id || item.sessionID !== target.id) throw new Error('Invalid prompt admission');
           if (queuePrompt) acceptedQueueItem = item;
         }

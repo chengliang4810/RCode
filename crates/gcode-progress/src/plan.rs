@@ -40,14 +40,19 @@ fn parse_steps(message: &str) -> Vec<Step> {
     let mut steps = Vec::new();
     for captures in ITEM.captures_iter(&message[header.end()..]) {
         let raw = captures[1].trim().trim_end_matches('*').trim();
-        if (raw.is_ascii() && raw.len() <= 5) || raw.starts_with(['/', '-']) {
+        if raw.starts_with('-')
+            || raw.strip_prefix('/').is_some_and(|s| {
+                s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            })
+        {
             continue;
         }
         let text = STYLE.replace_all(raw, "$1");
         let text = CODE.replace_all(&text, "$1");
         let text = VERB.replace(&text, "");
         let mut text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if text.is_empty() || (text.is_ascii() && text.len() <= 3) {
+        if !text.chars().any(char::is_alphanumeric) {
             continue;
         }
         let first = text.chars().next().unwrap();

@@ -251,6 +251,20 @@ describe('production follow-up delivery snapshots', () => {
     expect(prompts().map(input => input.body.delivery)).toEqual(['queue']);
     expect(prompts()[0].body.requireRunning).toBe(true);
   });
+  it.each(['goal', 'custom'])('requires a live turn only for explicitly queued /%s commands', async name => {
+    const normal = handle;
+    handle = (path, method, body) => path.startsWith('/api/command?') ? [{ name: 'custom' }] : normal(path, method, body);
+    const { chat } = await chatOwner(false, { followUpBehavior: () => 'queue' });
+    for (const delivery of ['explicit', 'default', 'idle'] as const) {
+      if (delivery !== 'idle') emit('session.execution.started', { sessionID: 's' });
+      chat.setDraftText(`/${name} verify`);
+      expect(await chat.send(delivery === 'explicit' ? { delivery: 'queue' } : {})).toBe(true);
+      const request = requests().filter(input => input.method === 'POST' && input.path.includes('/command?')).at(-1);
+      expect(request?.body).toMatchObject({ name, text: 'verify', delivery: delivery === 'idle' ? 'steer' : 'queue' });
+      if (delivery === 'explicit') expect(request.body.requireRunning).toBe(true);
+      else expect(request.body).not.toHaveProperty('requireRunning');
+    }
+  });
   it('does not turn explicit queue into a fresh prompt if the active run ends during preparation', async () => {
     const { chat } = await chatOwner(); acceptPrompts();
     chat.setDraftText('keep me');

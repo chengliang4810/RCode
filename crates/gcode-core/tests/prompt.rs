@@ -349,6 +349,24 @@ async fn native_prompts_use_stable_ids_and_prioritize_steering() -> io::Result<(
     assert_eq!(finished(&mut rx, false).await?, ["msg_a", "msg_c", "msg_b"]);
     server.await??;
     assert_eq!(client.call("GET", "active", Value::Null).await?, json!({}));
+    let entries = client.app.sessions.snapshot(&client.id)?.entries().len();
+    for name in ["goal", "custom"] {
+        let refused = client
+            .call(
+                "POST",
+                "command",
+                json!({"id":format!("late_{name}"),"name":name,"text":"verify",
+                       "delivery":"queue","requireRunning":true}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(client.call("GET", "active", Value::Null).await?, json!({}));
+        assert_eq!(
+            client.app.sessions.snapshot(&client.id)?.entries().len(),
+            entries
+        );
+    }
     assert_eq!(client.call("POST", "prompt", first).await?, admitted);
     let session = client.app.sessions.resume(&client.id)?;
     assert_eq!(

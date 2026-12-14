@@ -35,6 +35,14 @@ struct Args {
 }
 
 impl Progress {
+    fn next_todo_id(&self) -> Result<usize, String> {
+        self.todos
+            .last()
+            .map_or(self.cleared_through, |todo| todo.id)
+            .checked_add(1)
+            .ok_or_else(|| "Todo ID exhausted".to_owned())
+    }
+
     pub fn todos(&self) -> &[Todo] {
         &self.todos
     }
@@ -56,7 +64,8 @@ impl Progress {
                 let text = text
                     .filter(|s| !s.trim().is_empty())
                     .ok_or("text required for add")?;
-                let id = self.todos.len() + 1;
+                let id = self.next_todo_id()?;
+                id.checked_add(1).ok_or("Todo ID exhausted")?;
                 let result = format!("Added todo #{id}: {text}");
                 self.todos.push(Todo {
                     id,
@@ -82,13 +91,16 @@ impl Progress {
             }
             "clear" => {
                 let count = self.todos.len();
+                if let Some(last) = self.todos.last() {
+                    self.cleared_through = last.id;
+                }
                 self.todos.clear();
                 format!("Cleared {count} todos")
             }
             _ => return Err(format!("Unknown action: {action}")),
         };
         Ok(json!({"text": text, "details": {
-            "action": action, "todos": self.todos, "nextId": self.todos.len() + 1
+            "action": action, "todos": self.todos, "nextId": self.next_todo_id()?
         }}))
     }
 }

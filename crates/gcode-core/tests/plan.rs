@@ -6,15 +6,20 @@ use std::{io, sync::Arc, time::Duration};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn plan_survives_reopen_and_requires_explicit_confirmation() -> io::Result<()> {
-    reopened_plan(false).await
+    reopened_plan(false, "Plan:\n1. 检查文件").await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn confirm_short_steps_preserves_numbering_across_reopen() -> io::Result<()> {
+    reopened_plan(false, "Plan:\n1. Build\n2. Test\n3. QA\n4. /src/main.rs").await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn child_role_cannot_limit_plan_or_confirmed_turn() -> io::Result<()> {
-    reopened_plan(true).await
+    reopened_plan(true, "Plan:\n1. 检查文件").await
 }
 
-async fn reopened_plan(configure_child: bool) -> io::Result<()> {
+async fn reopened_plan(configure_child: bool, plan: &str) -> io::Result<()> {
     let (dir, app, listener) = Project::open()?;
     if configure_child {
         app.role_request(
@@ -53,9 +58,13 @@ async fn reopened_plan(configure_child: bool) -> io::Result<()> {
         assert!(!prompt.contains("final step allowed"));
         assert!(prompt.contains(if allowed { "[DONE:n]" } else { "Plan:" }));
         let reply = if allowed {
-            "[DONE:1]"
+            let steps = plan.strip_prefix("Plan:\n").unwrap();
+            assert!(prompt.contains(steps));
+            (1..=steps.lines().count())
+                .map(|n| format!("[DONE:{n}]"))
+                .collect::<String>()
         } else {
-            "Plan:\n1. 检查文件"
+            plan.to_owned()
         };
         respond(socket, json!({"content":reply}))?;
         assert_eq!(
@@ -65,6 +74,11 @@ async fn reopened_plan(configure_child: bool) -> io::Result<()> {
             Some((None, false))
         );
     }
+    let app = gcode_core::Application::open(&dir.0)?;
+    let session = app.sessions.resume(&id)?;
+    let progress = gcode_coding_agent::Run::restore_progress(&session)?;
+    assert_eq!(progress.steps().len(), plan.lines().count() - 1);
+    assert!(progress.steps().iter().all(|step| step.completed));
     Ok(())
 }
 
