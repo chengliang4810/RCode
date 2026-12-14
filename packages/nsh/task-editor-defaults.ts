@@ -4,14 +4,13 @@ export type TaskCommandContext = { sessionID: string | null; hasMessages: boolea
 export type TaskEditorCreationContext = {
   projectID: string;
   directory: string;
-  selection: { providerID: string; modelID: string; variant?: string; agent?: string };
+  selection: { providerID: string; modelID: string; variant?: string };
   commandContext?: TaskCommandContext;
 };
 
-/** ScheduledTaskEditorDialog.toDraft copies the current four-tuple only for creation. */
 export function taskEditorSelection(item: Row | undefined, context?: TaskEditorCreationContext) {
   const execution = item ? record(record(item.task).execution) : context?.selection ?? {};
-  return { providerID: text(execution.providerID), modelID: text(execution.modelID), variant: text(execution.variant), agent: text(execution.agent) };
+  return { providerID: text(execution.providerID), modelID: text(execution.modelID), variant: text(execution.variant) };
 }
 export function taskEditorProject(item: Row | undefined, context: TaskEditorCreationContext | undefined, projects: readonly Project[]): string {
   if (item) return text(item.projectId);

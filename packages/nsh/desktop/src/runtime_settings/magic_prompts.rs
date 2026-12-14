@@ -1,5 +1,5 @@
 use super::settings_document;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{io, path::Path, sync::Mutex};
 
 static WRITES: Mutex<()> = Mutex::new(());
@@ -21,9 +21,22 @@ pub(super) fn operation(method: &str, route: &str) -> Option<Operation> {
         };
     }
     let id = route.strip_prefix("/api/magic-prompts/")?;
-    let (key, field) = id.rsplit_once('.')?;
-    if !matches!(field, "visible" | "instructions")
-        || !matches!(
+    if !known_field(id) {
+        return None;
+    }
+    match method {
+        "PUT" => Some(Operation::Save(id.into())),
+        "DELETE" => Some(Operation::Reset(id.into())),
+        _ => None,
+    }
+}
+
+fn known_field(id: &str) -> bool {
+    let Some((key, field)) = id.rsplit_once('.') else {
+        return false;
+    };
+    matches!(field, "visible" | "instructions")
+        && matches!(
             key,
             "git.commit.generate"
                 | "git.pr.generate"
@@ -43,31 +56,6 @@ pub(super) fn operation(method: &str, route: &str) -> Option<Operation> {
                 | "session.weigh"
                 | "session.fusion"
         )
-    {
-        return None;
-    }
-    match method {
-        "PUT" => Some(Operation::Save(id.into())),
-        "DELETE" => Some(Operation::Reset(id.into())),
-        _ => None,
-    }
-}
-
-fn split_legacy(overrides: &mut Map<String, Value>, id: &str) {
-    let Some((key @ ("git.commit.generate" | "git.pr.generate"), _)) = id.rsplit_once('.') else {
-        return;
-    };
-    let Some(Value::String(legacy)) = overrides.remove(key) else {
-        return;
-    };
-    let (first, rest) = legacy.split_once('\n').unwrap_or((&legacy, ""));
-    for (field, text) in [("visible", first.trim()), ("instructions", rest.trim())] {
-        if !text.is_empty() {
-            overrides
-                .entry(format!("{key}.{field}"))
-                .or_insert_with(|| text.into());
-        }
-    }
 }
 
 impl Operation {
@@ -91,10 +79,12 @@ impl Operation {
             return Err(invalid());
         }
         match self {
-            Self::Read => return Ok(data),
-            Self::ResetAll => overrides.clear(),
+            Self::Read => {
+                overrides.retain(|key, _| known_field(key));
+                return Ok(data);
+            }
+            Self::ResetAll => overrides.retain(|key, _| !known_field(key)),
             Self::Reset(id) => {
-                split_legacy(overrides, &id);
                 overrides.remove(&id);
             }
             Self::Save(id) => {
@@ -102,7 +92,6 @@ impl Operation {
                     .and_then(|body| body["text"].as_str())
                     .filter(|s| !id.ends_with(".visible") || !s.trim().is_empty())
                     .ok_or(io::ErrorKind::InvalidInput)?;
-                split_legacy(overrides, &id);
                 overrides.insert(id, text.into());
             }
         }
@@ -112,6 +101,10 @@ impl Operation {
             FILE,
             Some(&json!({"content":content,"revision":doc["revision"]})),
         )?;
+        data["overrides"]
+            .as_object_mut()
+            .unwrap()
+            .retain(|key, _| known_field(key));
         Ok(data)
     }
 }

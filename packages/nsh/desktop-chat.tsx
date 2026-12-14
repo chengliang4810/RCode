@@ -40,8 +40,6 @@ import {
 } from './desktop-paste';
 import { collectTurnWorkspaceToolChanges } from './shared/components/chat/lib/turns/workspaceTurnChanges';
 import { isRestartNotice } from './shared/components/chat/message/assistantErrorPresentation';
-import { changedAgentCatalog } from './catalog-persistence';
-import { getAgentDisplayName, isPrimaryMode } from './shared/components/chat/mobileControlsUtils';
 import { createSessionOwnershipIndex } from './shared/components/session/sidebar/sessionOwnership';
 import {
   buildSessionWorkspaceMetadataPatch,
@@ -103,15 +101,13 @@ import {
   NativeGoalObjectiveCounter,
   NativeGoalRow,
 } from './chat-goal';
-import { AGENT_CYCLE_LABEL_HOLD_MS, NativeAgentAvatar, NativeAgentCycleLabel, NativeModelLogo } from './chat-identity';
+import { NativeAgentAvatar, NativeModelLogo } from './chat-identity';
 import { compactVariantLabel, modelRefs, pickerPreferences, preferenceUpdate, wireModelOf, type ModelRef } from './chat-models-helpers';
 import { NativeChatQueue } from './chat-queue';
 import {
   cacheDesktopCatalog,
-  cachePrimaryAgents,
   cachedCatalogFor,
   cachedCatalogProvidersFor,
-  cachedPrimaryAgentsFor,
   nextThinkingVariant,
   resolveModelDisplayName,
   type DesktopCatalogModel,
@@ -146,6 +142,8 @@ import {
 import { createDesktopScrollController, desktopScrollSnapshots } from './desktop-scroll-controller';
 import {
   desktopShortcutOverrides,
+  DESKTOP_SHORTCUT_ACTIONS,
+  desktopShortcutCombosConflict,
   getEffectiveDesktopShortcutCombos,
   shortcutComboToNshKeystroke,
 } from './desktop-shortcut-registry';
@@ -253,7 +251,6 @@ import {
   record,
   slashCommand,
   text,
-  unwrap,
   type Attachment,
   type ChatTarget,
   type CompiledSubmission,
@@ -329,8 +326,6 @@ const FOOTER_FADE_KEYFRAMES = [{ opacity: 0 }, { opacity: 1 }];
 
 type DesktopModelInfo = {
   modelLabel: string;
-  agentLabel: string;
-  selectedAgent?: string;
   providerId?: string;
   modelId?: string;
   variant?: string;
@@ -340,7 +335,6 @@ type DesktopModelInfo = {
 type DesktopSessionMetaSnapshot = {
   session: Row;
   modelInfo: DesktopModelInfo;
-  primaryAgents?: string[];
   catalogModels?: DesktopCatalogModel[];
   contextUsage?: DesktopContextUsage;
 };
@@ -717,13 +711,15 @@ export function DesktopChat(props: DesktopChatProps) {
     messageStreamTransport: () => nativeAppearance.current()?.messageStreamTransport ?? 'auto',
     includeReasoning: nativeAppearance.showReasoningTraces,
     sessionSelection: () => desktopSessionSelectionRow(),
-    selectedAgent: () => meta.modelInfo().selectedAgent,
     followUpBehavior: () => nativeAppearance.current()?.followUpBehavior ?? null,
     onQuotesAdmitted: admitted => {
       desktopClearAdmittedConversationQuotes(quoteKey(), admitted, effectiveWindowId);
       clearAdmittedDispatchQuotesRef?.(admitted);
     },
     onGoalError: () => showActionToast(t('chat.goal.toast.actionFailed'), 'error'),
+    onRuntimeWarning: source => {
+      if (current() && viewActive()) showActionToast(t('chat.response.runtimeWarning', { source }), 'error');
+    },
     onQueueError: kind => {
       if (!current() || !viewActive()) return;
       const edit = chat.queueEdit();
@@ -786,7 +782,7 @@ export function DesktopChat(props: DesktopChatProps) {
     columnWidth: estimateInitialColumnWidth() as number | undefined,
     viewportWidth: 0,
     viewportHeight: 0,
-    pickerOpen: null as 'model' | 'agent' | null,
+    pickerOpen: null as 'model' | null,
     goalPanelOpen: false,
     forkStage: null as NativeForkStage | null,
     assistantPreview: null as DesktopAssistantPreviewState | null,
@@ -800,9 +796,8 @@ export function DesktopChat(props: DesktopChatProps) {
   const initialCatalogModels = (cachedCatalogFor(untracked(hostScope), props.target.directory) ?? []) as DesktopCatalogModel[];
   const initialPrefetchedSession = session ? peekPrefetchedSessionRecord(props.target) : null;
   const initialModelInfo: DesktopModelInfo = (() => {
-    if (!initialPrefetchedSession) return { modelLabel: '', agentLabel: '' };
+    if (!initialPrefetchedSession) return { modelLabel: '' };
     const model = record(initialPrefetchedSession.model);
-    const agent = text(initialPrefetchedSession.agent);
     const providerId = text(model.providerID) || text(initialPrefetchedSession.providerID);
     const modelId = text(model.id) || text(model.modelID) || text(initialPrefetchedSession.modelID);
     const variant = text(model.variant) || text(initialPrefetchedSession.variant);
@@ -814,7 +809,6 @@ export function DesktopChat(props: DesktopChatProps) {
         : catalogMatch?.contextLimit ?? 200_000;
     return {
       modelLabel: resolveModelDisplayName(providerId || undefined, modelId || undefined, initialCatalogModels),
-      agentLabel: agent, selectedAgent: agent || undefined,
       providerId: providerId || undefined,
       modelId: modelId || undefined,
       variant: variant || undefined,
@@ -822,7 +816,6 @@ export function DesktopChat(props: DesktopChatProps) {
     };
   })();
   const [meta, setMeta] = createStore({
-    primaryAgents: [] as string[],
     catalogModels: initialCatalogModels,
     modelInfo: initialModelInfo,
     sessionRow: (initialPrefetchedSession ?? {}) as Row,
@@ -834,7 +827,6 @@ export function DesktopChat(props: DesktopChatProps) {
   const skeletonTimer = createTimeout();
   const revealFallbackTimer = createTimeout();
   // Armed only by an explicit cycle, so session meta hydration never reveals the name.
-  const agentLabelTimer = createTimeout();
 
   const contentRevealMotion = createDesktopSessionEntranceMotion({
     animate: props.animateEntrance === true && !initialFirstSend,
@@ -1112,7 +1104,6 @@ export function DesktopChat(props: DesktopChatProps) {
       active: row.isLastTurn && (chat.busy() || row.turn?.completionDisposition === 'active'),
       composer: chosen,
       session: chosen,
-      agent: info.agentLabel || undefined,
     });
   }
 
@@ -1189,7 +1180,7 @@ export function DesktopChat(props: DesktopChatProps) {
     body: string,
     files: Array<{ uri: string; name?: string } | ContactAttachmentDescriptor>,
     sourceAttachments: readonly Attachment[],
-    meta?: { createdAt?: number; model?: { providerID: string; id: string; variant?: string }; agent?: string },
+    meta?: { createdAt?: number; model?: { providerID: string; id: string; variant?: string } },
   ) {
     const createdAt = meta?.createdAt ?? Date.now();
     return messageFrom({
@@ -1198,7 +1189,6 @@ export function DesktopChat(props: DesktopChatProps) {
       createdAt,
       time: { created: createdAt },
       ...(meta?.model ? { model: meta.model } : {}),
-      ...(meta?.agent ? { agent: meta.agent } : {}),
       parts: [
         ...(assistantSurface() || body.trim() ? [{ type: 'text', text: body }] : []),
         ...files.map(f =>
@@ -1231,7 +1221,6 @@ export function DesktopChat(props: DesktopChatProps) {
       {
         createdAt: initialFirstSend.createdAt,
         model: initialFirstSend.model,
-        agent: initialFirstSend.agent,
       },
     );
     if (previewMessage) {
@@ -2231,7 +2220,7 @@ export function DesktopChat(props: DesktopChatProps) {
           match: event => {
             if (event.directory && event.directory !== props.target.directory) return false;
             if (event.type === 'reconnected' || event.type === 'server.connected') return true;
-            if (!/^session\.(updated|model\.|agent\.)/.test(event.type)) return false;
+            if (!/^session\.(updated|model\.)/.test(event.type)) return false;
             const sid =
               eventSessionID(event) ||
               (event.type === 'session.updated' ? text(record(event.body.info).id) : '');
@@ -2249,17 +2238,12 @@ export function DesktopChat(props: DesktopChatProps) {
       if (cachedCatalog && cachedCatalog.length > 0 && untracked(meta.catalogModels).length === 0) {
         setMeta('catalogModels', cachedCatalog);
       }
-      const cachedAgents = scopeKey ? cachedPrimaryAgentsFor(scopeKey, dir) : undefined;
-      if (cachedAgents && cachedAgents.length > 0 && untracked(meta.primaryAgents).length === 0) {
-        setMeta('primaryAgents', cachedAgents);
-      }
 
-      const [sessionRes, agentsRes, catalogRes] = await Promise.allSettled([
+      const [sessionRes, catalogRes] = await Promise.allSettled([
         // Only the first load may share history's recent record; a refetch must not roll back a newer selection.
         !forceFresh && !previous && chat.readSessionRecord
           ? chat.readSessionRecord(5_000).catch(() => request(`/api/session/${encodeURIComponent(sessionId)}?${query(dir)}`))
           : request(`/api/session/${encodeURIComponent(sessionId)}?${query(dir)}`),
-        request(dir ? `/api/agent?${query(dir)}` : '/api/agent'),
         cachedCatalog && cachedCatalog.length > 0
           ? Promise.resolve(null)
           : request(`/api/config/catalog/providers?${query(dir)}`),
@@ -2277,30 +2261,9 @@ export function DesktopChat(props: DesktopChatProps) {
           parsedCatalog = nextCatalog;
         }
       }
-      let primaryAgents: string[] | undefined = cachedAgents && cachedAgents.length > 0 ? cachedAgents : undefined;
-      if (agentsRes.status === 'fulfilled' && agentsRes.value !== null) {
-        const rawAgents = unwrap(agentsRes.value);
-        if (Array.isArray(rawAgents)) {
-          const names = [
-            ...new Set(
-              list(rawAgents)
-                .filter(
-                  agent =>
-                    agent.hidden !== true && agent.disabled !== true && record(agent.options).hidden !== true &&
-                    text(agent.name) &&
-                    isPrimaryMode(typeof agent.mode === 'string' ? agent.mode : undefined),
-                )
-                .map(agent => text(agent.id) || text(agent.name))
-                .filter(Boolean),
-            ),
-          ];
-          primaryAgents = cachePrimaryAgents(scopeKey, dir, names);
-        }
-      }
       if (sessionRes.status !== 'fulfilled') {
         if (queryCurrent()) {
           if (parsedCatalog) setMeta('catalogModels', parsedCatalog);
-          if (primaryAgents) setMeta('primaryAgents', primaryAgents);
         }
         throw sessionRes.reason instanceof Error
           ? sessionRes.reason
@@ -2314,7 +2277,6 @@ export function DesktopChat(props: DesktopChatProps) {
         throw new Error('session-meta-mismatch');
       }
       const model = record(data.model);
-      const agent = text(data.agent);
       const providerId = text(model.providerID) || text(data.providerID);
       const modelId = text(model.id) || text(model.modelID) || text(data.modelID);
       const variant = text(model.variant) || text(data.variant);
@@ -2326,7 +2288,6 @@ export function DesktopChat(props: DesktopChatProps) {
           : catalogMatch?.contextLimit ?? 200_000;
       const modelInfo: DesktopModelInfo = {
         modelLabel: resolveModelDisplayName(providerId || undefined, modelId || undefined, models),
-        agentLabel: agent, selectedAgent: agent || undefined,
         providerId: providerId || undefined,
         modelId: modelId || undefined,
         variant: variant || undefined,
@@ -2350,7 +2311,6 @@ export function DesktopChat(props: DesktopChatProps) {
       return shake({
         session: data,
         modelInfo,
-        primaryAgents: primaryAgents || undefined,
         ...(parsedCatalog ? { catalogModels: parsedCatalog } : models.length > 0 ? { catalogModels: models } : {}),
         contextUsage: contextUsage || undefined,
       });
@@ -2368,7 +2328,6 @@ export function DesktopChat(props: DesktopChatProps) {
         setMeta({
           sessionRow: snap.session,
           modelInfo: snap.modelInfo,
-          ...(snap.primaryAgents ? { primaryAgents: snap.primaryAgents } : {}),
           ...(snap.catalogModels && snap.catalogModels.length > 0 ? { catalogModels: snap.catalogModels } : {}),
         });
       }
@@ -2399,28 +2358,19 @@ export function DesktopChat(props: DesktopChatProps) {
     return result !== undefined;
   };
 
-  effect(() => {
-    const change = changedAgentCatalog();
-    if (session && change && change.hostID === app.runtimeScope()?.hostID) untracked(() => { void refreshSessionMeta(); });
-  });
-
   function applySavedSessionSelection(body: {
     model?: { providerID: string; id: string; variant?: string };
-    agent?: string;
   }) {
     const prev = untracked(meta.modelInfo);
     const models = untracked(meta.catalogModels);
     const nextProviderId = body.model ? text(body.model.providerID) || undefined : prev.providerId;
     const nextModelId = body.model ? text(body.model.id) || undefined : prev.modelId;
     const nextVariant = body.model ? text(body.model.variant) || undefined : prev.variant;
-    const nextAgent = body.agent === undefined ? prev.agentLabel : text(body.agent);
     const catalogMatch = models.find(
       m => (!nextProviderId || m.providerID === nextProviderId) && m.id === nextModelId,
     );
     const nextModelInfo: DesktopModelInfo = {
       ...prev,
-      agentLabel: nextAgent,
-      selectedAgent: nextAgent || undefined,
       providerId: nextProviderId,
       modelId: nextModelId,
       variant: nextVariant,
@@ -2430,7 +2380,6 @@ export function DesktopChat(props: DesktopChatProps) {
     const nextSessionRow: Row = {
       ...untracked(meta.sessionRow),
       id: props.target.id,
-      agent: nextModelInfo.agentLabel,
       ...(nextProviderId || nextModelId
         ? {
             model: {
@@ -2455,7 +2404,6 @@ export function DesktopChat(props: DesktopChatProps) {
     return {
       ...base,
       id: props.target.id,
-      agent: info.agentLabel,
       ...(info.providerId || info.modelId
         ? {
             model: {
@@ -2466,24 +2414,6 @@ export function DesktopChat(props: DesktopChatProps) {
           }
         : {}),
     };
-  });
-
-  const agentMutation = createMutation<string, unknown>({
-    lane,
-    lockKey: nextAgent => nextAgent,
-    onMutate: nextAgent => {
-      applySavedSessionSelection({ agent: nextAgent });
-    },
-    mutationFn: (nextAgent, { request }) =>
-      request(`${sessionPath(props.target.id, 'agent')}?${query(props.target.directory)}`, 'POST', {
-        agent: nextAgent,
-      }),
-    onSuccess: () => {
-      void refreshSessionMeta();
-    },
-    onError: () => {
-      void refreshSessionMeta();
-    },
   });
 
   let thinkingMutationSeq = 0;
@@ -2578,19 +2508,6 @@ export function DesktopChat(props: DesktopChatProps) {
     await favoriteModelMutation.mutateAsync(ref).then(
       () => activeLane.request('/api/config/settings', 'PUT', preferenceUpdate(preferences, 'recent', ref)),
     ).catch(() => {});
-  }
-
-  async function cycleAgent(dir: 1 | -1) {
-    if (!session || readOnlyPrompt()) return;
-    const agents = meta.primaryAgents();
-    if (!agents.length) return;
-    const currentAgent = meta.modelInfo().agentLabel;
-    const idx = agents.indexOf(currentAgent);
-    const nextAgent = currentAgent && idx < 0 ? ''
-      : agents[idx < 0 ? (dir > 0 ? 0 : agents.length - 1) : (idx + dir + agents.length) % agents.length];
-    if (nextAgent === undefined || nextAgent === currentAgent) return;
-    agentLabelTimer.schedule(() => {}, AGENT_CYCLE_LABEL_HOLD_MS);
-    await agentMutation.mutateAsync(nextAgent);
   }
 
   async function triggerCompactSession() {
@@ -2688,9 +2605,9 @@ export function DesktopChat(props: DesktopChatProps) {
     });
   });
 
-  function openPicker(kind: 'model' | 'agent') {
+  function openPicker() {
     restoreComposerFocusAfterPicker = false;
-    setUi('pickerOpen', kind);
+    setUi('pickerOpen', 'model');
     if (
       session &&
       (!untracked(sessionMetaQuery.isReady) || !untracked(meta.modelInfo).modelId || !!untracked(sessionMetaQuery.error))
@@ -2711,13 +2628,13 @@ export function DesktopChat(props: DesktopChatProps) {
     focusComposerNow();
   }
 
-  function togglePicker(kind: 'model' | 'agent') {
-    if (ui.pickerOpen() === kind) {
+  function togglePicker() {
+    if (ui.pickerOpen() === 'model') {
       closePicker(true);
       return;
     }
     pickerTimer.schedule(() => {
-      if (mounted() && !assistantSurface() && chat.active()) openPicker(kind);
+      if (mounted() && !assistantSurface() && chat.active()) openPicker();
     }, 0);
   }
 
@@ -2750,8 +2667,7 @@ export function DesktopChat(props: DesktopChatProps) {
           if (untracked(showPromptNavigator)) desktopTogglePromptNavigatorPanel();
           return;
         }
-        if (cmd === 'toggle-model-picker') togglePicker('model');
-        else if (cmd === 'toggle-agent-picker') togglePicker('agent');
+        if (cmd === 'toggle-model-picker') togglePicker();
         else if (cmd === 'cycle-thinking-variant') void cycleThinkingVariant();
         else if (cmd === 'cycle-favorite-model-forward') void cycleFavoriteModel(1);
         else if (cmd === 'cycle-favorite-model-backward') void cycleFavoriteModel(-1);
@@ -2792,6 +2708,11 @@ export function DesktopChat(props: DesktopChatProps) {
   const nextPrompt = createNextPrompt(chat, props.target, (): boolean =>
     session && current() && viewActive() && hostWindowFocused() && !readOnlyPrompt() && !displayingSubmittedDraft() && !conversationQuotes().length &&
     !dictation.active() && !composer.composing() && !chat.historyBusy());
+  const queueShortcutFree = computed(() => {
+    const overrides = desktopShortcutOverrides();
+    return !DESKTOP_SHORTCUT_ACTIONS.some(action =>
+      getEffectiveDesktopShortcutCombos(action, overrides).some(combo => desktopShortcutCombosConflict(combo, 'alt+enter')));
+  });
   const composer = createDesktopComposerController({
     nextPrompt,
     enabled: () => !assistantSurface() && !readOnlyPrompt(),
@@ -2872,9 +2793,10 @@ export function DesktopChat(props: DesktopChatProps) {
     },
     editAttachmentCitations: value => (untracked(displayingSubmittedDraft) ? null : chat.editAttachmentCitations(value)),
     send: opts => dispatchChatMessageRef?.(opts) ?? Promise.resolve(false),
-    onModEnter: () => { void handleSubmit({ steerAfterAdmit: true }); },
+    onModEnter: () => { void handleSubmit({ delivery: 'steer' }); },
+    canQueueShortcut: () => session && chat.busy() && !chat.sending() && !failedSend() && queueShortcutFree(),
+    onQueueShortcut: () => { void handleSubmit({ delivery: 'queue' }); },
     inputRef: () => composerInputRef,
-    onCycleAgent: dir => { void cycleAgent(dir); },
     onCycleThinkingVariant: session ? () => { void cycleThinkingVariant(); } : undefined,
     thinkingVariantCombos: () =>
       getEffectiveDesktopShortcutCombos('cycle_thinking_variant', desktopShortcutOverrides())
@@ -2883,7 +2805,7 @@ export function DesktopChat(props: DesktopChatProps) {
     actions: {
       new: () => desktopOpenNewSession(),
       compact: () => triggerCompactSession(),
-      model: () => openPicker('model'),
+      model: () => openPicker(),
       ...(session
         ? {
             undo: () => run(() => history.sessionActions.undo()),
@@ -3727,7 +3649,7 @@ export function DesktopChat(props: DesktopChatProps) {
   }
   dispatchChatMessageRef = dispatchChatMessage;
 
-  async function handleSubmit(intent?: Pick<SendOptions, 'steerAfterAdmit'>) {
+  async function handleSubmit(intent?: Pick<SendOptions, 'delivery'>) {
     const activeLane = lane.lane();
     if (readOnlyPrompt() || !activeLane?.current()) return;
     if (failedSend()) {
@@ -3767,22 +3689,20 @@ export function DesktopChat(props: DesktopChatProps) {
   const emptySendFill = () => (p().dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.10)');
 
   function DesktopPickerPopover(pProps: {
-    kind: 'agent' | 'model';
     width: number;
-    height?: number;
-    maxHeight?: number;
+    height: number;
     contentTestID: string;
     trigger: JSX.Element;
   }) {
     const mountedPicker = signal(false);
     effect(() => {
-      if (ui.pickerOpen() === pProps.kind && !untracked(mountedPicker)) {
+      if (ui.pickerOpen() === 'model' && !untracked(mountedPicker)) {
         mountedPicker.set(true);
       }
     });
     return (
       <Popover
-        open={ui.pickerOpen() === pProps.kind}
+        open={ui.pickerOpen() === 'model'}
         placement="top"
         align="end"
         offset={6}
@@ -3790,7 +3710,7 @@ export function DesktopChat(props: DesktopChatProps) {
         closeOnEscape
         closeOnPressOutside
         onOpenChange={e => {
-          if (e.open) openPicker(pProps.kind);
+          if (e.open) openPicker();
           else closePicker(e.reason !== 'pressOutside' && e.reason !== 'backdropPress');
         }}
         onClose={handlePickerClosed}
@@ -3798,8 +3718,7 @@ export function DesktopChat(props: DesktopChatProps) {
           ...desktopGlassPopoverStyle(18),
           width: pProps.width,
           maxWidth: '90%',
-          ...(pProps.height !== undefined ? { height: pProps.height } : {}),
-          ...(pProps.maxHeight !== undefined ? { maxHeight: pProps.maxHeight } : {}),
+          height: pProps.height,
           overflow: 'hidden',
           flexDirection: 'column',
           ...DESKTOP_GLASS_POPOVER_TRANSITION,
@@ -3810,13 +3729,12 @@ export function DesktopChat(props: DesktopChatProps) {
       >
         <View
           testID={pProps.contentTestID}
-          style={pProps.kind === 'model' ? { flex: 1, flexDirection: 'column' } : { width: '100%', flexDirection: 'column' }}
+          style={{ flex: 1, flexDirection: 'column' }}
         >
           <If when={mountedPicker()}>
             <ChatModels
               target={props.target}
-              active={() => ui.pickerOpen() === pProps.kind}
-              initialTab={pProps.kind}
+              active={() => ui.pickerOpen() === 'model'}
               embedded
               sessionSelection={{
                 value: desktopSessionSelectionRow,
@@ -3825,7 +3743,6 @@ export function DesktopChat(props: DesktopChatProps) {
                 reload: refreshSessionMeta,
                 onSaved: applySavedSessionSelection,
               }}
-              onCycleAgent={dir => cycleAgent(dir)}
               onDone={() => {
                 closePicker(true);
                 void refreshSessionMeta();
@@ -3972,7 +3889,7 @@ export function DesktopChat(props: DesktopChatProps) {
     const resolved = resolveContextPanelSessionExecution(messages.map(info => ({ info })));
     const sessionRow = sessionMetaQuery.isReady() ? meta.sessionRow() : undefined;
     const sessionModel = sessionRow ? record(sessionRow.model) : undefined;
-    const agentName = resolved.agentName || (sessionRow ? text(sessionRow.agent) || undefined : undefined);
+    const agentName = text(sessionRow?.agent) || undefined;
     const providerId =
       resolved.providerId ||
       (sessionRow ? text(sessionModel?.providerID) || text(sessionRow.providerID) || undefined : undefined);
@@ -5312,43 +5229,6 @@ export function DesktopChat(props: DesktopChatProps) {
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0, opacity: dictation.active() ? 0.4 : 1 }}>
                       <If when={session}>
                         <DesktopPickerPopover
-                          kind="agent"
-                          width={300}
-                          maxHeight={340}
-                          contentTestID="desktop-agent-picker-popover"
-                          trigger={
-                            <View
-                              testID="desktop-composer-agent-button"
-                              role="button"
-                              accessibilityLabel={t('chat.modelControls.selectAgent')}
-                              style={{
-                                minWidth: 28,
-                                height: 28,
-                                paddingHorizontal: 4,
-                                borderRadius: 7,
-                                borderWidth: 0,
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                flexShrink: 0,
-                                backgroundColor: ui.pickerOpen() === 'agent' ? p().selection : 'transparent',
-                                ...DESKTOP_BTN_TRANSITION,
-                              }}
-                              hoverStyle={{ backgroundColor: p().hover }}
-                              activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
-                            >
-                              <NativeAgentAvatar name={meta.modelInfo().agentLabel} size={20} fallback={<Icon name="user" size={20} />} />
-                              <NativeAgentCycleLabel
-                                testID="desktop-composer-agent-cycle-label"
-                                agent={meta.modelInfo().agentLabel}
-                                label={getAgentDisplayName([], meta.modelInfo().agentLabel) || t('sessions.scheduledTasks.editor.agent.label')}
-                                visible={agentLabelTimer.active()}
-                              />
-                            </View>
-                          }
-                        />
-                        <DesktopPickerPopover
-                          kind="model"
                           width={388}
                           height={390}
                           contentTestID="desktop-model-picker-modal"
@@ -5975,7 +5855,7 @@ export function DesktopChat(props: DesktopChatProps) {
       </DesktopModalOverlay>
 
       <If when={session && !assistantSurface() && !props.miniChat && !contextPanel()}>
-        <DesktopWorkStatusPanel target={props.target} messages={rawMessages} busy={chat.busy} active={viewActive} ready={postRevealReady} />
+        <DesktopWorkStatusPanel target={props.target} messages={rawMessages} todos={chat.tasks} busy={chat.busy} active={viewActive} ready={postRevealReady} />
       </If>
 
       <DesktopSelectionActionMenu

@@ -40,7 +40,6 @@ type SignalBox<T> = (() => T) & {
 
 type DesktopShortcutCommand =
   | 'toggle-model-picker'
-  | 'toggle-agent-picker'
   | 'cycle-thinking-variant'
   | 'compact-session'
   | 'open-draft-project-picker'
@@ -552,7 +551,7 @@ describe('desktop shortcut command bus', () => {
     expect(receivedB).toEqual(['toggle-model-picker', 'cycle-thinking-variant', 'compact-session']);
 
     unsubB();
-    mod.emitDesktopShortcutCommand('toggle-agent-picker', 'main');
+    mod.emitDesktopShortcutCommand('toggle-model-picker', 'main');
     expect(receivedB).toEqual(['toggle-model-picker', 'cycle-thinking-variant', 'compact-session']);
   });
 });
@@ -648,7 +647,7 @@ describe('DesktopShortcutKbd token parsing and icon mapping', () => {
 });
 
 describe('desktop-shortcut-registry parity with Web shortcuts', () => {
-  it('matches Web default aliases, legacy IDs, display formatting, and NSH keystrokes', () => {
+  it('uses canonical shortcut IDs, default combos, display formatting, and NSH keystrokes', () => {
     const { registry } = loadDesktopShortcuts('macos');
     expect(registry.getEffectiveDesktopShortcutCombos('toggle_terminal', {})).toEqual([
       'ctrl+backtick',
@@ -671,6 +670,11 @@ describe('desktop-shortcut-registry parity with Web shortcuts', () => {
     expect(
       registry.getEffectiveDesktopShortcutCombos('toggle_terminal', {
         toggle_bottom_panel: 'mod+k',
+      }),
+    ).toEqual(['ctrl+backtick', 'mod+j']);
+    expect(
+      registry.getEffectiveDesktopShortcutCombos('toggle_terminal', {
+        toggle_terminal: 'mod+k',
       }),
     ).toEqual(['mod+k']);
 
@@ -818,7 +822,7 @@ describe('DesktopLeaderKeyHint zero-height floating overlay', () => {
     expect(divider).not.toBeNull();
     expect(Array.isArray(eachActions?.props?.of)).toBe(true);
     const items = eachActions?.props?.of as Array<{ key: string }>;
-    expect(items.map(i => i.key)).toEqual(['M', 'A', 'N', 'C', 'P', 'B']);
+    expect(items.map(i => i.key)).toEqual(['M', 'N', 'C', 'P', 'B']);
 
     const renderAction = eachActions?.children?.[0] as ((item: () => { key: string; labelKey: string }) => VNode) | undefined;
     const renderedItem = renderAction?.(() => items[0]!);
@@ -888,7 +892,7 @@ describe('DesktopLeaderKeyHint zero-height floating overlay', () => {
 
     const eachActions = findNode(pill, v => v.type === 'Each');
     const items = eachActions?.props?.of as Array<{ key: string }>;
-    expect(items.map(i => i.key)).toEqual(['M', 'A', 'N', 'C']);
+    expect(items.map(i => i.key)).toEqual(['M', 'N', 'C']);
 
     desktopLeaderKey.clear();
   });

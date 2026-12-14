@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import * as native from './new-session-ui-helpers';
 import * as web from './shared/lib/draftStarters';
 import { createProjectIdFromPath } from './shared/lib/projectId';
-import { getCycledPrimaryAgentName } from './shared/components/chat/mobileControlsUtils';
 
 const label = (key: string) => key;
 const command = (name: string): native.DraftStarterRef => ({ type: 'command', name });
@@ -42,7 +41,6 @@ describe('Web starter contract', () => {
   it('uses the same canonical project path ID as Web, including worktree-independent root and Unicode', () => {
     const location = native.projectStarterLocation('/home/user/', '/workspace/项目/');
     expect(location.path).toBe(`/home/user/.config/gcode/projects/${createProjectIdFromPath('/workspace/项目')}.json`);
-    expect(location.legacy).toBe('/workspace/项目/.gcode/gcode.json');
     expect(() => native.projectStarterLocation('', '/repo')).toThrow();
     expect(native.projectStarterConfig('')).toEqual({});
     expect(() => native.projectStarterConfig('{broken')).toThrow();
@@ -59,7 +57,7 @@ it('bundles the new UI helper through only the shared pure modules, with no Reac
     const modules = JSON.parse(readFileSync(metafile, 'utf8')).inputs as Record<string, { imports: { original?: string; external?: boolean }[] }>;
     expect(Object.keys(modules).sort()).toEqual([
       'packages/nsh/chat-models-helpers.ts', 'packages/nsh/model.ts', 'packages/nsh/new-session-ui-helpers.ts',
-      'packages/nsh/shared/components/chat/mobileControlsUtils.ts', 'packages/nsh/shared/lib/draftStarters.ts', 'packages/nsh/shared/lib/modelDisplay.ts', 'packages/nsh/shared/lib/modelIdentifier.ts', 'packages/nsh/shared/lib/modelVariantOrder.ts', 'packages/nsh/shared/lib/projectId.ts', 'packages/nsh/shared/lib/search/modelSearch.ts',
+      'packages/nsh/shared/lib/draftStarters.ts', 'packages/nsh/shared/lib/modelDisplay.ts', 'packages/nsh/shared/lib/modelVariantOrder.ts', 'packages/nsh/shared/lib/projectId.ts', 'packages/nsh/shared/lib/search/modelSearch.ts',
     ]);
     expect(modules['packages/nsh/shared/lib/draftStarters.ts'].imports).toEqual([]);
     expect(modules['packages/nsh/shared/lib/projectId.ts'].imports).toEqual([]);
@@ -93,64 +91,17 @@ describe('native wrapping drag contract', () => {
   });
 });
 
-describe('Agent and favorite selection contracts', () => {
-  const agents = [{ name: 'build' }, { name: 'plan', model: { providerID: 'p', modelID: 'pinned' } }, { name: 'hidden', mode: 'subagent' }];
-  const providers = [{ id: 'p', models: { pinned: { id: 'pinned', variants: { low: {} } }, current: { id: 'current', variants: { high: {} } } } }];
-  const selection = { agent: 'build', model: { providerID: 'p', id: 'current', variant: 'high' } };
-  it('uses a visible primary role and parses its stored model and reasoning level', () => {
-    const roles = [{ name: 'build', disabled: true }, { name: 'hidden', options: { hidden: true } },
-      { name: 'worker', mode: 'subagent' }, { name: 'review', mode: 'all', model: 'p/pinned#low' }];
-    const expected = { agent: 'review', model: { providerID: 'p', id: 'pinned', variant: 'low' } };
-    expect(native.defaultDraftSelection(roles, providers, { defaultAgent: 'worker' }).agent).toBeUndefined();
-    expect(native.defaultDraftSelection(roles, providers, { defaultAgent: 'review' })).toEqual(expected);
-    expect(native.agentDraftSelection(selection, 'review', roles, providers, true)).toEqual(expected);
+describe('Model selection contracts', () => {
+  const providers = [{ id: 'p', models: { first: { id: 'first' }, current: { id: 'current', variants: { high: {} } } } }];
+  it('retains the last admitted model only when available', () => {
+    const last = { providerID: 'p', id: 'current', variant: 'high' };
+    expect(native.defaultDraftSelection(providers, last)).toEqual({ model: last });
+    expect(native.defaultDraftSelection(providers, { ...last, variant: 'removed' })).toEqual({ model: { providerID: 'p', id: 'current' } });
+    expect(native.defaultDraftSelection([], last)).toEqual({});
   });
-  it('uses real primary catalog order for short-tap cycling, never identity sort or invented defaults', () => {
-    expect(getCycledPrimaryAgentName(agents.map(row => ({ name: row.name, mode: row.mode as 'primary' | 'subagent' | undefined })), 'build')).toBe('plan');
-    expect(getCycledPrimaryAgentName([{ name: 'build' }], undefined)).toBe('build');
-    expect(getCycledPrimaryAgentName([], undefined)).toBeNull();
-  });
-  it('honors a validated Agent-pinned model and the cycle versus picker variant semantics', () => {
-    expect(native.agentDraftSelection(selection, 'plan', agents, providers)).toEqual({ agent: 'plan', model: { providerID: 'p', id: 'pinned', variant: 'high' } });
-    expect(native.agentDraftSelection(selection, 'plan', agents, providers, true)).toEqual({ agent: 'plan', model: { providerID: 'p', id: 'pinned' } });
-    expect(native.agentDraftSelection(selection, 'plan', agents, [])).toEqual({ ...selection, agent: 'plan' });
-    expect(native.agentDraftSelection({}, 'build', agents, providers)).toEqual({ agent: 'build' });
-  });
-  it('only assigns explicit roles and keeps the first model for an unassigned draft', () => {
-    expect(native.defaultDraftSelection(agents, providers, { defaultAgent: 'plan' }, {}, { providerID: 'p', id: 'current', variant: 'high' })).toEqual({ agent: 'plan', model: { providerID: 'p', id: 'current', variant: 'high' } });
-    expect(native.defaultDraftSelection(agents, providers, {})).toEqual({ model: { providerID: 'p', id: 'pinned' } });
-    expect(native.defaultDraftSelection([], [], {})).toEqual({});
-  });
-  it('cycles once on short press; opens after 500ms with no extra cycle on release', () => {
-    vi.useFakeTimers(); const cycle = vi.fn(), open = vi.fn();
-    const press = native.createAgentPress({ enabled: () => true, cycle, open, schedule: work => setTimeout(work, 500), cancelTimer: timer => clearTimeout(timer as ReturnType<typeof setTimeout>) });
-    press.down(); vi.advanceTimersByTime(499); press.up(); press.press(); expect(cycle).toHaveBeenCalledTimes(1); expect(open).not.toHaveBeenCalled();
-    press.down(); vi.advanceTimersByTime(500); press.up(); press.press(); expect(cycle).toHaveBeenCalledTimes(1); expect(open).toHaveBeenCalledTimes(1);
-    press.down(); press.cancel(); vi.advanceTimersByTime(500); press.press(); expect(cycle).toHaveBeenCalledTimes(1); expect(open).toHaveBeenCalledTimes(1);
-  });
-  it('does not open or cycle a disabled/deactivated control', () => {
-    vi.useFakeTimers(); let enabled = true; const cycle = vi.fn(), open = vi.fn();
-    const press = native.createAgentPress({ enabled: () => enabled, cycle, open, schedule: work => setTimeout(work, 500), cancelTimer: timer => clearTimeout(timer as ReturnType<typeof setTimeout>) });
-    press.down(); enabled = false; vi.advanceTimersByTime(500); press.up(); press.press(); expect(cycle).not.toHaveBeenCalled(); expect(open).not.toHaveBeenCalled();
-  });
-  it('new drafts ignore unsent picks and use the last admitted model', () => {
-    const agents = [{ name: 'build', mode: 'primary' }, { name: 'plan', mode: 'primary' }];
-    const providers = [{ id: 'beam', models: { 'beam-free': { id: 'beam-free' } } }, { id: 'p', models: { mine: { id: 'mine' } } }];
-    expect(native.defaultDraftSelection(agents, providers, {}, { defaultAgent: 'plan' }, { providerID: 'p', id: 'mine' })).toEqual({ agent: 'plan', model: { providerID: 'p', id: 'mine' } });
-    expect(native.defaultDraftSelection(agents, providers, { recentModels: [{ providerID: 'gone', modelID: 'x' }, { providerID: 'p', modelID: 'mine' }] })).toEqual({ model: { providerID: 'beam', id: 'beam-free' } });
-    expect(native.defaultDraftSelection(agents, providers, {})).toEqual({ model: { providerID: 'beam', id: 'beam-free' } });
-    expect(native.defaultDraftSelection(agents, [providers[0]], {})).toEqual({ model: { providerID: 'beam', id: 'beam-free' } });
-  });
-  it('agents are keyed by the wire id; the display label never reaches selection and legacy labels resolve', () => {
-    const rows = [{ id: 'plan', name: 'Plan', mode: 'primary' }, { id: 'build', name: 'Build', mode: 'primary' }].map(native.projectDraftAgent);
-    expect(rows.map(row => [row.name, row.displayName])).toEqual([['plan', 'Plan'], ['build', 'Build']]);
-    expect(native.projectDraftAgent(rows[0]!)).toEqual(rows[0]);
-    expect(native.findDraftAgent(rows, 'Plan')?.name).toBe('plan');
-    expect(native.findDraftAgent(rows, 'plan')?.name).toBe('plan');
-    expect(native.findDraftAgent(rows, 'missing')).toBeUndefined();
-    expect(native.defaultDraftSelection(rows, [], {}).agent).toBeUndefined();
-    expect(native.defaultDraftSelection(rows, [], { defaultAgent: 'build' }).agent).toBe('build');
-    expect(native.defaultDraftSelection(rows, [], { defaultAgent: 'Plan' }).agent).toBe('plan');
-    expect(native.draftAgentLabel(rows[1]!)).toBe('Build');
+  it('selects the first available model when no admitted model matches', () => {
+    const first = { model: { providerID: 'p', id: 'first' } };
+    expect(native.defaultDraftSelection(providers)).toEqual(first);
+    expect(native.defaultDraftSelection([{ id: 'empty' }, ...providers], { providerID: 'gone', id: 'current' })).toEqual(first);
   });
 });

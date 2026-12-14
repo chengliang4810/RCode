@@ -18,16 +18,20 @@ function fixture(create: typeof outerHost) {
   return { host, send, scope: snapshot.runtimeScope, transaction: createSettingsTransaction(send, () => true) };
 }
 
-it('Agent list response and metadata hydrate the actual production editor with stored prompt and object model/variant', async () => {
+it('Agent list response and metadata hydrate the actual production editor with stored prompt and model identifier', async () => {
   const f = fixture(collectionsHost);
   const rows = await readSettingsCollection(f.send, 'agents', '/fixture/project');
-  expect(rows).toHaveLength(1); expect(rows[0]).toMatchObject({ name: 'review', scope: 'project' });
-  expect(await nativeAgentEditor(f.send, rows[0], '/fixture/project')).toMatchObject({ name: 'review', model: 'example/model#deep', system: 'Stored fixture prompt' });
+  expect(rows).toMatchObject([
+    { name: 'review', scope: 'project' },
+    { name: 'build', steps: 3 },
+    { name: 'scout', scope: 'builtin', builtin: true },
+  ]);
+  expect(await nativeAgentEditor(f.send, rows[0], '/fixture/project')).toMatchObject({ name: 'review', model: 'example/model#deep', prompt: 'Stored fixture prompt' });
   expect(() => f.host.call('collections.fixture.audit', { expectedHost: f.scope })).toThrow('audit payload');
   expect(() => f.host.call('settings.fixture.scopeAudit', { expectedHost: f.scope })).toThrow('audit payload');
   expect(h.call.mock.calls.filter(([name]) => name === 'runtime.request').map(([, input]) => [input.path, input.method, input.body])).toEqual([
     ['/api/agent?location%5Bdirectory%5D=%2Ffixture%2Fproject', 'GET', undefined],
-    ['/api/config/agents/metadata?directory=%2Ffixture%2Fproject', 'POST', { names: ['review'] }],
+    ['/api/config/agents/metadata?directory=%2Ffixture%2Fproject', 'POST', { names: ['review', 'build', 'scout'] }],
     ['/api/config/agents/review/config?directory=%2Ffixture%2Fproject', 'GET', undefined],
   ]);
   expect((await readSettingsCollection(f.send, 'providers', '/fixture/project'))[0]).toMatchObject({ id: 'example', models: { model: { variants: { deep: {} } } } });
@@ -36,8 +40,8 @@ it('Agent list response and metadata hydrate the actual production editor with s
 it('command picker catalogs and preferences load through real controllers without writing commands or preferences', async () => {
   const f = fixture(commandHost);
   expect(await readSettingsAgentCatalog(f.send, '/native/project')).toEqual([
-    { name: 'build', mode: 'primary' },
-    { name: 'plan', mode: 'primary' },
+    { id: 'build', name: 'build', scope: 'user', native: true },
+    { id: 'plan', name: 'plan', scope: 'user', native: true },
   ]);
   expect(await readSettingsCollection(f.send, 'providers', '/native/project')).toEqual([
     { id: 'example', name: 'Example provider', models: { model: { name: 'Example model', variants: { deep: {} }, capabilities: { tools: true, input: ['text'] } } } },

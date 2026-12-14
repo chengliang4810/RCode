@@ -61,6 +61,61 @@ fn parse_steps(message: &str) -> Vec<Step> {
     steps
 }
 
+fn execution_prose(text: &str) -> String {
+    static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#""[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|「[^」\n]*」|『[^』\n]*』|\B'[^'\n]*'\B"#)
+            .unwrap()
+    });
+    let mut prose = String::with_capacity(text.len());
+    let mut fence = None;
+    let mut inline = None;
+    for line in text.lines() {
+        let body = line.trim_start();
+        if let Some((delimiter, width)) = fence {
+            let rest = body.trim_start_matches(delimiter);
+            if body.len() - rest.len() >= width && rest.trim().is_empty() {
+                fence = None;
+            }
+            continue;
+        }
+        if body.is_empty() || body.starts_with('>') {
+            inline = None;
+            prose.push('|');
+            continue;
+        }
+        if let Some(delimiter @ ('`' | '~')) = body.chars().next() {
+            let rest = body.trim_start_matches(delimiter);
+            let width = body.len() - rest.len();
+            if width >= 3 && (delimiter == '~' || !rest.contains('`')) {
+                fence = Some((delimiter, width));
+                inline = None;
+                prose.push('|');
+                continue;
+            }
+        }
+        let mut rest = line;
+        while let Some(offset) = rest.find('`') {
+            if inline.is_none() {
+                prose.push_str(&rest[..offset]);
+                prose.push('|');
+            }
+            let ticks = &rest[offset..];
+            rest = ticks.trim_start_matches('`');
+            let width = ticks.len() - rest.len();
+            if inline.is_none() {
+                inline = Some(width);
+            } else if inline == Some(width) {
+                inline = None;
+            }
+        }
+        if inline.is_none() {
+            prose.push_str(rest);
+            prose.push('\n');
+        }
+    }
+    QUOTED.replace_all(&prose, "|").into_owned()
+}
+
 impl Progress {
     pub fn mode(&self) -> PlanMode {
         self.mode
@@ -143,7 +198,7 @@ impl Progress {
             Regex::new(r"(?i)\[DONE\s*:?\s*([0-9]+)\]|\bDone\s*:\s*([0-9]+)\b|\bStep\s*([0-9]+)\s+(?:is\s+)?(?:done|complete|completed|finished)\b").unwrap()
         });
         let mut changed = false;
-        for captures in DONE.captures_iter(text) {
+        for captures in DONE.captures_iter(&execution_prose(text)) {
             let index = captures
                 .iter()
                 .skip(1)

@@ -49,8 +49,7 @@ import {
   desktopConversationQuotes,
   desktopRemoveConversationQuote,
 } from './desktop-selection';
-import { getAgentDisplayName } from './shared/components/chat/mobileControlsUtils';
-import { AGENT_CYCLE_LABEL_HOLD_MS, NativeAgentAvatar, NativeAgentCycleLabel, NativeModelLogo } from './chat-identity';
+import { NativeModelLogo } from './chat-identity';
 import { compactVariantLabel, modelRefs, wireModelOf } from './chat-models-helpers';
 import { ChatModels } from './chat-models';
 import { Icon } from './Icon';
@@ -87,14 +86,12 @@ import {
   NativeTurnHeader,
 } from './transcript-tools-turn';
 import { nativeSessionReplyStatus } from './transcript-tools-turn-model';
-import { changedAgentCatalog, catalogHydrationRevision, stableCatalogScope } from './catalog-persistence';
+import { catalogHydrationRevision, stableCatalogScope } from './catalog-persistence';
 import type { NativeNewSessionSelection } from './new-session';
 import { createNewSessionCatalog } from './new-session-selection';
 import {
-  agentDraftSelection,
   BUILTIN_STARTERS,
   DEFAULT_GLOBAL_STARTERS,
-  findDraftAgent,
   getBuiltInStarter,
   globalStarterRefs,
   normalizeStarterLabel,
@@ -693,12 +690,11 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     submitting: false,
     selection: {} as NativeNewSessionSelection,
     userManuallyPickedModel: false,
-    userManuallyPickedAgent: false,
     actionToast: null as DesktopToastMessage | null,
   });
 
   const [pickers, setPickers] = createStore({
-    open: null as 'model' | 'agent' | null,
+    open: null as 'model' | null,
     projectOpen: false,
     projectSearch: '',
     projectActiveIndex: 0,
@@ -755,8 +751,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
   const [catalog, setCatalog] = createStore({
     models: [] as DesktopCatalogModel[],
     providers: [] as Row[],
-    agents: [] as Row[],
-    primaryAgents: [] as string[],
     starterRefs: [...DEFAULT_GLOBAL_STARTERS] as DraftStarterRef[],
     starterCommands: [] as Row[],
     starterSkills: [] as Row[],
@@ -1327,7 +1321,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     untracked(() => hydrateGitBranches(dir, scopeKey, rootDir));
   });
 
-  // Hydrate model/agent selection catalog using the same persistent `createNewSessionCatalog`
+  // Hydrate model selection catalog using the same persistent `createNewSessionCatalog`
   // + `nativeCatalogCache` + default selection cascade as NSH mobile (`new-session-page.tsx`),
   // decoupled from starter commands/skills and keyed on stable primitives so unrelated
   // `app.projects()`/`app.sessions()` refreshes never cancel in-flight selection hydration.
@@ -1363,17 +1357,13 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
       const loadSelection = async (retryAttempt: number) => {
         if (!isCurrent()) return;
         nextCatalog.syncFromCache();
-        void nextCatalog.loadRuntimeDefaults();
         await nextCatalog.load('model');
-        if (!isCurrent()) return;
-        await nextCatalog.load('agent');
         if (!isCurrent()) return;
         const needsModelRetry =
           parseDesktopProviderCatalog(nextCatalog.providers()).length === 0 ||
           nextCatalog.partial();
-        const needsAgentRetry = !nextCatalog.agentsReady();
         if (
-          (needsModelRetry || needsAgentRetry) &&
+          needsModelRetry &&
           retryAttempt < RETRY_DELAYS_MS.length
         ) {
           selectionRetryTimer.schedule(() => {
@@ -1388,25 +1378,17 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
 
   // Sync persisted catalog hydration (same as NSH mobile `new-session-page.tsx`).
   effect(() => {
-    const change = changedAgentCatalog();
-    const current = activeSelectionCatalog();
-    if (change && current && change.hostID === app.runtimeScope()?.hostID) untracked(() => { void current.load('agent'); });
-  });
-  effect(() => {
     catalogHydrationRevision();
     const selCat = activeSelectionCatalog();
     if (!selCat) return;
     untracked(() => selCat.syncFromCache());
   });
 
-  // Project catalog updates into local display state and apply NSH mobile / Electron-aligned default model & agent.
+  // Project catalog updates into local display state and apply NSH mobile / Electron-aligned default model.
   effect(() => {
     const selCat = activeSelectionCatalog();
     if (!selCat) return;
     const rawProviders = selCat.providers();
-    const rawAgents = selCat.agents(), agentsReady = selCat.agentsReady();
-    const prefs = selCat.preferences();
-    const runtimeDefaults = selCat.runtimeDefaults();
     const last = initialModel();
     if (last === null) return;
     const dir = directory();
@@ -1431,39 +1413,23 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
       if (parsedModels.length > 0) {
         catalogPatch.models = parsedModels;
       }
-      if (agentsReady) {
-        catalogPatch.agents = rawAgents;
-        const names = [...new Set(rawAgents.map(agent => text(agent.name)).filter(Boolean))];
-        catalogPatch.primaryAgents = names;
-      }
       if (Object.keys(catalogPatch).length > 0) setCatalog(catalogPatch);
 
       const resolved = resolveNewSessionDefaultSelection({
-        last,
-        agents: rawAgents,
         providers: effectiveProviders,
-        settings: prefs,
-        runtimeDefaults,
+        last,
       });
 
       const prev = draft.selection();
-      const storedAgent = prev.agent ? findDraftAgent(rawAgents, prev.agent) : undefined;
-      const canonicalAgent =
-        storedAgent && text(storedAgent.name) !== prev.agent ? text(storedAgent.name) : undefined;
-      const nextAgent = draft.userManuallyPickedAgent()
-        ? (canonicalAgent ?? prev.agent)
-        : (resolved.agent ?? canonicalAgent ?? (agentsReady && !storedAgent ? undefined : prev.agent));
       const nextModel = draft.userManuallyPickedModel()
         ? prev.model
         : (resolved.model ?? prev.model);
       const changed =
-        nextAgent !== prev.agent ||
         nextModel?.providerID !== prev.model?.providerID ||
         nextModel?.id !== prev.model?.id ||
         nextModel?.variant !== prev.model?.variant;
       if (changed) {
         setDraft('selection', {
-          ...(nextAgent ? { agent: nextAgent } : {}),
           ...(nextModel ? { model: nextModel } : {}),
         });
       }
@@ -1504,30 +1470,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     }
     return t('chat.emptyState.draftTitle');
   });
-
-  const activeAgent = computed(() => draft.selection().agent || '');
-  const agentLabelTimer = createTimeout();
-
-  function cycleAgent(dir: 1 | -1) {
-    if (draft.submitting()) return;
-    const agents = catalog.primaryAgents();
-    if (!agents.length) return;
-    const currentAgent = activeAgent();
-    const idx = agents.indexOf(currentAgent);
-    const nextAgent = agents[idx < 0 ? (dir > 0 ? 0 : agents.length - 1) : (idx + dir + agents.length) % agents.length];
-    if (!nextAgent || nextAgent === currentAgent) return;
-    const prev = draft.selection();
-    const next = agentDraftSelection(prev, nextAgent, catalog.agents(), catalog.providers(), true);
-    const modelChanged =
-      next.model?.providerID !== prev.model?.providerID ||
-      next.model?.id !== prev.model?.id;
-    agentLabelTimer.schedule(() => {}, AGENT_CYCLE_LABEL_HOLD_MS);
-    setDraft({
-      userManuallyPickedAgent: true,
-      ...(modelChanged ? { userManuallyPickedModel: true } : {}),
-      selection: next,
-    });
-  }
 
   function cycleThinkingVariant() {
     if (draft.submitting()) return;
@@ -1594,10 +1536,8 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
           next.model?.providerID !== prev.model?.providerID ||
           next.model?.id !== prev.model?.id ||
           next.model?.variant !== prev.model?.variant;
-        const agentChanged = next.agent !== prev.agent;
         setDraft({
           ...(pickers.open() === 'model' || modelChanged ? { userManuallyPickedModel: true } : {}),
-          ...(pickers.open() === 'agent' || agentChanged ? { userManuallyPickedAgent: true } : {}),
           selection: next,
         });
       },
@@ -1673,9 +1613,9 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     });
   });
 
-  function openPicker(kind: 'model' | 'agent') {
+  function openPicker() {
     restoreDraftFocusAfterPicker = false;
-    setPickers('open', kind);
+    setPickers('open', 'model');
   }
 
   function closePicker(restoreFocus: boolean) {
@@ -1691,14 +1631,14 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     focusDraftInputNow();
   }
 
-  function toggleShortcutPicker(kind: 'model' | 'agent') {
-    if (pickers.open() === kind) {
+  function toggleShortcutPicker() {
+    if (pickers.open() === 'model') {
       closePicker(true);
       return;
     }
     pickerOpenTimer.schedule(() => {
       if (alive() && isDraftActive() && !draft.submitting()) {
-        openPicker(kind);
+        openPicker();
       }
     }, 0);
   }
@@ -1710,9 +1650,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
         if (targetWindowId !== (miniChat ? props?.windowId : ownerWindow.windowId)) return;
         if (!alive() || !isDraftActive() || draft.submitting()) return;
         if (cmd === 'toggle-model-picker') {
-          toggleShortcutPicker('model');
-        } else if (cmd === 'toggle-agent-picker') {
-          toggleShortcutPicker('agent');
+          toggleShortcutPicker();
         } else if (cmd === 'cycle-thinking-variant') {
           cycleThinkingVariant();
         } else if (cmd === 'cycle-favorite-model-forward') {
@@ -1747,7 +1685,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     if (proj.id !== selectedProject()?.id) {
       setDraft({
         userManuallyPickedModel: false,
-        userManuallyPickedAgent: false,
       });
     }
     draftState.draftProject.set(proj);
@@ -2103,7 +2040,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
       quotes: activeQuotes,
       createdAt,
       ...(sel.model ? { model: { ...sel.model } } : {}),
-      ...(sel.agent ? { agent: sel.agent } : {}),
       ...(parsedCommand ? { isCommand: true } : {}),
     };
 
@@ -2119,7 +2055,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
         createdAt,
         time: { created: createdAt },
         ...(sel.model ? { model: sel.model } : {}),
-        ...(sel.agent ? { agent: sel.agent } : {}),
         parts: [
           ...(previewBody.trim() ? [{ type: 'text', text: previewBody }] : []),
           ...pendingFiles.map(f =>
@@ -2355,14 +2290,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
         const created = await (targetHost ? targetHost.createSession(sessionTarget) : createSession(sessionTarget));
         if (!isStillCurrent()) return;
 
-        if (sel.agent) {
-          await req(
-            `${sessionPath(created.id, 'agent')}?${query(created.directory)}`,
-            'POST',
-            { agent: sel.agent },
-          );
-          if (!isStillCurrent()) return;
-        }
         if (sel.model) {
           await req(
             `${sessionPath(created.id, 'model')}?${query(created.directory)}`,
@@ -2387,11 +2314,10 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
           await targetDraft.ready;
           if (!isStillCurrent()) return;
           const submission: Submission = {
-            ...(sel.agent ? { agent: sel.agent } : {}),
-            ...(sel.model ? { sendModel: sel.model } : {}),
             id: messageID,
             text: sourceText,
             files: pendingFiles.map(f => ({ ...f })),
+            ...(sel.model ? { sendModel: sel.model } : {}),
             delivery: 'steer',
             uncertain: false,
             inputMode: 'normal',
@@ -2427,7 +2353,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
         await newSessionDraft.clear();
         setDraft({
           userManuallyPickedModel: false,
-          userManuallyPickedAgent: false,
         });
         if (pendingQuotes.length > 0 && !rawPrompt.startsWith('/')) {
           desktopClearAdmittedConversationQuotes('draft', pendingQuotes, quoteWindowId);
@@ -3022,36 +2947,9 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
         .filter((k): k is string => Boolean(k)),
     actions: {
       new: () => { focusDraftInputNow(); },
-      model: () => openPicker('model'),
+      model: () => openPicker(),
     },
     onToast: (msg, kind) => showActionToast(msg, kind ?? 'info'),
-  });
-
-  // New-session composer `Tab` / `Shift+Tab` agent cycle; the composer controller owns `Mod+Enter`.
-  effect(() => {
-    if (!desktopWindowAcceptsKeys()) return;
-    if (
-      composer.activePopup() !== null ||
-      !draftInputFocused() ||
-      draft.submitting() ||
-      dictation.active() ||
-      pickers.open() !== null ||
-      pickers.projectOpen() ||
-      pickers.branchOpen() ||
-      pickers.starterOpen() ||
-      (!miniChat && desktopHasOpenModal())
-    ) {
-      return;
-    }
-    cleanup(
-      keymap.bind(
-        {
-          tab: () => cycleAgent(1),
-          'shift+tab': () => cycleAgent(-1),
-        },
-        { when: 'always', overFocused: true },
-      ),
-    );
   });
 
   // Preserve composer focus on Escape when no popup/picker/modal is open
@@ -4261,71 +4159,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
               </If>
             </View>
 
-            {/* Right rail: Agent selector, Model selector + Circular Send button (matching Electron ChatInput) */}
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0, opacity: dictation.active() ? 0.4 : 1 }}>
-              <Popover
-                open={pickers.open() === 'agent'}
-                placement="top"
-                align="end"
-                offset={6}
-                margin={12}
-                closeOnEscape
-                closeOnPressOutside
-                onOpenChange={e => {
-                  if (draft.submitting()) return;
-                  if (e.open) openPicker('agent');
-                  else closePicker(e.reason !== 'pressOutside' && e.reason !== 'backdropPress');
-                }}
-                onClose={handlePickerClosed}
-                popupStyle={popoverPopupStyle({ radius: 16, width: 300, maxWidth: '90%', maxHeight: 340, origin: 'bottom right' })}
-                popupStartingClass={DESKTOP_GLASS_POPOVER_FADE_CLASS}
-                popupEndingClass={DESKTOP_GLASS_POPOVER_FADE_CLASS}
-                trigger={
-                  <View
-                    testID="desktop-new-session-agent-button"
-                    role="button"
-                    accessibilityLabel={t('chat.modelControls.selectAgent')}
-                    disabled={draft.submitting()}
-                    style={{
-                      minWidth: 28,
-                      height: 28,
-                      paddingHorizontal: 4,
-                      borderRadius: 7,
-                      borderWidth: 0,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                      backgroundColor: pickers.open() === 'agent' ? p().selection : 'transparent',
-                      ...DESKTOP_BTN_TRANSITION,
-                    }}
-                    hoverStyle={{ backgroundColor: p().hover }}
-                    activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
-                  >
-                    <NativeAgentAvatar name={activeAgent()} size={20} fallback={<Icon name="user" size={20} />} />
-                    <NativeAgentCycleLabel
-                      testID="desktop-new-session-agent-cycle-label"
-                      agent={activeAgent()}
-                      label={getAgentDisplayName([], activeAgent()) || t('sessions.scheduledTasks.editor.agent.label')}
-                      visible={agentLabelTimer.active()}
-                    />
-                  </View>
-                }
-              >
-                <View testID="desktop-new-session-agent-popover" style={{ width: '100%', flexDirection: 'column' }}>
-                  <If when={pickers.open() === 'agent'}>
-                    <ChatModels
-                      draft={draftPickerAdapter()}
-                      active={() => pickers.open() === 'agent'}
-                      initialTab="agent"
-                      embedded
-                      onCycleAgent={cycleAgent}
-                      onDone={() => closePicker(true)}
-                    />
-                  </If>
-                </View>
-              </Popover>
-
               <Popover
                 open={pickers.open() === 'model'}
                 placement="top"
@@ -4336,7 +4170,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                 closeOnPressOutside
                 onOpenChange={e => {
                   if (draft.submitting()) return;
-                  if (e.open) openPicker('model');
+                  if (e.open) openPicker();
                   else closePicker(e.reason !== 'pressOutside' && e.reason !== 'backdropPress');
                 }}
                 onClose={handlePickerClosed}
@@ -4404,9 +4238,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                     <ChatModels
                       draft={draftPickerAdapter()}
                       active={() => pickers.open() === 'model'}
-                      initialTab="model"
                       embedded
-                      onCycleAgent={cycleAgent}
                       onDone={() => closePicker(true)}
                     />
                   </If>

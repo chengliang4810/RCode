@@ -9,9 +9,9 @@ describe('Bot creation Web defaults', () => {
     let generation = 1;
     const context = createBotCreationContext(() => generation);
     expect(context.snapshot()).toBeUndefined();
-    context.update('/workspace/actual', current, 'plan');
+    context.update('/workspace/actual', current);
     const snapshot = context.snapshot()!;
-    expect(snapshot).toEqual({ directory: '/workspace/actual', selection: current, agent: 'plan' });
+    expect(snapshot).toEqual({ directory: '/workspace/actual', selection: current });
     snapshot.selection!.modelID = 'must-not-change-authority';
     expect(context.snapshot()?.selection?.modelID).toBe('actual');
     context.update('/workspace/other');

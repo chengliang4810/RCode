@@ -65,8 +65,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="gcode" />
-                <data android:scheme="legacylink" />
-                <data android:scheme="legacylinky" />
             </intent-filter>
         </activity>
     </application>

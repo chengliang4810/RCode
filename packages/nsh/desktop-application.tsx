@@ -1666,7 +1666,6 @@ function GCodeDesktopShell(props: {
     const unbind = keymap.bind(
       {
         m: bindLeader(() => emitDesktopShortcutCommand('toggle-model-picker', props.windowId)),
-        a: bindLeader(() => emitDesktopShortcutCommand('toggle-agent-picker', props.windowId)),
         n: bindLeader(() => desktopOpenNewSession()),
         c: bindLeader(() => emitDesktopShortcutCommand('compact-session', props.windowId)),
         p: bindLeader(() => emitDesktopShortcutCommand('open-draft-project-picker', props.windowId), true),

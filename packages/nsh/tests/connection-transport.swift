@@ -9,33 +9,29 @@ import Foundation
     }
     @MainActor static func main() throws {
         let direct = URL(string: "https://host.example.invalid")!
-        let legacy = SavedConnection(id: "old-record", label: "Kept", url: direct, token: "synthetic-token", lastUsedAt: 42)
-        let legacyBytes = try JSONEncoder().encode(ConnectionEditorRecords(connections: [legacy], selected: legacy.id))
-        let decoded = try JSONDecoder().decode(ConnectionEditorRecords.self, from: legacyBytes)
-        require(decoded.transportPartitions == nil && decoded.connections[0].transportID == nil, "Legacy decode issued transient identity")
-        rejects { _ = try ConnectionStore(memoryData: legacyBytes, failWrites: true) }
-        let store = try ConnectionStore(memoryData: legacyBytes)
+        let store = try ConnectionStore()
+        try store.save(url: direct, token: "synthetic-token", label: "Kept")
         let original = store.selected!
         let first = original.transportID!
         require(UUID(uuidString: first) != nil, "Identity is not opaque UUID")
-        require(original.id == legacy.id && original.url == legacy.url && original.token == legacy.token && original.label == legacy.label && original.authorizationID == nil && original.lastUsedAt == 42, "Migration changed existing connection or manufactured authorization")
-        require(store.persisted != legacyBytes, "Migration did not persist before snapshot")
+        require(original.authorizationID != nil && original.editorVersion != nil, "Missing durable identity")
         let cold = try ConnectionStore(memoryData: store.persisted)
         require(cold.selected?.transportID == first, "Cold restore changed partition")
-        require(Set(original.publicValue.keys) == Set(["id", "label", "url", "transport", "lastUsedAt", "transportID"]), "Snapshot leaked private partition mapping")
+        require(Set(original.publicValue.keys) == Set(["id", "label", "url", "transport", "lastUsedAt", "transportID", "authorizationID"]), "Snapshot leaked private partition mapping")
         let beforeFailure = store.persisted
         store.failWrites = true
         rejects { try store.save(url: URL(string: "https://other.example.invalid")!, token: "synthetic-new-token", label: "Rejected") }
         require(store.persisted == beforeFailure && store.selected?.transportID == first && store.selected?.id == original.id, "Failed atomic write published connection or temporary UUID")
         store.failWrites = false
         try store.save(url: URL(string: "https://HOST.example.invalid:443/")!, token: "synthetic-rotated-token", label: "New label")
-        require(store.selected?.transportID == first && store.selected?.id == legacy.id, "Equivalent origin or credential rotation changed partition")
+        require(store.selected?.transportID == first && store.selected?.id == original.id, "Equivalent origin or credential rotation changed partition")
+        require(store.selected?.authorizationID != original.authorizationID, "Reauthorization reused prior authorization")
         let version = store.selected!.editorVersion!
-        try store.edit(ConnectionEditorInput(["id": legacy.id, "version": version, "label": "Rename"]))
+        try store.edit(ConnectionEditorInput(["id": original.id, "version": version, "label": "Rename"]))
         require(store.selected?.transportID == first, "Rename changed partition")
-        try store.remove(legacy.id)
+        try store.remove(original.id)
         try store.save(url: direct, token: "synthetic-third-token", label: "Recreated")
-        require(store.selected?.id != legacy.id && store.selected?.transportID == first, "New record ID for same transport lost partition")
+        require(store.selected?.id != original.id && store.selected?.transportID == first, "New record ID for same transport lost partition")
         let record = store.selected!
         try store.replace(id: record.id, version: record.editorVersion!, url: URL(string: "https://host.example.invalid:444")!, token: "synthetic-fourth-token", label: "Different port", relay: nil)
         require(store.selected?.id == record.id && store.selected?.transportID != first, "Port change reused partition")

@@ -38,9 +38,6 @@ public final class ConnectionStore {
         } else {
             state = ConnectionEditorRecords.decode(decrypt(Base64.decode(stored, Base64.NO_WRAP)));
         }
-        // Legacy records gain their opaque transport partitions only after the migration
-        // write succeeds, so a failure never publishes a temporary identity.
-        if (state.partitions == null && !state.connections.isEmpty()) commit(state, null);
     }
 
     public synchronized ConnectionEditorRecords records() { return state; }

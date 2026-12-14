@@ -6,6 +6,7 @@ export type McpServerRow = {
   type: string;
   enabled: boolean;
   status: string;
+  error?: string;
 };
 export async function readMcpServerRows(request: SettingsRequest, directory?: string): Promise<McpServerRow[]> {
   const location = directory ? `?location%5Bdirectory%5D=${encodeURIComponent(directory)}` : '';
@@ -16,11 +17,13 @@ export async function readMcpServerRows(request: SettingsRequest, directory?: st
   if (configuredRes.status === 'rejected' && runtimeRes.status === 'rejected') throw runtimeRes.reason;
   const configured = configuredRes.status === 'fulfilled' ? configuredRes.value : [];
   const runtime = runtimeRes.status === 'fulfilled' ? runtimeRes.value : [];
-  const statusMap = new Map<string, string>();
+  const statusMap = new Map<string, { status: string; error?: string }>();
   for (const row of runtime) {
     const name = text(row.name);
     if (!name) continue;
-    statusMap.set(name, text(record(row.status).status) || text(row.status));
+    const status = record(row.status);
+    const error = text(status.error);
+    statusMap.set(name, { status: text(status.status) || text(row.status), ...(error ? { error } : {}) });
   }
   const seen = new Set<string>();
   const merged: McpServerRow[] = [];
@@ -32,7 +35,7 @@ export async function readMcpServerRows(request: SettingsRequest, directory?: st
       name,
       type: text(row.type) || 'local',
       enabled: row.enabled !== false,
-      status: statusMap.get(name) || '',
+      ...(statusMap.get(name) ?? { status: '' }),
     });
   }
   for (const row of runtime) {
@@ -43,7 +46,7 @@ export async function readMcpServerRows(request: SettingsRequest, directory?: st
       name,
       type: text(row.type) || 'local',
       enabled: true,
-      status: statusMap.get(name) || '',
+      ...(statusMap.get(name) ?? { status: '' }),
     });
   }
   return merged;

@@ -122,7 +122,7 @@ export async function scopedSettingsScenario(app: App, audit: () => SettingsNavi
   await app.waitFor('id:settings-search');
   verifySettingsHomeContent(app, check);
 
-  await app.press('text:Agents');
+  await app.press('text:Subagents');
   await app.waitFor('text:Actual worktree agent');
   await app.press('text:Actual worktree agent');
   await app.waitUntil(() => app.value('id:settings-description') === 'Actual worktree agent');
@@ -206,7 +206,7 @@ export async function globalSettingsScenario(app: App, audit: () => SettingsNavi
   check(app.shows('text:Skills')).toBe(false);
   check(app.shows('id:settings-nav-skills.installed')).toBe(false);
   for (const [entry, row, field, expected] of [
-    ['Agents', 'global-agent', 'settings-description', 'Unscoped user agent'],
+    ['Subagents', 'global-agent', 'settings-description', 'Unscoped user agent'],
     ['MCP', 'global-mcp', 'settings-url', 'https://mcp.example.invalid/global'],
   ]) {
     await app.press('text:' + entry);

@@ -28,9 +28,9 @@ hyper-util = { version = "0.1", features = ["http1", "tokio"] }
 http-body-util = "0.1"
 gcode-core = { path = "../../../crates/gcode-core" }
 gcode-relay-host = { path = "../../../crates/gcode-relay-host" }
-nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "7183348247db189fdea6a0bf491f6b78f6a63c58", features = ["js-core", "crypto", "zlib", "websocket", "shader"] }
-nsh-base = { git = "https://github.com/longbridge/nsh", rev = "7183348247db189fdea6a0bf491f6b78f6a63c58", default-features = false, features = ["editor", "highlight", "math", "term"] }
-nsh-core = { git = "https://github.com/longbridge/nsh", rev = "7183348247db189fdea6a0bf491f6b78f6a63c58", features = ["svg", "updater"] }
+nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "92fa3fc5a4a84a35628ce58df08c3e9a13d6f16b", features = ["js-core", "crypto", "zlib", "websocket", "shader"] }
+nsh-base = { git = "https://github.com/longbridge/nsh", rev = "92fa3fc5a4a84a35628ce58df08c3e9a13d6f16b", default-features = false, features = ["editor", "highlight", "math", "term"] }
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "92fa3fc5a4a84a35628ce58df08c3e9a13d6f16b", features = ["svg", "updater"] }
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net", "process"] }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
@@ -49,7 +49,7 @@ log = "0.4"
 env_logger = "0.11"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "7183348247db189fdea6a0bf491f6b78f6a63c58", default-features = false, features = ["js", "shader", "editor", "highlight", "math", "term", "zlib", "crypto", "websocket", "updater", "svg"] }
+nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "92fa3fc5a4a84a35628ce58df08c3e9a13d6f16b", default-features = false, features = ["js", "shader", "editor", "highlight", "math", "term", "zlib", "crypto", "websocket", "updater", "svg"] }
 block2 = "0.6.2"
 dispatch2 = "0.3.1"
 objc2 = "0.6.5"
@@ -117,4 +117,4 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "7183348247db189fdea6a0bf491f6b78f6a63c58", default-features = false, features = ["js", "shader", "editor", "highlight", "math", "term", "zlib", "crypto", "websocket", "updater", "svg", "net", "webview", "media"] }
+nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "92fa3fc5a4a84a35628ce58df08c3e9a13d6f16b", default-features = false, features = ["js", "shader", "editor", "highlight", "math", "term", "zlib", "crypto", "websocket", "updater", "svg", "net", "webview", "media"] }

@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { taskEditorDirectory, taskEditorProject, taskEditorSelection, type TaskEditorCreationContext } from './task-editor-defaults';
 import { featureFixture, item, settle } from './tests/features-fixture';
 
-const context: TaskEditorCreationContext = { projectID: 'project', directory: '/actual/worktree', selection: { providerID: 'provider', modelID: 'model', variant: 'high', agent: 'plan' } };
+const context: TaskEditorCreationContext = { projectID: 'project', directory: '/actual/worktree', selection: { providerID: 'provider', modelID: 'model', variant: 'high' } };
 describe('Scheduled Task captured defaults', () => {
-  it('copies the current four-tuple for creation only; editing empty fields does not inherit a new default', () => {
+  it('copies the current model and effort for creation only; editing empty fields does not inherit a new default', () => {
     expect(taskEditorSelection(undefined, context)).toEqual(context.selection);
-    expect(taskEditorSelection(item, context)).toEqual({ providerID: '', modelID: '', variant: '', agent: '' });
-    const stored = { providerID: 'custom', modelID: 'other', variant: '', agent: 'build' };
-    expect(taskEditorSelection({ task: { execution: stored } }, context)).toEqual(stored);
-    expect(taskEditorSelection(undefined)).toEqual({ providerID: '', modelID: '', variant: '', agent: '' });
+    expect(taskEditorSelection(item, context)).toEqual({ providerID: '', modelID: '', variant: '' });
+    const stored = { providerID: 'custom', modelID: 'other', variant: '' };
+    expect(taskEditorSelection({ task: { execution: stored } }, context)).toEqual({ providerID: 'custom', modelID: 'other', variant: '' });
+    expect(taskEditorSelection(undefined)).toEqual({ providerID: '', modelID: '', variant: '' });
   });
   it('never defaults to the first project; preserves the actual captured worktree and switches to explicit selected project', () => {
     const projects = [{ id: 'wrong', path: '/first', name: 'First' }, { id: 'project', path: '/root', name: 'Actual' }, { id: 'other', path: '/other', name: 'Other' }];
@@ -37,7 +37,6 @@ describe('Scheduled Task captured defaults', () => {
     let writes = 0;
     const f = featureFixture({ creationContext: context, request: async call => {
       if (call.path.startsWith('/api/config/catalog/providers')) return { schemaVersion: 1, providers: [] };
-      if (call.path.startsWith('/api/agent')) return [];
       if (call.path === '/api/config/settings') return { weekStartPreference: 'auto' };
       if (++writes === 1) throw Object.assign(new Error('write rejected'), { status: 400 });
       return { task: (call.body as { task: unknown }).task, schedulerSynced: true };
@@ -60,7 +59,6 @@ describe('Scheduled Task captured defaults', () => {
     let stored: unknown;
     const f = featureFixture({ creationContext: context, request: async call => {
       if (call.path.startsWith('/api/config/catalog/providers')) return { schemaVersion: 1, providers: [] };
-      if (call.path.startsWith('/api/agent')) return [];
       if (call.path === '/api/config/settings') return { weekStartPreference: 'auto' };
       if (call.method === 'PUT') { stored = (call.body as { task: unknown }).task; throw new Error('write offline'); }
       return { tasks: [stored] };

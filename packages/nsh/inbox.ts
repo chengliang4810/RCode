@@ -1,8 +1,8 @@
+import { inlineDataURI } from './attachments';
 import { list, record, text, type Attachment, type Row } from './model';
 import { restoreNativeComposer, type ComposerRestorationSource, type RestoredComposer } from './composer-restoration';
 
 export type RequeuePromptBody = {
-  agent?: string;
   text: string;
   delivery: 'queue';
   files?: Array<{ uri: string; name?: string; description?: string; mention?: { start: number; end: number; text: string } }>;
@@ -32,7 +32,7 @@ function validMention(value: unknown): { start: number; end: number; text: strin
  */
 export function planInboxReorder(items: readonly Row[], activeID: string, overID: string): InboxReorderPlan | null {
   if (!activeID || !overID || activeID === overID) return null;
-  const queueRows = items.filter(i => i.delivery === 'queue' && text(i.id));
+  const queueRows = items.filter(i => !i.suspended && i.delivery === 'queue' && text(i.id));
   if (queueRows.length < 2) return null;
   const from = queueRows.findIndex(i => text(i.id) === activeID);
   const to = queueRows.findIndex(i => text(i.id) === overID);
@@ -58,7 +58,7 @@ export function planInboxReorder(items: readonly Row[], activeID: string, overID
   if (toMove.length === 0) return null;
 
   let cursor = 0;
-  const reorderedAll = items.map(item => (item.delivery === 'queue' && text(item.id) ? targetQueue[cursor++]! : item));
+  const reorderedAll = items.map(item => (!item.suspended && item.delivery === 'queue' && text(item.id) ? targetQueue[cursor++]! : item));
   return { targetQueue, reorderedAll, toMove };
 }
 
@@ -101,7 +101,6 @@ export function inboxRequeueBody(item: Row): RequeuePromptBody {
     : undefined;
   return {
     text: payload.text,
-    ...(text(payload.agent) ? { agent: text(payload.agent) } : {}),
     delivery: 'queue',
     ...(files.length ? { files } : {}),
     ...(agents.length ? { agents } : {}),
@@ -114,14 +113,29 @@ export function inboxRequeueBody(item: Row): RequeuePromptBody {
 export function inboxDraft(item: Row, context: Pick<ComposerRestorationSource, 'directory' | 'sessions'>): RestoredComposer {
   const payload = record(item.payload);
   if (typeof payload.text !== 'string') throw new Error('Invalid queued input');
-  // Web stamps the send selection on every prompt; the next send chooses its own. Anything else would be lost.
-  if (Object.keys(record(payload.metadata)).some(key => !['agent', 'variant', 'model'].includes(key))
+  if (Object.keys(record(payload.metadata)).some(key => !['variant', 'model'].includes(key))
     || list(payload.skills).some(skill => !payload.text!.toString().includes(`[skill:${text(skill.id)}]`))) throw new Error('此队列包含尚不支持编辑的结构化附件；可取消或立即发送');
   if (payload.files !== undefined && !Array.isArray(payload.files)) throw new Error('Invalid queued attachment list');
   const files = list(payload.files).map(file => {
     const src = record(file.source), uri = text(file.uri) || (src.type === 'uri' ? text(src.uri) : '');
-    if (!uri || /^data:/i.test(uri)) throw new Error('此附件缺少可恢复的文件引用，不能安全编辑队列');
-    return { uri, name: text(file.name), mime: text(file.mime) || 'application/octet-stream' };
+    if (!uri || (/^data:/i.test(uri) && !(item.suspended && inlineDataURI(uri)))) throw new Error('此附件缺少可恢复的文件引用，不能安全编辑队列');
+    return { uri, name: text(file.name), mime: text(file.mime) || /^data:([^;]+)/i.exec(uri)?.[1] || 'application/octet-stream' };
   });
   return restoreNativeComposer({ ...context, text: payload.text, files, agents: list(payload.agents) });
+}
+
+export function stoppedInboxDraft(items: Row[], current: RestoredComposer, context: Pick<ComposerRestorationSource, 'directory' | 'sessions'>): RestoredComposer {
+  const result: RestoredComposer = { text: '', files: [], references: [] };
+  const append = (part: RestoredComposer) => {
+    if (result.text && part.text) result.text += '\n\n';
+    const offset = result.text.length;
+    result.text += part.text;
+    result.files.push(...part.files);
+    for (const ref of part.references) result.references.push({ ...ref, start: ref.start + offset, end: ref.end + offset });
+  };
+  for (const delivery of ['steer', 'queue']) {
+    for (const item of items) if (item.delivery === delivery) append(inboxDraft(item, context));
+  }
+  append(current);
+  return result;
 }

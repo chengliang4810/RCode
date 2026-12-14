@@ -13,7 +13,7 @@ fn delegate(id: &str, tasks: Value) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn primary_and_child_roles_are_enforced_on_real_model_requests() -> io::Result<()> {
+async fn only_delegated_tasks_apply_roles_on_real_model_requests() -> io::Result<()> {
     let (dir, app, parent) = Project::open()?;
     let child = TcpListener::bind("127.0.0.1:0")?;
     let mut provider = app.models()?.connections().next().unwrap().clone();
@@ -24,20 +24,20 @@ async fn primary_and_child_roles_are_enforced_on_real_model_requests() -> io::Re
         .save(provider, Credential::Clear)
         .map_err(io::Error::other)?;
     for (name, config) in [
-        (
-            "leader",
-            json!({"mode":"primary","system":"parent-only-instructions"}),
-        ),
+        ("leader", json!({"prompt":"parent-only-instructions"})),
         (
             "inspector",
-            json!({"mode":"subagent","system":"inspect-child","description":"Inspect project","model":"reviewer/vendor/model#high","steps":1}),
+            json!({"prompt":"inspect-child","description":"Inspect project","model":"reviewer/vendor/model#high","steps":1}),
         ),
-        ("both", json!({"mode":"all","system":"both-instructions"})),
+        (
+            "both",
+            json!({"prompt":"both-instructions","model":"reviewer/vendor/model#high"}),
+        ),
         (
             "private-role",
-            json!({"mode":"subagent","hidden":true,"system":"private-instructions","model":"reviewer/vendor/model#high"}),
+            json!({"hidden":true,"prompt":"private-instructions","model":"reviewer/vendor/model#high"}),
         ),
-        ("retired", json!({"mode":"subagent","disabled":true})),
+        ("retired", json!({"disabled":true})),
     ] {
         app.role_request(
             "POST",
@@ -46,19 +46,9 @@ async fn primary_and_child_roles_are_enforced_on_real_model_requests() -> io::Re
         )
         .unwrap()?;
     }
-    for fields in [json!({"disabled":true}), json!({"mode":"subagent"})] {
-        assert!(app
-            .role_request(
-                "PATCH",
-                "/api/config/agents/build",
-                &json!({"scope":"user","native":fields})
-            )
-            .unwrap()
-            .is_err());
-    }
     let app = Arc::new(app);
     let id = app.sessions.create(&dir.0)?.header().id.clone();
-    for action in ["agent", "prompt"] {
+    for action in ["command", "prompt"] {
         assert!(app
             .prompt(
                 "POST",
@@ -74,7 +64,7 @@ async fn primary_and_child_roles_are_enforced_on_real_model_requests() -> io::Re
     app.prompt(
         "POST",
         &format!("/api/session/{id}/prompt"),
-        &json!({"id":"start","agent":"leader","text":"delegate"}),
+        &json!({"id":"start","text":"delegate"}),
         move |_, event| {
             if let Event::Finished { error, cancelled } = event {
                 let _ = tx.send((error, cancelled));
@@ -89,14 +79,15 @@ async fn primary_and_child_roles_are_enforced_on_real_model_requests() -> io::Re
         tools.contains("inspector") && tools.contains("Inspect project") && tools.contains("both")
     );
     assert!(!tools.contains("private-role") && !tools.contains("retired"));
-    assert!(req["messages"]
+    assert!(!req["messages"]
         .to_string()
         .contains("parent-only-instructions"));
+    assert!(tools.contains("leader"));
     respond(
         stream,
         delegate(
             "bad1",
-            json!([{"prompt":"skip","agent":"both"},{"prompt":"bad","agent":"leader"}]),
+            json!([{"prompt":"skip","agent":"both"},{"prompt":"bad","agent":"unknown"}]),
         ),
     )?;
     let (stream, req) = receive(&parent)?;
@@ -131,7 +122,19 @@ async fn primary_and_child_roles_are_enforced_on_real_model_requests() -> io::Re
         ),
     )?;
     let (stream, req) = receive(&parent)?;
-    assert!(req["messages"].to_string().contains("private-instructions"));
+    assert!(req["messages"]
+        .to_string()
+        .contains("Unavailable subagent private-role"));
+    assert!(!req["messages"].to_string().contains("private-instructions"));
+    respond(
+        stream,
+        delegate(
+            "override",
+            json!([{"prompt":"override","agent":"both","model":"vendor/model","provider":"connection","effort":"off"}]),
+        ),
+    )?;
+    let (stream, req) = receive(&parent)?;
+    assert!(req["messages"].to_string().contains("both-instructions"));
     assert!(req.get("reasoning_effort").is_none());
     assert!(!req["tools"].to_string().contains("subagent"));
     respond(stream, json!({"content":"checked"}))?;
@@ -140,9 +143,20 @@ async fn primary_and_child_roles_are_enforced_on_real_model_requests() -> io::Re
         stream,
         delegate("ok3", json!([{"prompt":"both","agent":"both"}])),
     )?;
-    let (stream, req) = receive(&parent)?;
+    let (stream, req) = receive(&child)?;
     assert!(req["messages"].to_string().contains("both-instructions"));
+    assert_eq!(req["reasoning_effort"], "high");
     respond(stream, json!({"content":"both checked"}))?;
+    let (stream, _) = receive(&parent)?;
+    respond(
+        stream,
+        delegate("leader", json!([{"prompt":"lead","agent":"leader"}])),
+    )?;
+    let (stream, req) = receive(&parent)?;
+    assert!(req["messages"]
+        .to_string()
+        .contains("parent-only-instructions"));
+    respond(stream, json!({"content":"checked"}))?;
     let (stream, _) = receive(&parent)?;
     respond(stream, json!({"content":"complete"}))?;
     assert_eq!(
@@ -155,7 +169,7 @@ async fn primary_and_child_roles_are_enforced_on_real_model_requests() -> io::Re
     app.prompt(
         "POST",
         &format!("/api/session/{id}/prompt"),
-        &json!({"id":"last","agent":"both","text":"use both"}),
+        &json!({"id":"last","text":"continue"}),
         move |_, event| {
             if let Event::Finished { error, cancelled } = event {
                 let _ = tx.send((error, cancelled));
@@ -166,7 +180,7 @@ async fn primary_and_child_roles_are_enforced_on_real_model_requests() -> io::Re
     .unwrap()?;
     let (stream, req) = receive(&parent)?;
     let system = req["messages"][0]["content"].as_str().unwrap();
-    assert!(system.contains("both-instructions") && !system.contains("parent-only-instructions"));
+    assert!(!system.contains("both-instructions") && !system.contains("parent-only-instructions"));
     respond(stream, json!({"content":"done"}))?;
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(8), rx.recv())
@@ -174,6 +188,112 @@ async fn primary_and_child_roles_are_enforced_on_real_model_requests() -> io::Re
             .unwrap(),
         Some((None, false))
     );
-    assert_eq!(app.sessions.snapshot(&id)?.agent(), "both");
+    assert_eq!(app.sessions.snapshot(&id)?.agent(), "");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn builtin_tools_are_enforced_at_dispatch_and_worker_cannot_recurse() -> io::Result<()> {
+    let (dir, app, endpoint) = Project::open()?;
+    app.role_request(
+        "POST",
+        "/api/config/agents/planner",
+        &json!({"scope":"user","native":{"model":"connection/vendor/model"}}),
+    )
+    .unwrap()?;
+    let app = Arc::new(app);
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (children, mut started) = tokio::sync::mpsc::unbounded_channel();
+    app.prompt(
+        "POST",
+        &format!("/api/session/{id}/prompt"),
+        &json!({"id":"start","text":"delegate"}),
+        move |_, event| match event {
+            Event::Child {
+                state: gcode_agent::delegation::State::Running,
+                session_id: Some(child),
+                ..
+            } => {
+                let _ = children.send(child);
+            }
+            Event::Finished { error, cancelled } => {
+                let _ = tx.send((error, cancelled));
+            }
+            _ => {}
+        },
+    )
+    .await
+    .unwrap()?;
+    let file = dir.0.join("result.txt");
+    for role in ["planner", "scout", "reviewer", "worker"] {
+        let (stream, parent) = receive(&endpoint)?;
+        assert!(parent["tools"].to_string().contains(role));
+        respond(
+            stream,
+            delegate(role, json!([{"prompt":"check","agent":role}])),
+        )?;
+        let (stream, child) = receive(&endpoint)?;
+        let mut names: Vec<_> = child["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["function"]["name"].as_str().unwrap())
+            .collect();
+        names.sort_unstable();
+        match role {
+            "planner" => assert_eq!(names, ["find", "grep", "ls", "read"]),
+            "worker" => {
+                for name in ["bash", "edit", "read", "write"] {
+                    assert!(names.contains(&name));
+                }
+                assert!(!names.contains(&"subagent"));
+            }
+            _ => assert_eq!(names, ["bash", "find", "grep", "ls", "read"]),
+        }
+        let system = child["messages"][0]["content"].as_str().unwrap();
+        assert_eq!(system.contains("- write:"), role == "worker");
+        assert_eq!(system.contains("- bash:"), role != "planner");
+        let args = json!({"path":"result.txt","content":role});
+        respond(
+            stream,
+            json!({"tool_calls":[{"index":0,"id":"write1","type":"function","function":{
+                "name":"write","arguments":args.to_string()
+            }}]}),
+        )?;
+        let (stream, child) = receive(&endpoint)?;
+        let result = child["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(result["tool_call_id"], "write1");
+        if role == "worker" {
+            assert_eq!(std::fs::read_to_string(&file)?, "worker");
+            respond(
+                stream,
+                delegate("recursive", json!([{"prompt":"nested","agent":"worker"}])),
+            )?;
+            let (stream, child) = receive(&endpoint)?;
+            assert!(child["messages"]
+                .to_string()
+                .contains("Recursive delegation is disabled"));
+            respond(stream, json!({"content":"done"}))?;
+        } else {
+            assert!(result.to_string().contains("Tool was not executed"));
+            assert!(!file.exists());
+            respond(stream, json!({"content":"done"}))?;
+        }
+    }
+    let (stream, _) = receive(&endpoint)?;
+    respond(stream, json!({"content":"complete"}))?;
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(8), rx.recv())
+            .await
+            .unwrap(),
+        Some((None, false))
+    );
+    for role in ["planner", "scout", "reviewer", "worker"] {
+        let child = started.try_recv().unwrap();
+        assert_eq!(app.sessions.snapshot(&child)?.agent(), role);
+    }
+    assert!(started.try_recv().is_err());
+    assert_eq!(app.sessions.snapshot(&id)?.agent(), "");
     Ok(())
 }

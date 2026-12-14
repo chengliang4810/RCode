@@ -119,12 +119,12 @@ export type DesktopComposerControllerOptions = {
   send: (options?: SendOptions) => Promise<boolean>;
   /** Optional handler invoked on `mod+enter` (defaults to `submit()`). */
   onModEnter?: () => void | Promise<unknown>;
+  canQueueShortcut?: () => boolean;
+  onQueueShortcut?: () => void;
   /** Optional InputRef getter for focus & caret restoration after insertion. */
   inputRef?: () => InputRef | null | undefined;
   /** Called right before dispatching a prompt send (e.g., pin scroll immediately). */
   onBeforeSend?: () => void;
-  /** Called on Tab / Shift+Tab when no autocomplete popup is open. */
-  onCycleAgent?: (direction: 1 | -1) => void | Promise<void>;
   /** Called on Cmd+T / Ctrl+T (or custom thinking shortcut) while the composer input owns focus. */
   onCycleThinkingVariant?: () => void | Promise<void>;
   /** Effective NSH keystrokes for `cycle_thinking_variant` (defaults to `['mod+t']`). */
@@ -162,7 +162,7 @@ export type DesktopMentionVisual = Readonly<{
 
 export const DESKTOP_AUTOCOMPLETE_CAPTURE_KEYS = ['up', 'down', 'enter', 'tab', 'escape', 'mod+enter'] as const;
 export const DESKTOP_POPUP_DISMISS_CAPTURE_KEYS = ['escape', 'mod+enter'] as const;
-export const DESKTOP_SESSION_CAPTURE_KEYS = ['tab', 'shift+tab', 'mod+enter'] as const;
+export const DESKTOP_SESSION_CAPTURE_KEYS = ['tab', 'mod+enter'] as const;
 export const DESKTOP_BASE_CAPTURE_KEYS = ['mod+enter'] as const;
 
 /** Shared Liquid Glass popover surface style for `/` slash and `@` mention popups. */
@@ -245,9 +245,6 @@ export function resolveDesktopSlashCommandVisual(
     const scopeLower = command.scope.toLowerCase();
     badgeTone = scopeLower === 'project' ? 'project' : scopeLower === 'user' ? 'user' : 'command';
     originBadge = command.scope;
-  } else if (command.agent) {
-    badgeTone = 'command';
-    originBadge = command.agent;
   }
 
   return { iconName, iconColor, badgeTone, typeBadge, originBadge };
@@ -899,7 +896,7 @@ export function createDesktopComposerController(options: DesktopComposerControll
     composing.set(event.composing);
   }
 
-  async function dispatchSend(intent: Pick<SendOptions, 'steerAfterAdmit'> = {}): Promise<boolean> {
+  async function dispatchSend(intent: Pick<SendOptions, 'delivery'> = {}): Promise<boolean> {
     options.onBeforeSend?.();
     const textValue = options.draft();
     const needsPrepare = Boolean(magicCommand(textValue) || options.references().length > 0);
@@ -910,7 +907,7 @@ export function createDesktopComposerController(options: DesktopComposerControll
     });
   }
 
-  async function submit(intent?: Pick<SendOptions, 'steerAfterAdmit'>): Promise<boolean> {
+  async function submit(intent?: Pick<SendOptions, 'delivery'>): Promise<boolean> {
     if (!isEnabled()) return false;
     const textValue = options.draft();
     const attachments = options.attachments?.() ?? [];
@@ -942,6 +939,8 @@ export function createDesktopComposerController(options: DesktopComposerControll
     return dispatchSend(intent);
   }
 
+  const canAcceptNextPrompt = computed(() => !!options.nextPrompt?.text() && !options.draft() && !composing());
+
   function acceptNextPrompt() {
     const value = options.nextPrompt?.text();
     if (!value || options.draft() || composing() || activePopup() !== null) return false;
@@ -957,7 +956,7 @@ export function createDesktopComposerController(options: DesktopComposerControll
     if (activePopup() !== null) {
       return DESKTOP_POPUP_DISMISS_CAPTURE_KEYS;
     }
-    return options.commandContext().hasSession ? DESKTOP_SESSION_CAPTURE_KEYS : DESKTOP_BASE_CAPTURE_KEYS;
+    return options.commandContext().hasSession && canAcceptNextPrompt() ? DESKTOP_SESSION_CAPTURE_KEYS : DESKTOP_BASE_CAPTURE_KEYS;
   });
 
   function movePopupHighlight(delta: -1 | 1): boolean {
@@ -1071,19 +1070,11 @@ export function createDesktopComposerController(options: DesktopComposerControll
 
   effect(() => {
     if (typeof keymap?.bind !== 'function') return;
-    if (!keyboardEligible() || activePopup() !== null || !options.commandContext().hasSession || !options.onCycleAgent) {
-      return;
-    }
+    if (!keyboardEligible() || activePopup() !== null || !options.commandContext().hasSession || !canAcceptNextPrompt()) return;
     cleanup(
       keymap.bind(
-        {
-          tab: () => {
-            if (!untracked(acceptNextPrompt)) void options.onCycleAgent?.(1);
-          },
-          'shift+tab': () => {
-            void options.onCycleAgent?.(-1);
-          },
-        },
+        'tab',
+        () => { untracked(acceptNextPrompt); },
         keymapBindOptions(),
       ),
     );
@@ -1104,6 +1095,14 @@ export function createDesktopComposerController(options: DesktopComposerControll
         keymapBindOptions(),
       ),
     );
+  });
+
+  effect(() => {
+    if (typeof keymap?.bind !== 'function' || !options.onQueueShortcut) return;
+    if (!keyboardEligible() || activePopup() !== null || !options.canQueueShortcut?.()) return;
+    cleanup(keymap.bind('alt+enter', () => untracked(() => {
+      if (keyboardEligible() && activePopup() === null && options.canQueueShortcut?.()) options.onQueueShortcut?.();
+    }), keymapBindOptions()));
   });
 
   effect(() => {
@@ -1200,12 +1199,9 @@ export function createDesktopComposerController(options: DesktopComposerControll
       !mods.control &&
       !mods.platform &&
       !mods.alt &&
-      options.commandContext().hasSession &&
-      options.onCycleAgent
+      !mods.shift && options.commandContext().hasSession
     ) {
-      if (!mods.shift && acceptNextPrompt()) return true;
-      void options.onCycleAgent(mods.shift ? -1 : 1);
-      return true;
+      return acceptNextPrompt();
     }
 
     return false;

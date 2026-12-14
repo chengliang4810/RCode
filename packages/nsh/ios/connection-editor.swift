@@ -105,7 +105,7 @@ struct ConnectionEditorRecords: Codable {
     var selected: String?
     private(set) var pendingAuthorizationRetirements: [AuthorizationRetirement] = []
     static let retirementLimit = 1024
-    private(set) var transportPartitions: [ConnectionTransportPartition]?
+    private(set) var transportPartitions: [ConnectionTransportPartition] = []
     static let transportPartitionLimit = 4096
     private enum CodingKeys: String, CodingKey { case connections, selected, pendingAuthorizationRetirements, transportPartitions }
     init(connections: [SavedConnection] = [], selected: String? = nil) {
@@ -115,15 +115,19 @@ struct ConnectionEditorRecords: Codable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         connections = try values.decode([SavedConnection].self, forKey: .connections)
         selected = try values.decodeIfPresent(String.self, forKey: .selected)
-        pendingAuthorizationRetirements = values.contains(.pendingAuthorizationRetirements) ? try values.decode([AuthorizationRetirement].self, forKey: .pendingAuthorizationRetirements) : []
-        transportPartitions = values.contains(.transportPartitions) ? try values.decode([ConnectionTransportPartition].self, forKey: .transportPartitions) : nil
+        pendingAuthorizationRetirements = try values.decode([AuthorizationRetirement].self, forKey: .pendingAuthorizationRetirements)
+        transportPartitions = try values.decode([ConnectionTransportPartition].self, forKey: .transportPartitions)
         try validateRetirements()
         try validateTransportPartitions()
     }
     private func validateTransportPartitions() throws {
-        guard let partitions = transportPartitions else {
-            guard connections.allSatisfy({ $0.transportID == nil }) else { throw ConnectionEditorFailure.invalid }
-            return
+        let partitions = transportPartitions
+        let ids = Set(connections.map(\.id))
+        guard ids.count == connections.count, selected.map({ ids.contains($0) }) ?? true else { throw ConnectionEditorFailure.invalid }
+        for connection in connections {
+            guard let version = connection.editorVersion, !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  version != "legacy", let authorization = connection.authorizationID else { throw ConnectionEditorFailure.invalid }
+            _ = try AuthorizationRetirement(connectionID: connection.id, authorizationID: authorization)
         }
         guard partitions.count <= Self.transportPartitionLimit,
               Set(partitions.map(\.transport)).count == partitions.count,
@@ -136,7 +140,7 @@ struct ConnectionEditorRecords: Codable {
     }
     private mutating func assignTransportPartitions(from previous: Self) throws {
         try previous.validateTransportPartitions()
-        var partitions = previous.transportPartitions ?? []
+        var partitions = previous.transportPartitions
         var identities = Dictionary(uniqueKeysWithValues: partitions.map { ($0.transport, $0.id) })
         for index in connections.indices {
             let transport = try ConnectionTransport(url: connections[index].url, relay: connections[index].relay)
@@ -157,7 +161,7 @@ struct ConnectionEditorRecords: Codable {
     }
     func connection(_ id: String, version: String? = nil) throws -> SavedConnection {
         guard let value = connections.first(where: { $0.id == id }) else { throw ConnectionEditorFailure.missing }
-        if let version, version != (value.editorVersion ?? "legacy") { throw ConnectionEditorFailure.stale }
+        if let version, version != value.editorVersion { throw ConnectionEditorFailure.stale }
         return value
     }
     static func origin(_ raw: String) throws -> String {

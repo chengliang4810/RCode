@@ -84,7 +84,7 @@ async function pageFixture(uiResponse: (path: string, method?: string, body?: un
     './chat-header-layout': await import('./chat-header-layout'),
     './navigation-inset': { androidNavigationHeaderTopInset: () => 0, AndroidNavigationHeaderInsetProvider: (p: { children?: unknown }) => p.children, AndroidNavigationSheetProvider: (p: { children?: unknown }) => p.children },
     './appearance': { nativeChatTextStyle: () => ({}), nativeDensity: () => density.nativeLayoutDensity() }, './native-density': density, './chat-identity': { NativeAgentAvatar: 'Avatar', NativeModelLogo: 'Logo', nativeAgentAccent: () => 'foreground' }, './chat-models-helpers': pickerHelpers,
-    './shared/components/chat/mobileControlsUtils': mobileControls, './shared/lib/touch-gestures/tap': touchGestures, './new-session-ui-helpers': starters, './project-file-version': await import('./project-file-version'),
+    './shared/components/chat/mobileControlsUtils': mobileControls, './shared/lib/touch-gestures/tap': touchGestures, './new-session-ui-helpers': starters, './last-used-model': await import('./last-used-model'), './project-file-version': await import('./project-file-version'),
     './new-session-selection': { createNewSessionCatalog: (directory: string, current: () => boolean) => selection.createNewSessionCatalog(directory, current, uiRequest) },
     './composer-controls': { NativeCommandSuggestions: 'CommandSuggestions' }, './composer-reference-keyboard-native': { createNativeReferenceKeyboard: (options: Parameters<typeof createNativeReferenceKeyboard>[0]) => { commandPorts.push(options); return keyboard; } }, './composer-references-controls': { NativeReferencePicker: 'ReferencePicker' },
     './composer-surface': { nativeComposerSurface: {}, NativeSessionGlass: 'SessionGlass', androidChatComposerSurface: () => ({}) }, './glass-surface': { androidFloatingSurface: () => ({}), androidFlatSurface: () => ({}) }, './composer-commands-model': await import('./composer-commands-model'),
@@ -108,7 +108,7 @@ async function pageFixture(uiResponse: (path: string, method?: string, body?: un
     './attachment-card': { NativeAttachmentCard: 'AttachmentCard' },
     './composer-attachment-menu': { NativeComposerAttachmentMenu: 'AttachmentMenu' },
     './voice-activity-icon': { NativeVoiceActivityIcon: 'VoiceActivityIcon' },
-    './chat-haptics': { chatPressFeedback: () => {} }, './page-operations': {}, './catalog-cache': await import('./catalog-cache'), './catalog-persistence': { stableCatalogScope: () => undefined, catalogHydrationRevision: () => 0, changedAgentCatalog: () => null, persistCatalogProviders: () => {}, persistCatalogAgents: () => {}, persistCatalogPreferences: () => {}, persistCatalogRuntimeDefaults: () => {}, persistSessionSelection: () => {} }, './model-variant-memory': {},
+    './chat-haptics': { chatPressFeedback: () => {} }, './page-operations': {}, './catalog-cache': await import('./catalog-cache'), './catalog-persistence': { stableCatalogScope: () => undefined, catalogHydrationRevision: () => 0, persistCatalogProviders: () => {}, persistCatalogPreferences: () => {}, persistSessionSelection: () => {} }, './model-variant-memory': {},
     './projects-icon': { NativeProjectIcon: 'ProjectIcon' }, './sheet-search': { NativeSheetSearch: 'Input' },
     './attachments': await import('./attachments'),
     './error-notice': { NativeToast: 'Toast' },
@@ -240,19 +240,19 @@ describe('new-session production page callback boundary', () => {
 
   it('opens the composer without a loading label while the draft and model choices are pending', async () => {
     const storage = Promise.withResolvers<null>();
-    const agents = Promise.withResolvers<unknown[]>();
+    const providers = Promise.withResolvers<unknown>();
     harness.get.mockImplementation((key: string) => key.startsWith('nsh:chat-draft:') ? storage.promise : Promise.resolve(null));
-    const page = await pageFixture(path => path.startsWith('/api/agent?') ? agents.promise : [], undefined, false);
+    const page = await pageFixture(path => path.startsWith('/api/config/catalog/providers') ? providers.promise : [], undefined, false);
     try {
       expect(page.owners[0].owner.durable.status()).toBe('loading');
-      expect(page.uiRequest.mock.calls.some(([path]) => path.startsWith('/api/agent?'))).toBe(true);
+      expect(page.uiRequest.mock.calls.some(([path]) => path.startsWith('/api/agent'))).toBe(false);
       expect(page.find('new-session-composer')).toBeDefined();
       expect(page.find('send').props.disabled).toBe(true);
       expect(page.find('new-session-model').props.accessibilityLabel).toBe('chat.modelControls.selectModel');
       expect(page.render().some(node => node.type === 'Text' && node.children.includes('common.loading'))).toBe(false);
     } finally {
       storage.resolve(null);
-      agents.resolve([]);
+      providers.resolve({ schemaVersion: 1, providers: [] });
       await page.owners[0].owner.ready;
       page.unmount();
     }
@@ -613,15 +613,13 @@ describe('production page → system sheet native leaf callback boundary (not UI
     expect(page.render().some(node => node.type === 'Dialog')).toBe(false);
     page.unmount();
   });
-  it('real Agent long-press → select-close → Model open repeats without any public Dialog.onClose', async () => {
+  it('real model select-close and reopen repeats without any public Dialog.onClose', async () => {
     const page = await pageFixture();
-    call(page.find('new-session-agent'), 'onPressDown'); await vi.advanceTimersByTimeAsync(650);
-    call(page.find('new-session-agent'), 'onPressUp'); page.runEffects();
-    let mode = 'agent';
+    call(page.find('new-session-model'), 'onPress'); page.runEffects();
     for (let generation = 1; generation <= 4; generation++) {
       const dialog = modalNode(page, 'Dialog'), native = nativeNode(page);
       opened(page, native); const sheet = modalNode(page, 'NativeSheet');
-      const models = modalNode(page, 'Models'); expect(models.props.initialTab).toBe(mode);
+      const models = modalNode(page, 'Models');
       call(models, 'onDone'); page.runEffects();
       expect(sheet.props.open).toBe(false); expect((models.props.active as () => boolean)()).toBe(false);
       expect(page.nativeCommand).toHaveBeenCalledWith('dismiss', { generation: native.props.generation });
@@ -632,18 +630,18 @@ describe('production page → system sheet native leaf callback boundary (not UI
       call(native, 'onDismissed', { generation: 999, interactive: false }); expect(modalNode(page, 'Dialog')).toBe(dialog);
       dismissed(page, native);
       call(models, 'onDone'); dismissed(page, native);
-      expect(modalNode(page, 'Dialog')).not.toBe(dialog); mode = 'model';
+      expect(modalNode(page, 'Dialog')).not.toBe(dialog);
     }
     expect(page.onBack).not.toHaveBeenCalled(); expect(requests()).toEqual([]); page.unmount();
   });
   it('retains original picker mode through exit, keeps one system sheet and ignores old selection/cancel callbacks after reopening', async () => {
     const { page, dialog, sheet, native, models } = await openModel();
-    expect(models.props.initialTab).toBe('model'); expect((models.props.active as () => boolean)()).toBe(true);
+    expect((models.props.active as () => boolean)()).toBe(true);
     call(models, 'onDone'); page.runEffects();
     expect((models.props.active as () => boolean)()).toBe(false);
     expect(modalNode(page, 'Models')).toBe(models); expect(sheet.props.open).toBe(false); expect(dialog.props.open).toBe(true);
     call(page.find('new-session-project'), 'onPress'); page.runEffects();
-    expect(modalNode(page, 'Models').props.initialTab).toBe('model');
+    expect(modalNode(page, 'Models')).toBe(models);
     expect(dialog.props.open).toBe(true); expect(page.nativeCommand).toHaveBeenCalledWith('dismiss', { generation: native.props.generation });
     expect(dialog.props.onClose).toBeUndefined();
     dismissed(page, native); const next = modalNode(page, 'Dialog'); expect(next).not.toBe(dialog);
@@ -806,7 +804,6 @@ describe('production starter touch callbacks → unique NavPage swipe policy (pu
       if (path.startsWith('/api/fs/read?')) return { content: JSON.stringify({ draftStarters: [] }), revision: 'a'.repeat(64) };
       if (path.startsWith('/api/config/commands/metadata?')) return { commands: [{ name: 'review-accessibility-and-keyboard-navigation', scope: 'user' }] };
       if (path.startsWith('/api/config/skills?')) return { skills: [] };
-      if (path.startsWith('/api/agent?')) return [];
       if (path.startsWith('/api/config/catalog/providers?')) return { schemaVersion: 1, providers: [] };
       throw new Error(`Unexpected UI fixture route: ${method} ${path}`);
     });

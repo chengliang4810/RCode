@@ -1,5 +1,7 @@
 use super::{lock, settings, Application};
 use serde_json::{json, Map, Value};
+mod builtin;
+use builtin::BUILTINS;
 use std::{
     collections::BTreeSet,
     fs,
@@ -11,12 +13,8 @@ use std::{
 static ROLES: Mutex<()> = Mutex::new(());
 type Object = Map<String, Value>;
 
-pub(crate) struct Role {
-    pub children: Vec<(String, String)>,
-    pub name: String,
-    pub system: String,
-    pub model: Option<String>,
-    pub steps: Option<u64>,
+fn builtin(name: &str) -> Option<&'static builtin::Builtin> {
+    BUILTINS.iter().find(|role| role.name == name)
 }
 
 fn invalid() -> Error {
@@ -61,11 +59,10 @@ fn decode(raw: &str) -> Result<String> {
 
 fn patch(config: &mut Object, fields: &Object) -> Result<()> {
     for (key, value) in fields {
-        let key = if key == "system" { "prompt" } else { key };
+        let key = key.as_str();
         let valid = match key {
             "description" | "color" | "prompt" => value.is_string(),
             "disabled" | "hidden" => value.is_boolean(),
-            "mode" => matches!(value.as_str(), Some("primary" | "subagent" | "all")),
             "steps" => value.as_u64().is_some_and(|n| n > 0),
             "model" => value.as_str().is_some_and(|model| {
                 let (id, variant) = model.split_once('#').unwrap_or((model, "default"));
@@ -123,7 +120,11 @@ impl Store {
         let rows = settings::read(&file)?;
         for (name, config) in &rows {
             check_name(name)?;
-            patch(&mut Object::new(), config.as_object().ok_or_else(invalid)?)?;
+            let mut normalized = Object::new();
+            patch(&mut normalized, config.as_object().ok_or_else(invalid)?)?;
+            if config.as_object() != Some(&normalized) {
+                return Err(invalid());
+            }
         }
         Ok(Self { file, rows })
     }
@@ -142,13 +143,11 @@ impl Store {
                 ("PATCH", None) => return Err(missing()),
                 _ => return Err(invalid()),
             };
-            if let Some(native) = body.remove("native") {
-                if !body.is_empty() {
-                    return Err(invalid());
-                }
-                body = native.as_object().ok_or_else(invalid)?.clone();
+            let native = body.remove("native").ok_or_else(invalid)?;
+            if !body.is_empty() {
+                return Err(invalid());
             }
-            patch(&mut config, &body)?;
+            patch(&mut config, native.as_object().ok_or_else(invalid)?)?;
             self.rows.insert(name.into(), Value::Object(config));
         }
         fs::create_dir_all(self.file.parent().ok_or_else(invalid)?)?;
@@ -179,7 +178,7 @@ impl Catalog {
         if let Some(config) = self.user.rows.get(name) {
             return Ok(json!({"scope":"user","source":"json","config":config}));
         }
-        Err(missing())
+        builtin(name).map(|role| role.detail()).ok_or_else(missing)
     }
 
     fn names(&self) -> impl Iterator<Item = &str> {
@@ -188,27 +187,26 @@ impl Catalog {
         if let Some(project) = &self.project {
             names.extend(project.rows.keys().map(String::as_str));
         }
-        names.into_iter()
+        let builtins = BUILTINS.iter().map(|role| role.name);
+        for name in builtins.clone() {
+            names.remove(name);
+        }
+        builtins.chain(names)
     }
 
     fn children(&self) -> Vec<(String, String)> {
         self.names()
             .filter_map(|name| {
-                let config = self
-                    .project
-                    .as_ref()
-                    .and_then(|p| p.rows.get(name))
-                    .or_else(|| self.user.rows.get(name))?;
-                if config["disabled"] == true
-                    || config["hidden"] == true
-                    || !matches!(config["mode"].as_str(), Some("subagent" | "all"))
-                {
+                let detail = self.detail(name).ok()?;
+                let config = &detail["config"];
+                if config["disabled"] == true || config["hidden"] == true {
                     return None;
                 }
                 Some((
                     name.to_owned(),
                     config["description"]
                         .as_str()
+                        .or_else(|| builtin(name).map(|role| role.description))
                         .unwrap_or_default()
                         .chars()
                         .take(256)
@@ -226,10 +224,8 @@ impl Catalog {
             let detail = self.detail(name)?;
             let scope = &detail["scope"];
             let config = &detail["config"];
-            let mut row =
-                json!({"id":name,"name":name,"scope":scope,"native":true,"mode":"primary"});
+            let mut row = json!({"id":name,"name":name,"scope":scope,"native":true});
             for key in [
-                "mode",
                 "description",
                 "model",
                 "steps",
@@ -241,8 +237,18 @@ impl Catalog {
                     row[key] = value.clone();
                 }
             }
-            let sources = json!({"json":{"scope":scope}});
-            agents.insert(name.into(), json!({"scope":scope,"sources":sources}));
+            if let Some(role) = builtin(name) {
+                if row["description"].is_null() {
+                    row["description"] = role.description.into();
+                }
+            }
+            let meta = if scope == "builtin" {
+                row["builtin"] = true.into();
+                json!({"scope":"builtin","builtin":true,"sources":{}})
+            } else {
+                json!({"scope":scope,"sources":{"json":{"scope":scope}}})
+            };
+            agents.insert(name.into(), meta);
             if row["disabled"] == true {
                 disabled.push(row);
             } else {
@@ -266,67 +272,28 @@ pub(crate) fn child(
     let _guard = lock(&ROLES)?;
     let detail = Catalog::open(home, Some(directory))?.detail(name)?;
     let config = &detail["config"];
-    if config["disabled"] == true || !matches!(config["mode"].as_str(), Some("subagent" | "all")) {
+    if config["disabled"] == true || config["hidden"] == true {
         return Err(missing());
     }
     Ok(gcode_coding_agent::delegate::ChildRole {
-        system: config["prompt"].as_str().unwrap_or_default().into(),
+        system: config["prompt"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| builtin(name).map(|role| role.prompt))
+            .unwrap_or_default()
+            .into(),
         model: config["model"].as_str().map(str::to_owned),
         steps: config["steps"].as_u64(),
+        tools: builtin(name)
+            .and_then(|role| role.tools)
+            .map(|tools| tools.iter().map(|s| (*s).to_owned()).collect()),
     })
 }
 
 impl Application {
-    pub(crate) fn resolve_role(&self, directory: &Path, name: &str) -> Result<Role> {
-        self.resolve_prompt_role(directory, name, false)
-    }
-
-    pub(crate) fn resolve_prompt_role(
-        &self,
-        directory: &Path,
-        name: &str,
-        from_template: bool,
-    ) -> Result<Role> {
-        if !name.is_empty() {
-            check_name(name)?;
-        }
+    pub(crate) fn child_roles(&self, directory: &Path) -> Result<Vec<(String, String)>> {
         let _guard = lock(&ROLES)?;
-        let catalog = Catalog::open(&self.home, Some(directory))?;
-        let default_role = || Role {
-            children: catalog.children(),
-            name: String::new(),
-            system: String::new(),
-            model: None,
-            steps: None,
-        };
-        if name.is_empty() {
-            return Ok(default_role());
-        }
-        let detail = match catalog.detail(name) {
-            Err(error)
-                if from_template && name == "build" && error.kind() == ErrorKind::NotFound =>
-            {
-                return Ok(default_role());
-            }
-            result => result?,
-        };
-        let config = &detail["config"];
-        if config["disabled"] == true {
-            return Err(missing());
-        }
-        if config["mode"] == "subagent" {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "agent is only available for delegation",
-            ));
-        }
-        Ok(Role {
-            children: catalog.children(),
-            name: name.into(),
-            system: config["prompt"].as_str().unwrap_or_default().into(),
-            model: config["model"].as_str().map(str::to_owned),
-            steps: config["steps"].as_u64(),
-        })
+        Ok(Catalog::open(&self.home, Some(directory))?.children())
     }
 
     pub fn role_request(&self, method: &str, route: &str, body: &Value) -> Option<Result<Value>> {

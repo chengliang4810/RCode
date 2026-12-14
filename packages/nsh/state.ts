@@ -17,7 +17,7 @@ import { runtimeScopeFrom, sameRuntimeScope, type RuntimeScope } from './runtime
 import { openDraft, sameAttachment } from './drafts';
 export { openForkDraft } from './drafts';
 import { appendPromptAttachmentReminders, contactDescriptor, contactSendParts, filePathFromUri, isOversizedHostFileReference, isOversizedImageAttachment, localAttachmentURI, partitionSessionPromptFiles, pickedAttachmentFrom, pickedAttachmentsFrom, sessionFiles, validateSessionDraftFiles } from './attachments';
-import { inboxDraft, inboxRequeueBody, planInboxReorder } from './inbox';
+import { inboxDraft, inboxRequeueBody, planInboxReorder, stoppedInboxDraft } from './inbox';
 import { deliverAttachmentCitations } from './composer-attachments';
 import { openNativeHistoryLane } from './transcript-actions-lane';
 import { nativeRevertFrom, type NativeRevert, type NativeSessionHistorySnapshot } from './transcript-actions-core';
@@ -40,7 +40,7 @@ import type { NativeHistoryPresentation } from './history-presentation';
 import { hasEnoughInitialContext, isAuthoredUser } from './history-context';
 import { createActivityMaterializer, materializedActivityMessage } from './transcript-materialization';
 import { createGoalController, createGoalTransport, planGoalSubmission, type GoalArmSnapshot, type GoalCommandResult, type NativeGoal } from './chat-goal-model';
-import { createTasksProjection, type NativeTask } from './chat-tasks-model';
+import { createTasksProjection, mergePlanSteps, planSteps, type NativeTask } from './chat-tasks-model';
 import { buildSessionWorkspaceMetadataPatch } from './shared/lib/workspacePaths';
 import { createProjectsAttentionSource, isProjectsAttentionEvent, projectsAttention } from './projects-attention';
 import { createSessionWork, emptySessionWork } from './session-work';
@@ -847,8 +847,8 @@ function contactPreviewFiles(submission: Submission): NativeContactPreviewFile[]
 }
 export type SendOptions = {
   inputMode?: 'normal'; prepare?: (input: SendPreparationInput) => Promise<CompiledSubmission>; goalArm?: GoalArmSnapshot; quotes?: readonly string[];
-  /** Mod+Enter during a running turn: admit through the queue, then steer that item. */
-  steerAfterAdmit?: boolean;
+  delivery?: Submission['delivery'];
+
   onDraftCaptured?: (revision: number, text: string, queuing: boolean) => void;
   onContactPreview?: (messageID: string, text: string, draftRevision: number, files: NativeContactPreviewFile[]) => void;
   onContactDispatch?: (messageID: string, text: string, draftRevision: number, files: ReturnType<typeof contactSendParts>) => void;
@@ -990,6 +990,7 @@ const PRESENTATION_KEYS = ['authority', 'more', 'historyError', 'boundaryMissing
 let nextChatOwner = 0;
 
 export function createChat(target: ChatTarget, dependencies: {
+  onRuntimeWarning?: (source: 'MCP' | 'Hook' | 'Subagent' | 'Memory' | 'Session') => void;
   messageStreamTransport?: () => NativeMessageStreamTransport | null; followUpBehavior?: () => 'queue' | 'steer' | null;
   /** Hidden reasoning is projected away by the Host so it never crosses the wire; omitted means include. */
   includeReasoning?: () => boolean;
@@ -997,7 +998,6 @@ export function createChat(target: ChatTarget, dependencies: {
   beforeHistoryPresentationFlush?: (next: NativeHistoryPresentation) => void; beforeOlderHistoryCommit?: () => Promise<void | (() => void)> | undefined;
   canMarkAssistantRead?: () => boolean; onLiveContent?: (event: RuntimeEvent, previous: Message | undefined) => void;
   sessionSelection?: () => Row;
-  selectedAgent?: () => string | undefined;
   pendingModelWrite?: () => Promise<boolean> | undefined; beforeInboxDelivery?: (item: Row) => void;
   onQuotesAdmitted?: (quotes: readonly string[]) => void; onGoalError?: () => void; onQueueError?: (kind: 'failed' | 'unknown') => void;
   loadLatestUser?: boolean; disableInitialContextFill?: boolean; detachedFirstSend?: boolean;
@@ -1120,7 +1120,10 @@ export function createChat(target: ChatTarget, dependencies: {
   }
 
   const initialHistoryTimer = createTimer(), refreshTimer = createTimer(), deltaTimer = createTimer();
+  let progressRead = 0, steps: NativeTask[] | undefined, transcriptTasks: readonly NativeTask[] = [];
+  const resetProgress = () => { progressRead++; steps = undefined; transcriptTasks = []; };
   const resetHistoryAuthority = () => {
+    resetProgress();
     invalidateHistoryValidation(); initialHistoryTimer.clear(); pub.historySeedShown.set(false); cancelActivityFill?.(true);
     batch(() => { priv.resolvedAuthority.set(false); assistantQueue?.set(null); clearStreamingSelection(); setPub('historyGeneration', v => v + 1); });
   };
@@ -1225,10 +1228,11 @@ export function createChat(target: ChatTarget, dependencies: {
   let catchup: { page: ReturnType<typeof messagesFrom>; anchors: Set<string>; visited: Set<string> } | undefined;
   let liveRevision = 0, blockingRevision = 0, activation = 0, streamRevision = 0, tasksDirty = false;
   const streaming = new Map<string, { message: Message; revision: number }>();
-  type ChatDomain = 'messages' | 'status' | 'inbox' | 'forms' | 'goal';
+  type ChatDomain = 'messages' | 'status' | 'inbox' | 'forms' | 'goal' | 'progress';
   const pendingRefresh = new Set<ChatDomain>(), liveChatDomains: ChatDomain[] = ['status', 'inbox', 'forms'], allChatDomains: ChatDomain[] = ['messages', ...liveChatDomains];
   let streamDisconnected = false, nativeStreamReady = false, warmOpening = false, startRelayOpening: (() => void) | undefined;
   const seenEvents = new Set<string>(), namelessToolRecoveries = new Set<string>(), inboxTerminals = new Map<string, 'delivered' | 'cancelled'>();
+  let stopFlight: Promise<void> | undefined, stopRevision = 0;
   let latestStatusClock = -1, queueFlight: Promise<boolean> | undefined, recoveryFlight: Promise<boolean> | undefined, reorderingInbox = false;
 
   const laneCurrent = (lane: OperationLane) => alive && !retiredAuthority && lane === operationLane && chatRuntimeReady() && !chatSwitching() && lane.generation === chatEpoch() && sameRuntimeScope(lane.scope, chatRuntimeScope());
@@ -1429,10 +1433,33 @@ export function createChat(target: ChatTarget, dependencies: {
   );
   const goalState = () => { priv.goalRevision(); const s = goalCore.state(); return current() && (pub.sending() || historyBusy()) ? { ...s, busy: true } : s; };
   const projectTasks = createTasksProjection(), tasks = () => priv.taskSnapshot();
-  const updateTasks = () => { if (!isSession) return; const next = projectTasks(visibleMessages()) ?? [], prev = tasks(); if (next !== prev && (next.length || prev.length)) priv.taskSnapshot.set(next); };
+  const publishTasks = () => {
+    const next = mergePlanSteps(transcriptTasks, steps), prev = tasks();
+    if (next === prev || next.length === prev.length && next.every((row, i) => {
+      const old = prev[i]!;
+      return row.id === old.id && row.content === old.content && row.status === old.status && row.priority === old.priority;
+    })) return;
+    priv.taskSnapshot.set(next);
+  };
+  const updateTasks = () => {
+    if (!isSession) return;
+    transcriptTasks = projectTasks(visibleMessages()) ?? [];
+    publishTasks();
+  };
+  const refreshSteps = async (lane: OperationLane, valid: () => boolean) => {
+    const read = ++progressRead, currentRead = () => read === progressRead && valid();
+    try {
+      const payload = await lane.request(scoped('todo'));
+      if (!currentRead()) return;
+      steps = planSteps(payload);
+      publishTasks();
+    } catch {
+      if (currentRead()) dependencies.onRuntimeWarning?.('Session');
+    }
+  };
   async function goalControl(action: 'pause' | 'resume' | 'clear'): Promise<GoalCommandResult> {
     const lane = operationLane;
-    if (!pub.active() || !foreground() || !isSession || pub.sending() || historyBusy() || pendingSend() || queueEdit()) return 'blocked';
+    if (!pub.active() || !foreground() || !isSession || pub.sending() || goalCore.state().busy || historyBusy() || pendingSend() || queueEdit()) return 'blocked';
     if (await send({}, false, action)) return 'acknowledged';
     if (!laneCurrent(lane)) return 'stale';
     dependencies.onGoalError?.(); return 'failed';
@@ -1442,7 +1469,7 @@ export function createChat(target: ChatTarget, dependencies: {
     controller: {
       scope: goalCore.scope, refresh: goalCore.refresh,
       edit: (base: NativeGoal, value: string) =>
-        !pub.active() || !foreground() || !isSession || pub.sending() || historyBusy() || pendingSend() || queueEdit()
+        !isSession || !canSend() || !foreground() || pub.sending() || historyBusy() || pendingSend() || queueEdit()
           ? Promise.resolve<GoalCommandResult>('blocked') : goalCore.edit(base, value),
       setArmed: goalCore.setArmed, captureArm: goalCore.captureArm, clear: () => goalControl('clear'),
       toggle: () => !goalCore.state().goal || goalCore.state().goal?.status === 'complete' ? Promise.resolve<GoalCommandResult>('blocked') : goalControl(goalCore.state().goal?.status === 'active' ? 'pause' : 'resume'),
@@ -1460,7 +1487,7 @@ export function createChat(target: ChatTarget, dependencies: {
   const messagesResolved = () => { chatConnection(); return current() && priv.resolvedAuthority(); };
   const streamingMessageIDs = (): ReadonlySet<string> => foreground() ? priv.streamingIDs() : emptyStreamingIDs;
   let retiredAuthority = false, suspendedOperations = false;
-  const clearHostAuthority = () => { historyPresentationListener = undefined; messageCommitListeners.clear(); goalCore.retire(); setInt({ parentAuthority: { parentID: null, fresh: false }, taskSnapshot: [] }); };
+  const clearHostAuthority = () => { historyPresentationListener = undefined; messageCommitListeners.clear(); goalCore.retire(); resetProgress(); setInt({ parentAuthority: { parentID: null, fresh: false }, taskSnapshot: [] }); };
   const retireAuthority = (reason: 'suspend' | 'host' = 'host') => {
     if (retiredAuthority) { if (reason === 'host' && suspendedOperations) { suspendedOperations = false; clearHostAuthority(); } return; }
     retiredAuthority = true; suspendedOperations = reason === 'suspend'; previousHistoryPresentation = undefined;
@@ -2007,7 +2034,13 @@ export function createChat(target: ChatTarget, dependencies: {
 
     if (older) { await messageRead; return; }
     snapshotHistoryFlight = messageRead;
-    void messageRead.then(() => { if (snapshotHistoryFlight === messageRead) snapshotHistoryFlight = undefined; if (adoptedMessages && valid()) loadInitialHistory(lane); });
+    void messageRead.then(() => {
+      if (snapshotHistoryFlight === messageRead) snapshotHistoryFlight = undefined;
+      if (!valid()) return;
+      if (adoptedMessages) loadInitialHistory(lane);
+      const needsProgress = selected.includes('messages') ? adoptedMessages || reuseHistory && !historyFailure : selected.includes('progress');
+      if (isSession && needsProgress && !historyReadFailed && !pub.historyRepairPending()) void refreshSteps(lane, valid);
+    });
     const blockingRead = (domain: 'inbox' | 'forms', fetchRows: () => Promise<Row[]>) =>
       selected.includes(domain) ? [apply(async () => { const value = await fetchRows(); if (valid() && blockingAtStart === blockingRevision && !(domain === 'inbox' && reorderingInbox)) pub[domain].set(value); })] : [];
     const work = (async () => {
@@ -2106,6 +2139,7 @@ export function createChat(target: ChatTarget, dependencies: {
   function mutateInbox(inboxID: string, work: (lane: OperationLane) => Promise<boolean>): Promise<boolean> {
     const lane = operationLane, curr = () => laneCurrent(lane);
     if (!pub.active() || !curr() || !isSession || subagentPromptReadOnly()) return Promise.resolve(false);
+    if (stopFlight) return Promise.resolve(false);
     if (queueFlight) return pub.queueBusy() === inboxID ? queueFlight : Promise.resolve(false);
     setPub({ queueBusy: inboxID, queueError: '', error: '' });
     let fl: Promise<boolean> | undefined;
@@ -2129,7 +2163,8 @@ export function createChat(target: ChatTarget, dependencies: {
     terminalInbox(inboxID, 'cancelled'); if (pendingSend()?.id === inboxID) await persistPending(null); return true;
   });
   const steerInbox = (inboxID: string) => mutateInbox(inboxID, async lane => {
-    if (!await queuedAuthority(inboxID, lane) || subagentPromptReadOnly()) return false;
+    const item = await queuedAuthority(inboxID, lane);
+    if (!item || item.suspended || subagentPromptReadOnly()) return false;
     await lane.request(inboxPath(inboxID), 'PATCH', { delivery: 'steer' });
     if (!laneCurrent(lane)) return false;
     if (inboxTerminals.has(inboxID)) return inboxTerminals.get(inboxID) === 'delivered';
@@ -2190,6 +2225,12 @@ export function createChat(target: ChatTarget, dependencies: {
   });
   const editInbox = (inboxID: string) => mutateInbox(inboxID, async lane => {
     const curr = () => laneCurrent(lane), existing = queueEdit();
+    const stopped = pub.inbox().find(item => item.id === inboxID && item.suspended);
+    if (stopped && text(stopped.stoppedRunID)) {
+      const runID = text(stopped.stoppedRunID);
+      if (existing || (durable.stopRecovery() && durable.stopRecovery()?.runID !== runID)) return false;
+      return restoreStopped(lane, runID);
+    }
     if (existing && existing.id !== inboxID) throw new Error('请先确认上一项队列编辑的结果');
     if (existing) {
       if (await recoverQueueEdit(lane)) return true;
@@ -2291,6 +2332,13 @@ export function createChat(target: ChatTarget, dependencies: {
       if (durable.draftRevision() === expectedDraftRevision && durable.matchesDocument(submission.text, submission.references?.references)) durable.setDocument({ text: '', references: [], scope: durable.scope });
       for (const file of attachments()) if (submission.files.some(f => sameAttachment(file, f))) durable.removeAttachment(file);
       pendingSend.set(null);
+      const recovery = durable.stopRecovery();
+      if (recovery?.outgoingID === submission.id) {
+        durable.stopRecovery.set({ ...recovery, applied: true, admitted: true });
+        void restoreStopped(lane, recovery.runID).catch(error => {
+          if (laneCurrent(lane)) { pub.queueError.set(errMsg(error)); dependencies.onQueueError?.('unknown'); }
+        });
+      }
       if (submission.quotes?.length) dependencies.onQuotesAdmitted?.(submission.quotes);
     });
   }
@@ -2389,8 +2437,9 @@ export function createChat(target: ChatTarget, dependencies: {
     const request = lane.request, curr = () => laneCurrent(lane), fg = () => laneForeground(lane), refCurr = () => curr() && app.connection()?.id === connectionID;
     const retained = retryPending && firstSendLease?.inputID === pendingSend()?.id ? firstSendLease : undefined;
     const retainedCurrent = () => !!retained && retained === firstSendLease && firstSendCurrent();
-    const canDispatch = () => retained ? curr() && retainedCurrent() : fg();
-    if ((!pub.active() && !retainedCurrent()) || pub.sending() || !curr()) return false;
+    const startedBeforeStop = stopRevision;
+    const canDispatch = () => startedBeforeStop === stopRevision && (retained ? curr() && retainedCurrent() : fg());
+    if (stopFlight || (!pub.active() && !retainedCurrent()) || pub.sending() || !curr()) return false;
     if (!lane.scope) { pub.error.set('scope_required'); return false; }
     const releaseHistory = lane.history.acquireSend();
     if (!releaseHistory) return false;
@@ -2404,6 +2453,12 @@ export function createChat(target: ChatTarget, dependencies: {
         ? { revision: durable.draftRevision(), document: referenceSnapshot(), files: attachments().map(f => ({ ...f })) } : undefined;
       if (durable.status() !== 'ready' || retryPending) await durable.whenReady();
       if (!curr()) return false;
+      const stopped = durable.stopRecovery();
+      if (stopped && !stopped.applied && !pendingSend()) {
+        await restoreStopped(lane, stopped.runID);
+        return false;
+      }
+      if (!curr() || stopFlight || (options.delivery === 'queue' && !pub.busy())) return false;
       if (queueEdit()) return rejectSend('队列编辑尚未确认取消，不能重复发送');
       submission = pendingSend();
       if (!retryPending && submission && !submission.uncertain && submission.files.some(isLocalFile) && !durable.matches(submission.text, submission.files, submission.references?.references)) {
@@ -2413,6 +2468,7 @@ export function createChat(target: ChatTarget, dependencies: {
       const newInput = !submission;
       editMessageID = !goalAction && newInput && isSession ? pub.stagedEdit() : null;
       if (newInput && !(isSession && !priv.parentAuthority().fresh ? await admitNewInput(lane) : checkSendAdmission())) return false;
+      if (stopRevision !== startedBeforeStop || (options.delivery === 'queue' && !pub.busy())) return false;
       if (goalAction && submission) return rejectSend('上一条发送尚未确认，请先确认其结果');
       if (!goalAction && !submission && !(capturedDraft?.document.text ?? draft()).trim() && !(capturedDraft?.files ?? attachments()).length && !quotes.length) return false;
       if (submission && !retryPending && !durable.matches(submission.text, submission.files, submission.references?.references)) return rejectSend('上一条发送结果未知，请先重试确认后再发送新草稿');
@@ -2420,9 +2476,7 @@ export function createChat(target: ChatTarget, dependencies: {
       if (!submission) {
         submission = goalAction
           ? { id: id(), text: '', files: [], delivery: 'steer', uncertain: false, inputMode: 'normal', references: { text: '', references: [], scope: { ...durable.scope } }, command: { name: 'goal', text: goalAction } }
-          : { id: id(), text: capturedDraft?.document.text ?? draft(), files: capturedDraft?.files ?? attachments().map(f => ({ ...f })), delivery: editMessageID ? 'steer' : (pub.busy() || pub.compactionBarrier()) && (options.steerAfterAdmit && pub.busy() || dependencies.followUpBehavior?.() === 'queue') ? 'queue' : 'steer', uncertain: false, inputMode: options.inputMode ?? 'normal', references: capturedDraft?.document ?? referenceSnapshot() };
-        const agent = isSession && !goalAction ? dependencies.selectedAgent?.()?.trim() : undefined;
-        if (agent) submission.agent = agent;
+          : { id: id(), text: capturedDraft?.document.text ?? draft(), files: capturedDraft?.files ?? attachments().map(f => ({ ...f })), ...(options.delivery === 'queue' ? { requireRunning: true as const } : {}), delivery: editMessageID ? 'steer' : (pub.busy() || pub.compactionBarrier()) && (options.delivery ?? dependencies.followUpBehavior?.()) === 'queue' ? 'queue' : 'steer', uncertain: false, inputMode: options.inputMode ?? 'normal', references: capturedDraft?.document ?? referenceSnapshot() };
         const literal = normalizeSlash(submission.text), invocation = slashCommand(literal), tokenEnd = /^\s*\/\u2003?[^\s]+/.exec(submission.text)?.[0].length ?? 0;
         const authoredToken = !submission.references!.references.some(r => r.start < tokenEnd && r.end > submission!.text.indexOf('/'));
         const goalPlan = goalAction || !goalArm.armed && !authoredToken ? null : planGoalSubmission({ text: literal, armed: goalArm.armed, objectiveOverride: goalArm.objectiveOverride, inputMode: submission.inputMode, sessionKind: target.kind });
@@ -2433,16 +2487,16 @@ export function createChat(target: ChatTarget, dependencies: {
         }
         if (!submission.command && !options.prepare && !submission.references!.references.length && isSession && invocation) submission = { ...submission, command: invocation };
         if (quotes.length && !submission.command && !literal.trimStart().startsWith('/')) submission = { ...submission, quotes: [...quotes] };
-        // Commands have no inbox item to promote afterwards, so they steer directly.
-        if (options.steerAfterAdmit && submission.command) submission = { ...submission, delivery: 'steer' };
       }
       const nativeGoal = isSession && submission.command?.name.toLowerCase() === 'goal';
+      if (nativeGoal && goalCore.state().busy) return false;
       if (nativeGoal && !refCurr()) throw new Error('Connection changed');
       // Empty owned document is the durable panel-control contract: never consume the composer's unrelated resources.
       const goalPanel = nativeGoal && submission.text === '' && !submission.files.length && !submission.references?.references.length;
       const references = submissionReferences(submission);
       assertRefScope(references, refCurr); validatePayloadFiles(submission.files, submission.compiled, references);
-      if (submission.uncertain && (submission.command)) return rejectSend('命令结果未知；服务端不支持命令幂等重试，请先核对会话状态');
+      if (submission.uncertain && submission.command) return rejectSend('命令结果未知；服务端不支持命令幂等重试，请先核对会话状态');
+      if (newInput && stopped?.applied && !stopped.admitted && !goalPanel) durable.stopRecovery.set({ ...stopped, outgoingID: submission.id });
       const queuePrompt = isSession && submission.delivery === 'queue' && !submission.command;
       const queuing = queuePrompt && !submission.uncertain && (newInput || retryPending) && fg(), captured = submission;
       batch(() => {
@@ -2450,7 +2504,7 @@ export function createChat(target: ChatTarget, dependencies: {
         if (queuing) pub.pendingInboxAdmission.set({ id: captured.id, delivery: 'queue', payload: { text: messageWithComposerQuotes(captured.quotes ?? [], captured.text), files: captured.files }, quotes: captured.quotes });
       });
       // A model switch still in flight holds the send button in its loading state; the message leaves once the switch lands.
-      if (pendingModelWrite && newInput && !goalPanel && (submission.delivery === 'steer' || options.steerAfterAdmit) && submission.inputMode === 'normal') {
+      if (pendingModelWrite && newInput && !goalPanel && submission.delivery === 'steer' && submission.inputMode === 'normal') {
         if (!await pendingModelWrite) throw new Error(t('common.unavailable'));
         if (!curr() || !fg()) return false;
       }
@@ -2548,6 +2602,7 @@ export function createChat(target: ChatTarget, dependencies: {
         if (!curr() || isSession && !canDispatch() || (nativeGoal || references.references.length) && !refCurr()) throw new Error('Connection changed');
         const admission = resolveSendAdmission(retainedCurrent());
         if (admission !== 'allowed') throw new Error(admission);
+        if (options.delivery === 'queue' && !pub.busy()) throw new Error(t('chat.chatInput.toast.queueOperationStatusUnknown'));
         invalidateSessionValidation(); dispatched = true;
       };
       let acceptedQueueItem: Row | undefined;
@@ -2574,7 +2629,7 @@ export function createChat(target: ChatTarget, dependencies: {
         } else {
           const files = promptFiles.files;
           if (newInput || retryPending && !submission.uncertain) { try { options.onPromptDispatch?.({ id: submission.id, text: sendText, files, draftRevision: draftAtStart, delivery: submission.delivery }); } catch { /* Presentation cannot prevent a durably prepared send. */ } }
-          const item = inboxFrom([unwrap(await request(scoped('prompt'), 'POST', { id: submission.id, text: sendText, delivery: submission.delivery, ...(submission.agent ? { agent: submission.agent } : {}), ...(files.length ? { files } : {}), ...(compiled?.agents?.length ? { agents: compiled.agents } : {}), ...(compiled?.skills?.length ? { skills: compiled.skills } : {}), ...(compiled?.metadata ? { metadata: compiled.metadata } : {}) }))])[0];
+          const item = inboxFrom([unwrap(await request(scoped('prompt'), 'POST', { id: submission.id, text: sendText, delivery: submission.delivery, ...(submission.requireRunning ? { requireRunning: true } : {}), ...(files.length ? { files } : {}), ...(compiled?.agents?.length ? { agents: compiled.agents } : {}), ...(compiled?.skills?.length ? { skills: compiled.skills } : {}), ...(compiled?.metadata ? { metadata: compiled.metadata } : {}) }))])[0];
           if (item?.id !== submission.id || item.sessionID !== target.id) throw new Error('Invalid prompt admission');
           if (queuePrompt) acceptedQueueItem = item;
         }
@@ -2586,9 +2641,8 @@ export function createChat(target: ChatTarget, dependencies: {
         batch(() => {
           if (item && !inboxTerminals.has(accepted.id) && !authorityMessageIDs.has(accepted.id) && !pub.inbox().some(r => r.id === accepted.id)) { blockingRevision++; pub.inbox.set([...pub.inbox(), item]); }
           if (pub.pendingInboxAdmission()?.id === accepted.id) pub.pendingInboxAdmission.set(null);
-          admitted(accepted, draftAtStart, lane);
+          if (inboxTerminals.get(accepted.id) !== 'cancelled') admitted(accepted, draftAtStart, lane);
         });
-        if (options.steerAfterAdmit && item && !pub.compactionBarrier()) void steerInbox(accepted.id);
       }
       if (nativeGoal && goalArmCapture?.submissionID === submission.id) goalArmCapture = undefined;
       if (editMessageID && pub.committingEdit() === editMessageID) pub.committingEdit.set(null);
@@ -2599,7 +2653,7 @@ export function createChat(target: ChatTarget, dependencies: {
       if (curr()) {
         const status = record(failure).status;
         if (submission && pendingSend()) {
-          if (!dispatched && ((editMessageID && !editCommitted) || (historyFailed && status === 409))) pendingSend.set(null);
+          if (!dispatched && ((editMessageID && !editCommitted) || (historyFailed && status === 409) || (!submission.uncertain && (startedBeforeStop !== stopRevision || submission.requireRunning && !pub.busy())))) pendingSend.set(null);
           else if (!historyFailed && typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429) pendingSend.set(retained ? { ...submission, uncertain: false } : null);
           else pendingSend.set({ ...submission, uncertain: dispatched || submission.uncertain });
         }
@@ -2622,17 +2676,108 @@ export function createChat(target: ChatTarget, dependencies: {
     const active = await lane.request('/api/session/active');
     if (!laneCurrent(lane)) throw new Error('Connection changed');
     const runID = activeRunID(active, target.id);
+    const prior = resume && durable.stopRecovery();
+    if (prior && (!runID || prior.runID === runID)) return restoreStopped(lane, prior.runID);
     if (!runID) return false;
-    const path = scoped('interrupt');
-    const result = await lane.request(resume ? path + '&resume=true' : path, 'POST', resume ? { runID } : { runID, resume: false });
-    return record(result).interrupted === true;
+    if (resume && (prior || !durable.ownsDraft() || durable.status() === 'error' || !!queueEdit())) {
+      const reply = await lane.request(scoped('interrupt') + '&resume=true', 'POST', { runID });
+      if (laneCurrent(lane)) dependencies.onQueueError?.('unknown');
+      return record(reply).interrupted === true;
+    }
+    if (!resume) return record(await lane.request(scoped('interrupt'), 'POST', { runID, resume: false })).interrupted === true;
+    return restoreStopped(lane, runID);
+  }
+  let restoring: { lane: OperationLane; runID: string; work: Promise<boolean> } | undefined;
+  function restoreStopped(lane: OperationLane, runID: string) {
+    if (restoring?.lane === lane && restoring.runID === runID) return restoring.work;
+    const work = claimStopped(lane, runID).finally(() => { if (restoring?.work === work) restoring = undefined; });
+    restoring = { lane, runID, work };
+    return work;
+  }
+  async function claimStopped(lane: OperationLane, runID: string) {
+    const curr = () => laneCurrent(lane) && durable.ownsDraft();
+    if (!curr()) return false;
+    const previous = durable.stopRecovery();
+    if (previous && previous.runID !== runID) throw new Error(t('chat.chatInput.toast.queueOperationStatusUnknown'));
+    const receipt = previous ?? { runID, recoveryID: id(), applied: false };
+    if (!previous) durable.stopRecovery.set(receipt);
+    try { await durable.flush(); }
+    catch (error) {
+      if (curr() && !previous) {
+        durable.stopRecovery.set(undefined);
+        await lane.request(scoped('interrupt') + '&resume=true', 'POST', { runID });
+        dependencies.onQueueError?.('unknown');
+        return false;
+      }
+      throw error;
+    }
+    if (!curr()) return false;
+    const request = () => lane.request(scoped('interrupt') + '&resume=true', 'POST', { runID, recoveryID: receipt.recoveryID });
+    const result = record(await request().catch(error => {
+      if (!curr() || record(error).status) throw error;
+      return request();
+    }));
+    if (!curr()) return false;
+    const raw = result.stoppedInbox;
+    if (raw !== undefined && !Array.isArray(raw)) throw new Error('Invalid stopped inbox');
+    if (Array.isArray(raw) && raw.length) {
+      const items = inboxFrom(raw), ids = new Set(items.map(i => text(i.id)));
+      const token = text(result.token);
+      if (!token || ids.size !== raw.length || items.some(i => i.sessionID !== target.id || i.stoppedRunID !== runID || i.suspended !== true || (i.delivery !== 'queue' && i.delivery !== 'steer'))) throw new Error('Invalid stopped inbox');
+      if (!receipt.applied) {
+        if (!durable.persistenceReady()) return true;
+        const pending = pendingSend(), captured = pending && ids.has(pending.id) ? pending : undefined;
+        const same = captured && durable.matchesDocument(captured.text, captured.references?.references);
+        const files = captured ? attachments().filter(file => !captured.files.some(other => sameAttachment(file, other))) : attachments();
+        const merged = stoppedInboxDraft(items, { text: same ? '' : draft(), references: same ? [] : durable.references(), files }, { directory: durable.scope.directory, sessions: singletonApp.sessions() });
+        batch(() => {
+          durable.applyPastedContent(merged);
+          durable.rememberRestoredAttachments(merged.files.length - files.length);
+          if (captured) pendingSend.set(null);
+          durable.stopRecovery.set({ ...receipt, applied: true });
+        });
+        await durable.flush();
+        if (!curr()) return false;
+      }
+      if (!durable.recoverySaved(receipt.recoveryID)) return true;
+      const ack = () => lane.request(scoped('ack-stopped-inbox'), 'POST', { token });
+      const response = await ack().catch(error => {
+        if (!curr() || record(error).status) throw error;
+        return ack();
+      });
+      if (!curr()) return false;
+      if (record(response).ok !== true) throw new Error('Invalid stopped inbox acknowledgement');
+      for (const key of ids) boundedSet(inboxTerminals, key, 'cancelled', 4096);
+      blockingRevision++;
+      pub.inbox.set(pub.inbox().filter(item => !ids.has(text(item.id))));
+      if (ids.has(text(pub.pendingInboxAdmission()?.id))) pub.pendingInboxAdmission.set(null);
+    }
+    durable.stopRecovery.set(undefined);
+    await durable.flush();
+    return result.interrupted === true;
   }
   async function stop() {
-    if (isAssistant) return;
-    const lane = operationLane, curr = () => laneCurrent(lane);
-    if (!pub.active() || !curr()) return;
-    await interruptCurrent(lane, true);
-    if (curr()) await load(false, allChatDomains, lane);
+    if (isAssistant || !pub.active() || !laneCurrent(operationLane)) return;
+    if (stopFlight) return stopFlight;
+    stopRevision++;
+    const lane = operationLane;
+    const work = (async () => {
+      await durable.whenReady().catch(() => {});
+      if (queueFlight) await queueFlight;
+      if (!laneCurrent(lane)) return;
+      try {
+        await interruptCurrent(lane, true);
+      } catch (error) {
+        if (laneCurrent(lane)) {
+          pub.queueError.set(errMsg(error));
+          dependencies.onQueueError?.('unknown');
+        }
+        if (!durable.stopRecovery()) throw error;
+      }
+      if (laneCurrent(lane)) await load(false, allChatDomains, lane);
+    })();
+    stopFlight = work;
+    try { await work; } finally { if (stopFlight === work) stopFlight = undefined; }
   }
 
   const dropForm = (formID: string) => { blockingRevision++; pub.forms.set(pub.forms().filter(i => i.id !== formID)); };
@@ -2691,6 +2836,17 @@ export function createChat(target: ChatTarget, dependencies: {
     if (!(isAssistant ? text(event.body.assistantID) === target.id || event.type === 'gcode:assistants-changed' : (titleUpdate?.id || eventSessionID(event)) === target.id)) return;
     if (event.id) { if (seenEvents.has(event.id)) return; boundedAdd(seenEvents, event.id, 4096); }
     if (titleUpdate) { adoptTitle(titleUpdate.title, titleUpdate.timestamp, true); return; }
+    if (event.type === 'gcode:session-hook-error') {
+      const message = text(event.body.message);
+      if (message && pub.active() && foreground()) {
+        const source = /^(?:[^:\r\n]+: )?MCP_[A-Z_]+$/.test(message) ? 'MCP'
+          : message.startsWith('Subagent configuration:') ? 'Subagent'
+          : message.startsWith('memory:') ? 'Memory'
+          : message.startsWith('session unread:') ? 'Session' : 'Hook';
+        dependencies.onRuntimeWarning?.(source);
+      }
+      return;
+    }
     if (isSession && compactAction.observe(event.type, event.body)) schedule(['inbox', 'status']);
     if (event.type === 'session.inbox.delivered' || event.type === 'session.inbox.cancelled') {
       const inboxID = text(event.body.inboxID), delivered = event.type.endsWith('.delivered');
@@ -2750,6 +2906,7 @@ export function createChat(target: ChatTarget, dependencies: {
       }
     }
     if (isSession && isSessionContentEvent(event)) {
+      if (event.type === 'session.tool.called' && steps?.some(step => step.status === 'pending')) schedule(['progress']);
       if (event.type === 'session.text.delta' || event.type === 'session.reasoning.delta') pub.retry.set(null);
       const messageID = text(event.body.assistantMessageID);
       if (committedHiddenIDs.has(messageID)) return;
@@ -2924,17 +3081,28 @@ export function createChat(target: ChatTarget, dependencies: {
     });
   });
   if (fillInitialContext) effect(() => { if (pub.active()) untracked(() => { loadInitialHistory(operationLane); }); });
+  if (dependencies.deviceChatPreferences) effect(() => {
+    const preference = dependencies.deviceChatPreferences!()?.persistChatDraft;
+    if (preference === undefined) return;
+    untracked(() => {
+      const recovery = durable.stopRecovery(), lane = operationLane;
+      if (!recovery || pendingSend() || !laneCurrent(lane)) return;
+      void restoreStopped(lane, recovery.runID).catch(fail);
+    });
+  });
   void durable.ready.then(async () => {
     if (!laneCurrent(initialOperationLane)) return;
     if (queueEdit()) await recoverQueueEdit(initialOperationLane);
     if (laneCurrent(initialOperationLane) && pendingSend()) await recoverPendingSend();
+    const stopped = durable.stopRecovery();
+    if (stopped && durable.persistenceReady() && (!pendingSend() || pendingSend()?.id !== stopped.outgoingID)) await restoreStopped(initialOperationLane, stopped.runID);
   }).catch(fail);
 
   function close() {
     initialHistoryTimer.clear(); rememberHistory(); historyCache.flushDurable(cacheKey);
     historyPresentationListener = undefined; previousHistoryPresentation = undefined; messageCommitListeners.clear();
     void durable.close().catch(() => {}); operationLane.history.close(); alive = false; activityFill.cancel(true);
-    goalCore.retire(); batch(() => { setPub({ stagedEdit: null, committingEdit: null }); setInt({ taskSnapshot: [], resolvedAuthority: false }); });
+    goalCore.retire(); resetProgress(); batch(() => { setPub({ stagedEdit: null, committingEdit: null }); setInt({ taskSnapshot: [], resolvedAuthority: false }); });
     clearStreamingSelection(); chatAuthorityRetirements.delete(retireAuthority); chatOperationResumptions.delete(rebuildOperationLane);
     unsubscribe(); disconnected(); refreshTimer.clear(); deltaTimer.clear();
   }

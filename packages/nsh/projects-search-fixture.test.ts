@@ -110,7 +110,7 @@ describe('search fixture standalone bundle (no engine, real Host, or browser URL
     const host = isolatedHost();
     expect(() => request(host, '/api/session?parentID=null&limit=30&order=desc', 'POST')).toThrow();
     expect(() => host.call('runtime.request', { path: '/api/session?parentID=null&limit=30&order=desc', body: {} })).toThrow();
-    expect(() => host.call('runtime.request', { path: '/api/config/settings', method: 'PUT', body: { themeId: 'dark' }, expectedHost })).toThrow();
+    expect(() => host.call('runtime.request', { path: '/api/config/settings', method: 'PUT', body: { darkThemeId: 'dark' }, expectedHost })).toThrow();
     expect(() => host.call('not-allowed', {})).toThrow();
     for (const input of [undefined, null, [], { reset: true }]) expect(() => host.call('projectsSearch.fixture.audit', input)).toThrow();
     expect(audit(host)).toEqual({ calls: [], rejected: 4 });

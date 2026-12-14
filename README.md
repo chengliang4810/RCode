@@ -1,84 +1,74 @@
-<h1 align="center">GCode</h1>
+# GCode
 
-<p align="center">
-  <strong>原生、极速、精致的 AI 工作台。</strong><br />
-  基于 OpenCode，以 NSH 与 Rust 原生构建（零 Electron）。<br />
-  macOS · Windows · Linux CLI · iOS · iPadOS · Android · Apple Watch
-</p>
-
-## 核心特性
-
-- **彻底原生，零 Electron**：基于 `NSH` 与 Rust 构建——原生 macOS AppKit、Windows Win32、iOS / iPadOS UIKit 与灵动岛、原生 Android、Apple Watch 推送，以及自包含 Linux CLI。
-- **基于 OpenCode**：完整支持多模型提供商、Agent、Skills、斜杠命令、MCP、Magpie 模型与 `/goal` 目标工作流。
-- **精致克制的原生美学**：macOS 26 / iOS 26 液态玻璃质感、20+ 套深浅色主题（Cursor、Tokyo Night、Vitesse、Nord 及自定义 JSON）、JetBrains Mono 语法高亮 Diff 与内置实时预览。
-
-## 性能与实测
-
-同一台 **Apple M4 Pro**（12 核 · 64 GB RAM · macOS）下，在 60 模块 TypeScript 仓库内单实例并发实测（整棵进程树串行独占采样）：
-
-| 桌面 ADE | 20 并发峰值内存 | 空载 CPU | 5 路并发耗时 | 冷启动 |
-| --- | ---: | ---: | ---: | ---: |
-| **GCode (Native / NSH)** | **454 MB** | **1.0%** | **3.9 s** | **210 ms** |
-| Codex | 2,004 MB | 41.6% | 67.5 s | 5,123 ms |
-| T3 Code | 2,153 MB | 35.9% | 67.7 s | 1,177 ms |
-| Cursor | 4,060 MB | 47.9% | 25.2 s | 1,843 ms |
-
-<details>
-<summary>展开完整 6 款桌面 ADE 实测数据</summary>
-
-| 桌面 ADE | 空载 CPU | 空载内存 | 5 路并发耗时 | 20 并发峰值内存 | Post-GC 稳态 | 冷启动 TTI |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **GCode (Native / NSH)** | **1.0%** | **398 MB** | **3.9 s** | **454 MB** | **451 MB** | **210 ms** |
-| DeepSeek Harness | 5.9% | 1,010 MB | 28.1 s | 994 MB | 813 MB | 641 ms |
-| Paseo | 7.2% | 1,291 MB | 26.3 s | 1,164 MB | 1,034 MB | 1,596 ms |
-| Codex | 41.6% | 1,584 MB | 67.5 s | 2,004 MB | 1,626 MB | 5,123 ms |
-| T3 Code | 35.9% | 1,828 MB | 67.7 s | 2,153 MB | 1,571 MB | 1,177 ms |
-| Cursor | 47.9% | 3,392 MB | 25.2 s | 4,060 MB | 3,368 MB | 1,843 ms |
-
-</details>
-
-## 可以做什么
-
-- **原生级编码与审查**：按项目组织会话，用 Git Worktree 隔离改动，查看多段 Diff、直接暂存提交，并内置本地服务实时预览。
-- **远程项目直连**：通过 **SSH**、**局域网扫码** 或 **端到端加密中继（E2EE Relay）** 挂载 Linux、Windows 与 GPU 服务器，远端原机执行、零本地克隆。
-- **多渠道常驻助理**：接入**微信、企业微信、飞书、钉钉**直接派活，支持持久记忆与实时会话回执卡。
-- **移动、语音与用量**：桌面与手机同款按住说话，单手左滑置顶/归档，灵动岛与 Apple Watch 实时进度推送，并聚合多模型花费、Token 趋势与套餐余量。
-- **自动推进与定时任务**：用 `/goal` 持续完成多步目标，按天或 Cron 定时执行巡检并保留完整运行日志。
+GCode 是面向 Windows、macOS、Android 和 iOS 的原生编程客户端。桌面端内置 Rust 编程助手，在电脑上读写项目文件、运行命令和保存会话。手机配对后可以继续同一会话、查看执行结果、发送会话附件和下载电脑上的文件。
 
 ## 开始使用
 
-1. 安装 GCode 桌面端（macOS / Windows / Linux），手机端安装 Android APK。
-2. 打开本机或 SSH 远端项目，在设置中连接模型提供商即可开始会话。
-3. 需要手机接续时，通过局域网扫码或加密 Relay 与主机配对。
+1. 在桌面端打开本地项目，在设置中添加模型。可选协议为 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages。
+2. 填写服务地址和模型 ID。通常只需填写服务根地址，例如 `https://api.example.com`。也可填写 `https://api.example.com/v1`。如果服务商要求使用完整端点，在地址末尾加 `#`，例如 `https://api.example.com/custom/chat#`，客户端会按原路径发送请求。
+3. 新建会话，选择模型并描述任务。助手可以直接修改文件和运行命令，请在可信项目中使用。需要先审阅方案时可用 `/plan`，持续推进多步任务可用 `/goal`。
+4. 手机和电脑在同一局域网时，可用手机扫描桌面端配对码。跨网络连接可选用[私有 Relay](packages/relay-native/README.md)，在启动桌面端前通过环境变量 `GCODE_RELAY_URL` 指定中继地址。手机连接和定时任务都需要桌面端保持运行，Windows 可将客户端保留在托盘中。
 
-文件与代码执行始终留在主机上，远程访问与定时任务需要主机保持在线。
+## 项目与会话
 
-## 参与开发
+- 在文件浏览器中打开项目文件，使用语法高亮编辑器、内置终端和代码差异视图。可用 Git 工作树隔离并行改动。
+- 会话以 JSONL 保存。桌面端右键单击会话可打开会话树或克隆会话。切换分支和回退对话保留工作区文件，撤销某一轮代码改动需要单独操作。
+- 编程助手可以委派子任务，使用 Skills、Hooks 和 MCP 工具。可通过语音输入任务，按会话查看模型用量与费用。
 
-需要 Bun 1.3.14、Node.js 24、Rust 以及 OpenCode 2 运行时。
+## 本地开发
 
-```bash
-git clone https://github.com/example/gcode.git
-cd gcode
+在仓库根目录运行以下命令。准备 Bun 1.3.14、Node.js 22 或更高版本、支持 Rust 2024 的工具链和 Clippy。NSH 使用仓库[锁定的版本](packages/nsh/scripts/nsh-toolchain.mjs)，可通过 `NSH_BIN` 指定对应的可执行文件。Windows 还需要 MSVC 和 Windows SDK。
+
+```sh
 bun install
-bun run --cwd packages/nsh desktop:dev
+bun run dev:desktop
 ```
 
-- **原生桌面端（macOS / Windows）**：`bun run --cwd packages/nsh desktop:dev`
-- **原生 iOS 模拟器**：`bun run --cwd packages/nsh ios:dev`
-- **本地网关服务**：`bun run dev:web:server`
+开发脚本构建原生宿主并启动 NSH 热重载服务，默认使用独立的开发数据目录。首次构建需要下载工具链依赖。
 
-仓库结构：
+| 目标 | 命令 | 条件 |
+| --- | --- | --- |
+| 桌面发布包 | `bun run --cwd packages/nsh desktop:build` | Windows 或 macOS，产物位于 `packages/nsh/.nsh/out/desktop` |
+| Android 安装包 | `bun run --cwd packages/nsh android:build` | JDK 17、Android SDK 35、Build Tools 和 NDK |
+| iOS 模拟器 | `bun run --cwd packages/nsh ios:dev` | macOS、Xcode 26 或更高版本及匹配的 NSH iOS 开发包 |
 
-- `packages/nsh` — 跨平台原生客户端（iOS UIKit/Swift、Android 与 `packages/nsh/desktop` Rust 桌面宿主）
-- `packages/gateway` & `packages/gateway-native` — Effect v4 + Bun 后端网关与 Rust 原生数据面引擎
-- `packages/relay-native` — Rust Layer 1 私有端到端加密中继与 APNs 推送中继（原生二进制及 Cloudflare Workers WASM）
-- `packages/ui` — 面向原生端复用的纯领域逻辑、主题与多语言字典
-- `packages/web` — `@jimuqu/web` CLI、自包含 Linux 便携包与 `dist-gateway` 分发入口
-- `packages/docs` — 中文使用手册
+## 验证
+
+根 Cargo 工作区包含 `crates/gcode-*`，负责模型协议、编程助手、会话、工具、自动化与设备连接。以下命令分别检查核心、原生界面与品牌标识。
+
+```sh
+cargo test --workspace --locked --release
+cargo clippy --workspace --locked --release --all-targets -- -D warnings
+bun run --cwd packages/nsh nsh:check
+bun run --cwd packages/nsh test
+bun run check:brand
+```
+
+桌面宿主使用单独的 Cargo 清单。先运行一次 `bun run --cwd packages/nsh desktop:build`，再进入 `packages/nsh/desktop`，按平台复用构建生成的 NSH 补丁。
+
+**Windows（PowerShell）**
+
+```powershell
+$patches = "paths = ['target/window-appearance/crates/nsh-core', 'target/window-appearance/crates/nsh-engine', 'target/windows-input/crates/nsh-platform-windows', 'target/windows-input/crates/nsh-base']"
+cargo test --config $patches
+cargo clippy --config $patches --all-targets -- -D warnings
+```
+
+**macOS**
+
+```sh
+patches="paths = ['target/window-appearance/crates/nsh-core', 'target/window-appearance/crates/nsh-engine', 'target/window-appearance/crates/nsh-platform-macos']"
+cargo test --config "$patches"
+cargo clippy --config "$patches" --all-targets -- -D warnings
+```
+
+[Relay](packages/relay-native/README.md) 使用独立工作区。回到仓库根目录，运行 Relay 服务端测试和静态检查可使用以下命令。
+
+```sh
+cargo test --manifest-path packages/relay-native/Cargo.toml --workspace
+cargo clippy --manifest-path packages/relay-native/Cargo.toml --workspace --all-targets -- -D warnings
+```
+
+默认测试跳过需要独立 Relay 或模型服务的集成用例。桌面端的 Relay 预览和 Android 配对测试需要将 `GCODE_RELAY_URL` 指向本机回环地址上的测试中继。Android 配对测试还需要 JDK 17。
 
 [贡献指南](CONTRIBUTING.md) · [反馈问题](https://github.com/example/gcode/issues) · [版本发布](https://github.com/example/gcode/releases)
-
-## 致谢
-
-感谢 [OpenCode](https://opencode.ai) 提供的开源基础。

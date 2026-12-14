@@ -25,7 +25,92 @@ fn kind(entry: &Entry) -> &'static str {
     }
 }
 
+fn preview(message: &Value) -> String {
+    const LIMIT: usize = 160;
+    let mut text = String::new();
+    let mut remaining = LIMIT;
+    let mut gap = false;
+    let blocks = message["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| block["text"].as_str());
+    for part in message["content"].as_str().into_iter().chain(blocks) {
+        for ch in part.chars() {
+            if ch.is_whitespace() || ch.is_control() {
+                gap = !text.is_empty();
+                continue;
+            }
+            let required = 1 + usize::from(gap);
+            if remaining < required {
+                if remaining == 0 {
+                    text.pop();
+                }
+                text.push('…');
+                return text;
+            }
+            if gap {
+                text.push(' ');
+                gap = false;
+            }
+            text.push(ch);
+            remaining -= required;
+        }
+    }
+    text
+}
+
+fn leaf_field(value: &Value) -> Result<Option<&str>> {
+    match value {
+        Value::Null => Ok(None),
+        Value::String(id) if !id.is_empty() => Ok(Some(id)),
+        _ => Err(bad_request("expected a leaf ID or null")),
+    }
+}
+
 impl Session {
+    fn message_target(&self, index: usize, message: &Value) -> Option<&str> {
+        let entries = self.entries();
+        if message["role"] == "user" {
+            return Some(&entries[index].id);
+        }
+        if message["role"] != "assistant" {
+            return None;
+        }
+        let mut pending = HashSet::new();
+        for block in message["content"].as_array().into_iter().flatten() {
+            if block["type"] == "toolCall" {
+                let id = block["id"].as_str()?;
+                if id.is_empty() || !pending.insert(id) {
+                    return None;
+                }
+            }
+        }
+        if pending.is_empty() {
+            return Some(&entries[self.tree.reply_end(index)].id);
+        }
+        // Only follow the original contiguous chain. A later fork must not supply a missing result.
+        let mut previous = &entries[index].id;
+        for entry in &entries[index + 1..] {
+            if entry.parent_id.as_ref() != Some(previous) {
+                break;
+            }
+            if let Body::Message { message } = &entry.body {
+                if message["role"] != "toolResult"
+                    || !pending.remove(message["toolCallId"].as_str()?)
+                {
+                    break;
+                }
+                if pending.is_empty() {
+                    return Some(&entry.id);
+                }
+            }
+            previous = &entry.id;
+        }
+        None
+    }
+
     fn navigation_position(&self, id: &str) -> Result<usize> {
         self.tree
             .position(id)
@@ -41,11 +126,19 @@ impl Session {
         let end = entries.len().min(offset.saturating_add(limit));
         let active: HashSet<_> = self.branch().into_iter().map(|e| e.id.as_str()).collect();
         let mut rows = Vec::with_capacity(end - offset);
-        for entry in &entries[offset..end] {
+        for (idx, entry) in entries[offset..end].iter().enumerate() {
             let mut row = json!({"id":entry.id,"parentID":entry.parent_id,"type":kind(entry),
                 "timestamp":entry.timestamp,"onBranch":active.contains(entry.id.as_str())});
             match &entry.body {
-                Body::Message { message } => row["role"] = message["role"].clone(),
+                Body::Message { message } => {
+                    row["role"] = message["role"].clone();
+                    if matches!(message["role"].as_str(), Some("user" | "assistant")) {
+                        row["preview"] = preview(message).into();
+                        let target = self.message_target(offset + idx, message);
+                        row["navigable"] = target.is_some().into();
+                        row["leafID"] = json!(target);
+                    }
+                }
                 Body::Label { target_id, label } => {
                     row["targetId"] = target_id.as_str().into();
                     row["label"] = json!(label);
@@ -62,6 +155,20 @@ impl Session {
     }
 
     pub(super) fn navigate(&mut self, body: &Value) -> Result<Value> {
+        let exact = body.get("leafID");
+        if exact.is_some() == body.get("entryID").is_some() {
+            return Err(bad_request("expected exactly one of leafID or entryID"));
+        }
+        if let Some(expected) = body.get("expectedLeafID") {
+            if leaf_field(expected)? != self.leaf().map(|e| e.id.as_str()) {
+                return Err(Error::new(
+                    ErrorKind::AlreadyExists,
+                    "session branch changed",
+                ));
+            }
+        } else if exact.is_some() {
+            return Err(bad_request("missing expectedLeafID"));
+        }
         let mut draft = None;
         let target = match body.get("entryID") {
             Some(Value::Null) => None,
@@ -79,9 +186,13 @@ impl Session {
                     _ => Some(self.entries()[self.tree.reply_end(index)].id.clone()),
                 }
             }
+            None => leaf_field(&body["leafID"])?.map(str::to_owned),
             _ => return Err(bad_request("expected entryID or null")),
         };
-        let leaf = self.tree.lookup(target.as_deref())?;
+        let leaf = target
+            .as_deref()
+            .map(|id| self.navigation_position(id))
+            .transpose()?;
         self.validate_tool_boundary(leaf)?;
         self.switch_to(target.as_deref())?;
         let mut info = session_info(self)?;

@@ -13,7 +13,6 @@ pub struct Template {
     pub description: String,
     pub argument_hint: Option<String>,
     pub model: Option<String>,
-    pub agent: Option<String>,
     pub content: String,
 }
 
@@ -101,7 +100,6 @@ impl Template {
             description,
             argument_hint: meta.remove("argument-hint"),
             model: meta.remove("model").filter(|v| !v.trim().is_empty()),
-            agent: meta.remove("agent").filter(|v| !v.trim().is_empty()),
             content,
         })
     }

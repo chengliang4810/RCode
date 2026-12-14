@@ -77,10 +77,11 @@ impl Application {
         let mut project = field(body, "directory").unwrap_or_default().to_owned();
         let mut effort = None;
         let mut preferred = if test {
-            Some((
-                field(body, "providerID").ok_or_else(invalid)?.to_owned(),
-                field(body, "modelID").ok_or_else(invalid)?.to_owned(),
-            ))
+            match (field(body, "providerID"), field(body, "modelID")) {
+                (Some(provider), Some(model)) => Some((provider.to_owned(), model.to_owned())),
+                (None, None) if body["providerID"] == "" && body["modelID"] == "" => None,
+                _ => return Err(invalid()),
+            }
         } else if let Some(id) = session {
             let snapshot = self.sessions.snapshot(id)?;
             project = snapshot.header().cwd.to_string_lossy().into_owned();

@@ -63,11 +63,12 @@ fn trim_entry(mut entry: Entry) -> Entry {
         Body::Custom { custom_type, data } => match custom_type.as_str() {
             "gcode.parent" | "gcode.child.start" | "gcode.child.end" => {
                 if let Some(fields) = data.as_object_mut() {
-                    fields
-                        .retain(|key, _| matches!(key.as_str(), "parent" | "child" | "sessionId"));
+                    fields.retain(|key, _| {
+                        matches!(key.as_str(), "parent" | "child" | "sessionId" | "agent")
+                    });
                 }
             }
-            "gcode.revert" | "gcode.agent" => {}
+            "gcode.revert" => {}
             _ => *data = Value::Null,
         },
         Body::Compaction { summary, extra, .. } => {

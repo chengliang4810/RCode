@@ -29,8 +29,6 @@ struct SavedConnection: Codable {
     var lastUsedAt: Double
     var relay: RelayConfiguration? = nil
     var editorVersion: String? = nil
-    /// Durable credential authorization generation. Missing legacy values remain
-    /// unknown; ordinary metadata edits never manufacture a cold-restore proof.
     var authorizationID: String? = nil
     var transportID: String? = nil
     var publicValue: [String: Any] {
@@ -41,7 +39,7 @@ struct SavedConnection: Codable {
     }
     var editorValue: [String: Any] {
         var value = publicValue
-        value["version"] = editorVersion ?? "legacy"
+        value["version"] = editorVersion
         return value
     }
 }
@@ -63,7 +61,6 @@ enum NativeFailure: LocalizedError {
         if status == errSecItemNotFound { state = State() }
         else if status == errSecSuccess, let bytes = result as? Data { state = try JSONDecoder().decode(State.self, from: bytes) }
         else { throw NativeFailure.message("无法读取设备安全存储 (\(status))") }
-        if state.transportPartitions == nil && !state.connections.isEmpty { try commit(state) }
     }
     var selected: SavedConnection? { state.connections.first { $0.id == state.selected } }
     /// Reconstitute only the exact original attachment authorization. Selection

@@ -5,12 +5,12 @@ import { runtimeEventFrom, type Row } from './model';
 import { settingsObject } from './settings-protocol';
 import { app, epoch, captureHostRequest, resolveActiveHostRuntime } from './state';
 
-const visual = new Set(['themeId', 'themeVariant', 'useSystemTheme', 'lightThemeId', 'darkThemeId',
+const visual = new Set(['themeVariant', 'useSystemTheme', 'lightThemeId', 'darkThemeId',
   'uiFont', 'monoFont', 'fontSize', 'padding', 'terminalFontSize', 'terminalPlacement', 'codeFontSize', 'editorFontSize',
   'timeFormatPreference', 'weekStartPreference', 'inputBarOffset', 'language']);
 
 // Keep only the behavior fields consumed by appearanceFromSettings between refreshes.
-const behavior = ['followUpBehavior', 'queueModeEnabled', 'collapsibleUserMessages', 'chatRenderMode',
+const behavior = ['followUpBehavior', 'collapsibleUserMessages', 'chatRenderMode',
   'activityRenderMode', 'sessionGoalEnabled', 'showAssistantTps', 'showTurnChangedFiles',
   'collapsibleThinkingBlocks', 'wideChatLayoutEnabled', 'diffLayoutPreference', 'messageStreamTransport'];
 

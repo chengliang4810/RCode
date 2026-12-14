@@ -16,6 +16,18 @@ const normalizeTasks = (value: unknown[]): NativeTask[] => value.flatMap(v => {
     ? [{ content: item.content, status: item.status, priority: typeof item.priority === 'string' ? item.priority : 'medium', ...(typeof item.id === 'string' && item.id ? { id: item.id } : {}) }] : [];
 });
 
+export function planSteps(value: unknown): NativeTask[] {
+  if (!Array.isArray(value) || value.some(row => typeof record(row).id !== 'string' || typeof record(row).content !== 'string' || typeof record(row).status !== 'string')) {
+    throw new Error('Invalid session progress');
+  }
+  return normalizeTasks(value.filter(row => row.id.startsWith('steps-')));
+}
+
+export function mergePlanSteps(transcript: readonly NativeTask[], steps: readonly NativeTask[] | undefined): readonly NativeTask[] {
+  if (!steps || !steps.length && !transcript.some(row => row.id?.startsWith('steps-'))) return transcript;
+  return [...transcript.filter(row => !row.id?.startsWith('steps-')), ...steps];
+}
+
 /**
  * Matches Web projectLatestTodosFromTranscript, whose module imports browser stores.
  * Main invokes this on tool/revert authority changes, not input edits/text deltas.

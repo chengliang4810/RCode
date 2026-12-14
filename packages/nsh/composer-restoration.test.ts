@@ -79,8 +79,8 @@ describe('native composer restoration', () => {
     expect(restored.references.map(r => r.kind)).toEqual(['session', 'agent']);
   });
 
-  it('edits a queued prompt with skills, agents, session card and Web selection metadata', () => {
-    const restored = inboxDraft({ payload: { text: `[skill:review] @build @T\n${card('ses_t', 'T')}`, skills: [{ id: 'review', name: 'review' }], agents: [{ name: 'build' }], metadata: { agent: 'x', model: {} } } }, { directory });
+  it('edits a queued prompt with skills, agents, session card and model metadata', () => {
+    const restored = inboxDraft({ payload: { text: `[skill:review] @build @T\n${card('ses_t', 'T')}`, skills: [{ id: 'review', name: 'review' }], agents: [{ name: 'build' }], metadata: { model: {} } } }, { directory });
     expect(restored.text).toBe('@review @build @T');
     expect(restored.references.map(r => r.kind)).toEqual(['skill', 'agent', 'session']);
     expect(() => inboxDraft({ payload: { text: 'x', skills: [{ id: 'hidden' }] } }, { directory })).toThrow();

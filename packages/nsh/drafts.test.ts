@@ -74,9 +74,7 @@ describe('native durable draft storage boundary', () => {
     const again = await open(); await again.ready;
     expect(again.draft()).toBe('');
   });
-  it('migrates and saves a draft when the shared NSH storage has reached 5 MiB', async () => {
-    const legacy = await open(); await legacy.ready;
-    legacy.setDraftText('原有草稿'); await legacy.close();
+  it('saves a native draft when the shared NSH storage has reached 5 MiB', async () => {
     storage.set.mockRejectedValue(new Error('storage is full: 5243068 bytes would exceed the quota of 5242880'));
 
     const { installNativeDraftStorage } = await import('./draft-storage');
@@ -87,8 +85,8 @@ describe('native durable draft storage boundary', () => {
     });
     installNativeDraftStorage(call);
     const draft = await open(); await draft.ready;
-    expect(draft.draft()).toBe('原有草稿');
-    expect(await storage.get(draft.key)).toBeNull();
+    expect(draft.draft()).toBe('');
+    expect(storage.get).not.toHaveBeenCalled();
     call.mockClear();
     for (let index = 0; index < 200; index++) draft.setDraftText(`编辑 ${index}`);
     draft.setDraftText('保留更新后的中文草稿');
@@ -99,20 +97,6 @@ describe('native durable draft storage boundary', () => {
     expect(reopened.draft()).toBe('保留更新后的中文草稿');
   });
 
-  it('keeps the legacy record when its native migration fails', async () => {
-    const legacy = await open(); await legacy.ready;
-    legacy.setDraftText('保留这版'); await legacy.close();
-    const saved = await storage.get(legacy.key);
-    const { installNativeDraftStorage } = await import('./draft-storage');
-    installNativeDraftStorage(async name => {
-      if (name === 'draftStorage.read') return null;
-      throw new Error('draft_storage_write_failed');
-    });
-    const reopened = await open();
-    await expect(reopened.ready).rejects.toThrow('draft_storage_write_failed');
-    expect(await storage.get(legacy.key)).toBe(saved);
-    expect(storage.remove).not.toHaveBeenCalled();
-  });
   it('contact descriptors and compiled pending snapshots roundtrip with exact host/assistant ownership', async () => {
     const { openDraft } = await import('./drafts');
     const { pickedAttachmentFrom } = await import('./attachments');
@@ -134,7 +118,7 @@ describe('native durable draft storage boundary', () => {
     expect(invalid.status()).toBe('error'); invalid.draft.set('keep input');
     await expect(invalid.flush()).rejects.toThrow(); expect(invalid.draft()).toBe('keep input');
   });
-  it('malformed contact-like legacy draft is not reinterpreted as valid session URI', async () => {
+  it('malformed contact-like draft is not reinterpreted as valid session URI', async () => {
     const first = await open(); await first.ready; first.draft.set('saved'); first.attachments.set([{ uri: 'file:///host/a', name: 'a', mime: 'text/plain' }]); await first.close();
     const raw = JSON.parse(await readFile(pathFor(first.key), 'utf8')); raw.attachments[0].attachmentID = 'att_smuggled';
     const original = JSON.stringify(raw); await writeFile(pathFor(first.key), original);
@@ -275,25 +259,10 @@ describe('native durable draft storage boundary', () => {
     vi.resetModules(); const second = await open(); await second.ready;
     expect(second.document()).toEqual(captured); expect(second.pendingSend()?.references).toEqual(captured);
   });
-  it.each([['', '!pwd'], ['pwd', '!pwd'], ['other', 'other\n!pwd']])('recovers legacy pending commands as unsent text alongside draft %s', async (draft, expected) => {
-    const { draftKey } = await import('./drafts'); const key = draftKey('host', target);
-    await writeFile(pathFor(key), JSON.stringify({ version: 1, revision: 1, draft, attachments: [], pendingSend: { id: 'old', text: 'pwd', files: [], inputMode: 'shell', delivery: 'steer', uncertain: true }, queueEdit: null }));
-    const store = await open(); await store.ready;
-    expect(store.draft()).toBe(expected);
-    expect(store.pendingSend()).toBeNull();
-  });
-  it('old version 1 records default references to empty without inventing semantics from @ text', async () => {
-    const { draftKey } = await import('./drafts'); const key = draftKey('host', target);
-    await writeFile(pathFor(key), JSON.stringify({ version: 1, revision: 1, draft: '@review @src/a.ts', attachments: [], pendingSend: { id: 'old', text: '@review @src/a.ts', files: [], delivery: 'queue', uncertain: true }, queueEdit: null }));
-    const store = await open(); await store.ready;
-    expect(store.references()).toEqual([]); expect(store.pendingSend()?.references).toBeUndefined();
-    store.setDraftText(`${store.draft()} `); await store.flush();
-    expect(JSON.parse(await readFile(pathFor(key), 'utf8')).references).toEqual([]);
-  });
   it('restores text and references as a unit while independently recovering pending-send fields', async () => {
     const first = await open(); await first.ready;
     first.insertReference({ kind: 'skill', value: 'saved', label: 'Saved' });
-    const saved = first.document(); first.pendingSend.set({ id: 'pending', agent: 'review', text: saved.text, files: [], delivery: 'steer', uncertain: true, references: saved });
+    const saved = first.document(); first.pendingSend.set({ id: 'pending', text: saved.text, files: [], delivery: 'steer', uncertain: true, references: saved });
     await first.flush(); await first.close(); vi.resetModules();
     const read = storage.get.getMockImplementation()!;
     let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
@@ -303,9 +272,9 @@ describe('native durable draft storage boundary', () => {
     expect(second.document()).toEqual(edited); expect(second.pendingSend()?.references).toEqual(saved);
     await second.flush(); vi.resetModules(); const third = await open(); await third.ready;
     expect(third.document()).toEqual(edited); expect(third.pendingSend()?.references).toEqual(saved);
-    expect(third.pendingSend()?.agent).toBe('review');
+    expect(third.pendingSend()).not.toHaveProperty('agent');
   });
-  it('legacy draft.set and atomic document replacement rebase references without synchronous storage work', async () => {
+  it('draft.set and atomic document replacement rebase references without synchronous storage work', async () => {
     const store = await open(); await store.ready;
     store.insertReference({ kind: 'skill', value: 'one', label: 'Same' }); const original = store.document();
     storage.get.mockClear(); storage.set.mockClear();

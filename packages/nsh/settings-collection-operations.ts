@@ -1,5 +1,5 @@
 import type { Row } from './model';
-import { createSettingsLaneOwner, scopedSettingsPath, settingsObject, type SettingsRequest, type SettingsRequestLane } from './settings-protocol';
+import { settingsMutation, createSettingsLaneOwner, scopedSettingsPath, settingsObject, type SettingsRequest, type SettingsRequestLane } from './settings-protocol';
 import { nativeCollectionDraft } from './settings-collections-core';
 import { collectionValuesEqual } from './settings-collection-value';
 
@@ -50,6 +50,7 @@ export function createCollectionRename(plan: CollectionRenamePlan, send: Setting
     try {
       const value = await lane.request(domain === 'agents' ? agentConfig(name) : path(name), 'GET');
       check(); const body = settingsObject(value);
+      if (domain === 'agents') return body.scope === plan.scope ? body : null;
       return body.source === 'none' || body.isBuiltIn === true ? null : body;
     } catch (error) { check(); if (error && typeof error === 'object' && 'status' in error && error.status === 404) return null; throw error; }
   };
@@ -62,9 +63,9 @@ export function createCollectionRename(plan: CollectionRenamePlan, send: Setting
     busy = true;
     try {
       if (phase === 'create-unknown') {
-        const found = domain === 'agents' ? settingsObject(await lane.request(agentConfig(plan.nextName), 'GET')) : await exists(plan.nextName, lane);
+        const found = await exists(plan.nextName, lane);
         check();
-        if (!found || found.source === 'none' || domain === 'agents' && found.scope !== plan.scope) throw new Error('Created definition is not confirmed');
+        if (!found) throw new Error('Created definition is not confirmed');
         const config = domain === 'agents' ? settingsObject(found.config) : (await nativeCollectionDraft(lane.request, plan.domain, { name: plan.nextName }, plan.directory)).config;
         check();
         if (!collectionValuesEqual(config, domain === 'skills' ? { ...plan.config, name: plan.nextName } : plan.config)) throw new Error('Created definition differs; inspect before continuing');
@@ -74,12 +75,14 @@ export function createCollectionRename(plan: CollectionRenamePlan, send: Setting
       if (phase === 'draft') {
         if (!plan.nextName.trim() || plan.nextName === plan.name) throw new Error('New name required');
         phase = 'create-unknown';
-        accepted(await lane.request(path(plan.nextName), 'POST', { ...plan.config, ...(domain === 'skills' ? { name: plan.nextName } : {}), scope: plan.scope }));
+        const body = domain === 'agents' ? settingsMutation('agents', plan.nextName, { ...plan.config, scope: plan.scope }, true).body
+          : { ...plan.config, ...(domain === 'skills' ? { name: plan.nextName } : {}), scope: plan.scope };
+        accepted(await lane.request(path(plan.nextName), 'POST', body));
         check(); phase = 'created';
       }
       const source = await nativeCollectionDraft(lane.request, plan.domain, { name: plan.name }, plan.directory);
       check();
-      if (!collectionValuesEqual(source.config, plan.config)) throw new Error('Original definition changed; both definitions retained');
+      if ((domain === 'agents' && source.editor.scope !== plan.scope) || !collectionValuesEqual(source.config, plan.config)) throw new Error('Original definition changed; both definitions retained');
       phase = 'delete-unknown';
       accepted(await lane.request(path(plan.name), 'DELETE', domain === 'agents' ? { scope: plan.scope } : undefined));
       check(); phase = 'done';

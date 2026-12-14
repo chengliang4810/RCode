@@ -10,7 +10,7 @@ type Node = { type: string; props: Record<string, unknown>; children: unknown[] 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 function fixture() {
   const signal = <T>(initial: T) => { let value = initial; return Object.assign(() => value, { set: (next: T) => { value = next; } }); };
-  const value = signal<string | null>('agent'), active = signal(true), effects: Array<() => void> = [], cleanups: Array<() => void> = [];
+  const value = signal<string | null>('branch'), active = signal(true), effects: Array<() => void> = [], cleanups: Array<() => void> = [];
   const close = vi.fn(() => value.set(null)), dismissed = vi.fn(), content = vi.fn((mode, enabled, requestClose) => ({ type: 'ActualContentPort', props: { mode, enabled, requestClose }, children: [] }));
   const h = (type: string, props: Record<string, unknown> | null, ...children: unknown[]): Node => {
     const attributes = { ...props };
@@ -65,12 +65,12 @@ describe('production new-session system Sheet adapter (VM only, not UIKit)', () 
     expect(page.dismissed).not.toHaveBeenCalled();
     expect(page.render().some(node => node.type === 'ActualContentPort')).toBe(true);
     call(sheet, 'onClose'); expect(page.render()).toEqual([]);
-    expect(page.dismissed).toHaveBeenCalledExactlyOnceWith('agent');
+    expect(page.dismissed).toHaveBeenCalledExactlyOnceWith('branch');
     call(sheet, 'onClose'); expect(page.dismissed).toHaveBeenCalledTimes(1);
     for (let index = 0; index < 200; index++) { page.effects(); expect(page.render()).toEqual([]); }
     expect(page.content).toHaveBeenCalledTimes(1);
   });
-  it('serializes Agent → Model and rejects callbacks from the retired generation', () => {
+  it('serializes Branch → Model and rejects callbacks from the retired generation', () => {
     const page = fixture(), first = surface(page); call(first, 'onOpen');
     (page.content.mock.calls[0]![2] as () => void)(); page.effects();
     page.value.set('model'); page.effects();
@@ -79,7 +79,7 @@ describe('production new-session system Sheet adapter (VM only, not UIKit)', () 
     expect(second).not.toBe(first); call(second, 'onOpen');
     call(first, 'onOpen'); call(first, 'onOpenChange', { open: false }); call(first, 'onClose');
     expect(second.props.open).toBe(true); expect(page.content.mock.calls.at(-1)![0]).toBe('model');
-    expect(page.dismissed).toHaveBeenCalledExactlyOnceWith('agent');
+    expect(page.dismissed).toHaveBeenCalledExactlyOnceWith('branch');
   });
   it('drains cancellation before first native layout and preserves queued reopen intent', () => {
     const page = fixture(), first = surface(page);

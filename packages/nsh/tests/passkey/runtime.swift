@@ -5,12 +5,14 @@ import NativeShell
     static func check(_ value: Bool, _ label: String) { precondition(value, label) }
     static func reject(_ action: () async throws -> Void) async { do { try await action(); fatalError("expected rejection") } catch {} }
     static func main() async throws {
-        let a = SavedConnection(id: "a", label: "a", url: URL(string: "https://a.example")!, token: "synthetic-paired-a", lastUsedAt: 0, authorizationID: "auth-a")
-        let b = SavedConnection(id: "b", label: "b", url: URL(string: "https://b.example")!, token: "synthetic-paired-b", lastUsedAt: 0, authorizationID: "auth-b")
-        let c = SavedConnection(id: "c", label: "c", url: URL(string: "http://c.example:80")!, token: "synthetic-paired-c", lastUsedAt: 0, authorizationID: "auth-c")
-        let old = SavedConnection(id: "old-other", label: "old", url: URL(string: "https://old.example")!, token: "synthetic-old", lastUsedAt: 0, authorizationID: "auth-old")
-        let relay = SavedConnection(id: "relay", label: "relay", url: URL(string: "https://host.invalid")!, token: "synthetic-relay", lastUsedAt: 0, relay: RelayConfiguration(relayUrl: "wss://relay.invalid", serverId: "synthetic", hostEncPubJwk: [:]), authorizationID: "auth-relay")
-        let store = try ConnectionStore(memoryData: JSONEncoder().encode(ConnectionEditorRecords(connections: [a, b, c, old, relay], selected: "a")))
+        let a = SavedConnection(id: "a", label: "a", url: URL(string: "https://a.example")!, token: "synthetic-paired-a", lastUsedAt: 0, editorVersion: "version-1", authorizationID: "auth-a")
+        let b = SavedConnection(id: "b", label: "b", url: URL(string: "https://b.example")!, token: "synthetic-paired-b", lastUsedAt: 0, editorVersion: "version-1", authorizationID: "auth-b")
+        let c = SavedConnection(id: "c", label: "c", url: URL(string: "http://c.example:80")!, token: "synthetic-paired-c", lastUsedAt: 0, editorVersion: "version-1", authorizationID: "auth-c")
+        let old = SavedConnection(id: "old-other", label: "old", url: URL(string: "https://old.example")!, token: "synthetic-old", lastUsedAt: 0, editorVersion: "version-1", authorizationID: "auth-old")
+        let relay = SavedConnection(id: "relay", label: "relay", url: URL(string: "https://host.invalid")!, token: "synthetic-relay", lastUsedAt: 0, relay: RelayConfiguration(relayUrl: "wss://relay.invalid", serverId: "synthetic", hostEncPubJwk: [:]), editorVersion: "version-1", authorizationID: "auth-relay")
+        var records = ConnectionEditorRecords()
+        try records.commit(ConnectionEditorRecords(connections: [a, b, c, old, relay], selected: "a")) { _ in }
+        let store = try ConnectionStore(memoryData: JSONEncoder().encode(records))
         try store.remove("old-other")
         let app = NshAppView(); var calls = 0, resetPosts = 0, cleanupCalls = 0
         let runtime = RuntimeBridge(app: app, store: store, hostIO: RuntimeHostIO(json: { _, _ in fatalError("unexpected generic/network lane") }, managementJSON: { request, connection in

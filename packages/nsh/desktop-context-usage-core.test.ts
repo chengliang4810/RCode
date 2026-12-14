@@ -22,6 +22,20 @@ import {
 } from './desktop-context-usage-core';
 
 describe('desktop-context-usage-core', () => {
+  it.each([
+    { costs: [0], expected: '$0.00' },
+    { costs: [null], expected: '—' },
+    { costs: [0, null], expected: '—' },
+    { costs: [0.25, null, 0.5], expected: '≥$0.75' },
+  ])('shows partial or unavailable session prices for $costs', ({ costs, expected }) => {
+    const messages = normalizeDesktopContextMessages('s', costs.map((cost, i) => ({
+      id: 'm' + i, type: 'assistant', time: { created: i + 1 }, cost, content: [{ type: 'text', text: 'done' }],
+    })));
+    const vm = buildDesktopContextUsageViewModel({ session: { id: 's' }, messages, providers: [], showAssistantTps: false, untitledLabel: 'Untitled' });
+    expect(vm.assistantMessagesCount).toBe(costs.length);
+    expect(formatDesktopContextMoney(vm.totalAssistantCost, 'en-US', vm.hasUnpricedAssistant)).toBe(expected);
+  });
+
   it('merges descending pages oldest-first, deduplicates by id, and preserves user system prompt', () => {
     const page1 = {
       data: [
@@ -299,9 +313,9 @@ describe('desktop-context-usage-core', () => {
 
   it('formats numbers, currency, and timestamps cleanly', () => {
     expect(formatDesktopContextNumber(12345, 'en-US')).toBe('12,345');
-    expect(formatDesktopContextMoney(0, 'en-US')).toBe('$0.00');
-    expect(formatDesktopContextMoney(0.0025, 'en-US')).toBe('$0.0025');
-    expect(formatDesktopContextMoney(1.25, 'en-US')).toBe('$1.25');
+    expect(formatDesktopContextMoney(0, 'en-US', false)).toBe('$0.00');
+    expect(formatDesktopContextMoney(0.0025, 'en-US', false)).toBe('$0.0025');
+    expect(formatDesktopContextMoney(1.25, 'en-US', false)).toBe('$1.25');
     expect(formatDesktopContextDateTime(null, 'en-US', '24h')).toBeNull();
     expect(formatDesktopContextDateTime(1700000000000, 'en-US', '24h')).toBeTruthy();
   });
@@ -315,7 +329,7 @@ describe('desktop-context-usage-core', () => {
     expect(second).not.toContain('order=desc');
 
     const msgCursor = buildDesktopContextMessagePagePath('ses_1', '', { limit: 100, cursor: 'msg_abc123' });
-    expect(msgCursor).toContain('/api/session/ses_1/message?limit=100&cursor=');
+    expect(msgCursor).toBe('/api/session/ses_1/message?limit=100&cursor=msg_abc123');
     expect(msgCursor).not.toContain('order=desc');
     expect(msgCursor).not.toContain('directory=');
 

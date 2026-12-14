@@ -1220,7 +1220,7 @@ function tryResolveBuiltInNativeTheme(
   try {
     const fn = (appearanceModule as {
       resolveBuiltInNativeTheme?: (
-        themeId: string | undefined,
+        id: string | undefined,
         expected: 'light' | 'dark',
       ) => Theme | undefined;
     }).resolveBuiltInNativeTheme;

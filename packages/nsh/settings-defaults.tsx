@@ -4,8 +4,8 @@ import { record, text, type Row } from './model';
 import type { SettingsRoute } from './settings';
 import { type ModelRef, type PickerModel } from './chat-models-helpers';
 import { ModelPicker } from './model-picker';
-import { rankSettingsAgentSelectItems, settingsCatalogModels, settingsSummaryModelPatch, settingsSummaryDefaults, settingsSummaryPrompts, settingsVisibleAgents } from './settings-defaults-core';
-import { createStore, SettingsActionButton, SettingsCodeEditor, SettingsFeedback, SettingsGroup, SettingsRow, SettingsSelect, settingsPageLifetime, settingsPalette, settingsType, type SettingsOperation } from './settings-controls';
+import { settingsCatalogModels, settingsSummaryModelPatch, settingsSummaryDefaults, settingsSummaryPrompts } from './settings-defaults-core';
+import { createStore, SettingsActionButton, SettingsCodeEditor, SettingsFeedback, SettingsGroup, SettingsRow, settingsPageLifetime, settingsPalette, settingsType, type SettingsOperation } from './settings-controls';
 import { readSettingsCollection, settingsObject } from './settings-protocol';
 import { SettingsTarget } from './settings-target';
 
@@ -16,28 +16,26 @@ const PROMPT_FIELDS = [
   { key: 'summarySessionTitlePrompt', id: 'summary-ai.title-prompt', label: 'settings.gcode.defaults.summary.sessionTitlePrompt' },
 ] as const;
 
-/** Defaults are Host-wide; summary-ai now surfaces both global defaults and summary AI in one place. */
 export function SettingsDefaults(props: SettingsRoute & { directory?: string; onReveal?: (node: ViewRef) => void }) {
-  const showSummary = props.page === 'summary-ai';
-  const showGlobalDefaults = props.page === 'summary-ai' || props.page === 'sessions';
   const state = settingsPageLifetime(), directory = props.directory;
-  const [s, setS] = createStore({ settings: {} as Row, providers: [] as Row[], models: [] as PickerModel[], agents: [] as Row[], catalogBusy: false, catalogReady: false, agentsReady: false, prompts: { ...settingsSummaryDefaults }, savedPrompts: { ...settingsSummaryDefaults } });
+  const [s, setS] = createStore({ settings: {} as Row, providers: [] as Row[], models: [] as PickerModel[], catalogBusy: false, catalogReady: false, prompts: { ...settingsSummaryDefaults }, savedPrompts: { ...settingsSummaryDefaults } });
   const summaryModelRef = (): ModelRef => ({ providerID: text(s.settings().summaryProviderID), modelID: text(s.settings().summaryModelID) });
   const promptsDirty = () => Object.keys(settingsSummaryDefaults).some(k => s.prompts()[k as keyof typeof settingsSummaryDefaults] !== s.savedPrompts()[k as keyof typeof settingsSummaryDefaults]);
 
   async function loadCatalog(op: SettingsOperation | null = state.operation()) {
     if (!op?.current() || s.catalogBusy()) return;
     setS('catalogBusy', true);
-    const [mRes, aRes] = await Promise.allSettled([
-      Promise.all([
+    try {
+      const [preferences, providers] = await Promise.all([
         op.request('/api/config/settings').then(settingsObject),
         readSettingsCollection(op.request, 'providers', directory),
-      ]).then(([prefs, providers]) => ({ providers, models: settingsCatalogModels(providers, prefs) })),
-      showGlobalDefaults ? op.request(`/api/agent${directory ? `?location%5Bdirectory%5D=${encodeURIComponent(directory)}` : ''}`).then(settingsVisibleAgents) : Promise.resolve([]),
-    ]);
-    if (!op.current()) return;
-    // A failed catalog keeps its picker disabled; the page does not print a bare "unavailable" line.
-    setS({ ...(mRes.status === 'fulfilled' ? { providers: mRes.value.providers, models: mRes.value.models, catalogReady: true } : {}), ...(aRes.status === 'fulfilled' ? { agents: aRes.value, agentsReady: true } : {}), catalogBusy: false });
+      ]);
+      if (op.current()) setS({ providers, models: settingsCatalogModels(providers, preferences), catalogReady: true });
+    } catch {
+      if (op.current()) setS('catalogReady', false);
+    } finally {
+      if (op.current()) setS('catalogBusy', false);
+    }
   }
   async function load(op: SettingsOperation | null = state.operation()) {
     if (!op?.current()) return;
@@ -91,12 +89,7 @@ export function SettingsDefaults(props: SettingsRoute & { directory?: string; on
 
   return <View class="gap-5">
     <SettingsFeedback state={state} />
-    <If when={state.ready() && showGlobalDefaults}><SettingsGroup label={t('settings.gcode.defaults.title')}>
-      <SettingsTarget id="sessions.default-agent" target={props.target} onReveal={props.onReveal}><SettingsRow label={t('settings.gcode.defaults.field.defaultAgent')}>
-        <SettingsSelect testID="settings-defaults-agent" label={t('settings.gcode.defaults.field.defaultAgent')} value={s.agents().some(a => a.name === s.settings().defaultAgent) ? text(s.settings().defaultAgent) : ''} items={[{ value: '', title: t('chat.modelControls.default') }, ...s.agents().map(a => ({ value: text(a.name), title: text(a.name) }))]} searchable searchResults={(q, items) => rankSettingsAgentSelectItems(q, items, s.agents())} disabled={busy() || !s.agentsReady() || s.catalogBusy()} onChange={v => { if (!v || s.agents().some(a => a.name === v)) void savePatch({ defaultAgent: v }); }} />
-      </SettingsRow></SettingsTarget>
-    </SettingsGroup></If>
-    <If when={state.ready() && showSummary}>
+    <If when={state.ready()}>
       <SettingsGroup label={t('settings.page.summaryAI.title')}><SettingsTarget id="summary-ai.configuration" target={props.target} onReveal={props.onReveal}><SettingsRow label={t('settings.gcode.defaults.summary.providerModel')} layout={isDesktop() ? 'inline' : 'stacked'}><View class="flex-row flex-wrap items-center justify-end gap-2">
         {renderSummaryModelPicker()}
         <SettingsTarget id="summary-ai.test-connection" target={props.target} onReveal={props.onReveal}><SettingsActionButton compact disabled={busy()} label={t(state.busy() ? 'settings.gcode.defaults.summary.testingConnection' : 'settings.gcode.defaults.summary.testConnection')} onPress={testConnection} /></SettingsTarget>

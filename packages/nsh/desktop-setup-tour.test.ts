@@ -98,7 +98,6 @@ function loadPureSetupTourHelpers() {
       SettingsSelect: noop,
       SettingsTextInput: noop,
     },
-    './settings-integration': { SettingsIntegration: noop },
     './settings-providers': { SettingsProviders: noop },
     './settings-protocol': { scopedSettingsPath: (p: string) => p, settingsMutation: () => ({}), settingsObject: () => ({}), settingsRows: () => [] },
     './setup-tour-voice': { setupTourASRResources: [], createSetupTourDoubao: () => ({ load: async () => {}, save: async () => {}, update: () => {}, configured: () => false }) },

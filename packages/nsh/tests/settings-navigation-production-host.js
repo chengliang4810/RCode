@@ -10,7 +10,7 @@ export function createHost(initial = {}) {
   const { hostID, first, project, actual, recent, sessionID } = settingsNavigationIdentity;
   const secondaryID = hostID + '-secondary';
   const connections = [{ id: hostID, label: 'Synthetic settings Host', url: 'https://host.example.invalid', lastUsedAt: 1 }, { id: secondaryID, label: 'Synthetic handoff Host', url: 'https://secondary.example.invalid', lastUsedAt: 0 }];
-  const versions = new Map(connections.map(row => [row.id, 'legacy']));
+  const versions = new Map(connections.map(row => [row.id, 'version-1']));
   let selected = initial.selected === undefined ? hostID : initial.selected, leaseRevision = 1, metadataRevision = 0;
   if (selected !== null && !connections.some(row => row.id === selected)) throw new Error('Unknown initial settings navigation Host');
   const lease = () => '00000000-0000-4000-8000-' + String(leaseRevision).padStart(12, '0');
@@ -45,12 +45,12 @@ export function createHost(initial = {}) {
     if (directory !== undefined && directory !== actual || required && directory !== actual) throw new Error('Unexpected settings navigation directory');
     return directory === actual;
   }
-  const scopedAgent = () => ({ name: 'build', description: agentDescription, mode: 'primary' });
-  const globalAgent = { name: 'global-agent', description: 'Unscoped user agent', mode: 'primary' };
+  const scopedAgent = () => ({ id: 'build', name: 'build', description: agentDescription, scope: 'project', native: true });
+  const globalAgent = { id: 'global-agent', name: 'global-agent', description: 'Unscoped user agent', scope: 'user', native: true };
   const scopedSkill = () => ({ name: 'scope-skill', description: 'Worktree skill', path: skillPath, scope: 'project', source: 'agents' });
   const globalSkill = { name: 'global-skill', description: 'Unscoped user skill', path: '/fixture/home/.agents/skills/global-skill/SKILL.md', scope: 'user', source: 'agents' };
-  const scopedMcp = () => ({ name: 'scope-mcp', type: 'remote', url: mcpURL, enabled: true, oauth: false, scope: 'project' });
-  const globalMcp = { name: 'global-mcp', type: 'remote', url: 'https://mcp.example.invalid/global', enabled: true, oauth: false, scope: 'user' };
+  const scopedMcp = () => ({ name: 'scope-mcp', type: 'remote', url: mcpURL, enabled: true, scope: 'user' });
+  const globalMcp = { name: 'global-mcp', type: 'remote', url: 'https://mcp.example.invalid/global', enabled: true, scope: 'user' };
   const audit = () => clone({ requests, writes, rejected, nativeCounts, settingsReads, runtimeScope: runtimeScope(), notification: { configurations, osAuthorization: 'unknown', scheduled: 0 }, agentDescription, instructions, mcpURL });
   return { call(name, input) {
     try {
@@ -190,16 +190,16 @@ export function createHost(initial = {}) {
       if (path === '/api/session/' + sessionID + '/message') { route.expect('GET', ['directory', 'limit', 'order'], ['directory', 'limit', 'order']); scoped(params, 'directory', true); if (params.get('limit') !== '20') throw new Error('Unexpected message page'); return ok({ data: [{ id: 'msg_synthetic_skill', type: 'user', parts: [{ type: 'skill', name: 'scope-skill' }] }], cursor: {} }); }
       if (path === '/api/session/' + sessionID + '/inbox' || path === '/api/session/' + sessionID + '/form') { route.expect('GET', ['directory'], ['directory']); scoped(params, 'directory', true); return ok({ data: [] }); }
       if (path === '/api/config/catalog/providers') { route.expect('GET', ['directory']); scoped(params); return ok({ schemaVersion: 1, providers: [{ id: 'fixture', name: 'Fixture provider', models: { model: { id: 'model', name: 'Fixture model', limit: { context: 128000 } } } }] }); }
-      if (path === '/api/agent') { route.expect('GET', ['location[directory]']); return ok({ data: [scoped(params, 'location[directory]') ? scopedAgent() : globalAgent] }); }
+      if (path === '/api/agent') { route.expect('GET', ['location[directory]']); return ok([scoped(params, 'location[directory]') ? scopedAgent() : globalAgent]); }
       if (path === '/api/config/agents/metadata') {
         route.expect('POST', ['directory']); keys(input.body, ['names']); const local = scoped(params), name = local ? 'build' : 'global-agent';
         if (JSON.stringify(input.body.names) !== JSON.stringify([name])) throw new Error('Unexpected agent metadata names');
-        return ok({ agents: { [name]: { scope: local ? 'project' : 'user', isBuiltIn: false, sources: {} } } });
+        return ok({ disabled: [], agents: { [name]: { scope: local ? 'project' : 'user', sources: {} } } });
       }
       if (path === '/api/config/agents/build/config' || path === '/api/config/agents/global-agent/config') {
         route.expect('GET', ['directory']); const local = scoped(params);
         if ((path === '/api/config/agents/build/config') !== local) throw new Error('Agent identity escaped scope');
-        return ok({ config: { prompt: local ? 'Actual worktree prompt' : 'Global user prompt' } });
+        return ok({ source: 'json', scope: local ? 'project' : 'user', config: { description: local ? agentDescription : globalAgent.description, prompt: local ? 'Actual worktree prompt' : 'Global user prompt' } });
       }
       if (path === '/api/location') { route.expect('GET', ['location[directory]'], ['location[directory]']); scoped(params, 'location[directory]', true); return ok({ project: { id: 'second' }, directory: actual }); }
       if (path === '/api/config/skills') { route.expect('GET', ['summary', 'directory'], ['summary']); if (params.get('summary') !== 'true') throw new Error('Unexpected skill summary'); return ok({ skills: [scoped(params) ? scopedSkill() : globalSkill] }); }
@@ -229,7 +229,7 @@ export function createHost(initial = {}) {
           instructions = input.body.instructions;
         } else {
           keys(input.body, ['url', 'scope']);
-          if (input.body.scope !== 'project' || input.body.url !== 'https://mcp.example.invalid/edited') throw new Error('Unexpected MCP patch: ' + JSON.stringify({ fields: Object.keys(input.body).sort(), scope: input.body.scope, url: input.body.url }));
+          if (input.body.scope !== 'user' || input.body.url !== 'https://mcp.example.invalid/edited') throw new Error('Unexpected MCP patch: ' + JSON.stringify({ fields: Object.keys(input.body).sort(), scope: input.body.scope, url: input.body.url }));
           mcpURL = input.body.url;
         }
         writes.push({ path, directory: actual, body: clone(input.body) });

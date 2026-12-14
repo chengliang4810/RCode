@@ -45,7 +45,7 @@ const createTimeout = () => {
   const clear = () => { if (handle !== undefined) { clearTimeout(handle); handle = undefined; } };
   return { clear, schedule: (fn: () => void, ms: number) => { clear(); handle = setTimeout(() => { handle = undefined; fn(); }, ms); } };
 };
-const basePorts = { ...helpers, projectFileVersion, ...model, ...pickerHelpers, app: { runtimeScope: () => null, connection: () => null }, signal, computed: (work: () => unknown) => work, untracked: (work: () => unknown) => work(), effect: () => {}, cleanup: () => {}, t: (key: string) => key, stableCatalogScope: () => undefined, catalogHydrationRevision: signal(0), changedAgentCatalog: signal(null), createStore, createActive: (active: () => boolean = () => true) => active, createTimeout, createScopeLane: () => ({ current: () => true, displayCurrent: () => true, lane: () => null, capture: () => ({ current: () => true, request: async () => ({}) }), onRetire: () => () => {} }), createPageOperations: () => ({ current: () => true, displayCurrent: () => true, operation: () => null, capture: () => ({ current: () => true, request: async () => ({}) }), onRetire: () => () => {} }) };
+const basePorts = { ...helpers, projectFileVersion, ...model, ...pickerHelpers, app: { runtimeScope: () => null, connection: () => null }, signal, computed: (work: () => unknown) => work, untracked: (work: () => unknown) => work(), effect: () => {}, cleanup: () => {}, t: (key: string) => key, stableCatalogScope: () => undefined, catalogHydrationRevision: signal(0), createStore, createActive: (active: () => boolean = () => true) => active, createTimeout, createScopeLane: () => ({ current: () => true, displayCurrent: () => true, lane: () => null, capture: () => ({ current: () => true, request: async () => ({}) }), onRetire: () => () => {} }), createPageOperations: () => ({ current: () => true, displayCurrent: () => true, operation: () => null, capture: () => ({ current: () => true, request: async () => ({}) }), onRetire: () => () => {} }) };
 function readWindowKeyboard() {
   const source = readFileSync(path.join(directory, 'desktop-window-keyboard.ts'), 'utf8');
   const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.CommonJS } });
@@ -122,12 +122,12 @@ describe('native picker AX container props contract (source only, not UIKit)', (
       return [attribute.name.getText(source), value];
     }));
   }
-  it.each(['model', 'agent'] as const)('embedded Chat %s keeps its label and real content without merging child controls', tab => {
+  it.each(['model'] as const)('embedded Chat %s keeps its label and real content without merging child controls', tab => {
     const { source, root, element } = picker('chat-models.tsx', 'ChatModels');
     expect(root.tagName.getText(source)).toBe('View');
     expect(propsOf(root.attributes, source, { tab, desktop: false, autoHeight: false, t: (key: string) => key })).toEqual({
       class: 'flex-1 bg-background', role: 'group', accessible: false,
-      accessibilityLabel: tab === 'model' ? 'chat.modelControls.selectModel' : 'chat.modelControls.selectAgent',
+      accessibilityLabel: 'chat.modelControls.selectModel',
     });
     expect(element.children.filter(ts.isJsxExpression).map(child => child.getText(source))).toEqual(['{content}']);
   });
@@ -136,22 +136,22 @@ describe('native picker AX container props contract (source only, not UIKit)', (
     if (!ts.isConditionalExpression(returned) || !ts.isJsxElement(returned.whenFalse)) throw new Error('Expected the standalone picker page');
     expect(returned.condition.getText(source)).toBe('props.embedded');
     expect(returned.whenFalse.openingElement.tagName.getText(source)).toBe('NavPage');
-    expect(propsOf(returned.whenFalse.openingElement.attributes, source, { tab: 'agent', t: (key: string) => key })).toEqual({ title: 'chat.modelControls.selectAgent', class: 'flex-1 bg-background' });
+    expect(propsOf(returned.whenFalse.openingElement.attributes, source, { tab: 'model', t: (key: string) => key })).toEqual({ title: 'chat.modelControls.selectModel', class: 'flex-1 bg-background' });
     expect(returned.whenFalse.children.filter(ts.isJsxExpression).map(child => child.getText(source))).toEqual(['{content}']);
   });
 });
 
 describe('new-session composer selection notification (no native engine)', () => {
-  it.each(['model', 'agent'] as const)('loads %s when its native Sheet becomes interactive after mounting', async mode => {
+  it.each(['model'] as const)('loads %s when its native Sheet becomes interactive after mounting', async mode => {
     let active = false;
     const effects: Array<() => void> = [];
     const reads = vi.fn();
-    const catalog = { load: vi.fn(async () => { if (active) reads(); }), dispose: vi.fn(), preferences: signal({}), agents: signal([]), providers: signal([]), busy: signal(false), error: signal(''), resolved: signal(false) };
+    const catalog = { load: vi.fn(async () => { if (active) reads(); }), dispose: vi.fn(), preferences: signal({}),  providers: signal([]), busy: signal(false), error: signal(''), resolved: signal(false) };
     const factory = componentClosures('chat-models.tsx', 'ChatModels', '', {
       ...pickerPorts, effect: (work: () => void) => { effects.push(work); work(); }, createNewSessionCatalog: () => catalog,
       captureHostRequest: () => vi.fn(),
     });
-    factory({ draft: { directory: '/fixture/project', current: () => true, selection: () => ({}), status: () => 'ready' }, initialTab: mode, active: () => active });
+    factory({ draft: { directory: '/fixture/project', current: () => true, selection: () => ({}), status: () => 'ready' }, active: () => active });
     await flush(); expect(reads).not.toHaveBeenCalled();
     active = true; effects.forEach(work => work()); await flush();
     expect(reads).toHaveBeenCalledOnce(); expect(catalog.load).toHaveBeenLastCalledWith(mode);
@@ -171,7 +171,7 @@ describe('new-session composer selection notification (no native engine)', () =>
     visit(source); expect(callbacks).toEqual(['{props.onSelection}']);
   });
 
-  function notification(directory = '/fixture/project', initial: { model?: { providerID: string; id: string; variant?: string }; agent?: string } = {}) {
+  function notification(directory = '/fixture/project', initial: { model?: { providerID: string; id: string; variant?: string } } = {}) {
     let active = true, currentHost = true, switching = false, selection = initial;
     const effects: Array<() => void> = [], cleanups: Array<() => void> = [];
     const publish = vi.fn(), request = vi.fn(() => { throw new Error('Notification must not request'); });
@@ -190,30 +190,28 @@ describe('new-session composer selection notification (no native engine)', () =>
 
   it('publishes only the real model/variant with its directory; empty model explicitly clears the old choice', () => {
     const fixture = notification(); fixture.run();
-    expect(fixture.publish.mock.calls).toEqual([['/fixture/project', undefined, undefined]]);
-    fixture.select({ agent: 'plan', model: { providerID: 'fixture', id: 'gpt-model', variant: 'high' } }); fixture.run();
-    expect(fixture.publish).toHaveBeenLastCalledWith('/fixture/project', { providerID: 'fixture', modelID: 'gpt-model', variant: 'high' }, 'plan');
-    fixture.select({ agent: 'build' }); fixture.run();
-    expect(fixture.publish).toHaveBeenLastCalledWith('/fixture/project', undefined, 'build');
+    expect(fixture.publish.mock.calls).toEqual([['/fixture/project', undefined]]);
+    fixture.select({ model: { providerID: 'fixture', id: 'gpt-model', variant: 'high' } }); fixture.run();
+    expect(fixture.publish).toHaveBeenLastCalledWith('/fixture/project', { providerID: 'fixture', modelID: 'gpt-model', variant: 'high' });
+    fixture.select({}); fixture.run();
+    expect(fixture.publish).toHaveBeenLastCalledWith('/fixture/project', undefined);
     expect(fixture.request).not.toHaveBeenCalled(); expect(fixture.draft).not.toHaveBeenCalled();
     expect(fixture.untracked).toHaveBeenCalledTimes(3);
   });
 
-  it('50 identical/unrelated updates publish nothing; actual Agent/variant changes notify without reading drafts or server data', () => {
+  it('50 identical/unrelated updates publish nothing; actual variant changes notify without reading drafts or server data', () => {
     const model = { providerID: 'fixture', id: 'gpt-model', variant: 'low' };
-    const fixture = notification('/fixture/project', { model, agent: 'plan' }); fixture.run();
-    for (let index = 0; index < 50; index++) { fixture.select({ model: { ...model }, agent: 'plan' }); fixture.run(); }
+    const fixture = notification('/fixture/project', { model }); fixture.run();
+    for (let index = 0; index < 50; index++) { fixture.select({ model: { ...model } }); fixture.run(); }
     expect(fixture.publish).toHaveBeenCalledTimes(1); expect(fixture.draft).not.toHaveBeenCalled(); expect(fixture.request).not.toHaveBeenCalled();
-    fixture.select({ model: { ...model, variant: 'high' }, agent: 'plan' }); fixture.run(); expect(fixture.publish).toHaveBeenCalledTimes(2);
-    fixture.select({ model: { ...model, variant: 'high' }, agent: 'build' }); fixture.run();
-    expect(fixture.publish).toHaveBeenCalledTimes(3);
-    expect(fixture.publish).toHaveBeenLastCalledWith('/fixture/project', { providerID: 'fixture', modelID: 'gpt-model', variant: 'high' }, 'build');
+    fixture.select({ model: { ...model, variant: 'high' } }); fixture.run(); expect(fixture.publish).toHaveBeenCalledTimes(2);
+    expect(fixture.publish).toHaveBeenLastCalledWith('/fixture/project', { providerID: 'fixture', modelID: 'gpt-model', variant: 'high' });
   });
 
   it('new directory publishes an empty choice without inheriting the previous directory model; retired Host/body cannot publish late', () => {
     const previous = notification('/fixture/project', { model: { providerID: 'fixture', id: 'gpt-model' } }); previous.run();
     previous.active(false); previous.run(); previous.select({ model: { providerID: 'stale', id: 'late' } }); previous.run();
-    const next = notification('/fixture/other'); next.run(); expect(next.publish).toHaveBeenLastCalledWith('/fixture/other', undefined, undefined);
+    const next = notification('/fixture/other'); next.run(); expect(next.publish).toHaveBeenLastCalledWith('/fixture/other', undefined);
     previous.active(true); previous.switchHost(); previous.run(); expect(previous.publish).toHaveBeenCalledTimes(1);
     next.dispose(); next.select({ model: { providerID: 'stale', id: 'disposed' } }); next.run(); expect(next.publish).toHaveBeenCalledTimes(1);
   });
@@ -249,13 +247,6 @@ describe('production starter persistence closures (no native engine)', () => {
     await fixture.api.persist('project', () => [{ type: 'skill', name: 'plan' }]);
     expect(JSON.parse(fixture.files.get(fixture.location.path)!)).toEqual({ projectPath: '/workspace/root', version: 7, scheduledTasks: [{ id: 'retain' }], projectActions: [{ id: 'action' }], draftStarters: [{ type: 'skill', name: 'plan' }] });
     expect(fixture.request.mock.calls.some(([, method]) => method === 'PUT')).toBe(false);
-  });
-  it('reads a legacy project config without mutating on hydration; explicit pinning writes the canonical location', async () => {
-    const fixture = starters(); fixture.files.set(fixture.location.legacy, JSON.stringify({ draftStarters: [], 'setup-worktree': ['keep'] }));
-    await fixture.api.load(); expect(fixture.files.has(fixture.location.path)).toBe(false);
-    await fixture.api.persist('project', () => [{ type: 'command', name: 'weigh' }]);
-    expect(JSON.parse(fixture.files.get(fixture.location.path)!)['setup-worktree']).toEqual(['keep']);
-    expect(fixture.files.has(fixture.location.legacy)).toBe(true);
   });
   it('does not replace a valid pin snapshot with authoritative empty on refresh failure', async () => {
     const fixture = starters(); await fixture.api.load(); const previous = fixture.api.global();
@@ -324,7 +315,7 @@ describe('production favorite closures (no native engine)', () => {
     let current = true, settings: model.Row = { favoriteModels: [], recentModels: [{ providerID: 'p', modelID: 'other', variant: 'low' }], keep: true };
     let handler: ((method: string, body: unknown) => unknown) | undefined;
     const preferences = signal(settings), load = vi.fn(async () => { preferences.set(settings); });
-    const select = vi.fn(async () => {}), selection = { agent: 'build', model: { providerID: 'p', id: 'current', variant: 'high' } };
+    const select = vi.fn(async () => {}), selection = { model: { providerID: 'p', id: 'current', variant: 'high' } };
     const request = vi.fn(async (_url: string, method = 'GET', body?: unknown) => {
       if (handler) return handler(method, body);
       if (method === 'PUT') settings = { ...settings, ...model.record(body) };
@@ -338,10 +329,10 @@ describe('production favorite closures (no native engine)', () => {
       await request('/api/config/settings', 'PUT', patch);
       if (current) preferences.set({ ...latest, ...patch });
     };
-    const catalog = { load, dispose: () => {}, preferences, preferencesReady: () => true, partial: () => false, persistPreference, agents: signal([]), providers: signal([]), busy: signal(false), error: signal('') };
+    const catalog = { load, dispose: () => {}, preferences, preferencesReady: () => true, partial: () => false, persistPreference,  providers: signal([]), busy: signal(false), error: signal('') };
     const factory = componentClosures('chat-models.tsx', 'ChatModels', 'toggleFavorite, save, retry, pending, error, favorite, resolveVariant, displayVariant', { ...pickerPorts, createNewSessionCatalog: () => catalog, captureHostRequest: () => request });
     const onDone = vi.fn();
-    const api = factory({ draft: { directory: '/workspace/root', current: () => current, selection: () => selection, status: () => 'ready', select }, initialTab: 'model', active: () => true, onDone });
+    const api = factory({ draft: { directory: '/workspace/root', current: () => current, selection: () => selection, status: () => 'ready', select },  active: () => true, onDone });
     return { api, request, select, preferences, load, onDone, settings: () => settings, switchHost: () => { current = false; }, handle: (next: typeof handler) => { handler = next; } };
   }
   it('toggles the shared favorite setting without selecting a model, closing the Sheet, or touching recents', async () => {
@@ -377,7 +368,7 @@ describe('production favorite closures (no native engine)', () => {
     const fixture = models(); await flush();
     fixture.handle(method => { if (method === 'PUT') throw new Error('recent-failed'); return fixture.settings(); });
     await fixture.api.save({ model: { providerID: 'p', id: 'next', variant: 'high' } });
-    expect(fixture.select).toHaveBeenCalledExactlyOnceWith({ agent: 'build', model: { providerID: 'p', id: 'next', variant: 'high' } });
+    expect(fixture.select).toHaveBeenCalledExactlyOnceWith({ model: { providerID: 'p', id: 'next', variant: 'high' } });
     expect(fixture.onDone).toHaveBeenCalledOnce();
     await flush();
     expect(fixture.api.error()).toBeFalsy(); expect(fixture.api.pending()).toBe(false);
@@ -411,8 +402,8 @@ describe('production favorite closures (no native engine)', () => {
     const onSaved = vi.fn();
     const onDone = vi.fn();
     const request = vi.fn(async () => ({ ok: true }));
-    const selection = signal<model.Row>({ id: 'ses_1', agent: 'build', model: { providerID: 'agy-tui', id: 'gemini-4-neon' } });
-    const catalog = { load, dispose: () => {}, preferences: signal({}), preferencesReady: () => true, partial: () => false, persistPreference: vi.fn(async () => {}), agents: signal([]), providers: signal([]), busy: signal(false), error: signal('') };
+    const selection = signal<model.Row>({ id: 'ses_1', model: { providerID: 'agy-tui', id: 'gemini-4-neon' } });
+    const catalog = { load, dispose: () => {}, preferences: signal({}), preferencesReady: () => true, partial: () => false, persistPreference: vi.fn(async () => {}),  providers: signal([]), busy: signal(false), error: signal('') };
     const factory = componentClosures('chat-models.tsx', 'ChatModels', 'selectModel, selectedModel', {
       ...pickerPorts,
       effect: (work: () => void) => { effects.push(work); work(); },
@@ -425,7 +416,7 @@ describe('production favorite closures (no native engine)', () => {
     });
     const api = factory({
       target: { kind: 'session', id: 'ses_1', title: 'S', directory: '/repo' },
-      initialTab: 'model',
+
       embedded: true,
       active: () => active,
       sessionSelection: {
@@ -483,7 +474,7 @@ describe('production favorite closures (no native engine)', () => {
       preferencesReady: () => true,
       partial: () => false,
       persistPreference: vi.fn(async () => {}),
-      agents: signal([]),
+
       providers,
       busy: signal(false),
       error: signal(''),
@@ -517,7 +508,7 @@ describe('production favorite closures (no native engine)', () => {
     );
     const api = factory({
       draft: { directory: '/repo', current: () => true, selection: () => ({}), status: () => 'ready' },
-      initialTab: 'model',
+
       embedded: true,
       active: () => true,
       onDone: vi.fn(),

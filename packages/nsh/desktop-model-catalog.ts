@@ -14,10 +14,6 @@ export type DesktopCatalogModel = {
   contextLimit?: number;
 };
 
-export type DesktopRuntimeDefaults = {
-  defaultAgent?: string;
-};
-
 type DesktopCatalogCacheEntry = {
   models: DesktopCatalogModel[];
   providers: Row[];
@@ -26,7 +22,6 @@ type DesktopCatalogCacheEntry = {
 
 const MAX_CATALOG_CACHE_ENTRIES = 64;
 const catalogCache = new Map<string, DesktopCatalogCacheEntry>();
-const primaryAgentsCache = new Map<string, { agents: string[]; updatedAt: number }>();
 
 function normalizePath(value: string | undefined): string {
   if (!value) return '';
@@ -199,13 +194,10 @@ function normalizeProvidersForSelection(providers: Row[]): Row[] {
 }
 
 export function resolveNewSessionDefaultSelection(input: {
-  agents: Row[];
   providers: Row[];
-  settings: Row;
-  runtimeDefaults?: DesktopRuntimeDefaults;
   last?: NativeNewSessionSelection['model'];
 }): NativeNewSessionSelection {
-  return defaultDraftSelection(input.agents, normalizeProvidersForSelection(input.providers), input.settings, input.runtimeDefaults, input.last);
+  return defaultDraftSelection(normalizeProvidersForSelection(input.providers), input.last);
 }
 
 /**
@@ -264,37 +256,13 @@ export function cacheDesktopCatalog(
   return models;
 }
 
-export function cachedPrimaryAgentsFor(scopeKey: string, dir?: string): string[] | undefined {
-  if (!scopeKey) return undefined;
-  const key = catalogCacheKey(scopeKey, dir);
-  return primaryAgentsCache.get(key)?.agents;
-}
-
-export function cachePrimaryAgents(scopeKey: string, dir: string | undefined, agents: readonly string[]): string[] {
-  const next = [...agents];
-  if (scopeKey) {
-    const key = catalogCacheKey(scopeKey, dir);
-    if (primaryAgentsCache.has(key)) primaryAgentsCache.delete(key);
-    primaryAgentsCache.set(key, { agents: next, updatedAt: Date.now() });
-    if (primaryAgentsCache.size > MAX_CATALOG_CACHE_ENTRIES) {
-      const oldest = primaryAgentsCache.keys().next().value;
-      if (oldest !== undefined) primaryAgentsCache.delete(oldest);
-    }
-  }
-  return next;
-}
-
 export function clearDesktopCatalogCache(scopeKey?: string): void {
   if (!scopeKey) {
     catalogCache.clear();
-    primaryAgentsCache.clear();
     return;
   }
   const prefix = `${scopeKey}\0`;
   for (const key of catalogCache.keys()) {
     if (key.startsWith(prefix)) catalogCache.delete(key);
-  }
-  for (const key of primaryAgentsCache.keys()) {
-    if (key.startsWith(prefix)) primaryAgentsCache.delete(key);
   }
 }

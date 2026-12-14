@@ -6,7 +6,8 @@ import { insertAttachmentCitations, reconcileAttachmentCitations, removeAttachme
 import { rememberComposerSnapshot } from './composer-clipboard';
 import { editNativeReferences, insertNativeReference, sameReferenceScope, validateNativeReferences, type NativeReference, type ReferenceCandidate, type ReferenceKind, type ReferenceScope, type ScopedReferenceDocument } from './composer-references';
 
-type DraftRecord = { version: 1; revision: number; draft: string; references: NativeReference[]; attachments: Attachment[]; pendingSend: Submission | null; queueEdit: QueueEdit | null };
+type StopRecovery = { runID: string; recoveryID: string; applied: boolean; outgoingID?: string; admitted?: boolean };
+type DraftRecord = { stopRecovery?: StopRecovery; version: 1; revision: number; draft: string; references: NativeReference[]; attachments: Attachment[]; pendingSend: Submission | null; queueEdit: QueueEdit | null };
 type Lane = { tail: Promise<unknown>; owner: number; flush?: () => Promise<void> };
 // These lanes serialize actual Storage operations; they are not the draft data store.
 const lanes = new Map<string, Lane>();
@@ -104,18 +105,14 @@ function submissionFrom(value: unknown, scope: ReferenceScope, owner: Attachment
   if (value === null || value === undefined) return null;
   const input = record(value);
   assert(typeof input.id === 'string' && input.id && typeof input.text === 'string' && ['queue', 'steer'].includes(String(input.delivery)) && typeof input.uncertain === 'boolean', 'Invalid saved pending send');
-  const next: Submission = { id: input.id as string, text: input.text as string, files: filesFrom(input.files, owner), delivery: input.delivery as Submission['delivery'], uncertain: input.uncertain as boolean };
+  const next: Submission = { id: input.id as string, text: input.text as string, files: filesFrom(input.files, owner), delivery: input.delivery as Submission['delivery'], ...(input.requireRunning === true ? { requireRunning: true } : {}), uncertain: input.uncertain as boolean };
   if (input.sendModel !== undefined) {
     const m = record(input.sendModel);
     assert(text(m.providerID) && text(m.id) && (m.sentAt === undefined || typeof m.sentAt === 'number'), 'Invalid saved send model');
     next.sendModel = { providerID: text(m.providerID), id: text(m.id), ...(text(m.variant) ? { variant: text(m.variant) } : {}), ...(typeof m.sentAt === 'number' ? { sentAt: m.sentAt } : {}) };
   }
-  if (input.agent !== undefined) {
-    assert(typeof input.agent === 'string' && input.agent.trim().length > 0, 'Invalid saved agent');
-    next.agent = input.agent as string;
-  }
   if (input.command !== undefined) { const c = record(input.command); assert(typeof c.name === 'string' && typeof c.text === 'string', 'Invalid saved command'); next.command = { name: c.name as string, text: c.text as string }; }
-  if (input.inputMode !== undefined) { assert(input.inputMode === 'normal' || input.inputMode === 'shell', 'Invalid saved input mode'); if (input.inputMode === 'normal') next.inputMode = 'normal'; }
+  if (input.inputMode !== undefined) { assert(input.inputMode === 'normal', 'Invalid saved input mode'); next.inputMode = 'normal'; }
   if (input.compiled !== undefined) next.compiled = compiledFrom(input.compiled, owner);
   if (input.references !== undefined) next.references = referenceDocumentFrom(input.references, next.text, scope);
   if (input.quotes !== undefined) { assert(Array.isArray(input.quotes) && input.quotes.every((q): q is string => typeof q === 'string'), 'Invalid saved conversation quotes'); next.quotes = input.quotes as string[]; }
@@ -129,19 +126,17 @@ function queueEditFrom(value: unknown, owner: AttachmentOwner): QueueEdit | null
   const references = referencesFrom(r.references, r.text as string);
   return { id: r.id as string, text: r.text as string, files: filesFrom(r.files, owner), ...(references.length ? { references } : {}) };
 }
+function recoveryFrom(value: unknown): StopRecovery | undefined {
+  if (value === undefined) return;
+  const { runID, recoveryID, applied, outgoingID, admitted } = record(value);
+  if (typeof runID !== 'string' || !runID || typeof recoveryID !== 'string' || !recoveryID || typeof applied !== 'boolean') throw new Error('Invalid stop recovery');
+  return { runID, recoveryID, applied, ...(typeof outgoingID === 'string' && outgoingID ? { outgoingID } : {}), ...(admitted === true ? { admitted } : {}) };
+}
 function decode(raw: string | null, scope: ReferenceScope, owner: AttachmentOwner): DraftRecord {
   if (raw === null) return { version: 1, revision: 0, draft: '', references: [], attachments: [], pendingSend: null, queueEdit: null };
   const v = record(JSON.parse(raw));
-  assert(v.version === 1 && Number.isSafeInteger(v.revision) && Number(v.revision) >= 0 && typeof v.draft === 'string', 'Invalid saved draft version');
-  const saved: DraftRecord = { version: 1, revision: Number(v.revision), draft: v.draft as string, references: referencesFrom(v.references, v.draft as string), attachments: filesFrom(v.attachments, owner), pendingSend: submissionFrom(v.pendingSend, scope, owner), queueEdit: queueEditFrom(v.queueEdit, owner) };
-  if (saved.pendingSend && record(v.pendingSend).inputMode === 'shell') {
-    const pending = saved.pendingSend;
-    const text = '!' + pending.text;
-    if (!saved.draft || (saved.draft === pending.text && !saved.references.length)) saved.draft = text;
-    else if (saved.draft !== text) saved.draft += '\n' + text;
-    saved.pendingSend = null;
-  }
-  return saved;
+  assert(v.version === 1 && Number.isSafeInteger(v.revision) && Number(v.revision) >= 0 && typeof v.draft === 'string' && Array.isArray(v.references), 'Invalid saved draft version');
+  return { stopRecovery: recoveryFrom(v.stopRecovery), version: 1, revision: Number(v.revision), draft: v.draft as string, references: referencesFrom(v.references, v.draft as string), attachments: filesFrom(v.attachments, owner), pendingSend: submissionFrom(v.pendingSend, scope, owner), queueEdit: queueEditFrom(v.queueEdit, owner) };
 }
 
 /** One native durable draft partition. Setters do no JSON, Storage or network work. */
@@ -155,7 +150,7 @@ export function openDraft(hostID: string, target: ChatTarget, options: { forkAut
   let revision = 0, storedRevision = 0, dirty = false, hydrated = false, closed = false, persistence: boolean | null = typeof persistencePreference === 'function' ? null : persistencePreference ?? true;
   let ordinaryResolved = false, declinedRestore = persistence === false, policyDirty = false, operationDirty = false;
   let baseline: DraftRecord | undefined, restoreFlight: Promise<void>, timer: ReturnType<typeof setTimeout> | undefined;
-  const versions = { draft: 0, references: 0, attachments: 0, pendingSend: 0, queueEdit: 0 };
+  const versions = { draft: 0, references: 0, attachments: 0, pendingSend: 0, queueEdit: 0, stopRecovery: 0 };
   const enqueue = <T>(work: () => Promise<T>): Promise<T> => (lane.tail = lane.tail.catch(() => {}).then(work)) as Promise<T>;
   const scheduleFlush = () => { if (!timer) timer = setTimeout(() => { timer = undefined; void flush().catch(() => {}); }, 300); };
 
@@ -168,6 +163,7 @@ export function openDraft(hostID: string, target: ChatTarget, options: { forkAut
     return { value, restore: source.set.bind(source) };
   };
   const draftField = tracked('draft', ''), filesField = tracked<Attachment[]>('attachments', []), referenceField = tracked<NativeReference[]>('references', []);
+  const stopField = tracked<StopRecovery | undefined>('stopRecovery', undefined);
   const pendingField = tracked<Submission | null>('pendingSend', null), editField = tracked<QueueEdit | null>('queueEdit', null);
   const references = () => referenceField.value(), document = (): ScopedReferenceDocument => ({ text: draftField.value(), references: references(), scope: { ...scope } });
   const syncClipboardSnapshot = () => {
@@ -190,6 +186,7 @@ export function openDraft(hostID: string, target: ChatTarget, options: { forkAut
     setDocument({ ...editNativeReferences(untracked(document), next), scope });
   };
   const insertReference = (candidate: ReferenceCandidate, start?: number, end?: number) => setDocument({ ...insertNativeReference(untracked(document), candidate, start, end), scope });
+  const restoredAttachments = new WeakSet<Attachment>();
   const applyPastedContent = (next: { text: string; references: NativeReference[]; files: Attachment[] }) => {
     const valid = validateNativeReferences({ text: next.text, references: next.references });
     batch(() => {
@@ -203,7 +200,6 @@ export function openDraft(hostID: string, target: ChatTarget, options: { forkAut
     });
     syncClipboardSnapshot();
   };
-  // Keep legacy draft.set consumers on the same atomic text + reference path.
   const draft = Object.assign(() => draftField.value(), { set: setDraftText, update: (work: (previous: string) => string) => setDraftText(work(untracked(draftField.value))) });
   const attachments = filesField.value, pendingSend = pendingField.value, queueEdit = editField.value;
 
@@ -247,6 +243,7 @@ export function openDraft(hostID: string, target: ChatTarget, options: { forkAut
       if (!versions.attachments) filesField.restore(saved.attachments);
       syncClipboardSnapshot();
       if (!versions.pendingSend) pendingField.restore(saved.pendingSend);
+      if (!versions.stopRecovery) stopField.restore(saved.stopRecovery);
       if (!versions.queueEdit) editField.restore(saved.queueEdit);
       const fork = forkDrafts.get(key);
       if (fork && lane.owner === owner) {
@@ -275,12 +272,15 @@ export function openDraft(hostID: string, target: ChatTarget, options: { forkAut
       try {
         const saved = decode(await draftStorage.getItem(key), scope, attachmentOwner);
         assert(saved.revision === storedRevision, '草稿已由另一页面更新');
-        const ordinaryText = writtenPers === true ? untracked(draft) : writtenPers === false ? '' : saved.draft;
-        const ordinaryRefs = writtenPers === true ? referencesFrom(untracked(references), ordinaryText) : writtenPers === false ? [] : saved.references;
+        const recovery = untracked(stopField.value);
+        const memoryOnly = recovery?.applied && !recovery.admitted && (writtenPers !== true || untracked(attachments).some(isDataUriFile));
+        const saveText = writtenPers === true && !memoryOnly;
+        const ordinaryText = saveText ? untracked(draft) : writtenPers === false ? '' : saved.draft;
+        const ordinaryRefs = saveText ? referencesFrom(untracked(references), ordinaryText) : writtenPers === false ? [] : saved.references;
         const livePending = untracked(pendingSend), persistablePending = livePending && (livePending.files.some(isDataUriFile) || livePending.compiled?.files?.some(isDataUriFile)) ? null : livePending;
         const snapshot: DraftRecord = {
-          version: 1, revision: storedRevision + 1, draft: ordinaryText, references: ordinaryRefs,
-          attachments: filesFrom(untracked(attachments).filter(f => !isDataUriFile(f)), attachmentOwner),
+          stopRecovery: memoryOnly ? { ...recovery, applied: false } : recovery, version: 1, revision: storedRevision + 1, draft: ordinaryText, references: ordinaryRefs,
+          attachments: filesFrom(untracked(attachments).filter(f => !isDataUriFile(f) && !(memoryOnly && restoredAttachments.has(f))), attachmentOwner),
           pendingSend: submissionFrom(persistablePending, scope, attachmentOwner), queueEdit: queueEditFrom(untracked(queueEdit), attachmentOwner),
         };
         const json = JSON.stringify(snapshot);
@@ -300,8 +300,13 @@ export function openDraft(hostID: string, target: ChatTarget, options: { forkAut
   lane.flush = flush;
 
   return {
+    rememberRestoredAttachments(count: number) {
+      for (const file of untracked(attachments).slice(0, count)) restoredAttachments.add(file);
+    },
+    persistenceReady: () => persistence !== null,
+    recoverySaved: (id: string) => baseline?.stopRecovery?.recoveryID === id && baseline.stopRecovery.applied && (baseline.stopRecovery.admitted || (persistence === true && !dirty)),
     key, scope: { ...scope }, draft, references, document, setDocument, setDraftText, insertReference, applyPastedContent,
-    attachments, addPickedAttachments, removeAttachment, editAttachmentCitations, pendingSend, queueEdit, status, error, ready, whenReady: () => restoreFlight, restore,
+    attachments, addPickedAttachments, removeAttachment, editAttachmentCitations, pendingSend, queueEdit, stopRecovery: stopField.value, ownsDraft: () => !closed && lane.owner === owner, status, error, ready, whenReady: () => restoreFlight, restore,
     async retry() { if (!hydrated) await restore(); await flush(); }, flush,
     close() {
       const finished = flush(); closed = true;

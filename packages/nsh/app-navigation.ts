@@ -81,7 +81,7 @@ export function retainedChatRoute(): ChatRoute | undefined {
 export const openBotEditor = (bot?: Row) => nav.push({ kind: 'bot-editor', bot, defaultContext: bot ? undefined : botCreationContext.snapshot() });
 export function openTaskEditor(item?: Row) {
   const ctx = item ? undefined : botCreationContext.snapshot(), project = projectForDirectory(ctx?.directory);
-  nav.push({ kind: 'task-editor', item, creationContext: ctx?.directory && ctx.selection && project ? { projectID: project.id, directory: ctx.directory, selection: { ...ctx.selection, ...(ctx.agent ? { agent: ctx.agent } : {}) } } : undefined });
+  nav.push({ kind: 'task-editor', item, creationContext: ctx?.directory && ctx.selection && project ? { projectID: project.id, directory: ctx.directory, selection: { ...ctx.selection } } : undefined });
 }
 export const showChat = (route: ChatRoute) => nav.setRoutes([...nav.routes().slice(0, 1), route]);
 export const openChat = (target: ChatTarget, options?: { messageID?: string; forked?: boolean }) => showChat({ kind: 'chat', target, messageID: options?.messageID, ...(options?.forked ? { forked: true } : {}) });

@@ -182,199 +182,31 @@ async fn turn(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn custom_build_requires_explicit_selection_and_can_reset_after_restart() -> io::Result<()> {
+async fn primary_commands_and_prompts_reject_agent_fields_before_dispatch() -> io::Result<()> {
     let (dir, app, endpoint) = Project::open()?;
-    app.role_request(
-        "POST",
-        "/api/config/agents/build",
-        &json!({"scope":"user","native":{"system":"Custom XR72","steps":1}}),
-    )
-    .unwrap()?;
-    let mut app = Arc::new(app);
-    let id = app.sessions.create(&dir.0)?.header().id.clone();
-    let path = format!("/api/session/{id}");
-    for (step, expected) in [(0, false), (1, true), (2, true), (3, false), (4, false)] {
-        if step == 2 || step == 4 {
-            drop(app);
-            app = Arc::new(Application::open(&dir.0)?);
-        }
-        if step == 1 || step == 3 {
-            let name = if expected { "build" } else { "" };
-            let route = format!("{path}/agent");
-            let body = json!({"agent":name});
-            assert!(app.prompt("POST", &route, &body, |_, _| {}).await.is_none());
-            assert_eq!(
-                app.sessions.route("POST", &route, &body).unwrap()?["agent"],
-                name
-            );
-        }
-        let selected = if expected { "build" } else { "" };
-        assert_eq!(
-            app.sessions.route("GET", &path, &Value::Null).unwrap()?["agent"],
-            selected
-        );
-        let request = turn(
-            &app,
-            &id,
-            "prompt",
-            json!({"id":format!("role_{step}"),"text":"hello"}),
-            &endpoint,
-        )
-        .await?;
-        assert_eq!(
-            request["messages"][0]["content"]
-                .as_str()
-                .unwrap()
-                .contains("Custom XR72"),
-            expected
-        );
-        assert_eq!(request.get("tools").is_none(), expected);
-        let index = app
-            .sessions
-            .route("GET", "/api/gcode/session-index", &Value::Null)
-            .unwrap()?;
-        assert_eq!(index["directories"][0]["sessions"][0]["agent"], selected);
-    }
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn deleted_build_cannot_dispatch_from_history_or_an_explicit_request() -> io::Result<()> {
-    let (dir, app, endpoint) = Project::open()?;
-    let route = "/api/config/agents/build";
-    app.role_request(
-        "POST",
-        route,
-        &json!({"scope":"user","native":{"system":"XR77"}}),
-    )
-    .unwrap()?;
-    let id = app.sessions.create(&dir.0)?.header().id.clone();
-    app.sessions.resume(&id)?.set_agent("build")?;
-    app.role_request("DELETE", route, &json!({"scope":"user"}))
-        .unwrap()?;
-    drop(app);
-    let app = Arc::new(Application::open(&dir.0)?);
-    let path = format!("/api/session/{id}/prompt");
-    for payload in [
-        json!({"id":"history","text":"hello"}),
-        json!({"id":"explicit","text":"hello","agent":"build"}),
-    ] {
-        let error = app
-            .prompt("POST", &path, &payload, |_, _| {})
-            .await
-            .unwrap()
-            .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::NotFound);
-        assert_eq!(app.sessions.snapshot(&id)?.selected_agent(), "build");
-    }
     endpoint.set_nonblocking(true)?;
+    let app = Arc::new(app);
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    for action in ["prompt", "command"] {
+        for name in [json!("worker"), json!(""), Value::Null] {
+            let body = json!({"id":"bad","agent":name,"name":"plan","text":"no"});
+            let error = app
+                .prompt(
+                    "POST",
+                    &format!("/api/session/{id}/{action}"),
+                    &body,
+                    |_, _| {},
+                )
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        }
+    }
     assert_eq!(
         endpoint.accept().unwrap_err().kind(),
         io::ErrorKind::WouldBlock
     );
-    let request = turn(
-        &app,
-        &id,
-        "prompt",
-        json!({"id":"reset","text":"hello","agent":""}),
-        &endpoint,
-    )
-    .await?;
-    assert!(!request["messages"][0]["content"]
-        .as_str()
-        .unwrap()
-        .contains("XR77"));
-    assert_eq!(app.sessions.snapshot(&id)?.selected_agent(), "");
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn role_prompt_and_model_persist_without_overwriting_session_model() -> io::Result<()> {
-    let (dir, app, default) = Project::open()?;
-    std::fs::write(dir.0.join("AGENTS.md"), "Project invariant XR18")?;
-    let selected = TcpListener::bind("127.0.0.1:0")?;
-    let mut provider = app.models()?.connections().next().unwrap().clone();
-    provider.id = "reviewer".into();
-    provider.base_url = format!("http://{}", selected.local_addr()?);
-    provider.models[0].metadata.reasoning_levels = vec!["high".into()];
-    app.models()?
-        .save(provider, Credential::Clear)
-        .map_err(io::Error::other)?;
-    app.role_request("POST", "/api/config/agents/review", &json!({
-        "scope":"user","native":{"model":"reviewer/vendor/model#high","system":"Review invariant XR17","steps":1}
-    })).unwrap()?;
-    let app = Arc::new(app);
-    let id = app.sessions.create(&dir.0)?.header().id.clone();
-    for path in [
-        "/api/session".to_owned(),
-        format!("/api/session/{id}/agent"),
-    ] {
-        let mut body = json!({"location":{"directory":dir.0},"agent":"missing"});
-        let error = app
-            .prompt("POST", &path, &body, |_, _| {})
-            .await
-            .unwrap()
-            .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::NotFound);
-        body["agent"] = "review".into();
-        assert!(app.prompt("POST", &path, &body, |_, _| {}).await.is_none());
-    }
-    let first = turn(
-        &app,
-        &id,
-        "prompt",
-        json!({"id":"role-first","agent":"review","text":"start"}),
-        &selected,
-    )
-    .await?;
-    assert_eq!(first["reasoning_effort"], "high");
-    assert!(first.get("tools").is_none());
-    let system = first["messages"][0]["content"].as_str().unwrap();
-    assert!(system.contains("<tools>\n(none)\n</tools>"));
-    assert!(!system.contains("subagent"));
-    assert!(!system.contains("Use edit"));
-    let mut sections = system;
-    for marker in [
-        "Review invariant XR17",
-        "Project invariant XR18",
-        "<model>\nYou are powered by the model vendor/model (provider: reviewer).\n</model>",
-        "<cwd>",
-        "Answer directly without tool calls.",
-    ] {
-        sections = sections.split_once(marker).unwrap().1;
-    }
-    drop(app);
-    let app = Arc::new(Application::open(&dir.0)?);
-    assert_eq!(app.sessions.snapshot(&id)?.agent(), "review");
-    let next = turn(
-        &app,
-        &id,
-        "prompt",
-        json!({"id":"role-next","text":"continue"}),
-        &selected,
-    )
-    .await?;
-    assert_eq!(next["reasoning_effort"], "high");
-    assert!(next.get("tools").is_none());
-    assert_eq!(
-        next["messages"][0]["content"]
-            .to_string()
-            .matches("XR17")
-            .count(),
-        1
-    );
-    let last = turn(
-        &app,
-        &id,
-        "prompt",
-        json!({"id":"role-reset","agent":"","text":"reset"}),
-        &default,
-    )
-    .await?;
-    assert!(last.get("reasoning_effort").is_none());
-    assert!(!last["tools"].as_array().unwrap().is_empty());
-    assert!(!last["messages"][0]["content"].to_string().contains("XR17"));
-    assert_eq!(app.sessions.snapshot(&id)?.agent(), "build");
     Ok(())
 }
 
@@ -392,9 +224,11 @@ async fn command_routes_scoped_model_and_effort_for_one_turn() -> io::Result<()>
     let app = Arc::new(app);
     let id = app.sessions.create(&dir.0)?.header().id.clone();
     app.skill_request(
-        "POST", "/api/config/commands/review",
-        &json!({"scope":"user","template":"Review $1","model":"reviewer/vendor/model#high","agent":"build"}),
-    ).unwrap()?;
+        "POST",
+        "/api/config/commands/review",
+        &json!({"scope":"user","template":"Review $1","model":"reviewer/vendor/model#high"}),
+    )
+    .unwrap()?;
     let first = turn(
         &app,
         &id,
@@ -472,7 +306,7 @@ async fn queued_turn_with_delegation(tools: bool) -> io::Result<()> {
     .await
     .unwrap()?;
     let (first, request) = receive(&selected)?;
-    for action in ["agent", "prompt"] {
+    for action in ["command", "prompt"] {
         let error = app
             .prompt(
                 "POST",
@@ -483,9 +317,9 @@ async fn queued_turn_with_delegation(tools: bool) -> io::Result<()> {
             .await
             .unwrap()
             .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
-    assert_eq!(app.sessions.snapshot(&id)?.agent(), "build");
+    assert_eq!(app.sessions.snapshot(&id)?.agent(), "");
     assert!(delegation_fields(&request).get("provider").is_some());
     assert_eq!(request["reasoning_effort"], "high");
     let stored = app.sessions.snapshot(&id)?;
@@ -674,36 +508,15 @@ async fn invalid_command_selection_fails_before_model_dispatch() -> io::Result<(
     endpoint.set_nonblocking(true)?;
     let app = Arc::new(app);
     let id = app.sessions.create(&dir.0)?.header().id.clone();
-    for (name, model, agent, expected) in [
-        (
-            "missing",
-            "connection/vendor/missing",
-            "build",
-            "invalid command model",
-        ),
-        (
-            "provider",
-            "missing/vendor/model",
-            "build",
-            "invalid command model",
-        ),
-        (
-            "effort",
-            "connection/vendor/model#high",
-            "build",
-            "invalid command model",
-        ),
-        (
-            "agent",
-            "connection/vendor/model",
-            "review",
-            "unknown command agent",
-        ),
+    for (name, model) in [
+        ("missing", "connection/vendor/missing"),
+        ("provider", "missing/vendor/model"),
+        ("effort", "connection/vendor/model#high"),
     ] {
         app.skill_request(
             "POST",
             &format!("/api/config/commands/{name}"),
-            &json!({"scope":"user","template":"Review","model":model,"agent":agent}),
+            &json!({"scope":"user","template":"Review","model":model}),
         )
         .unwrap()?;
         let error = app
@@ -717,7 +530,7 @@ async fn invalid_command_selection_fails_before_model_dispatch() -> io::Result<(
             .unwrap()
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-        assert_eq!(error.to_string(), expected);
+        assert_eq!(error.to_string(), "invalid command model");
         assert_eq!(
             endpoint.accept().unwrap_err().kind(),
             io::ErrorKind::WouldBlock
@@ -727,7 +540,7 @@ async fn invalid_command_selection_fails_before_model_dispatch() -> io::Result<(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn role_step_limit_preserves_results_and_resets_for_queued_turns() -> io::Result<()> {
+async fn child_step_limit_does_not_restrict_steered_or_queued_turns() -> io::Result<()> {
     let (dir, app, endpoint) = Project::open()?;
     std::fs::write(dir.0.join("input.txt"), "actual file XR98")?;
     let app = Arc::new(app);
@@ -743,7 +556,7 @@ async fn role_step_limit_preserves_results_and_resets_for_queued_turns() -> io::
     app.prompt(
         "POST",
         &path,
-        &json!({"id":"first","agent":"short","text":"inspect XR71"}),
+        &json!({"id":"first","text":"inspect XR71"}),
         move |_, event| {
             if let Event::Finished { error, cancelled } = event {
                 let _ = tx.send((error, cancelled));
@@ -781,53 +594,43 @@ async fn role_step_limit_preserves_results_and_resets_for_queued_turns() -> io::
             }}]}),
         )?;
         let (socket, last) = receive(&endpoint)?;
-        assert!(last.get("tools").is_none());
+        assert!(!last["tools"].as_array().unwrap().is_empty());
         let messages = last["messages"].to_string();
         assert!(messages.contains("actual file XR98"));
         assert!(messages.contains("editXR72"));
         assert_eq!(messages.contains("moreXR73"), step == 1);
-        if step == 0 {
-            respond(socket, json!({"content":"reviewed"}))?;
-        } else {
-            respond(
-                socket,
-                json!({"tool_calls":[{"index":0,"id":"denied","type":"function","function":{
-                    "name":"write","arguments":json!({"path":"output.txt","content":"unexpected"}).to_string()
-                }}]}),
-            )?;
-        }
+        respond(socket, json!({"content":"reviewed"}))?;
     }
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(8), rx.recv())
             .await
             .unwrap(),
-        Some((Some("agent step limit reached".into()), false))
+        Some((None, false))
     );
-    assert!(!dir.0.join("output.txt").exists());
     let next = turn(
         &app,
         &id,
         "prompt",
-        json!({"id":"next","agent":"","text":"continue"}),
+        json!({"id":"next","text":"continue"}),
         &endpoint,
     )
     .await?;
     let messages = next["messages"].to_string();
     assert!(messages.contains("inspect XR71"));
-    assert!(messages.contains("Tool was not executed"));
+    assert!(messages.contains("reviewed"));
     Ok(())
 }
 
 #[cfg(any(windows, target_os = "macos"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn scheduled_continuation_respects_current_role_and_explicit_model() -> io::Result<()> {
+async fn scheduled_continuation_independent_of_disabled_child() -> io::Result<()> {
     scheduled_role("checker", false).await
 }
 
 #[cfg(any(windows, target_os = "macos"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn scheduled_continuation_rejects_deleted_custom_build() -> io::Result<()> {
-    scheduled_role("build", true).await
+async fn scheduled_continuation_independent_of_deleted_child() -> io::Result<()> {
+    scheduled_role("inspector", true).await
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -844,18 +647,27 @@ async fn scheduled_role(name: &str, remove: bool) -> io::Result<()> {
         .map_err(io::Error::other)?;
     let route = format!("/api/config/agents/{name}");
     app.role_request("POST",&route,&json!({
-        "scope":"user","native":{"model":"reviewer/vendor/model#high","system":"Scheduled XR41","steps":1}
+        "scope":"user","native":{"model":"reviewer/vendor/model#high","prompt":"Scheduled XR41","steps":1}
     })).unwrap()?;
-    let mut session = app.sessions.create(&dir.0)?;
-    session.set_agent(name)?;
-    let sid = session.header().id.clone();
-    drop(session);
+    let sid = app.sessions.create(&dir.0)?.header().id.clone();
     let path = "/api/projects/p/scheduled-tasks";
+    let invalid = json!({"task":{
+        "id":"bad","name":"bad","enabled":true,
+        "schedule":{"kind":"interval","seconds":3600,"timezone":"UTC"},
+        "execution":{"kind":"session","sessionId":sid,"prompt":"check","agent":name}
+    }});
+    assert_eq!(
+        app.schedule_route("PUT", path, &invalid)
+            .unwrap()
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::InvalidInput
+    );
     for i in 0..3 {
         let task = format!("task{i}");
         let mut execution = json!({"kind":"session","sessionId":sid,"prompt":"check"});
         if i == 1 {
-            execution["providerID"] = "connection".into();
+            execution["providerID"] = "reviewer".into();
             execution["modelID"] = "vendor/model".into();
         }
         app.schedule_route(
@@ -879,18 +691,8 @@ async fn scheduled_role(name: &str, remove: bool) -> io::Result<()> {
                 ("PATCH", json!({"scope":"user","native":{"disabled":true}}))
             };
             app.role_request(method, &route, &body).unwrap()?;
-            let err = app.dispatch(dispatch, |_| {}).await.unwrap_err();
-            assert_eq!(err.kind(), io::ErrorKind::NotFound);
-            for endpoint in [&default, &selected] {
-                endpoint.set_nonblocking(true)?;
-                assert_eq!(
-                    endpoint.accept().unwrap_err().kind(),
-                    io::ErrorKind::WouldBlock
-                );
-            }
-            break;
         }
-        let endpoint = if i == 0 {
+        let endpoint = if i == 1 {
             selected.try_clone()?
         } else {
             default.try_clone()?
@@ -902,14 +704,11 @@ async fn scheduled_role(name: &str, remove: bool) -> io::Result<()> {
         });
         app.dispatch(dispatch, |_| {}).await?;
         let request = worker.await??;
-        assert!(request["messages"][0]["content"]
+        assert!(!request["messages"][0]["content"]
             .to_string()
             .contains("Scheduled XR41"));
-        assert!(request.get("tools").is_none());
-        assert_eq!(
-            request["reasoning_effort"].as_str(),
-            (i == 0).then_some("high")
-        );
+        assert!(!request["tools"].as_array().unwrap().is_empty());
+        assert!(request.get("reasoning_effort").is_none());
     }
     Ok(())
 }

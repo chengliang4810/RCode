@@ -3,7 +3,6 @@ import { projectFileVersion } from './project-file-version';
 import { mobilePressClass } from './mobile-press-motion';
 import { batch, cleanup, computed, effect, Keyboard, keyboardFrame, lifecycle, Overlay, platform, safeArea, signal, Scroll, Text, token, untracked, View, windowSize, type InputRef, type ViewRef } from 'nsh';
 import { Button, Input } from 'nsh/base';
-import { getAgentDisplayName, getCycledPrimaryAgentName } from './shared/components/chat/mobileControlsUtils';
 import { getProviderModelDisplayName } from './shared/lib/modelDisplay';
 import { scoreByFuzzyQuery } from './shared/lib/search/fuzzySearch';
 import { getWorkspacePaths, getWorkspacePrimaryPath, isBlankWorkspace, isMultiPathWorkspace, normalizeWorkspacePath } from './shared/lib/workspacePaths';
@@ -12,7 +11,7 @@ import { createNativeSendFlight, NativeSendFlightRow, NativeSubmittedComposerTex
 import { NativeAttachmentCard } from './attachment-card';
 import { createAttachmentPick } from './attachment-pick';
 import { pickedAttachmentsFrom } from './attachments';
-import { changedAgentCatalog, catalogHydrationRevision, stableCatalogScope } from './catalog-persistence';
+import { catalogHydrationRevision, stableCatalogScope } from './catalog-persistence';
 import { NativeComposerSelectionControls } from './chat-composer-selection';
 import { chatHeaderLayout } from './chat-header-layout';
 import { createChatModeAdapter } from './chat-mode';
@@ -39,7 +38,7 @@ import { newSessionText } from './new-session-copy';
 import { NativeNewSessionModal } from './new-session-modal';
 import { NativeNewSessionInputAX } from './new-session-native-owners';
 import { createNewSessionCatalog } from './new-session-selection';
-import { agentDraftSelection, closestStarter, defaultDraftSelection, findDraftAgent, getBuiltInStarter, globalStarterRefs, moveStarter, projectStarterConfig, projectStarterLocation, resolveStarters, sanitizeStarterRefs, STARTER_TRASH, starterKey, starterShifts, type DraftStarterRef, type StarterGroup, type StarterItem, type StarterRect } from './new-session-ui-helpers';
+import { closestStarter, defaultDraftSelection, getBuiltInStarter, globalStarterRefs, moveStarter, projectStarterConfig, projectStarterLocation, resolveStarters, sanitizeStarterRefs, STARTER_TRASH, starterKey, starterShifts, type DraftStarterRef, type StarterGroup, type StarterItem, type StarterRect } from './new-session-ui-helpers';
 import { createNewSessionVoice } from './new-session-voice';
 import { ProjectDirectorySheet } from './project-directory-sheet';
 import { NativeProjectIcon } from './projects-icon';
@@ -64,7 +63,7 @@ export interface NativeNewSessionPageProps {
   sessionMetadata?: Parameters<typeof createNativeNewSessionOwnership>[0]['sessionMetadata'];
   active: boolean; projects?: Project[];
   /** Current active owner only; undefined clears the model but retains directory. */
-  onSelection?: (directory: string, selection?: { providerID: string; modelID: string; variant?: string }, agent?: string) => void;
+  onSelection?: (directory: string, selection?: { providerID: string; modelID: string; variant?: string }) => void;
   onOpenChat: (target: ChatTarget, handoff: NativeNewSessionPageHandoff, presentation?: NativeFirstSendPresentation) => void;
   onOpenProviders?: (directory: string) => void; page?: typeof NavPage;
   /** Notification only: native NavStack has already popped. Do not pop again. */
@@ -83,7 +82,7 @@ export function NativeNewSessionPage(props: NativeNewSessionPageProps) {
       const sessionMetadata = project?.id === props.project?.id && (directory ?? getWorkspacePrimaryPath(project)) === initialDirectory ? props.sessionMetadata : undefined;
       const next = createNativeNewSessionOwnership({ project, directory, sessionMetadata, active: current, deviceChatPreferences: props.deviceChatPreferences });
       setState('ownership', next);
-      // A receipt left in `installed` by an interrupted handoff would freeze Agent/Model forever.
+      // A receipt left in `installed` by an interrupted handoff would freeze model forever.
       void next.owner.ready.then(() => next.owner.phase() === 'installed' && !next.transferred() ? next.owner.discardStale() : false).catch(() => {});
     } catch { setState('notice', { kind: 'error', title: t('common.unavailable') }); }
   }
@@ -128,7 +127,7 @@ export function NativeNewSessionPage(props: NativeNewSessionPageProps) {
 function NewSessionBody(props: { ownership: Ownership; active: () => boolean; projects: () => Project[]; switching: () => boolean; onChangeProject: (project: Project | undefined, directory: string) => Promise<void>; onOpenChat: NativeNewSessionPageProps['onOpenChat']; onOpenProviders?: NativeNewSessionPageProps['onOpenProviders']; onSelection?: NativeNewSessionPageProps['onSelection']; onStarterGestureChange?: (active: boolean) => void; onBranchNotice: (message: ToastMessage) => void; transparentHeader?: boolean; deviceChatPreferences?: NativeNewSessionPageProps['deviceChatPreferences'] }) {
   const ownership = props.ownership, owner = ownership.owner;
   const request: ReturnType<typeof owner.captureOperation>['request'] = async (path, method, body) => owner.captureOperation().request(path, method, body);
-  const [state, setState] = createStore({ panel: null as 'model' | 'agent' | 'project' | 'branch' | null, branchBusy: false, addingProject: false, notice: null as ToastMessage | null, pending: false, attaching: false, recording: false, commands: [] as Row[], anchor: null as ViewRef | null, preview: null as ReturnType<typeof nativeBodyRows>[number] | null, resume: false });
+  const [state, setState] = createStore({ panel: null as 'model' | 'project' | 'branch' | null, branchBusy: false, addingProject: false, notice: null as ToastMessage | null, pending: false, attaching: false, recording: false, commands: [] as Row[], anchor: null as ViewRef | null, preview: null as ReturnType<typeof nativeBodyRows>[number] | null, resume: false });
   let addProjectRequested = false, openProvidersRequested = false, editor: InputRef | null = null, attachmentStrip: ViewRef | null = null, editorFocused = false, restoreModelKeyboard = false, publishedSelection: string | undefined;
   let pendingProject: { project: Project | undefined; directory: string } | undefined;
   const alive = createActive(() => true, false), current = () => alive() && props.active() && owner.current() && !props.switching();
@@ -142,7 +141,7 @@ function NewSessionBody(props: { ownership: Ownership; active: () => boolean; pr
   const previewStatus = createNativeReplyStatusPresentation(() => { const row = state.preview(); return row ? nativeSessionReplyStatus(row, { sending: false, pendingID: row.head.id, establishing: true, live: false, sessionID: '', translate: t }) : null; }, current);
   const attachmentPicker = createAttachmentPick({ target: previewTarget, current, call: native, busy: value => setState('attaching', value), failed: (phase, failure, retirement) => { if (current()) showError(newSessionText('operationFailed')); if (phase === 'cancel' && retirement) reportOwnedError(failure, retirement, 'chat.attachments.retirementPending'); } });
   const selectionEnabled = () => current() && owner.phase() === 'draft' && !owner.submitting();
-  const openPanel = (value: 'model' | 'agent' | 'project' | 'branch') => { if (state.panel() === value) return; restoreModelKeyboard = value === 'model' && editorFocused && keyboardFrame().height > 0; Keyboard.dismiss(); setState('panel', value); };
+  const openPanel = (value: 'model' | 'project' | 'branch') => { if (state.panel() === value) return; restoreModelKeyboard = value === 'model' && editorFocused && keyboardFrame().height > 0; Keyboard.dismiss(); setState('panel', value); };
   const restoreModelPanelKeyboard = (value: string) => { if (value !== 'model' || state.panel()) return; const shouldRestore = restoreModelKeyboard; restoreModelKeyboard = false; if (shouldRestore && selectionEnabled() && !editorFocused) keyboard.focus(); };
   const branchRoot = isBlankWorkspace(owner.project) || isMultiPathWorkspace(owner.project) ? '' : getWorkspacePrimaryPath(owner.project), branches = createDraftBranchCatalog(owner, branchRoot, current);
   const pickerLabelStyle = { fontSize: 11, lineHeight: 14, fontWeight: '500', opacity: 0.8, flexShrink: 1, numberOfLines: 1 } as const;
@@ -153,13 +152,9 @@ function NewSessionBody(props: { ownership: Ownership; active: () => boolean; pr
     if (!props.onSelection || !current()) { publishedSelection = undefined; return; }
     const draftSelection = owner.selection(), model = draftSelection.model;
     const selection = model?.providerID && model.id ? { providerID: model.providerID, modelID: model.id, ...(model.variant !== undefined ? { variant: model.variant } : {}) } : undefined;
-    const signature = JSON.stringify([owner.directory, selection, draftSelection.agent]);
+    const signature = JSON.stringify([owner.directory, selection]);
     if (signature === publishedSelection) return;
-    publishedSelection = signature; untracked(() => props.onSelection?.(owner.directory, selection, draftSelection.agent));
-  });
-  effect(() => {
-    const change = changedAgentCatalog();
-    if (change && props.active() && change.hostID === app.runtimeScope()?.hostID) untracked(() => { void catalog.load('agent'); });
+    publishedSelection = signature; untracked(() => props.onSelection?.(owner.directory, selection));
   });
   effect(() => { catalogHydrationRevision(); untracked(() => catalog.syncFromCache?.()); });
   const commandContext = { hasSession: false, hasMessages: false, hasNewDraft: true };
@@ -207,7 +202,7 @@ function NewSessionBody(props: { ownership: Ownership; active: () => boolean; pr
       const receipt = await owner.submit({ inputMode: 'normal', ...(presetText !== undefined ? { presetText } : {}), onPreview: input => {
         if (!current()) return;
         const sel = owner.selection(), media = input.files.length > 0;
-        const msg = messageFrom({ id: input.id, role: 'user', parts: [...(input.text.trim() ? [{ type: 'text', text: input.text }] : []), ...input.files.map(file => ({ ...file, type: 'file', filename: file.name }))], model: sel.model, agent: sel.agent, time: { created: Date.now() } });
+        const msg = messageFrom({ id: input.id, role: 'user', parts: [...(input.text.trim() ? [{ type: 'text', text: input.text }] : []), ...input.files.map(file => ({ ...file, type: 'file', filename: file.name }))], model: sel.model, time: { created: Date.now() } });
         const row = msg && nativeBodyRows([msg])[0];
         if (row) batch(() => { if (pressedMeasurement) previewFlight.begin(input.id, pressedMeasurement, { sourceInset: media || starter ? 0 : 10, requireUpward: false, media }); setState('preview', row); });
       } }, operation);
@@ -287,7 +282,7 @@ function NewSessionBody(props: { ownership: Ownership; active: () => boolean; pr
           onChange={event => { if (state.preview()) return; const value = keyboard.beforeChange(event.value); owner.setDraftText(value); keyboard.refresh(); }}
           onAttach={kind => { void attach(kind); }} attachDisabled={attachDisabled()} dictation={voice.dictation} voiceTouch={voice.touch}
           accessories={<View ref={node => { attachmentStrip = node; }} class="flex-row flex-wrap gap-2"><Each of={showDraftAttachments() ? owner.durable.attachments() : []}>{attachment => <NativeAttachmentCard file={attachment()} target={previewTarget} compact current={current} removeDisabled={owner.submitting()} removeTestID={`new-session-remove-attachment-${attachment().name}`} onRemove={() => owner.durable.removeAttachment(attachment())} />}</Each></View>}>
-          <NativeNewSessionSelection owner={owner} catalog={catalog} active={selectionEnabled} onOpen={openPanel} onError={() => showError(newSessionText('operationFailed'))} />
+          <NativeNewSessionSelection owner={owner} catalog={catalog} active={selectionEnabled} onOpen={openPanel} />
           <NativeComposerSend filledWhenDisabled active={current()} optimistic={!!state.preview()} hasContent={hasContent()} inFlight={owner.submitting()} disabled={sendDisabled()} onPress={() => { void submit(); }} />
         </NativeSessionComposer>
         <If when={!!keyboard.commandTrigger() && !!state.anchor() && !state.panel()}><Overlay testID="new-session-command-panel" {...overlayProps()}><NativeCommandSuggestions scope={owner.durable.scope} keyboard={keyboard} commands={state.commands()} loadCommands={loadCommands} context={commandContext} /></Overlay></If>
@@ -303,7 +298,7 @@ function NewSessionBody(props: { ownership: Ownership; active: () => boolean; pr
       const choice = pendingProject; pendingProject = undefined;
       if (choice && selectionEnabled() && !state.panel() && (choice.directory !== owner.directory || choice.project?.id !== (owner.project.id || undefined))) void props.onChangeProject(choice.project, choice.directory);
     }} height={pickerSheetHeight(windowSize().height, safeArea())}>{(value, active, close, sheet) => <>
-      <If when={value === 'model' || value === 'agent'}><ChatModels draft={owner} initialTab={value === 'agent' ? 'agent' : 'model'} active={active} onDone={close} onOpenProviders={props.onOpenProviders ? () => { if (active()) { openProvidersRequested = true; close(); } } : undefined} sheet={sheet} embedded /></If>
+      <If when={value === 'model'}><ChatModels draft={owner} active={active} onDone={close} onOpenProviders={props.onOpenProviders ? () => { if (active()) { openProvidersRequested = true; close(); } } : undefined} sheet={sheet} embedded /></If>
       <If when={value === 'project'}><NewSessionProjects owner={owner} sheet={sheet} projects={props.projects} current={active} onChoose={async (project, directory) => { if (active()) { pendingProject = { project, directory }; close(); } }} onAddProject={() => { if (active()) { addProjectRequested = true; close(); } }} /></If>
       <If when={value === 'branch'}><NewSessionBranches owner={owner} sheet={sheet} catalog={branches} active={active} close={close} onBusy={value => setState('branchBusy', value)} onNotice={props.onBranchNotice} onChoose={directory => { if (active()) { pendingProject = { project: owner.project.id ? owner.project : undefined, directory }; close(); } }} /></If>
     </>}</NativeNewSessionModal>
@@ -311,55 +306,30 @@ function NewSessionBody(props: { ownership: Ownership; active: () => boolean; pr
   </View>;
 }
 
-function NativeNewSessionSelection(props: { owner: Ownership['owner']; catalog: ReturnType<typeof createNewSessionCatalog>; active: () => boolean; onOpen: (value: 'agent' | 'model') => void; onError: () => void }) {
-  const alive = createActive(() => true, false), labelTimer = createTimeout(), catalog = props.catalog, current = () => alive() && props.active() && props.owner.current();
-  const [state, setState] = createStore({ pending: false, labelVisible: false });
+function NativeNewSessionSelection(props: { owner: Ownership['owner']; catalog: ReturnType<typeof createNewSessionCatalog>; active: () => boolean; onOpen: (value: 'model') => void }) {
+  const alive = createActive(() => true, false), catalog = props.catalog, current = () => alive() && props.active() && props.owner.current();
   let wasActive = false;
-  const primaryAgents = computed(() => catalog.agents().map(agent => ({ name: text(agent.name), mode: agent.mode === 'primary' ? 'primary' as const : agent.mode === 'all' ? 'all' as const : undefined })));
   async function applyDefaults() {
     const last = await lastUsedModel();
     const selection = props.owner.selection();
-    // Selections saved before agent projection hold the display label ("Plan"); the server needs the id.
-    const stored = selection.agent ? findDraftAgent(catalog.agents(), selection.agent) : undefined, canonical = stored && text(stored.name) !== selection.agent ? text(stored.name) : undefined;
-    const legacyDefault = selection.agent === 'build' && catalog.agentsReady() && !stored;
-    if (!current() || (selection.agent && selection.model && !canonical && !legacyDefault) || props.owner.phase() !== 'draft' || props.owner.submitting() || (!catalog.agents().length && !catalog.providers().length)) return;
-    const defaults = defaultDraftSelection(catalog.agents(), catalog.providers(), catalog.preferences(), catalog.runtimeDefaults(), last);
-    // Fill only what is missing; a remembered/explicit pick always wins.
-    const agent = canonical ?? (legacyDefault ? undefined : selection.agent) ?? defaults.agent, model = selection.model ?? defaults.model;
-    if (!agent && !model && !legacyDefault) return;
-    try { await props.owner.select({ ...(agent ? { agent } : {}), ...(model ? { model } : {}) }); } catch { /* A concurrent explicit pick wins; the next load retries. */ }
+    if (!current() || selection.model || props.owner.phase() !== 'draft' || props.owner.submitting() || !catalog.providers().length) return;
+    const defaults = defaultDraftSelection(catalog.providers(), last);
+    try { await props.owner.select(defaults); } catch { /* A concurrent explicit pick wins; the next load retries. */ }
   }
-  async function load(force = false) {
-    if (force || !catalog.agentsReady()) await catalog.load('agent');
-    if (current() && (force || !catalog.providersReady())) await catalog.load('model');
+  async function load() {
+    if (current() && (!catalog.providersReady() || !catalog.preferencesReady())) await catalog.load('model');
     if (!current()) return;
     catalog.syncFromCache?.();
     const s = props.owner.selection();
-    if (!s.agent || !s.model || (s.agent === 'build' && catalog.agentsReady() && !findDraftAgent(catalog.agents(), s.agent))) { if (force || !catalog.runtimeDefaults().defaultAgent) await catalog.loadRuntimeDefaults(); if (current()) await applyDefaults(); }
-  }
-  async function cycle() {
-    if (!current() || state.pending()) return;
-    setState('pending', true);
-    try {
-      if (!catalog.agents().length) await load(true);
-      if (!current()) return;
-      if (!catalog.agentsReady()) throw new Error('catalog-unavailable');
-      if (!catalog.agents().length) return;
-      const previous = props.owner.selection().agent, next = getCycledPrimaryAgentName(primaryAgents(), previous);
-      if (!next) return;
-      await props.owner.select(agentDraftSelection(props.owner.selection(), next, catalog.agents(), catalog.providers()));
-      if (!current() || previous === next) return;
-      setState('labelVisible', true); labelTimer.schedule(() => { if (alive()) setState('labelVisible', false); }, 1000);
-    } catch { if (current()) props.onError(); } finally { if (alive()) setState('pending', false); }
+    if (!s.model) await applyDefaults();
   }
   effect(() => {
-    if (!current()) { wasActive = false; setState('labelVisible', false); labelTimer.clear(); }
-    else if (!wasActive) { wasActive = true; untracked(() => { catalog.syncFromCache?.(); const s = props.owner.selection(); if (!catalog.agentsReady() || !catalog.providersReady() || !s.agent || !s.model) void load(false); }); }
+    if (!current()) wasActive = false;
+    else if (!wasActive) { wasActive = true; untracked(() => { catalog.syncFromCache?.(); const s = props.owner.selection(); if (!catalog.providersReady() || !catalog.preferencesReady() || !s.model) void load(); }); }
   });
-  const agent = () => props.owner.selection().agent ?? '', agentLabel = () => agent() ? getAgentDisplayName(primaryAgents(), agent()) : t('chat.modelControls.selectAgent');
   const model = computed(() => { const s = props.owner.selection().model; return { providerID: s?.providerID ?? '', modelID: s?.id ?? '', variant: s?.variant }; });
   const modelLabel = () => getProviderModelDisplayName(catalog.providers().find(p => p.id === model().providerID), model().modelID) || t('chat.modelControls.selectModel');
-  return <NativeComposerSelectionControls agentID="new-session-agent" modelID="new-session-model" agent={agent()} agentLabel={agentLabel()} agentAccessibilityLabel={agentLabel()} agentLabelVisible={state.labelVisible()} agentDisabled={!current() || state.pending()} model={model()} modelLabel={modelLabel()} modelLoading={false} modelUnavailable={false} modelDisabled={!current()} active={current()} onCycle={() => { void cycle(); }} onOpen={value => { if (current()) props.onOpen(value); }} />;
+  return <NativeComposerSelectionControls modelID="new-session-model" model={model()} modelLabel={modelLabel()} modelLoading={false} modelDisabled={!current()} active={current()} onOpen={value => { if (current()) props.onOpen(value); }} />;
 }
 
 function NativeNewSessionStarters(props: { owner: Ownership['owner']; active: () => boolean; visible: () => boolean; onSubmit: (item: StarterItem, source?: ViewRef | null) => void; onGestureActiveChange?: (active: boolean) => void }) {
@@ -377,8 +347,7 @@ function NativeNewSessionStarters(props: { owner: Ownership['owner']; active: ()
   const projectConfig = async () => {
     const loc = projectStarterLocation(text(record(await send('/api/fs/home')).home), props.owner.project.path);
     const { content, guard } = projectFileVersion(await send(`/api/fs/read?path=${encodeURIComponent(loc.path)}&optional=true&revision=true`));
-    const raw = content.trim() ? content : await send(`/api/fs/read?path=${encodeURIComponent(loc.legacy)}&optional=true`);
-    return { location: loc, config: projectStarterConfig(raw), guard };
+    return { location: loc, config: projectStarterConfig(content), guard };
   };
   async function loadCatalog() {
     if (!current() || state.catalogBusy()) return;

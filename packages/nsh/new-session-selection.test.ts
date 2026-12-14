@@ -4,11 +4,6 @@ vi.mock('./runtime', () => ({ request: vi.fn(), query: (directory: string) => `d
 const deferred = <T>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; };
 beforeEach(() => vi.resetModules());
 describe('new-session local picker catalog', () => {
-  it('omits an unset agent directory and encodes a selected project exactly once', async () => {
-    const { agentCatalogPath } = await import('./new-session-selection');
-    expect(agentCatalogPath('')).toBe('/api/agent');
-    expect(agentCatalogPath('D:/team one/#draft')).toBe('/api/agent?location%5Bdirectory%5D=D%3A%2Fteam%20one%2F%23draft');
-  });
   it('closed/controller construction does no requests; model picker uses only catalog/settings GETs', async () => {
     const { createNewSessionCatalog } = await import('./new-session-selection');
     const send = vi.fn(async (path: string) => path.includes('/providers?') ? { schemaVersion: 1, providers: [{ id: 'p', models: {} }] } : { recentModels: [] });
@@ -33,11 +28,6 @@ describe('new-session local picker catalog', () => {
       expect(peekNewSessionProviders(directory, scope ?? 'host:lease')).toEqual([]);
     }
   });
-  it('Agent catalog keeps primary/all visible Agents only and never reads a session', async () => {
-    const { createNewSessionCatalog } = await import('./new-session-selection');
-    const send = vi.fn(async () => ({ data: [{ name: 'build', mode: 'primary' }, { name: 'all', mode: 'all' }, { name: 'child', mode: 'subagent' }, { name: 'hidden', mode: 'primary', hidden: true }] }));
-    const catalog = createNewSessionCatalog('/repo', () => true, send); await catalog.load('agent'); expect(catalog.agents().map(agent => agent.name)).toEqual(['build', 'all']); expect(send).toHaveBeenCalledTimes(1);
-  });
   it('failed refresh keeps the last authoritative catalog and surfaces the error', async () => {
     const { createNewSessionCatalog } = await import('./new-session-selection'); let fail = false;
     const send = vi.fn(async (path: string) => { if (fail) throw new Error('offline'); return path.includes('/providers?') ? { schemaVersion: 1, partial: true, providers: [{ id: 'p' }] } : {}; });
@@ -46,8 +36,8 @@ describe('new-session local picker catalog', () => {
   });
   it('inactive, disposed and superseded loads cannot publish stale data', async () => {
     const { createNewSessionCatalog } = await import('./new-session-selection'); let current = true; const gate = deferred<unknown>();
-    const send = vi.fn(async () => gate.promise); const catalog = createNewSessionCatalog('/repo', () => current, send); const loading = catalog.load('agent'); current = false; gate.resolve({ data: [{ name: 'old', mode: 'primary' }] }); await loading;
-    expect(catalog.agents()).toEqual([]); current = true; catalog.dispose(); await catalog.load('agent'); expect(send).toHaveBeenCalledTimes(1);
+    const send = vi.fn(async () => gate.promise); const catalog = createNewSessionCatalog('/repo', () => current, send); const loading = catalog.load('preferences'); current = false; gate.resolve({ defaultModel: 'old/model' }); await loading;
+    expect(catalog.preferences()).toEqual({}); current = true; catalog.dispose(); await catalog.load('preferences'); expect(send).toHaveBeenCalledTimes(1);
   });
   it('warm reopen paints the cached catalog immediately and forces one shared background refresh', async () => {
     const { createNewSessionCatalog } = await import('./new-session-selection');
@@ -82,11 +72,11 @@ describe('new-session local picker catalog', () => {
     const gate = deferred<unknown>();
     const send = vi.fn(async () => gate.promise);
     const catalog = createNewSessionCatalog('/repo', () => current, send);
-    const pending = catalog.load('agent');
+    const pending = catalog.load('preferences');
     expect(catalog.busy()).toBe(true);
     expect(catalog.refreshing()).toBe(true);
     current = false;
-    gate.resolve({ data: [{ name: 'build', mode: 'primary' }] });
+    gate.resolve({ defaultModel: 'p/m' });
     await pending;
     expect(catalog.busy()).toBe(false);
     expect(catalog.refreshing()).toBe(false);

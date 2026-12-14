@@ -7,7 +7,7 @@ export function createHost(options = {}, player) {
   let submitted, chatStream, liveStatus;
   const settings = () => ({
     ...base.call('runtime.request', { path: '/api/config/settings', method: 'GET' }).body,
-    useSystemTheme: true, themeVariant: 'dark', themeId: 'jetbrains-dark',
+    useSystemTheme: true, themeVariant: 'dark',
     lightThemeId: 'jetbrains-light', darkThemeId: 'jetbrains-dark',
     uiFont: 'system', monoFont: 'system-mono', fontSize: 100, timeFormatPreference: 'auto',
     chatRenderMode: 'sorted', activityRenderMode: 'collapsed', showReasoningTraces: true,

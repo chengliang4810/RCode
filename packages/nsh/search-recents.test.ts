@@ -15,7 +15,7 @@ function fakeHost(initial: unknown[] = []) {
       if (failWrites) throw new Error('write failed');
       stored = (body as { recentSearches: unknown[] }).recentSearches;
     }
-    return { data: { themeId: 'kept', recentSearches: stored } };
+    return { data: { darkThemeId: 'kept', recentSearches: stored } };
   });
   return {
     request, stored: () => stored, setStored: (next: unknown[]) => { stored = next; },

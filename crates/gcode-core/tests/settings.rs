@@ -85,9 +85,14 @@ fn preserves_unrelated_fields_and_rejects_damaged_files() -> io::Result<()> {
     let home = Home::create()?;
     let app = Application::open(&home.0)?;
     let path = home.0.join(".gcode/settings.json");
-    fs::write(&path, br#"{"queueModeEnabled":true,"private":42}"#)?;
-    assert_eq!(app.default_delivery()?, Delivery::FollowUp);
-    let data = app.settings("PUT", &json!({"themeId":"dark"}))?;
+    fs::write(&path, br#"{"private":42}"#)?;
+    assert_eq!(app.default_delivery()?, Delivery::Steer);
+    let themes = json!({"lightThemeId":"carbonfox-light","darkThemeId":"cursor-dark","themeVariant":"dark","useSystemTheme":false});
+    let data = app.settings("PUT", &themes)?;
+    let stored = app.settings("GET", &Value::Null)?;
+    for (key, value) in themes.as_object().unwrap() {
+        assert_eq!(&stored[key], value);
+    }
     assert!(data.get("private").is_none());
     assert_eq!(
         serde_json::from_slice::<Value>(&fs::read(&path)?)?["private"],
@@ -95,7 +100,7 @@ fn preserves_unrelated_fields_and_rejects_damaged_files() -> io::Result<()> {
     );
     fs::write(&path, b"{")?;
     assert!(app.settings("GET", &Value::Null).is_err());
-    assert!(app.settings("PUT", &json!({"themeId":"light"})).is_err());
+    assert!(app.settings("PUT", &json!({"themeVariant":"light"})).is_err());
     assert_eq!(fs::read(path)?, b"{");
     Ok(())
 }

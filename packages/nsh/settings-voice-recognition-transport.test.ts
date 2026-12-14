@@ -81,7 +81,7 @@ for (const scenario of ['host-snapshot', 'host-startup-deny', 'host-required', '
   'resource-admission', 'resource-authorization-change', 'resource-queued-retire',
   'resource-start-current', 'resource-start-a-b-a', 'resource-start-background', 'resource-start-missing', 'resource-start-invalid', 'resource-start-extra-scope',
   'host-reauth-failure', 'host-reauth-storage-failure', 'host-reauth-success', 'host-reauth-noncurrent', 'host-reauth-background', 'host-background', 'host-queued-resume',
-  'authorization-legacy', 'authorization-roundtrip', 'authorization-replacements', 'authorization-failed-write', 'authorization-remove-readd',
+  'authorization-incomplete', 'authorization-roundtrip', 'authorization-replacements', 'authorization-failed-write', 'authorization-remove-readd',
   'voice-admission-missing', 'voice-admission-invalid', 'voice-admission-forged', 'voice-admission-other-host', 'voice-admission-background', 'voice-admission-resume', 'voice-admission-order', 'voice-cleanup-retired', 'voice-queued-background']) {
   test(`native Host receipt/durable authorization (memory only): ${scenario}`, () => {
     const result = spawnSync(runner, [scenario, 'direct'], { encoding: 'utf8', timeout: 8_000 });

@@ -21,7 +21,6 @@ export const DESKTOP_LEADER_TIMEOUT_MS = 2000;
 
 export type DesktopShortcutCommand =
   | 'toggle-model-picker'
-  | 'toggle-agent-picker'
   | 'cycle-thinking-variant'
   | 'cycle-favorite-model-forward'
   | 'cycle-favorite-model-backward'
@@ -609,7 +608,6 @@ export function desktopShortcutsForWindow(owner: object) {
 
 const LEADER_CORE_ACTIONS = [
   { key: 'M', labelKey: 'chat.leaderKey.action.model' as const },
-  { key: 'A', labelKey: 'chat.leaderKey.action.agent' as const },
   { key: 'N', labelKey: 'chat.leaderKey.action.newSession' as const },
   { key: 'C', labelKey: 'chat.leaderKey.action.compact' as const },
 ] as const;

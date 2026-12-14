@@ -2,7 +2,6 @@ import { signal } from 'nsh';
 import { t } from './i18n';
 import { record, text, type Row } from './model';
 import { SettingsActionButton, SettingsFeedback, SettingsGroup, SettingsRow, SettingsValue, settingsPageLifetime, type SettingsOperation } from './settings-controls';
-import { SettingsIntegration } from './settings-integration';
 import { settingsObject, settingsRows } from './settings-protocol';
 
 export function SettingsMcpLive(props: { name: string; directory?: string; disabled: boolean }) {
@@ -25,6 +24,5 @@ export function SettingsMcpLive(props: { name: string; directory?: string; disab
           onPress={() => { void state.perform(async op => { await op.transaction(`/api/experimental/mcp/${encodeURIComponent(props.name)}/${action()}${location}`, 'POST'); await snapshot(op); }); }} />
       </SettingsRow>}</Each>
     </SettingsGroup>
-    <If when={!!server().integrationID}><SettingsIntegration integrationID={text(server().integrationID)} directory={props.directory} disabled={props.disabled} onSaved={() => { void state.perform(snapshot); }} /></If>
   </>;
 }

@@ -5,8 +5,6 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Row } from './model';
 import {
   cacheDesktopCatalog,
-  cachePrimaryAgents,
-  cachedPrimaryAgentsFor,
   cachedCatalogFor,
   cachedCatalogProvidersFor,
   clearDesktopCatalogCache,
@@ -15,15 +13,6 @@ import {
   resolveModelDisplayName,
   resolveNewSessionDefaultSelection,
 } from './desktop-model-catalog';
-
-it('replaces a previously populated agent cache with an authoritative empty catalog in its own scope', () => {
-  cachePrimaryAgents('first', '/repo', ['build']);
-  cachePrimaryAgents('second', '/repo', ['review']);
-  cachePrimaryAgents('first', '/repo', []);
-  expect(cachedPrimaryAgentsFor('first', '/repo')).toEqual([]);
-  expect(cachedPrimaryAgentsFor('second', '/repo')).toEqual(['review']);
-  clearDesktopCatalogCache();
-});
 
 const ARRAY_PROVIDERS_PAYLOAD = {
   schemaVersion: 1,
@@ -195,31 +184,19 @@ describe('desktop-model-catalog', () => {
         id: 'codex',
         models: [
           { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', variants: { low: {}, high: {} } },
-          { id: 'gpt-agent-pinned', name: 'GPT Agent Pinned', variants: { medium: {} } },
           { id: 'gpt-config', name: 'GPT Runtime Config' },
           { id: 'gpt-recent', name: 'GPT Recent' },
         ],
       },
     ];
 
-    const agents: Row[] = [
-      {
-        id: 'build',
-        name: 'build',
-        mode: 'primary',
-        model: { providerID: 'codex', modelID: 'gpt-agent-pinned' },
-        variant: 'medium',
-      },
-      { id: 'plan', name: 'plan', mode: 'primary' },
-    ];
-
-    it('uses the last admitted model across projects and ignores defaults and picker history', () => {
-      const settings = { defaultAgent: 'build', defaultModel: 'codex/gpt-config', projects: [{ defaultModel: 'agy-tui/gemini-4-neon' }], recentModels: [{ providerID: 'codex', modelID: 'gpt-recent' }] };
+    it('uses the last admitted model and validates its reasoning level against the current catalog', () => {
       const last = { providerID: 'codex', id: 'gpt-6.2-sol', variant: 'high' };
-      expect(resolveNewSessionDefaultSelection({ agents, providers, settings, last })).toEqual({ agent: 'build', model: last });
-      expect(resolveNewSessionDefaultSelection({ agents, providers, settings, last: { ...last, variant: 'removed' } }).model).toEqual({ providerID: 'codex', id: last.id });
-      expect(resolveNewSessionDefaultSelection({ agents, providers, settings, last: { ...last, id: 'missing' } }).model).toEqual({ providerID: 'codex', id: 'gpt-agent-pinned', variant: 'medium' });
-      expect(resolveNewSessionDefaultSelection({ agents, providers, settings: { ...settings, defaultAgent: 'plan' } }).model).toEqual({ providerID: 'agy-tui', id: 'gemini-4-neon' });
+      const first = { providerID: 'agy-tui', id: 'gemini-4-neon' };
+      expect(resolveNewSessionDefaultSelection({ providers, last })).toEqual({ model: last });
+      expect(resolveNewSessionDefaultSelection({ providers, last: { ...last, variant: 'removed' } }).model).toEqual({ providerID: 'codex', id: last.id });
+      expect(resolveNewSessionDefaultSelection({ providers, last: { ...last, id: 'missing' } }).model).toEqual(first);
+      expect(resolveNewSessionDefaultSelection({ providers }).model).toEqual(first);
     });
   });
 
@@ -258,7 +235,7 @@ describe('desktop-model-catalog', () => {
     const source = readFileSync(path.join(nshDir, 'desktop-new-session.tsx'), 'utf8');
 
     it('uses shared createNewSessionCatalog + stableCatalogScope + catalogHydrationRevision like NSH mobile', () => {
-      expect(source).toContain("import { changedAgentCatalog, catalogHydrationRevision, stableCatalogScope } from './catalog-persistence'");
+      expect(source).toContain("import { catalogHydrationRevision, stableCatalogScope } from './catalog-persistence'");
       expect(source).toContain("import { createNewSessionCatalog } from './new-session-selection'");
       expect(source).toContain('createNewSessionCatalog(dir, isCurrent, catalogRequest, cScope)');
       expect(source).not.toContain('remoteDraft(');
@@ -266,15 +243,15 @@ describe('desktop-model-catalog', () => {
       expect(source).toContain('selCat.syncFromCache()');
     });
 
-    it('decouples starter commands/skills loading from model/agent default selection and retries cold-start empty catalogs', () => {
+    it('decouples starter commands/skills loading from model default selection and retries cold-start empty catalogs', () => {
       expect(source).toContain("await nextCatalog.load('model')");
-      expect(source).toContain("await nextCatalog.load('agent')");
-      expect(source).toContain('nextCatalog.loadRuntimeDefaults()');
+      expect(source).not.toContain("load('agent')");
+      expect(source).not.toContain('/api/agent');
+      expect(source).not.toContain("sessionPath(created.id, 'agent')");
+      expect(source).not.toContain('nextCatalog.loadRuntimeDefaults()');
+      expect(source).toContain('lastUsedModel()');
       expect(source).toContain('selectionRetryTimer.schedule');
       expect(source).toContain('startersHydrateSerial');
-      expect(source).not.toContain(
-        "req(`/api/config/catalog/providers${dir ? `?${query(dir)}` : ''}`),\n        req('/api/config/settings'),\n        req(`/api/agent${dir ? `?${query(dir)}` : ''}`),\n        req(`/api/config${dir ? `?${query(dir)}` : ''}`),\n        req(`/api/command${dir ? `?${query(dir)}` : ''}`)",
-      );
     });
 
     it('resets manual selection override when switching to a different project', () => {
@@ -285,7 +262,6 @@ describe('desktop-model-catalog', () => {
       const selectProjectBody = source.slice(selectProjectStart, selectProjectEnd);
       expect(selectProjectBody).toContain('proj.id !== selectedProject()?.id');
       expect(selectProjectBody).toContain('userManuallyPickedModel: false');
-      expect(selectProjectBody).toContain('userManuallyPickedAgent: false');
     });
   });
 });

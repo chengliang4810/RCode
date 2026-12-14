@@ -24,21 +24,20 @@ it('production connection metadata transitions pass a Foundation-only synthetic 
   } finally { rmSync(temporary, { recursive: true, force: true }); }
 }, 90_000);
 
-it('production transport partition migration and mutations are atomic with synthetic persistence and no Keychain/network', () => {
+it('production transport partition restoration and mutations are atomic with synthetic persistence and no Keychain/network', () => {
   const root = path.dirname(fileURLToPath(import.meta.url));
   const temporary = mkdtempSync(path.join(process.env.GCODE_TMP_DIR || tmpdir(), 'nsh-connection-transport-'));
   try {
     let source = readFileSync(path.join(root, 'ios/ConnectionStore.swift'), 'utf8').replace(/import Security\r?\n/, '');
-    const opening = source.indexOf('    init() throws {'), migration = source.indexOf('        if state.transportPartitions', opening);
-    expect(opening).toBeGreaterThan(0); expect(migration).toBeGreaterThan(opening);
-    // Replace only secure read/write I/O. The real startup migration and commit
-    // order, connection mutation and snapshot code stay in this synthetic store.
+    const opening = source.indexOf('    init() throws {'), selected = source.indexOf('    var selected:', opening);
+    expect(opening).toBeGreaterThan(0); expect(selected).toBeGreaterThan(opening);
     source = source.slice(0, opening) + `    var failWrites = false
     private(set) var persisted: Data?
     init(memoryData: Data? = nil, failWrites: Bool = false) throws {
         self.failWrites = failWrites; persisted = memoryData
         state = try memoryData.map { try JSONDecoder().decode(State.self, from: $0) } ?? State()
-` + source.slice(migration);
+    }
+` + source.slice(selected);
     const writing = source.indexOf('    private func persist(_ data: Data) throws {'), saving = source.indexOf('    func save(', writing);
     expect(saving).toBeGreaterThan(writing);
     source = source.slice(0, writing) + `    private func persist(_ data: Data) throws {

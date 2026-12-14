@@ -1653,17 +1653,25 @@ export function DesktopContextUsagePane(props: {
                 break;
               }
             } else {
-              if (pageIndex === 0) {
-                pageError = firstErr instanceof Error ? firstErr.message : String(firstErr);
-              }
+              pageError = pageIndex === 0
+                ? firstErr instanceof Error ? firstErr.message : String(firstErr)
+                : t('chat.history.loadOlderFailed');
               break;
             }
           }
 
+          const page = record(payload);
+          const cursorValue = record(page.cursor).next;
+          if (!Array.isArray(page.data) || (cursorValue !== null && (typeof cursorValue !== 'string' || !cursorValue.trim()))) {
+            pageError = t('native.feedback.invalidList');
+            break;
+          }
           pages.push(payload);
           const rawCount = countDesktopContextRawPageItems(payload);
           const nextCursor = extractDesktopContextNextCursor(payload);
-          if (rawCount === 0 || rawCount < pageLimit || !nextCursor || seenCursors.has(nextCursor)) {
+          if (!nextCursor) break;
+          if (!rawCount || seenCursors.has(nextCursor) || pageIndex + 1 === MAX_MESSAGE_PAGES) {
+            pageError = t('chat.history.loadOlderFailed');
             break;
           }
           seenCursors.add(nextCursor);
@@ -1982,7 +1990,7 @@ export function DesktopContextUsagePane(props: {
                   {t('contextSidebar.stats.cost')}
                 </Text>
                 <Text style={{ fontSize: 14, fontWeight: '600', color: p().foreground }}>
-                  {formatDesktopContextMoney(viewModel().totalAssistantCost, effectiveLocale())}
+                  {formatDesktopContextMoney(viewModel().totalAssistantCost, effectiveLocale(), viewModel().hasUnpricedAssistant)}
                 </Text>
               </View>
 

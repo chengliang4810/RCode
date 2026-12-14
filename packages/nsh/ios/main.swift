@@ -383,7 +383,7 @@ import CryptoKit
     }
     @discardableResult func receive(_ url: URL) -> Bool {
         if url.scheme == "gcode-nsh" { loadViewIfNeeded(); return iosPush?.receiveActivity(url) == true }
-        guard let scheme = url.scheme?.lowercased(), ["gcode", "legacylink", "legacylinky"].contains(scheme), url.absoluteString.count <= 16384 else { return false }
+        guard let scheme = url.scheme?.lowercased(), scheme == "gcode", url.absoluteString.count <= 16384 else { return false }
         pendingLink = url
         confirmLinkIfReady()
         return true

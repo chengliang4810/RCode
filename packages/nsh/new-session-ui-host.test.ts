@@ -31,12 +31,11 @@ const canonical = `/fixture/home/.config/gcode/projects/${createProjectIdFromPat
 const readConfig = (file: string) => `/api/fs/read?path=${encodeURIComponent(file)}&optional=true`;
 
 describe('new-session UI fake Host contracts, without engine/browser globals', () => {
-  it('serves actual home and optional canonical/legacy text reads; unknown paths are not empty success', () => {
+  it('serves actual home and optional project text reads; unknown paths are not empty success', () => {
     const call = fixture();
     expect(call('/api/fs/home').body).toEqual({ home: '/fixture/home' });
     expect(call(readConfig(canonical))).toEqual({ status: 200, body: '' });
     expect(call(readConfig('/fixture/home/.config/gcode/projects/path__fixture_project.json'))).toEqual({ status: 200, body: '' });
-    expect(call(readConfig('/fixture/project/.gcode/gcode.json'))).toEqual({ status: 200, body: '' });
     expect(call(`/api/fs/read?path=${encodeURIComponent(canonical)}`).status).toBe(404);
     expect(() => call(readConfig('/fixture/unknown.json'))).toThrow();
     expect(() => call('/api/path')).toThrow();
@@ -83,16 +82,13 @@ describe('new-session UI fake Host contracts, without engine/browser globals', (
   });
 
   it.each([
-    ['Send captured configuration', 'plan', { providerID: 'fixture', id: 'gpt-model', variant: 'high' }],
-    ['Cycle primary catalog', 'plan', { providerID: 'fixture', id: 'claude-model' }],
-    ['Long press preserves Build', 'build', { providerID: 'fixture', id: 'claude-model' }],
-  ] as const)('admits %s only with the captured authoritative session selection', (text, agent, model) => {
+    ['Send captured configuration', { providerID: 'fixture', id: 'gpt-model', variant: 'high' }],
+  ] as const)('admits %s only with the captured authoritative session selection', (text, model) => {
     const call = fixture(), scope = '?directory=%2Ffixture%2Fproject';
     call('/api/session', 'POST', { location: { directory: '/fixture/project' } });
     const target = '/api/session/ses_draft_1';
     expect(() => call(target + '/prompt' + scope, 'POST', { id: 'input', text })).toThrow('captured selection mismatch');
     expect(call('/__fixture/new-session/stats').body).toMatchObject({ prompts: [] });
-    call(target + '/agent' + scope, 'POST', { agent });
     if (model) call(target + '/model' + scope, 'POST', { model: { id: model.id, variant: model.variant, providerID: model.providerID } });
     expect(call(target + '/prompt' + scope, 'POST', { id: 'input', text }).status).toBe(200);
   });
@@ -100,7 +96,6 @@ describe('new-session UI fake Host contracts, without engine/browser globals', (
   it('favorite scenario cannot admit a switched model/variant or unpersisted favorite changes', () => {
     const call = fixture(), scope = '?directory=%2Ffixture%2Fproject', target = '/api/session/ses_draft_1';
     call('/api/session', 'POST', { location: { directory: '/fixture/project' } });
-    call(target + '/agent' + scope, 'POST', { agent: 'build' });
     const submit = () => call(target + '/prompt' + scope, 'POST', { id: 'favorite-input', text: 'Favorites preserve captured selection' });
     call(target + '/model' + scope, 'POST', { model: { providerID: 'fixture', id: 'gpt-model', variant: 'high' } });
     expect(submit).toThrow('captured selection mismatch');
@@ -114,15 +109,13 @@ describe('new-session UI fake Host contracts, without engine/browser globals', (
     expect(call('/__fixture/new-session/stats').body).toMatchObject({ prompts: [{ text: 'Favorites preserve captured selection' }] });
   });
 
-  it('parses every prepared engine script and retains the long-press Sheet readiness contract', () => {
+  it('parses every prepared engine script and checks the model-only picker', () => {
     for (const steps of Object.values(newSessionUIScenarios)) {
       const result = ts.transpileModule(steps.join('\n'), { reportDiagnostics: true, compilerOptions: { target: ts.ScriptTarget.ES2022 } });
       expect(result.diagnostics).toEqual([]);
     }
-    const steps = newSessionUIScenarios.modelAgentVariant;
-    const index = steps.indexOf('await app.longPress("id:new-session-agent");');
-    expect(index).toBeGreaterThan(0);
-    expect(steps[index + 1]).toBe('await app.waitFor("id:new-session-selection-search");');
+    const steps = newSessionUIScenarios.modelVariant;
+    expect(steps.join('\n')).not.toContain('id:model-agent-');
     expect(steps.join('\n')).toContain('model-favorites >> id:model-effort-fixture-gpt-model-high');
   });
 

@@ -28,16 +28,14 @@ describe('Native Settings Host preference contract', () => {
     expect(settingsPreferenceReadbackMatches({ mobileKeyboardMode: 'resize-content' }, {})).toBe(false);
     expect(settingsPreferenceReadbackMatches({ followUpBehavior: 'queue' }, {})).toBe(false);
   });
-  it('theme ACK readback requires every submitted identity field and a consistent active palette', () => {
-    const patch = { themeId: 'jetbrains-light', themeVariant: 'light', useSystemTheme: true, lightThemeId: 'jetbrains-light', darkThemeId: 'jetbrains-dark' };
+  it('theme ACK readback requires every submitted identity field across both palettes', () => {
+    const patch = { themeVariant: 'light', useSystemTheme: true, lightThemeId: 'jetbrains-light', darkThemeId: 'jetbrains-dark' };
     expect(settingsPreferenceReadbackMatches(patch, JSON.parse(JSON.stringify(patch)))).toBe(true);
     for (const key of Object.keys(patch)) {
       const snapshot: Row = { ...patch }; delete snapshot[key];
       expect(settingsPreferenceReadbackMatches(patch, snapshot), key).toBe(false);
     }
-    expect(settingsPreferenceReadbackMatches(patch, { ...patch, themeId: 'jetbrains-dark' })).toBe(false);
-    const inconsistent = { ...patch, themeId: 'jetbrains-dark' };
-    expect(settingsPreferenceReadbackMatches(inconsistent, inconsistent)).toBe(false);
+    expect(settingsPreferenceReadbackMatches(patch, { ...patch, lightThemeId: 'jetbrains-dark' })).toBe(false);
   });
   it.each(['sessionGoalEnabled', 'showAssistantTps', 'collapsibleThinkingBlocks'] as const)('declares the real root appearance consumer for %s and round-trips both values', async key => {
     expect(settingsPreferenceFields.find(field => field.key === key)).toMatchObject({ consumer: 'appearance', initial: true });

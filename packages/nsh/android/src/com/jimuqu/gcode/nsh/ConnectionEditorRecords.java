@@ -23,8 +23,7 @@ public final class ConnectionEditorRecords {
     public String selected;
     /** Native-only cleanup receipts; never exposed as JS mutation authority. */
     public final List<ConnectionEditorRetirement> pending = new ArrayList<>();
-    /** Null for a legacy record set that has not been migrated yet. */
-    public List<ConnectionEditorPartition> partitions;
+    public List<ConnectionEditorPartition> partitions = new ArrayList<>();
 
     public interface Persist { void persist(byte[] data) throws Exception; }
 
@@ -35,7 +34,7 @@ public final class ConnectionEditorRecords {
         for (ConnectionEditorConnection connection : connections) next.connections.add(connection.copy());
         next.selected = selected;
         next.pending.addAll(pending);
-        next.partitions = partitions == null ? null : new ArrayList<>(partitions);
+        next.partitions = new ArrayList<>(partitions);
         return next;
     }
 
@@ -48,7 +47,7 @@ public final class ConnectionEditorRecords {
     public ConnectionEditorConnection connection(String id, String version) throws ConnectionEditorFailure {
         for (ConnectionEditorConnection value : connections) {
             if (!value.id.equals(id)) continue;
-            if (version != null && !version.equals(value.editorVersion == null ? "legacy" : value.editorVersion)) {
+            if (version != null && !version.equals(value.editorVersion)) {
                 throw new ConnectionEditorFailure(ConnectionEditorFailure.STALE);
             }
             return value;
@@ -201,12 +200,15 @@ public final class ConnectionEditorRecords {
     }
 
     public void validateTransportPartitions() throws ConnectionEditorFailure {
-        if (partitions == null) {
-            for (ConnectionEditorConnection connection : connections) {
-                if (connection.transportID != null) throw new ConnectionEditorFailure(ConnectionEditorFailure.INVALID);
+        Set<String> connectionIDs = new LinkedHashSet<>();
+        for (ConnectionEditorConnection connection : connections) {
+            if (!connectionIDs.add(connection.id) || connection.editorVersion == null
+                    || connection.editorVersion.trim().isEmpty() || "legacy".equals(connection.editorVersion)) {
+                throw new ConnectionEditorFailure(ConnectionEditorFailure.INVALID);
             }
-            return;
+            ConnectionEditorRetirement.validate(connection.id, connection.authorizationID);
         }
+        if (selected != null && !connectionIDs.contains(selected)) throw new ConnectionEditorFailure(ConnectionEditorFailure.INVALID);
         if (partitions.size() > TRANSPORT_PARTITION_LIMIT) throw new ConnectionEditorFailure(ConnectionEditorFailure.INVALID);
         Set<ConnectionEditorTransport> transports = new LinkedHashSet<>();
         Set<String> ids = new LinkedHashSet<>();
@@ -229,9 +231,7 @@ public final class ConnectionEditorRecords {
 
     private void assignTransportPartitions(ConnectionEditorRecords previous) throws ConnectionEditorFailure {
         previous.validateTransportPartitions();
-        List<ConnectionEditorPartition> staged = previous.partitions == null
-            ? new ArrayList<>()
-            : new ArrayList<>(previous.partitions);
+        List<ConnectionEditorPartition> staged = new ArrayList<>(previous.partitions);
         for (ConnectionEditorConnection connection : connections) {
             ConnectionEditorTransport transport = ConnectionEditorTransport.from(connection.url, connection.relay);
             String id = null;
@@ -269,11 +269,9 @@ public final class ConnectionEditorRecords {
         List<Object> retirements = new ArrayList<>();
         for (ConnectionEditorRetirement retirement : pending) retirements.add(retirement.encode());
         value.put("pendingAuthorizationRetirements", retirements);
-        if (partitions != null) {
-            List<Object> entriesPartitions = new ArrayList<>();
-            for (ConnectionEditorPartition partition : partitions) entriesPartitions.add(partition.encode());
-            value.put("transportPartitions", entriesPartitions);
-        }
+        List<Object> entriesPartitions = new ArrayList<>();
+        for (ConnectionEditorPartition partition : partitions) entriesPartitions.add(partition.encode());
+        value.put("transportPartitions", entriesPartitions);
         return value;
     }
 
@@ -297,17 +295,11 @@ public final class ConnectionEditorRecords {
         Object selected = fields.get("selected");
         if (selected != null && !(selected instanceof String)) throw new ConnectionEditorFailure(ConnectionEditorFailure.INVALID);
         records.selected = (String) selected;
-        if (fields.containsKey("pendingAuthorizationRetirements")) {
-            List<Object> pending = RuntimeBridgeJson.array(fields.get("pendingAuthorizationRetirements"));
-            if (pending == null) throw new ConnectionEditorFailure(ConnectionEditorFailure.INVALID);
-            for (Object entry : pending) records.pending.add(ConnectionEditorRetirement.decode(entry));
-        }
-        if (fields.containsKey("transportPartitions")) {
-            List<Object> partitions = RuntimeBridgeJson.array(fields.get("transportPartitions"));
-            if (partitions == null) throw new ConnectionEditorFailure(ConnectionEditorFailure.INVALID);
-            records.partitions = new ArrayList<>();
-            for (Object entry : partitions) records.partitions.add(ConnectionEditorPartition.decode(entry));
-        }
+        List<Object> pending = RuntimeBridgeJson.array(fields.get("pendingAuthorizationRetirements"));
+        List<Object> partitions = RuntimeBridgeJson.array(fields.get("transportPartitions"));
+        if (pending == null || partitions == null) throw new ConnectionEditorFailure(ConnectionEditorFailure.INVALID);
+        for (Object entry : pending) records.pending.add(ConnectionEditorRetirement.decode(entry));
+        for (Object entry : partitions) records.partitions.add(ConnectionEditorPartition.decode(entry));
         records.validateRetirements();
         records.validateTransportPartitions();
         return records;

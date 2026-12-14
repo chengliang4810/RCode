@@ -88,8 +88,6 @@ pub struct Page {
 
 #[derive(Serialize, Deserialize)]
 struct Cached {
-    #[serde(default)]
-    explicit_agent: bool,
     charges: Vec<crate::usage::Charge>,
     #[serde(default)]
     invalid_usage: bool,
@@ -258,10 +256,7 @@ impl Repository {
         let db = Database::open(&database)?;
         let mut cache = HashMap::new();
         for row in db.exec("SELECT value FROM summaries")? {
-            if let Ok(mut cached) = serde_json::from_slice::<Cached>(&row) {
-                if !cached.explicit_agent && cached.summary.agent == "build" {
-                    cached.summary.agent.clear();
-                }
+            if let Ok(cached) = serde_json::from_slice::<Cached>(&row) {
                 if cached.summary.archived != cached.summary.archived_at.is_some() {
                     continue;
                 }
@@ -618,7 +613,6 @@ pub(super) fn message_text(message: &Value) -> std::borrow::Cow<'_, str> {
 #[derive(Default, Copy, Clone)]
 struct BranchState {
     model: usize,
-    agent: usize,
     title: usize,
     matched: bool,
 }
@@ -643,7 +637,6 @@ fn inspect(
     let mut invalid_usage = false;
     let mut states = HashMap::<String, BranchState>::new();
     let mut selections = vec![Value::Null];
-    let mut agents = vec![String::new()];
     let mut titles = vec![String::new()];
     let mut branch = BranchState::default();
     for (&i, path) in &parts.paths {
@@ -688,10 +681,6 @@ fn inspect(
                 summary.model.clone_from(&selections[previous.model]);
             }
             branch = previous;
-            if let Some(agent) = crate::native::agent_name(&entry.body) {
-                branch.agent = agents.len();
-                agents.push(agent.to_owned());
-            }
             if matches!(
                 entry.body,
                 Body::ModelChange { .. } | Body::ThinkingLevelChange { .. }
@@ -737,6 +726,7 @@ fn inspect(
                     if custom_type == "gcode.parent" && data["child"] == id =>
                 {
                     summary.parent_id = data["parent"].as_str().map(str::to_owned);
+                    summary.agent = data["agent"].as_str().unwrap_or_default().to_owned();
                 }
                 Body::Custom { custom_type, data } if custom_type == ARCHIVE => {
                     summary.archived_at = archive_time(&data, &summary.updated_at)?;
@@ -747,7 +737,6 @@ fn inspect(
         }
     }
     let mut summary = row.ok_or_else(|| invalid("missing session"))?;
-    summary.agent = agents.swap_remove(branch.agent);
     if summary.updated_at < summary.created_at {
         summary.updated_at.clone_from(&summary.created_at);
     }
@@ -756,7 +745,6 @@ fn inspect(
     }
     let matches = query.is_empty() || branch.matched || summary.name.to_lowercase().contains(query);
     let cached = Cached {
-        explicit_agent: !summary.agent.is_empty(),
         charges,
         invalid_usage,
         files,

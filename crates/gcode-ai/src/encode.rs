@@ -65,6 +65,23 @@ fn omit(text: &str, placeholder: &str) -> String {
     }
 }
 
+pub(crate) fn uses_thinking_budget(model: &str) -> bool {
+    matches!(
+        model,
+        "claude-opus-4-5"
+            | "claude-opus-4-5-20251101"
+            | "claude-sonnet-4-5"
+            | "claude-sonnet-4-5-20250929"
+            | "claude-haiku-4-5"
+            | "claude-haiku-4-5-20251001"
+    )
+}
+
+pub(crate) const THINKING_BUDGETS: [(&str, u32); 3] =
+    [("low", 2048), ("medium", 8192), ("high", 16384)];
+const MIN_ANSWER_TOKENS: u32 = 1024;
+pub(crate) const MIN_THINKING_OUTPUT: u32 = MIN_ANSWER_TOKENS + 1024;
+
 pub(crate) fn body(
     p: Protocol,
     r: &Request,
@@ -215,6 +232,17 @@ pub(crate) fn body(
             match effort {
                 None => {}
                 Some("none") => body["thinking"] = json!({"type":"disabled"}),
+                Some(level) if uses_thinking_budget(&r.model) => {
+                    let (_, requested) = THINKING_BUDGETS
+                        .iter()
+                        .find(|(name, _)| *name == level)
+                        .ok_or(Error::InvalidRequest)?;
+                    if r.max_output < MIN_THINKING_OUTPUT {
+                        return Err(Error::InvalidRequest);
+                    }
+                    let budget = (*requested).min(r.max_output - MIN_ANSWER_TOKENS);
+                    body["thinking"] = json!({"type":"enabled","budget_tokens":budget});
+                }
                 Some("minimal") => return Err(Error::InvalidRequest),
                 Some(e) => {
                     body["thinking"] = json!({"type":"adaptive"});

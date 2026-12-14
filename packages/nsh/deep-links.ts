@@ -12,7 +12,7 @@ export function parseNativeDeepLink(url: string) {
 
 export function nativePairingLink(url: string): string | undefined {
   if (parseNativeDeepLink(url)?.type !== 'connect') return undefined;
-  return url.replace(/^[^:]+:\/\/connect\/?\?/i, 'gcode://connect?');
+  return url.replace(/^gcode:\/\/connect\/?\?/i, 'gcode://connect?');
 }
 
 export function deepLinkSettingsPage(section?: string): SettingsPageID | undefined {

@@ -144,7 +144,6 @@ export function Chat(props: ChatPageProps) {
     followUpBehavior: () => nativeAppearance.current()?.followUpBehavior ?? null,
     beforeHistoryPresentationFlush: o => { if (scroll) scroll.footer.beforeHistoryPresentationFlush(o); else pendingPresentationFlush = o; },
     sessionSelection: headerSelection,
-    selectedAgent: () => text(headerSelection().agent) || undefined,
     pendingModelWrite: () => pendingModelWrite, onGoalError: () => showChatError('chat.goal.toast.actionFailed'),
     onQueueError: kind => {
       if (!operations.current()) return;
@@ -211,7 +210,7 @@ export function Chat(props: ChatPageProps) {
   const changesGenerationContext = () => { const c = selectedModelFrom(headerSelection()); return { ...(session ? { sessionID: props.target.id } : {}), preferredProviderID: c.providerID || undefined, preferredModelID: c.modelID || undefined }; };
   const turnHeader = (row: ReturnType<typeof projectHistoryRows>[number]) => {
     const sel = headerSelection(), { providerID: providerId, modelID: modelId } = selectedModelFrom(sel), chosen = { providerId, modelId };
-    return nativeTurnHeaderMessage(row, { active: row.isLastTurn && (chat.busy() || row.turn?.completionDisposition === 'active'), composer: chosen, session: chosen, agent: text(sel.agent) || undefined });
+    return nativeTurnHeaderMessage(row, { active: row.isLastTurn && (chat.busy() || row.turn?.completionDisposition === 'active'), composer: chosen, session: chosen });
   };
   const uncertainGoal = () => { const p = chat.pendingSend(); return !!(p?.uncertain && p.command?.name === 'goal'); };
   const goalEnabled = () => session && nativeAppearance.current()?.sessionGoalEnabled === true;
@@ -511,7 +510,7 @@ export function Chat(props: ChatPageProps) {
     } else if (link?.kind === 'external') void openUrl(link.href).catch(() => {});
   }
   let modelKeyboardOperation: ReturnType<typeof operations.operation> = null;
-  function setComposerSelectionPicker(value: 'model' | 'agent' | null) {
+  function setComposerSelectionPicker(value: 'model' | null) {
     if (value === overlays.modelPicker()) return;
     if (value) { modelKeyboardOperation = value === 'model' && pageUi.editorFocused() && keyboardFrame().height > 0 ? operations.operation() : null; Keyboard.dismiss(); }
     overlays.modelPicker.set(value);
@@ -752,7 +751,7 @@ export function Chat(props: ChatPageProps) {
               accessories={<><NativeConversationQuoteChips quotes={dispatch.displayedQuotes()} listRef={dispatch.bindComposerQuoteStrip} disabled={chat.sending()} onRemove={idx => { if (!chat.sending()) { const targetQuote = dispatch.displayedQuotes()[idx]; const realIdx = targetQuote !== undefined ? conversationQuotes().indexOf(targetQuote) : -1; if (realIdx >= 0) conversationQuotes.set(conversationQuotes().filter((_, p) => p !== realIdx)); } }} />{renderAttachmentStrip(liveChat)}</>}>
               <NativeGoalChip owner={chat.goal} enabled={goalEnabled()} />
               <NativeGoalObjectiveCounter armed={goalEnabled() && chat.goal.state().armed} length={chat.draft().length} />
-              <If when={session}><NativeComposerSelection target={props.target} active={chat.active()} open={overlays.modelPicker()} onOpenChange={setComposerSelectionPicker} onDismissing={restoreModelKeyboard} onClosed={restoreModelKeyboard} onOpenProviders={() => { if (liveChat()) nav.push({ kind: 'settings', route: { page: 'providers', directory: props.target.directory } }); }} onNotify={m => setPageUi('toast', m)} onModelWrite={p => { pendingModelWrite = p; }} onSelection={a => { headerSelection.set(a); if (liveChat()) botCreationContext.update(props.target.directory, selectedModelFrom(a), text(a.agent) || undefined); }} /></If>
+              <If when={session}><NativeComposerSelection target={props.target} active={chat.active()} open={overlays.modelPicker()} onOpenChange={setComposerSelectionPicker} onDismissing={restoreModelKeyboard} onClosed={restoreModelKeyboard} onOpenProviders={() => { if (liveChat()) nav.push({ kind: 'settings', route: { page: 'providers', directory: props.target.directory } }); }} onModelWrite={p => { pendingModelWrite = p; }} onSelection={a => { headerSelection.set(a); if (liveChat()) botCreationContext.update(props.target.directory, selectedModelFrom(a)); }} /></If>
               <NativeComposerSend filledWhenDisabled active={statusCurrent()} inFlight={chat.sending() && !dispatch.btwDraft()} optimistic={!!dispatch.sendDispatch() || !!chat.pendingInboxAdmission()} canAbort={chat.busy()} hasContent={hasComposerContent()} onStop={voice.stopReply} disabled={dispatch.sendDisabled()} onPress={dispatch.sendDraft} />
             </NativeSessionComposer>
             <If when={!!dispatch.referenceKeyboard.commandTrigger() && !!suggestionsAnchor()}>{renderSuggestionOverlay('composer-command-panel', <NativeCommandSuggestions scope={chat.referenceScope} keyboard={dispatch.referenceKeyboard} commands={chat.commands()} loadCommands={chat.loadCommands} context={dispatch.commandContext()} maxHeight={suggestionMaxHeight()} />)}</If>

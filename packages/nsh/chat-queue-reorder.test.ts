@@ -143,6 +143,10 @@ describe('planInboxReorder & inboxRequeueBody', () => {
     expect(mixed?.reorderedAll.map(i => i.id)).toEqual(['st', 'b', 'a']);
     expect(mixed?.toMove.map(i => i.id)).toEqual(['a']);
 
+    const suspended = { ...c, suspended: true };
+    expect(planInboxReorder([a, suspended, b], 'a', 'c')).toBeNull();
+    expect(planInboxReorder([a, suspended, b], 'b', 'a')?.reorderedAll.map(i => i.id)).toEqual(['b', 'c', 'a']);
+
     // Invalid / no-op cases
     expect(planInboxReorder([a, b], 'a', 'a')).toBeNull();
     expect(planInboxReorder([a], 'a', 'b')).toBeNull();
@@ -151,7 +155,6 @@ describe('planInboxReorder & inboxRequeueBody', () => {
 
   it('losslessly converts files (uri, source.uri, inline base64), agents, skills, and metadata', () => {
     const body = inboxRequeueBody(queueRow('a', 'Check @explore [skill:review]', {
-      agent: 'review',
       files: [
         { uri: 'media:abc123', name: 'shot.png', mime: 'image/png', mention: { start: 0, end: 5, text: 'shot' } },
         { source: { type: 'uri', uri: 'file:///repo/a.ts' }, name: 'a.ts', description: 'source file' },
@@ -159,11 +162,10 @@ describe('planInboxReorder & inboxRequeueBody', () => {
       ],
       agents: [{ name: 'explore', mention: { start: 6, end: 14, text: '@explore' } }],
       skills: [{ id: 'review', name: 'Review', text: 'Full body', mention: { start: 15, end: 29, text: '[skill:review]' } }],
-      metadata: { agent: 'build', customFlag: true },
+      metadata: { customFlag: true },
     }));
     expect(body).toEqual({
       text: 'Check @explore [skill:review]',
-      agent: 'review',
       delivery: 'queue',
       files: [
         { uri: 'media:abc123', name: 'shot.png', mention: { start: 0, end: 5, text: 'shot' } },
@@ -172,7 +174,7 @@ describe('planInboxReorder & inboxRequeueBody', () => {
       ],
       agents: [{ name: 'explore', mention: { start: 6, end: 14, text: '@explore' } }],
       skills: [{ id: 'review', mention: { start: 15, end: 29, text: '[skill:review]' } }],
-      metadata: { agent: 'build', customFlag: true },
+      metadata: { customFlag: true },
     });
 
     expect(() => inboxRequeueBody(queueRow('bad', 'x', { files: [{ source: { type: 'inline' } }] }))).toThrow();

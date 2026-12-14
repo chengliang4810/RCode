@@ -117,7 +117,13 @@ fn merge(name: &str, old: Option<&Value>, patch: &Value) -> Result<Value> {
             "name" | "directory" => {}
             "scope" if val == "user" => {}
             "enabled" if val.is_boolean() => config[k] = val.clone(),
-            "oauth" if val == false || val.as_object().is_some_and(|o| o.is_empty()) => {}
+            "description" => {
+                let text = val
+                    .as_str()
+                    .filter(|text| text.len() <= 4096 && !text.contains('\0'))
+                    .ok_or_else(invalid)?;
+                config[k] = json!(text);
+            }
             "headers" | "environment" => {
                 let mut next = val.as_object().ok_or_else(invalid)?.clone();
                 for (key, v) in &mut next {

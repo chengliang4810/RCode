@@ -9,11 +9,7 @@ export interface ImportedMcpResult {
   readonly url: string;
   readonly environment: Array<{ key: string; value: string }>;
   readonly headers: Array<{ key: string; value: string }>;
-  readonly oauthEnabled: boolean;
-  readonly oauthClientId: string;
-  readonly oauthClientSecret: string;
-  readonly oauthScope: string;
-  readonly oauthRedirectUri: string;
+  readonly description?: string;
   readonly timeout: string;
   readonly enabled: boolean;
 }
@@ -38,26 +34,15 @@ function buildResult(
   name: string | undefined,
   type: 'local' | 'remote',
   raw: Record<string, unknown>,
-): ImportedMcpResult {
+): ImportedMcpOutcome {
+  if ((raw.oauth != null && raw.oauth !== false) || (raw.scope !== undefined && raw.scope !== 'user')) {
+    return buildError('Unsupported MCP configuration');
+  }
   const command: string[] = buildCommand(raw);
   const url = typeof raw.url === 'string' ? raw.url.trim() : '';
 
   const environment = buildEnv(raw, 'env', 'environment');
   const headers = buildEnv(raw, 'headers');
-
-  const oauthEnabled = buildOAuthEnabled(raw);
-  const oauthClientId = typeof raw.oauth === 'object' && raw.oauth !== null
-    ? String((raw.oauth as Record<string, unknown>).clientId ?? '').trim()
-    : '';
-  const oauthClientSecret = typeof raw.oauth === 'object' && raw.oauth !== null
-    ? String((raw.oauth as Record<string, unknown>).clientSecret ?? '').trim()
-    : '';
-  const oauthScope = typeof raw.oauth === 'object' && raw.oauth !== null
-    ? String((raw.oauth as Record<string, unknown>).scope ?? '').trim()
-    : '';
-  const oauthRedirectUri = typeof raw.oauth === 'object' && raw.oauth !== null
-    ? String((raw.oauth as Record<string, unknown>).redirectUri ?? '').trim()
-    : '';
 
   const timeout = buildTimeout(raw);
 
@@ -71,11 +56,7 @@ function buildResult(
     url,
     environment,
     headers,
-    oauthEnabled,
-    oauthClientId,
-    oauthClientSecret,
-    oauthScope,
-    oauthRedirectUri,
+    ...(typeof raw.description === 'string' ? { description: raw.description } : {}),
     timeout,
     enabled,
   };
@@ -121,22 +102,6 @@ function buildEnv(
     }
   }
   return [];
-}
-
-function buildOAuthEnabled(raw: Record<string, unknown>): boolean {
-  if (raw.oauth === false || raw.oauth === null || raw.oauth === undefined) {
-    return false;
-  }
-  if (!isRecord(raw.oauth)) {
-    return false;
-  }
-  const oauth = raw.oauth as Record<string, unknown>;
-  return !!(
-    (typeof oauth.clientId === 'string' && oauth.clientId.trim()) ||
-    (typeof oauth.clientSecret === 'string' && oauth.clientSecret.trim()) ||
-    (typeof oauth.scope === 'string' && oauth.scope.trim()) ||
-    (typeof oauth.redirectUri === 'string' && oauth.redirectUri.trim())
-  );
 }
 
 function buildTimeout(raw: Record<string, unknown>): string {
@@ -347,11 +312,7 @@ export function applyImportedMcpToDraft(
     url: result.type === 'remote' ? result.url : '',
     environment: result.environment,
     headers: result.type === 'remote' ? result.headers : [],
-    oauthEnabled: result.type === 'remote' ? result.oauthEnabled : false,
-    oauthClientId: result.type === 'remote' ? result.oauthClientId : '',
-    oauthClientSecret: result.type === 'remote' ? result.oauthClientSecret : '',
-    oauthScope: result.type === 'remote' ? result.oauthScope : '',
-    oauthRedirectUri: result.type === 'remote' ? result.oauthRedirectUri : '',
+    ...(result.description !== undefined ? { description: result.description } : {}),
     timeout: result.type === 'remote' ? result.timeout : '',
     enabled: result.enabled,
   };

@@ -212,14 +212,7 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
 
   async function selectTheme(variant: 'light' | 'dark', id: string) {
     if (!themeItems(variant).some(i => i.value === id)) return;
-    const mode = themeMode();
-    await patchConfig(
-      {
-        [variant === 'light' ? 'lightThemeId' : 'darkThemeId']: id,
-        ...(mode === variant ? { themeId: id, themeVariant: variant } : {}),
-      },
-      true,
-    );
+    await patchConfig({ [variant === 'light' ? 'lightThemeId' : 'darkThemeId']: id }, true);
   }
 
   async function changeThemeMode(next: 'system' | 'light' | 'dark') {

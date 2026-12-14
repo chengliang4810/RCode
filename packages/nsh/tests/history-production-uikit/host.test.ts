@@ -629,7 +629,7 @@ it('exposes immutable read-only layout profiles and preserves non-normal Git/his
 });
 it('admits only the fixed reference-105 startup seed, audits active profiles and gives explicit layout precedence', async () => {
   const reference = {
-    themeId: 'jetbrains-dark', themeVariant: 'dark', lightThemeId: 'nightowl-light', darkThemeId: 'jetbrains-dark', useSystemTheme: true,
+    themeVariant: 'dark', lightThemeId: 'nightowl-light', darkThemeId: 'jetbrains-dark', useSystemTheme: true,
     fontSize: 105, monoFont: 'system-mono', uiFont: 'system', chatRenderMode: 'sorted', diffLayoutPreference: 'dynamic',
   };
   for (const scenario of ['normal', 'terminal', 'partial', 'growth']) {
@@ -697,7 +697,7 @@ it('projects only the four fixed ui-parity density settings through real appeara
     expect(defaultSeed.snapshot.activeProfiles).not.toHaveProperty('density');
   }
   const combined = run([admit, request('/api/config/settings')], 'normal', 'side-by-side', 'reference-105', 'ui-parity', '200');
-  expect(combined.results[1].value.body).toMatchObject({ padding: 200, fontSize: 105, diffLayoutPreference: 'side-by-side', themeId: 'jetbrains-dark' });
+  expect(combined.results[1].value.body).toMatchObject({ padding: 200, fontSize: 105, diffLayoutPreference: 'side-by-side', darkThemeId: 'jetbrains-dark' });
   const plain = run([admit, request('/api/config/settings')], 'normal', undefined, undefined, 'ui-parity', '200');
   expect(plain.results[1].value.body).not.toHaveProperty('fontSize');
   expect(plain.results[1].value.body.padding).toBe(200);

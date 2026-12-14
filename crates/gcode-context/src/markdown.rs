@@ -90,12 +90,7 @@ pub fn read_markdown(path: &Path) -> io::Result<(BTreeMap<String, String>, Strin
         let key = key.trim();
         if !matches!(
             key,
-            "name"
-                | "description"
-                | "argument-hint"
-                | "disable-model-invocation"
-                | "model"
-                | "agent"
+            "name" | "description" | "argument-hint" | "disable-model-invocation" | "model"
         ) {
             continue;
         }

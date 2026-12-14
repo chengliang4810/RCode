@@ -38,7 +38,7 @@ describe('catalog persistence and stable scope', () => {
     expect(a1).not.toBe(otherHost);
   });
 
-  it('persists compact providers, agents, preferences and session selections and hydrates them into memory on cold start', async () => {
+  it('persists compact providers, preferences and session selections and hydrates them into memory on cold start', async () => {
     const firstPersistence = await import('./catalog-persistence');
     const scope = firstPersistence.stableCatalogScope({ id: 'host-1', authorizationID: 'auth-1' })!;
     const selectionKey = JSON.stringify([scope, '/repo', 'session-selection', 'ses-1']);
@@ -66,9 +66,8 @@ describe('catalog persistence and stable scope', () => {
         },
       },
     }]);
-    firstPersistence.persistCatalogAgents(scope, '/repo', [{ name: 'build', mode: 'primary', description: 'Build' }]);
     firstPersistence.persistCatalogPreferences(scope, { favoriteModels: [{ providerID: 'openai', modelID: 'gpt-5' }], apiKey: 'secret-dropped' });
-    firstPersistence.persistSessionSelection(scope, selectionKey, { id: 'ses-1', agent: 'build', model: { providerID: 'openai', id: 'gpt-5', variant: 'high' } });
+    firstPersistence.persistSessionSelection(scope, selectionKey, { id: 'ses-1', model: { providerID: 'openai', id: 'gpt-5', variant: 'high' } });
 
     await vi.advanceTimersByTimeAsync(200);
     expect(storageApi.setItem).toHaveBeenCalledTimes(1);
@@ -109,31 +108,31 @@ describe('catalog persistence and stable scope', () => {
         },
       },
     }]);
-    expect(coldCache.nativeCatalogCache.peek(JSON.stringify([scope, '/repo', 'agents']))).toEqual([{ name: 'build', mode: 'primary', description: 'Build' }]);
+    expect(coldCache.nativeCatalogCache.peek(JSON.stringify([scope, '/repo', 'agents']))).toBeUndefined();
     expect(coldCache.nativeCatalogCache.peek(JSON.stringify([scope, null, 'preferences']))).toEqual({ favoriteModels: [{ providerID: 'openai', modelID: 'gpt-5' }] });
-    expect(coldCache.nativeCatalogCache.peek(selectionKey)).toEqual({ id: 'ses-1', agent: 'build', model: { providerID: 'openai', id: 'gpt-5', variant: 'high' } });
+    expect(coldCache.nativeCatalogCache.peek(selectionKey)).toEqual({ id: 'ses-1', model: { providerID: 'openai', id: 'gpt-5', variant: 'high' } });
   });
 
   it('hydration never overwrites fresher in-memory catalog entries', async () => {
     const first = await import('./catalog-persistence');
     const scope = first.stableCatalogScope({ id: 'host-1', authorizationID: 'auth-1' })!;
-    first.persistCatalogPreferences(scope, { defaultAgent: 'stale-agent' });
+    first.persistCatalogPreferences(scope, { providerOrder: ['old'] });
     await vi.advanceTimersByTimeAsync(200);
 
     vi.resetModules();
     const { nativeCatalogCache } = await import('./catalog-cache');
     const persistence = await import('./catalog-persistence');
     const prefKey = JSON.stringify([scope, null, 'preferences']);
-    nativeCatalogCache.write(prefKey, { defaultAgent: 'fresh-agent' });
+    nativeCatalogCache.write(prefKey, { providerOrder: ['fresh'] });
 
     await persistence.hydratePersistedCatalog({ id: 'host-1', authorizationID: 'auth-1' });
-    expect(nativeCatalogCache.peek(prefKey)).toEqual({ defaultAgent: 'fresh-agent' });
+    expect(nativeCatalogCache.peek(prefKey)).toEqual({ providerOrder: ['fresh'] });
   });
 
   it('retirePersistedCatalogAuthorization removes persisted disk data for that authorization', async () => {
     const persistence = await import('./catalog-persistence');
     const scope = persistence.stableCatalogScope({ id: 'host-1', authorizationID: 'auth-1' })!;
-    persistence.persistCatalogAgents(scope, '/repo', [{ name: 'build', mode: 'primary' }]);
+    persistence.persistCatalogProviders(scope, '/repo', [{ id: 'p', models: [{ id: 'm' }] }]);
     await vi.advanceTimersByTimeAsync(200);
     expect(storage.size).toBe(1);
 

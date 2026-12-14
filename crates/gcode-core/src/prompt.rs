@@ -20,14 +20,13 @@ pub(super) enum Source<'a> {
 pub(super) struct Admission {
     pub session_selection: Selection,
     pub follow_up: Option<Selection>,
-    pub role: Option<super::roles::Role>,
     pub plan: Option<String>,
     pub id: String,
     pub goal: Option<Goal>,
     pub parts: Option<Value>,
 }
 
-fn receipt(sid: &str, id: &str, mode: Delivery, payload: &Value) -> Value {
+pub(super) fn receipt(sid: &str, id: &str, mode: Delivery, payload: &Value) -> Value {
     let delivery = match mode {
         Delivery::Steer => "steer",
         Delivery::FollowUp => "queue",
@@ -103,19 +102,6 @@ fn edit(
     method: &str,
     body: &Value,
 ) -> Result<Value> {
-    if action == "inbox" {
-        return Ok(Value::Array(
-            inbox
-                .pending()
-                .map(|(mode, item)| {
-                    if item.input.is_none() {
-                        return super::compact::receipt(sid, &item.id, *mode);
-                    }
-                    receipt(sid, &item.id, *mode, &item.payload)
-                })
-                .collect(),
-        ));
-    }
     let id = &action["inbox/".len()..];
     if method == "PATCH" && body["delivery"] != "steer" {
         return Err(Error::other("invalid delivery"));
@@ -159,39 +145,6 @@ impl Application {
         Ok((connection, model, effort))
     }
 
-    fn validate_session_agent(&self, sid: &str, query: &str, body: &Value) -> Result<()> {
-        let name = body["agent"]
-            .as_str()
-            .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "invalid agent name"))?;
-        let directory = if sid.is_empty() {
-            let params: std::collections::HashMap<_, _> =
-                url::form_urlencoded::parse(query.as_bytes()).collect();
-            body["location"]["directory"]
-                .as_str()
-                .or_else(|| {
-                    ["directory", "location[directory]"]
-                        .into_iter()
-                        .find_map(|key| {
-                            params
-                                .get(key)
-                                .map(|value| value.as_ref())
-                                .filter(|value| !value.is_empty())
-                        })
-                })
-                .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "missing directory"))?
-                .into()
-        } else {
-            if self.running(sid)?.is_some() {
-                return Err(Error::new(
-                    ErrorKind::WouldBlock,
-                    "finish the current turn before switching agents",
-                ));
-            }
-            self.sessions.snapshot(sid)?.header().cwd.clone()
-        };
-        self.resolve_role(&directory, name.trim()).map(|_| ())
-    }
-
     pub async fn prompt(
         self: &Arc<Self>,
         method: &str,
@@ -199,33 +152,7 @@ impl Application {
         body: &Value,
         emit: impl Fn(String, Event) + Send + Sync + 'static,
     ) -> Option<Result<Value>> {
-        let (path, query) = path.split_once('?').unwrap_or((path, ""));
-        if method == "POST" && !body["agent"].is_null() {
-            let route = path.strip_prefix("/api").unwrap_or(path);
-            if let Some(tail) = route
-                .strip_prefix("/session")
-                .or_else(|| route.strip_prefix("/gcode/sessions"))
-            {
-                let tail = tail.trim_matches('/');
-                let sid = if tail.is_empty() {
-                    Some("")
-                } else {
-                    tail.strip_suffix("/agent")
-                };
-                if let Some(sid) = sid {
-                    let app = self.clone();
-                    let (sid, query, body) = (sid.to_owned(), query.to_owned(), body.clone());
-                    return tokio::task::spawn_blocking(move || {
-                        app.validate_session_agent(&sid, &query, &body)
-                    })
-                    .await
-                    .map_err(Error::other)
-                    .and_then(|result| result)
-                    .err()
-                    .map(Err);
-                }
-            }
-        }
+        let path = path.split_once('?').map_or(path, |(path, _)| path);
         if let Some(sid) = path
             .strip_prefix("/api/sessions/")
             .and_then(|p| p.strip_suffix("/delivery"))
@@ -257,6 +184,13 @@ impl Application {
             }));
         }
         let (sid, action) = tail.split_once('/')?;
+        if method == "POST" && matches!(action, "prompt" | "command") && body.get("agent").is_some()
+        {
+            return Some(Err(Error::new(
+                ErrorKind::InvalidInput,
+                "agents can only be selected for delegated tasks",
+            )));
+        }
         match (method, action) {
             ("GET" | "PUT", "ponytail") => {
                 let app = self.clone();
@@ -297,9 +231,13 @@ impl Application {
                 Some(self.admit(Source::Coding, sid, &payload, None, emit).await)
             }
             ("POST", "interrupt") => Some(match body["runID"].as_str().filter(|v| !v.is_empty()) {
-                Some(run_id) => self.interrupt_prompt(sid, run_id).await,
+                Some(run_id) => {
+                    self.interrupt_prompt(sid, run_id, body.get("recoveryID"))
+                        .await
+                }
                 None => Err(Error::new(ErrorKind::InvalidInput, "missing run ID")),
             }),
+            ("POST", "ack-stopped-inbox") => Some(self.ack_stopped(sid, body, emit)),
             ("GET", "inbox") => Some(self.edit_inbox(sid, action, method, body)),
             ("PATCH" | "DELETE", a) if a.starts_with("inbox/") => {
                 let result = self.edit_inbox(sid, action, method, body);
@@ -375,7 +313,7 @@ impl Application {
             "pause" | "clear" => {
                 if current.as_ref().is_some_and(|g| g.status == Status::Active) {
                     let run_id = running.as_deref().ok_or(ErrorKind::WouldBlock)?;
-                    if self.interrupt_prompt(sid, run_id).await?["interrupted"] != true {
+                    if self.interrupt_prompt(sid, run_id, None).await?["interrupted"] != true {
                         return Err(ErrorKind::WouldBlock.into());
                     }
                 }
@@ -402,35 +340,36 @@ impl Application {
         Ok(Value::Null)
     }
 
-    async fn interrupt_prompt(&self, sid: &str, run_id: &str) -> Result<Value> {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let control = {
-            let mut active = lock(&self.active)?;
-            if let Some(run) = active.get_mut(sid).filter(|r| r.run_id == run_id) {
-                run.stopped.push(tx);
-                run.control.clone()
-            } else if let Some(child) = active
-                .values_mut()
-                .find_map(|run| run.children.get_mut(sid))
-                .filter(|r| r.run_id == run_id)
-            {
-                child.stopped.push(tx);
-                child.control.clone()
-            } else {
-                return Ok(json!({"interrupted":false}));
-            }
-        };
-        control.stop();
-        rx.await.map_err(Error::other)?;
-        Ok(json!({"interrupted":true}))
-    }
-
     fn edit_inbox(&self, sid: &str, action: &str, method: &str, body: &Value) -> Result<Value> {
         let active = lock(&self.active)?;
-        if let Some(run) = active.get(sid).filter(|r| r.control.initial_id.is_some()) {
+        let run = active.get(sid).filter(|r| r.control.initial_id.is_some());
+        if method == "GET" {
+            let mut entries = lock(&self.drafts)?
+                .get(sid)
+                .map(|d| d.entries())
+                .unwrap_or_default();
+            if let Some(run) = run {
+                let queue = lock(&run.control.inbox)?;
+                entries.extend(queue.pending.pending().map(|(mode, item)| {
+                    if item.input.is_none() {
+                        return super::compact::receipt(sid, &item.id, *mode);
+                    }
+                    receipt(sid, &item.id, *mode, &item.payload)
+                }));
+            }
+            return Ok(Value::Array(entries));
+        }
+        let id = &action["inbox/".len()..];
+        if method == "DELETE" {
+            if let Some(drafts) = lock(&self.drafts)?.get_mut(sid) {
+                if drafts.discard(id)? {
+                    return Ok(json!(true));
+                }
+            }
+        }
+        if let Some(run) = run {
             let mut queue = lock(&run.control.inbox)?;
             if method == "PATCH" {
-                let id = &action["inbox/".len()..];
                 if let Some(input) = queue
                     .pending
                     .pending()
@@ -442,12 +381,7 @@ impl Application {
             }
             return edit(sid, &mut queue.pending, action, method, body);
         }
-        let mut drafts = lock(&self.drafts)?;
-        match drafts.get_mut(sid) {
-            Some(inbox) => edit(sid, inbox, action, method, body),
-            None if method == "GET" => Ok(json!([])),
-            None => Err(Error::new(ErrorKind::NotFound, "prompt unavailable")),
-        }
+        Err(Error::new(ErrorKind::NotFound, "prompt unavailable"))
     }
 
     pub(super) async fn selected_model(
@@ -501,6 +435,18 @@ impl Application {
             Source::Coding => (&self.sessions, true),
             Source::Assistant(repository) => (repository, false),
         };
+        let required = match body.get("requireRunning") {
+            None | Some(Value::Bool(false)) => None,
+            Some(Value::Bool(true)) => Some(self.running(sid)?.ok_or_else(|| {
+                Error::new(ErrorKind::WouldBlock, "no active turn to queue input")
+            })?),
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "invalid requireRunning",
+                ))
+            }
+        };
         let plan = body["text"]
             .as_str()
             .map(str::trim)
@@ -512,7 +458,7 @@ impl Application {
             || body["text"].as_str().is_some_and(|s| {
                 s.starts_with("[command:") || (s.starts_with('/') && !s.starts_with("/plan"))
             });
-        let (message, selected, agent) = if resource
+        let (message, selected) = if resource
             || body
                 .get("files")
                 .and_then(Value::as_array)
@@ -527,46 +473,39 @@ impl Application {
             };
             tokio::task::spawn_blocking(move || {
                 if let Some(dir) = cwd {
-                    let (text, model, agent) = app.expand_resources_with_selection(
+                    let (text, model) = app.expand_resources_with_selection(
                         &dir,
                         &owned,
                         owned["text"].as_str().unwrap_or_default(),
                     )?;
                     owned["text"] = json!(text);
-                    return input(&owned).map(|message| (message, model, agent));
+                    return input(&owned).map(|message| (message, model));
                 }
-                input(&owned).map(|message| (message, None, None))
+                input(&owned).map(|message| (message, None))
             })
             .await??
         } else {
-            (input(body)?, None, None)
+            (input(body)?, None)
         };
-        let requested = match &body["agent"] {
-            Value::Null => None,
-            Value::String(name) if name.is_empty() || !name.trim().is_empty() => Some(name.trim()),
-            _ => return Err(Error::new(ErrorKind::InvalidInput, "invalid agent name")),
-        };
-        let requested = agent.as_deref().or(requested).filter(|_| coding);
         let mut payload = body.clone();
         if let Some(obj) = payload.as_object_mut() {
             obj.remove("id");
             obj.remove("delivery");
+            obj.remove("requireRunning");
             if coding {
                 obj.remove("contactParts");
             }
         }
         let result = receipt(sid, id, mode, &payload);
-        if let Some(control) = self.running(sid)? {
+        let control = match required {
+            Some(pinned) => Some(pinned),
+            None => self.running(sid)?,
+        };
+        if let Some(control) = control {
             if control.is_child() {
                 return Err(Error::new(
                     ErrorKind::WouldBlock,
                     "child session is running",
-                ));
-            }
-            if requested.is_some_and(|name| name != control.agent) {
-                return Err(Error::new(
-                    ErrorKind::WouldBlock,
-                    "finish the current turn before switching agents",
                 ));
             }
             if plan.is_some() || selected.is_some() {
@@ -577,13 +516,14 @@ impl Application {
             }
             let mut queue = lock(&control.inbox)?;
             if control.stopped() || !queue.accepting {
-                return Err(Error::other("session busy"));
+                return Err(Error::new(ErrorKind::WouldBlock, "session busy"));
             }
             let accepts_images = match mode {
                 Delivery::Steer => queue.current_images,
                 Delivery::FollowUp => queue.follow_up_images,
             };
             gcode_coding_agent::validate_images(&message, accepts_images)?;
+            self.check_retired(sid, id)?;
             if queue.seen.insert(id.to_owned()) {
                 queue.pending.enqueue(
                     Pending {
@@ -605,6 +545,7 @@ impl Application {
             return Ok(result);
         }
         let mut session = repository.resume(sid)?;
+        self.check_retired(sid, id)?;
         if let Some(entry) = session.entries().iter().find(|entry| entry.id == id) {
             if matches!(&entry.body,Body::Message{message} if message["role"]=="user") {
                 return Ok(result);
@@ -632,38 +573,12 @@ impl Application {
             );
             return Ok(result);
         }
-        let role = if coding {
-            let directory = session.header().cwd.clone();
-            let name = requested
-                .unwrap_or_else(|| session.selected_agent())
-                .to_owned();
-            let app = self.clone();
-            let from_template = agent.is_some();
-            let role = tokio::task::spawn_blocking(move || {
-                app.resolve_prompt_role(&directory, &name, from_template)
-            })
-            .await?
-            .map_err(|error| {
-                if agent.is_some() && error.kind() == ErrorKind::NotFound {
-                    Error::new(ErrorKind::InvalidInput, "unknown command agent")
-                } else {
-                    error
-                }
-            })?;
-            Some(role)
-        } else {
-            None
-        };
         let session_selection = self.session_model(&session).await?;
-        let persistent = match role.as_ref().and_then(|r| r.model.as_deref()) {
-            Some(model) => self.selected_model(model, "invalid agent model").await?,
-            None => session_selection.clone(),
-        };
         let target = match selected.filter(|_| coding) {
             Some(model) => self.selected_model(&model, "invalid command model").await?,
-            None => persistent.clone(),
+            None => session_selection.clone(),
         };
-        let follow_up = (target != persistent).then_some(persistent);
+        let follow_up = (target != session_selection).then(|| session_selection.clone());
         let (connection, model, effort) = target;
         let submission = Submission {
             session,
@@ -685,7 +600,6 @@ impl Application {
                     Some(Admission {
                         session_selection,
                         follow_up,
-                        role,
                         plan,
                         id,
                         goal,

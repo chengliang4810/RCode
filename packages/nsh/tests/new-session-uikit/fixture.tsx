@@ -49,8 +49,8 @@ function Fixture() {
   return <If when={ready()} else={<View class="p-5"><If when={!!fixtureError()} else={<Text>Loading synthetic connection snapshot</Text>}><Text testID="new-session-uikit-fixture-error" class="text-destructive">{fixtureError()}</Text></If></View>}><NavStack state={nav} class="flex-1">{route => {
     if (route.kind === 'audit') return <Audit />;
     if (route.kind === 'draft') return <NativeNewSessionPage project={route.project} projects={projects} active={nav.routes().at(-1) === route}
-      onSelection={(directory, selection, agent) => {
-        void native('fixture.newSession.capture', { directory, ...(selection ? { selection } : {}), ...(agent ? { agent } : {}) }).catch(failure => fixtureError.set(String(failure)));
+      onSelection={(directory, selection) => {
+        void native('fixture.newSession.capture', { directory, ...(selection ? { selection } : {}) }).catch(failure => fixtureError.set(String(failure)));
       }}
       onOpenChat={() => { throw new Error('Session handoff is disabled in this fixture'); }} />;
     return <NavPage title="New Session UIKit QA" headerBackTitle="" class="flex-1 bg-background"><View class="flex-1 p-5 gap-4">

@@ -15,6 +15,7 @@ pub mod schedule_api;
 pub mod session_layout;
 pub mod settings;
 pub mod skills;
+mod stopped_inbox;
 pub mod transfer;
 pub mod usage;
 pub mod worktrees;
@@ -63,12 +64,13 @@ pub struct Application {
     models: tokio::sync::RwLock<ModelStore>,
     scheduler: Mutex<Scheduler>,
     active: Mutex<HashMap<String, Active>>,
-    drafts: Mutex<HashMap<String, Inbox<gcode_coding_agent::Pending>>>,
+    drafts: Mutex<HashMap<String, stopped_inbox::Drafts>>,
     wake: Notify,
 }
 
 struct Active {
     goal_boot: Option<String>,
+    recovery: Option<stopped_inbox::Claim>,
     run_id: String,
     control: Arc<Control>,
     children: HashMap<String, ActiveChild>,
@@ -115,16 +117,17 @@ impl Drop for Lease<'_> {
             return;
         };
         queue.accepting = false;
-        while queue
+        if queue
             .pending
-            .withdraw(|item| item.input.is_none())
-            .is_some()
-        {}
-        if queue.pending.pending().next().is_some() {
+            .pending()
+            .any(|(_, item)| item.input.is_some())
+        {
             if let Ok(mut drafts) = self.app.drafts.lock() {
-                drafts.insert(
-                    self.id.clone(),
-                    std::mem::replace(&mut queue.pending, Inbox::new(Delivery::Steer)),
+                drafts.entry(self.id.clone()).or_default().retain(
+                    &self.id,
+                    run.run_id,
+                    run.recovery,
+                    &queue.pending,
                 );
             }
         }
@@ -260,28 +263,8 @@ impl Application {
         let mut session_selection = initial
             .as_ref()
             .map(|input| input.session_selection.clone());
-        let mut role = None;
-        if let Some(job) = dispatch {
-            let scheduled =
-                self.resolve_role(&s.session.header().cwd, s.session.selected_agent())?;
-            if matches!(job.task.session, SessionPolicy::Continue(_)) {
-                session_selection = Some(self.session_model(&s.session).await?);
-            }
-            if let Some(model) = scheduled
-                .model
-                .as_deref()
-                .filter(|_| !self.scheduled_model_explicit(job))
-            {
-                session_selection.get_or_insert_with(|| {
-                    (s.connection.clone(), s.model.clone(), s.effort.clone())
-                });
-                let (connection, model, effort) =
-                    self.selected_model(model, "invalid agent model").await?;
-                s.connection = connection;
-                s.model = model;
-                s.effort = s.effort.or(effort);
-            }
-            role = Some(scheduled);
+        if dispatch.is_some_and(|job| matches!(job.task.session, SessionPolicy::Continue(_))) {
+            session_selection = Some(self.session_model(&s.session).await?);
         }
         let settings = self.models.read().await;
         let (client, model) = settings
@@ -345,16 +328,13 @@ impl Application {
         self.configure_prompts(&mut control, first)?;
         if let Some(input) = initial {
             control.initial_id = Some(input.id);
-            control.allow_goal_creation = input.role.is_some() && dispatch.is_none();
+            control.allow_goal_creation = input.parts.is_none() && dispatch.is_none();
             control.initial_goal = input.goal;
             control.contact_parts = input.parts;
-            role = input.role;
         }
-        if let Some(role) = &role {
-            control.agent = role.name.clone();
-            control.step_limit = role.steps;
-            control.role_prompt = role.system.clone();
-            control.set_child_roles(role.children.clone(), roles::child);
+        match self.child_roles(&s.session.header().cwd) {
+            Ok(roles) => control.set_child_roles(roles, roles::child),
+            Err(error) => emit(Event::HookError(format!("Subagent configuration: {error}"))),
         }
         control.set_child_context(self.home.clone(), true);
         let control = Arc::new(control);
@@ -372,18 +352,13 @@ impl Application {
                     .seen
                     .extend(s.session.entries().iter().map(|e| e.id.clone()));
                 queue.seen.insert(input_id.clone());
-                if let Some(mut previous) = lock(&self.drafts)?.remove(&id) {
-                    previous.withdraw(|item| item.id == *input_id);
-                    queue
-                        .seen
-                        .extend(previous.pending().map(|(_, item)| item.id.clone()));
-                    queue.pending = previous;
-                }
+                self.check_retired(&id, input_id)?;
             }
             active.insert(
                 id.clone(),
                 Active {
                     goal_boot: None,
+                    recovery: None,
                     run_id,
                     control: control.clone(),
                     children: HashMap::new(),
@@ -417,9 +392,6 @@ impl Application {
                 "confirm" | "确认执行" => progress.confirm_plan().map_err(Error::other)?,
                 _ => progress.begin_plan(),
             }
-        }
-        if let Some(role) = role {
-            s.session.set_agent(&role.name)?;
         }
         let (changed, effort_changed) = {
             let branch = s.session.branch();

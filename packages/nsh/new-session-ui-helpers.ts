@@ -1,6 +1,4 @@
-import { isPrimaryMode, resolveAgentModelSelection } from './shared/components/chat/mobileControlsUtils';
 import { BUILTIN_STARTERS, DEFAULT_GLOBAL_STARTERS, getBuiltInStarter, normalizeStarterLabel, sanitizeStarterRefs, starterKey, type DraftStarterRef } from './shared/lib/draftStarters';
-import { parseModelIdentifier } from './shared/lib/modelIdentifier';
 import { createProjectIdFromPath } from './shared/lib/projectId';
 import { rawModelVariants } from './chat-models-helpers';
 import { list, record, text, type Row } from './model';
@@ -52,7 +50,7 @@ export const starterTranslation = (id: string, activeID: string, overID: string 
 export function projectStarterLocation(home: string, projectPath: string) {
   const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, ''), root = norm(projectPath), directory = `${norm(home)}/.config/gcode/projects`;
   if (!home.trim() || !root) throw new Error('new-session-invalid-project-scope');
-  return { directory, path: `${directory}/${createProjectIdFromPath(root)}.json`, legacy: `${root}/.gcode/gcode.json`, root };
+  return { directory, path: `${directory}/${createProjectIdFromPath(root)}.json`, root };
 }
 export function projectStarterConfig(raw: unknown): Row {
   if (typeof raw !== 'string') throw new Error('new-session-invalid-project-config');
@@ -63,58 +61,19 @@ export function projectStarterConfig(raw: unknown): Row {
 }
 const providerModels = (p: Row) => (Array.isArray(p.models) ? list(p.models) : Object.values(record(p.models)).map(record));
 
-export function agentDraftSelection(selection: NativeNewSessionSelection, agent: string, agents: Row[], providers: Row[], dropChangedVariant = false): NativeNewSessionSelection {
-  const primary = agents.filter(selectableAgent).map(projectDraftAgent);
-  const next = resolveAgentModelSelection({ providerID: selection.model?.providerID ?? '', modelID: selection.model?.id ?? '', agent: selection.agent ?? null }, agent,
-    primary.map(row => ({ name: text(row.name), model: { providerID: text(record(row.model).providerID), modelID: text(record(row.model).modelID) } })),
-    providers.map(p => ({ id: text(p.id), models: providerModels(p).map(m => ({ id: text(m.id) })) })));
-  const changed = next.providerID !== selection.model?.providerID || next.modelID !== selection.model?.id;
-  const pin = findDraftAgent(primary, agent);
-  const variant = pin && text(record(pin.model).providerID) === next.providerID && text(record(pin.model).modelID) === next.modelID ? text(pin.variant) : '';
-  return { agent, ...(next.providerID && next.modelID ? { model: { providerID: next.providerID, id: next.modelID, ...(variant ? { variant } : !dropChangedVariant || !changed ? (selection.model?.variant !== undefined ? { variant: selection.model.variant } : {}) : {}) } } : {}) };
-}
-
-/** Wire agent rows carry `id` (machine key the server expects) and `name` (display label). Like Web's
- *  `projectAgent`, make `name` the selection/send key and keep the label as `displayName`. */
-export const projectDraftAgent = (row: Row): Row => {
-  const id = text(row.id) || text(row.name);
-  const pin = parseModelIdentifier(row.model);
-  return {
-    ...row, id, name: id, displayName: text(row.displayName) || text(row.name) || id,
-    ...(pin ? { model: { providerID: pin.providerId, modelID: pin.modelId }, variant: pin.variant ?? row.variant } : {}),
-  };
-};
-export const selectableAgent = (row: Row) => !!text(row.name) && row.disabled !== true && row.hidden !== true
-  && record(row.options).hidden !== true && isPrimaryMode(typeof row.mode === 'string' ? row.mode : undefined);
-export const draftAgentLabel = (row: Row) => { const label = text(row.displayName) || text(row.name); return label.charAt(0).toUpperCase() + label.slice(1); };
-/** Exact key, then id, then display label (legacy persisted selections stored the label). */
-export const findDraftAgent = (agents: Row[], key: string | undefined): Row | undefined =>
-  !key ? undefined : agents.find(r => text(r.name) === key) ?? agents.find(r => text(r.id) === key) ?? agents.find(r => text(r.displayName) === key);
-
-export function defaultDraftSelection(agents: Row[], providers: Row[], settings: Row, runtimeDefaults: { defaultAgent?: string } = {}, last?: NativeNewSessionSelection['model']): NativeNewSessionSelection {
-  const primary = agents.filter(selectableAgent).map(projectDraftAgent), named = (n: string) => findDraftAgent(primary, n);
-  const agent = named(text(settings.defaultAgent)) ?? named(text(runtimeDefaults.defaultAgent));
-  const available = (providerID: string, id: string, variant?: string) => {
-    if (!providerID || !id) return;
-    const provider = providers.find(p => p.id === providerID);
-    const entry = provider && providerModels(provider).find(m => m.id === id);
-    if (!entry) return;
-    return { providerID, id, ...(variant && rawModelVariants(entry.variants).includes(variant) ? { variant } : {}) };
-  };
-  const pinned = record(agent?.model);
-  const first = providers.find(p => providerModels(p).length > 0);
-  const model = (last && available(last.providerID, last.id, last.variant))
-    ?? available(text(pinned.providerID), text(pinned.modelID), text(agent?.variant))
-    ?? (first ? { providerID: text(first.id), id: text(providerModels(first)[0].id) } : undefined);
-  return { ...(agent ? { agent: text(agent.name) } : {}), ...(model ? { model } : {}) };
-}
-
-/** Button release after a long press must never also cycle. Ports keep this testable without NSH. */
-export function createAgentPress(port: { enabled: () => boolean; cycle: () => void; open: () => void; schedule: (work: () => void) => unknown; cancelTimer: (timer: unknown) => void }) {
-  let timer: unknown, suppressed = false;
-  const up = () => { if (timer !== undefined) port.cancelTimer(timer); timer = undefined; };
-  return {
-    down() { up(); suppressed = false; if (port.enabled()) timer = port.schedule(() => { timer = undefined; if (port.enabled()) { suppressed = true; port.open(); } }); },
-    up, press() { up(); if (!suppressed && port.enabled()) port.cycle(); suppressed = true; }, cancel() { up(); suppressed = true; },
-  };
+export function defaultDraftSelection(providers: Row[], last?: NativeNewSessionSelection['model']): NativeNewSessionSelection {
+  if (last) {
+    const provider = providers.find(p => p.id === last.providerID);
+    const entry = provider && providerModels(provider).find(model => model.id === last.id);
+    if (entry) {
+      const { providerID, id, variant } = last;
+      return { model: { providerID, id, ...(variant && rawModelVariants(entry.variants).includes(variant) ? { variant } : {}) } };
+    }
+  }
+  for (const provider of providers) {
+    const providerID = text(provider.id);
+    const id = text(providerModels(provider).find(model => text(model.id))?.id);
+    if (providerID && id) return { model: { providerID, id } };
+  }
+  return {};
 }

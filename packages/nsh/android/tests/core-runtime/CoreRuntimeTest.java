@@ -156,18 +156,29 @@ public final class CoreRuntimeTest {
         records.selected = "c1";
         records.connections.add(new ConnectionEditorConnection("c1", "Primary", "https://a.example", "token-a", 100,
             null, "v1", "auth1", null));
-        records = records.commit(records, null, data -> persisted[0] = data);
+        records = new ConnectionEditorRecords().commit(records, null, data -> persisted[0] = data);
         check("records persisted", persisted[0] != null);
         check("records partition assigned", records.connections.get(0).transportID != null);
         String partition = records.connections.get(0).transportID;
         final ConnectionEditorRecords primary = records;
 
-        // Legacy records without partitions migrate on the next commit.
-        ConnectionEditorRecords legacy = ConnectionEditorRecords.decode(
-            "{\"connections\":[{\"id\":\"c1\",\"label\":\"Primary\",\"url\":\"https://a.example\",\"token\":\"token-a\",\"lastUsedAt\":100,\"editorVersion\":\"v1\",\"authorizationID\":\"auth1\"}],\"selected\":\"c1\"}".getBytes(StandardCharsets.UTF_8));
-        check("legacy partitions null", legacy.partitions == null);
-        legacy = legacy.commit(legacy, null, data -> { });
-        check("legacy migrated", legacy.connections.get(0).transportID != null);
+        ConnectionEditorRecords restored = ConnectionEditorRecords.decode(persisted[0]);
+        check("cold restore keeps authorization", "auth1".equals(restored.selectedConnection().authorizationID));
+        check("cold restore keeps partition", partition.equals(restored.selectedConnection().transportID));
+        for (String field : List.of("transportPartitions", "pendingAuthorizationRetirements")) {
+            Map<String, Object> bad = primary.encode();
+            bad.remove(field);
+            fails("missing " + field, () -> ConnectionEditorRecords.decode(RuntimeBridgeJson.stringify(bad).getBytes(StandardCharsets.UTF_8)));
+        }
+        for (String field : List.of("transportID", "editorVersion", "authorizationID")) {
+            Map<String, Object> bad = primary.encode();
+            Map<String, Object> entry = primary.selectedConnection().encode();
+            bad.put("connections", List.of(entry));
+            entry.remove(field);
+            fails("missing " + field, () -> ConnectionEditorRecords.decode(RuntimeBridgeJson.stringify(bad).getBytes(StandardCharsets.UTF_8)));
+            entry.put(field, "legacy");
+            fails("invalid " + field, () -> ConnectionEditorRecords.decode(RuntimeBridgeJson.stringify(bad).getBytes(StandardCharsets.UTF_8)));
+        }
 
         // A rename keeps the transport partition and the authorization identity.
         ConnectionEditorInput rename = ConnectionEditorInput.parse(mapOf("id", "c1", "version", "v1", "label", "Renamed"), true);

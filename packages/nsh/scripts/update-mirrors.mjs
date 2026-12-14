@@ -43,8 +43,14 @@ export function updateMirrorPatches(edit) {
     patch(`download_with_retry(&target, RetryPolicy::DEFAULT, ${arg}, progress, |_| Ok(()))?`,
       `download_release(&target, signed, ${arg}, progress, |_| Ok(()))?`);
   }
-  patch('download_with_retry(\n                &target,\n                RetryPolicy::DEFAULT,\n                &AbortSignal::default(),',
-    'download_release(\n                &target,\n                pending.signed,\n                &AbortSignal::default(),');
+  const packageVerification = `
+                |received, total| tx.send((received, total)).is_ok(),
+                |file| {
+                    pending
+                        .host
+                        .verify_package(`;
+  patch('download_with_retry(\n                &target,\n                RetryPolicy::DEFAULT,\n                &AbortSignal::default(),' + packageVerification,
+    'download_release(\n                &target,\n                pending.signed,\n                &AbortSignal::default(),' + packageVerification);
 
   edit(engine, '/// How long an update download may go without any network event before',
     releaseNetwork + '\n/// How long an update download may go without any network event before');

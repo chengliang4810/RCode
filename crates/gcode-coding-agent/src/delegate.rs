@@ -49,6 +49,7 @@ pub struct ChildRole {
     pub system: String,
     pub model: Option<String>,
     pub steps: Option<u64>,
+    pub tools: Option<Vec<String>>,
 }
 
 type RoleResolver = fn(&Path, &Path, &str) -> Result<ChildRole>;
@@ -532,6 +533,7 @@ pub async fn execute(
             if let Some((name, role)) = roles.remove(id) {
                 control.agent = name;
                 control.step_limit = role.steps;
+                control.role_tools = role.tools;
                 control.role_prompt = role.system;
             }
             children.insert(id.clone(), Arc::new(control));
@@ -585,10 +587,7 @@ pub async fn execute(
             let model = selections.get(&id).copied();
             let session =
                 Session::create(&directory, &child.profile.directory).and_then(|mut session| {
-                    session.set_parent(&parent_id)?;
-                    if !control.agent.is_empty() {
-                        session.set_agent(&control.agent)?;
-                    }
+                    session.set_parent(&parent_id, &control.agent)?;
                     if ponytail.is_some() {
                         crate::ponytail::set(&mut session, ponytail)?;
                     }

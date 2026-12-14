@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { nativeCollectionDraft } from './settings-collections-core';
+import { readSettingsCollection, settingsMutation, type SettingsRequest } from './settings-protocol';
 import { createHost } from './tests/settings-collections-host.js';
 import { prepareCollectionsFixture } from './tests/settings-collections-fixture-config.mjs';
 
@@ -14,6 +16,25 @@ function admittedHost(host = createHost()) {
     return host.call(name, name === 'runtime.request' ? { ...input, expectedHost } : input);
   } };
 }
+
+test('scoped catalog recognizes built-in subagents and keeps project overrides editable', async () => {
+  const host = admittedHost();
+  const send: SettingsRequest = async (path, method = 'GET', body) => {
+    const response = await host.call('runtime.request', { path, method, ...(body === undefined ? {} : { body }) });
+    expect(response.status).toBe(200);
+    return response.body;
+  };
+  const rows = await readSettingsCollection(send, 'agents', '/fixture/project');
+  const scout = rows.find(row => row.name === 'scout')!;
+  expect(scout).toMatchObject({ builtin: true, scope: 'builtin' });
+  expect(rows.find(row => row.name === 'review')).toMatchObject({ scope: 'project' });
+  const { editor, config } = await nativeCollectionDraft(send, 'agents', scout, '/fixture/project');
+  expect(editor).toMatchObject({ scope: 'builtin', prompt: 'Read the project' });
+  expect(editor).not.toHaveProperty('mode');
+  expect(config).toEqual({ prompt: 'Read the project', description: 'Explore' });
+  expect(() => settingsMutation('agents', 'scout', editor, false)).toThrow('read-only');
+  expect(host.call('collections.fixture.audit', {}).agentWrites).toBe(0);
+});
 
 test('isolated fixture audit rejects every unintended import/cancel write or connection', () => {
   const host = admittedHost();

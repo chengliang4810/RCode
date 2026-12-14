@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const nshVersion = '0.9.0';
-export const nshRevision = '7183348247db189fdea6a0bf491f6b78f6a63c58';
+export const nshRevision = '92fa3fc5a4a84a35628ce58df08c3e9a13d6f16b';
 const nshExecutableName = process.platform === 'win32' ? 'nsh.exe' : 'nsh';
 export const defaultBundledNshBin = path.join(packageRoot, `.nsh/toolchain/nightly-${nshRevision.slice(0, 7)}/bin/${nshExecutableName}`);
 

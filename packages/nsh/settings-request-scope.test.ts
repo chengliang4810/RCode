@@ -12,11 +12,13 @@ import * as collections from './settings-collections-core';
 import * as collectionOperations from './settings-collection-operations';
 import * as collectionJSONC from './settings-collection-jsonc';
 import * as settingsSearch from './settings-search-core';
+import * as commands from './prompt-commands';
+import * as magicState from './settings-magic-state';
+import * as magicDefaults from './settings-magic-defaults';
 import * as defaults from './settings-defaults-core';
 import * as models from './chat-models-helpers';
 import * as retention from './settings-retention-controller';
 import * as runtimeScope from './runtime-scope';
-import * as integrationForm from './settings-integration-form';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const flush = async () => { for (let index = 0; index < 100; index++) await Promise.resolve(); };
@@ -66,7 +68,6 @@ function productionPages() {
     './native-sheet': { NativeSheet: 'NativeSheet' },
     './confirm-dialog': { showNativeConfirm: vi.fn(async () => ({ action: 'confirm' })) },
     './settings-defaults-core': defaults, './chat-models-helpers': models,
-    './settings-integration-form': integrationForm, './settings-integration-fields': { SettingsIntegrationFields: 'SettingsIntegrationFields' },
     './settings-target': { SettingsTarget: 'SettingsTarget' },
     './settings-retention-controller': retention,
     './settings-retention-scheduler': { createRetentionScheduler: () => { throw new Error('Unexpected scheduler'); } },
@@ -138,6 +139,11 @@ function productionPages() {
   modules['./kit'] = loadKit(modules);
   const controls = evaluate<typeof import('./settings-controls')>('settings-controls.tsx');
   modules['./settings-controls'] = controls;
+  modules['./prompt-commands'] = commands;
+  modules['./settings-magic-state'] = magicState;
+  modules['./settings-magic-defaults'] = magicDefaults;
+  modules['./settings-system-command'] = evaluate('settings-system-command.tsx');
+  modules['./settings-magic-prompts'] = evaluate('settings-magic-prompts.tsx');
   const expanded = new Set<Node>();
   const expand = () => {
     for (let index = 0; index < nodes.length; index++) {
@@ -181,7 +187,7 @@ function productionPages() {
 
 describe('Settings constructor-captured request migration', () => {
   it('owned production pages compile and cannot import an unbound runtime sender', () => {
-    for (const filename of ['settings-controls.tsx', 'settings-archive.tsx', 'settings-collections.tsx', 'settings-defaults.tsx', 'settings-git.tsx', 'settings-integration.tsx', 'settings-magic-prompts.tsx', 'settings-mcp-live.tsx', 'settings-preferences.tsx', 'settings-projects.tsx', 'settings-providers.tsx', 'settings-skill-files.tsx', 'settings-retention.tsx']) {
+    for (const filename of ['settings-controls.tsx', 'settings-archive.tsx', 'settings-collections.tsx', 'settings-defaults.tsx', 'settings-git.tsx', 'settings-magic-prompts.tsx', 'settings-mcp-live.tsx', 'settings-preferences.tsx', 'settings-projects.tsx', 'settings-providers.tsx', 'settings-skill-files.tsx', 'settings-retention.tsx']) {
       const source = readFileSync(path.join(root, filename), 'utf8');
       const syntax = ts.createSourceFile(filename, source, ts.ScriptTarget.ES2023, true, ts.ScriptKind.TSX);
       const runtimeImports = syntax.statements.filter(ts.isImportDeclaration).filter(node => ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === './runtime');
@@ -289,26 +295,6 @@ describe('Settings constructor-captured request migration', () => {
       ['GET', '/api/session/archived?directory=%2Fsession%2Fown-directory'],
     ]);
     expect(back).toHaveBeenCalledTimes(1);
-    expect(page.captureHostOperation).toHaveBeenCalledTimes(2);
-    page.dispose();
-  });
-
-  it('integration key ACK clears the secret before a failed readback and cannot replay the write', async () => {
-    const page = productionPages();
-    let written = false;
-    page.respond(async call => {
-      if (call.method === 'POST') { written = true; return {}; }
-      if (written) throw new Error('Synthetic metadata refresh failure');
-      return { data: { methods: [{ id: 'key', type: 'key' }] } };
-    });
-    const saved = vi.fn();
-    page.evaluate<typeof import('./settings-integration')>('settings-integration.tsx').SettingsIntegration({ integrationID: 'example', directory: '/actual/worktree', onSaved: saved });
-    await flush();
-    page.input('integration-api-key')('synthetic-secret');
-    const save = page.button('settings.providers.page.actions.saveKey');
-    save(); await flush(); save(); await flush();
-    expect(page.calls.filter(call => call.method !== 'GET')).toEqual([{ scope: page.scope(), path: '/api/integration/example/connect/key?location%5Bdirectory%5D=%2Factual%2Fworktree', method: 'POST', body: { key: 'synthetic-secret', answer: {} } }]);
-    expect(saved).toHaveBeenCalledTimes(1);
     expect(page.captureHostOperation).toHaveBeenCalledTimes(2);
     page.dispose();
   });

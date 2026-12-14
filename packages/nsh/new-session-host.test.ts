@@ -79,7 +79,7 @@ describe('new-session fake Host without browser URL globals', () => {
     const host = isolatedHost('new-session-host.js');
     expect(read(host, '/api/config/catalog/providers?directory=%2Ffixture%2Fproject').body).toMatchObject({ providers: [{ models: { 'gpt-model': { variants: { low: {}, high: {} } } } }] });
     expect(read(host, '/api/config/settings').body).toMatchObject({ favoriteModels: [{ providerID: 'fixture', modelID: 'gpt-model', variant: 'high' }] });
-    expect(read(host, '/api/agent?location%5Bdirectory%5D=%2Ffixture%2Fproject').body).toMatchObject({ data: [{ name: 'build' }, { name: 'plan' }, { name: 'explore' }] });
+    expect(read(host, '/api/agent?location%5Bdirectory%5D=%2Ffixture%2Fproject').body).toMatchObject({ data: [{ name: 'explore' }] });
   });
 
   it('loses creation only once and preserves the exact target for recovery/configuration/admission', () => {
@@ -91,8 +91,7 @@ describe('new-session fake Host without browser URL globals', () => {
     expect(read(host, `${target}/message${scope}&limit=1`).body).toEqual({ data: [] });
     expect(read(host, `${target}/inbox${scope}`).body).toEqual([]);
     host.call('runtime.request', { path: `${target}/model${scope}`, method: 'POST', expectedHost: scopeFor(host), body: { model: { providerID: 'fixture', id: 'gpt-model', variant: 'high' } } });
-    host.call('runtime.request', { path: `${target}/agent${scope}`, method: 'POST', expectedHost: scopeFor(host), body: { agent: 'plan' } });
-    expect(read(host, `${target}${scope}`).body).toMatchObject({ data: { agent: 'plan', model: { providerID: 'fixture', id: 'gpt-model', variant: 'high' } } });
+    expect(read(host, `${target}${scope}`).body).toMatchObject({ data: { model: { providerID: 'fixture', id: 'gpt-model', variant: 'high' } } });
     host.call('runtime.request', { path: `${target}/prompt${scope}`, method: 'POST', expectedHost: scopeFor(host), body: { id: 'stable-input', text: 'Captured draft', delivery: 'steer' } });
     expect(read(host, `${target}/inbox${scope}`).body).toMatchObject([{ id: 'stable-input' }]);
     expect(read(host, '/__fixture/new-session/stats').body).toMatchObject({ creates: 1, prompts: [{ id: 'stable-input' }] });

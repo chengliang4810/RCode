@@ -12,11 +12,15 @@ public final class ConnectionEditorRetirement {
     public final String authorizationID;
 
     public ConnectionEditorRetirement(String connectionID, String authorizationID) throws ConnectionEditorFailure {
+        validate(connectionID, authorizationID);
+        this.connectionID = connectionID;
+        this.authorizationID = authorizationID;
+    }
+
+    static void validate(String connectionID, String authorizationID) throws ConnectionEditorFailure {
         if (!identifier(connectionID) || !identifier(authorizationID) || "legacy".equals(authorizationID)) {
             throw new ConnectionEditorFailure(INVALID);
         }
-        this.connectionID = connectionID;
-        this.authorizationID = authorizationID;
     }
 
     private static boolean identifier(String value) {

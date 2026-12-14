@@ -42,6 +42,7 @@ beforeEach(() => {
   handle = path => {
     if (path.startsWith('/api/rpc/')) return { output: initialGoal };
     if (path.includes('/message?')) return { data: [] };
+    if (path.includes('/todo?')) return [];
     if (path === '/api/session/active') return {};
     if (/^\/api\/session\/[^/?]+\?/.test(path)) return { id: decodeURIComponent(path.split('/')[3].split('?')[0]) };
     if (path.includes('/inbox?') || path.includes('/form?') || path.includes('/permission/request?') || path.startsWith('/api/command?')) return [];
@@ -236,22 +237,36 @@ describe('production follow-up delivery snapshots', () => {
     emit('session.execution.started', { sessionID: 's' }); chat.setDraftText('Follow up');
     expect(await chat.send()).toBe(true); expect(prompts()[0].body.delivery).toBe('steer');
   });
-  it.each(['queue', 'steer'] as const)('busy Mod+Enter with %s preference queues then steers the same item', async preference => {
-    const { chat } = await chatOwner(false, { followUpBehavior: () => preference });
-    const normal = handle; let admittedID = '';
-    handle = (path, method, body) => {
-      if (path.includes('/prompt?')) { admittedID = (body as { id: string }).id; return { id: admittedID, sessionID: 's', delivery: 'queue' }; }
-      if (method === 'GET' && path.includes('/inbox?')) return admittedID ? [{ id: admittedID, sessionID: 's', delivery: 'queue' }] : [];
-      return normal(path, method, body);
-    };
+  it.each(['queue', 'steer'] as const)('busy Mod+Enter with %s preference sends a single steering request', async preference => {
+    const { chat } = await chatOwner(false, { followUpBehavior: () => preference }); acceptPrompts();
     emit('session.execution.started', { sessionID: 's' }); chat.setDraftText('Steer me');
-    expect(await chat.send({ steerAfterAdmit: true })).toBe(true); await flush();
-    expect(prompts()[0].body.delivery).toBe('queue');
-    expect(requests().filter(input => input.method === 'PATCH')).toEqual([expect.objectContaining({ path: expect.stringContaining(`/inbox/${admittedID}`), body: { delivery: 'steer' } })]);
+    expect(await chat.send({ delivery: 'steer' })).toBe(true); await flush();
+    expect(prompts().map(input => input.body.delivery)).toEqual(['steer']);
+    expect(requests().filter(input => input.method === 'PATCH')).toHaveLength(0);
+  });
+  it('explicit follow-up overrides steering for one busy submission', async () => {
+    const { chat } = await chatOwner(false, { followUpBehavior: () => 'steer' }); acceptPrompts();
+    emit('session.execution.started', { sessionID: 's' }); chat.setDraftText('Later');
+    expect(await chat.send({ delivery: 'queue' })).toBe(true);
+    expect(prompts().map(input => input.body.delivery)).toEqual(['queue']);
+    expect(prompts()[0].body.requireRunning).toBe(true);
+  });
+  it('does not turn explicit queue into a fresh prompt if the active run ends during preparation', async () => {
+    const { chat } = await chatOwner(); acceptPrompts();
+    chat.setDraftText('keep me');
+    expect(await chat.send({ delivery: 'queue' })).toBe(false);
+    emit('session.execution.started', { sessionID: 's' });
+    expect(await chat.send({ delivery: 'queue', prepare: async input => {
+      emit('session.execution.interrupted', { sessionID: 's', reason: 'user' });
+      return { text: input.text };
+    } })).toBe(false);
+    expect(prompts()).toHaveLength(0);
+    expect(chat.pendingSend()).toBeNull();
+    expect(chat.draft()).toBe('keep me');
   });
   it('idle Mod+Enter stays a direct submit', async () => {
     const { chat } = await chatOwner(false, { followUpBehavior: () => 'queue' }); acceptPrompts(); chat.setDraftText('Start');
-    expect(await chat.send({ steerAfterAdmit: true })).toBe(true); await flush();
+    expect(await chat.send({ delivery: 'steer' })).toBe(true); await flush();
     expect(prompts()[0].body.delivery).toBe('steer'); expect(requests().some(input => input.method === 'PATCH')).toBe(false);
   });
   it('idle submission is steer without reading a busy-only preference', async () => {
@@ -275,13 +290,15 @@ describe('production follow-up delivery snapshots', () => {
   it.each(['queue', 'steer'] as const)('unknown %s keeps delivery, stable ID and compiled resources through preference changes, retry and restart', async delivery => {
     let preference = delivery;
     const followUpBehavior = vi.fn(() => preference);
-    const { chat } = await chatOwner(false, { followUpBehavior }); const normal = handle;
+    const model = { providerID: 'test', id: 'original', variant: 'high' };
+    const { chat } = await chatOwner(false, { followUpBehavior, sessionSelection: () => ({ model }) }); const normal = handle;
     handle = (path, method, body) => { if (path.includes('/prompt?')) throw new Error('lost ack'); return normal(path, method, body); };
     emit('session.execution.started', { sessionID: 's' }); chat.setDraftText('Captured input');
     const compiled = { text: 'Compiled original', files: [{ uri: 'file:///repo/original.ts', name: 'original.ts' }], agents: [{ name: 'reviewer' }], skills: [{ id: 'verify' }], metadata: { source: 'fixture' } };
     expect(await chat.send({ prepare: async () => compiled })).toBe(false);
     const pending = chat.pendingSend()!, originalBody = prompts()[0].body;
-    expect(pending).toMatchObject({ delivery, uncertain: true, compiled });
+    expect(pending).toMatchObject({ delivery, uncertain: true, compiled, sendModel: { ...model, sentAt: expect.any(Number) } });
+    expect(harness.storage.has('nsh:last-used-model')).toBe(false);
     expect(JSON.parse(harness.storage.get(chat.referenceScope.draft)!).pendingSend).toMatchObject({ id: pending.id, delivery, compiled });
     preference = delivery === 'queue' ? 'steer' : 'queue'; emit('session.status', { sessionID: 's', status: 'idle' });
     chat.setDraftText('New unrelated draft');
@@ -290,12 +307,14 @@ describe('production follow-up delivery snapshots', () => {
     expect(prompts()[1].body).toEqual(originalBody); expect(followUpBehavior).toHaveBeenCalledTimes(1); expect(prepare).not.toHaveBeenCalled();
     await chat.flushDraft(); vi.resetModules();
     const state = await import('./state'); await state.loadConnections();
-    const restoredGetter = vi.fn(() => preference), restored = state.createChat(scope, { followUpBehavior: restoredGetter });
+    const restoredGetter = vi.fn(() => preference), restored = state.createChat(scope, { followUpBehavior: restoredGetter, sessionSelection: () => ({ model: { ...model, id: 'other' } }) });
     await restored.draftReady; await flush(); emit('session.execution.started', { sessionID: 's' });
-    expect(restored.pendingSend()).toMatchObject({ id: pending.id, delivery, uncertain: true, compiled });
+    expect(restored.pendingSend()).toMatchObject({ id: pending.id, delivery, uncertain: true, compiled, sendModel: pending.sendModel });
     handle = (path, method, body) => path.includes('/prompt?') ? { id: (body as { id: string }).id, sessionID: 's' }
       : path.includes(`/message/${pending.id}?`) ? (() => { throw Object.assign(new Error('not found'), { status: 404 }); })() : normal(path, method, body);
     expect(await restored.retrySend({ prepare })).toBe(true);
+    await flush();
+    expect(JSON.parse(harness.storage.get('nsh:last-used-model')!)).toEqual(pending.sendModel);
     expect(prompts()[2].body).toEqual(originalBody); expect(restoredGetter).not.toHaveBeenCalled(); expect(prepare).not.toHaveBeenCalled();
     expect(restored.draft()).toBe('New unrelated draft'); expect(restored.pendingSend()).toBeNull();
   });
@@ -365,6 +384,32 @@ describe('production follow-up delivery snapshots', () => {
 });
 
 describe('production state Goal owner', () => {
+  it('keeps an edit separate from goal commands and unrelated drafts while awaiting acknowledgement', async () => {
+    const { chat } = await chatOwner(true);
+    const normal = handle, gate = deferred<unknown>();
+    handle = (path, method, body) => path.includes('/command?') ? gate.promise : normal(path, method, body);
+    chat.setDraftText('/goal pause');
+    const edit = chat.goal.controller.edit(initialGoal, ' clear ');
+    await flush();
+    expect(commands().at(-1)?.body).toEqual({ name: 'goal', text: '', edit: {
+      id: initialGoal.id, boot: initialGoal.boot, previous: initialGoal.objective, objective: 'clear',
+    } });
+    expect(await chat.send()).toBe(false);
+    expect(chat.pendingSend()).toBeNull();
+    expect(await chat.goal.controller.toggle()).toBe('blocked');
+    expect(commands()).toHaveLength(1);
+    gate.resolve(undefined);
+    expect(await edit).toBe('acknowledged');
+    expect(chat.draft()).toBe('/goal pause');
+    expect(harness.storage.has('nsh:last-used-model')).toBe(false);
+  });
+  it('does not edit a read-only child session goal', async () => {
+    const normal = handle;
+    handle = (path, method, body) => /^\/api\/session\/s\?/.test(path) ? { id: 's', parentID: 'parent' } : normal(path, method, body);
+    const { chat } = await chatOwner(true, { deviceChatPreferences: () => ({ allowPromptingSubagentSessions: false, persistChatDraft: true }) });
+    expect(await chat.goal.controller.edit(initialGoal, 'Updated objective')).toBe('blocked');
+    expect(commands()).toHaveLength(0);
+  });
   it('provides the exact UI owner without a second store, and no Goal reads on input, busy or safety poll', async () => {
     const { chat } = await chatOwner(); expect(reads()).toHaveLength(0);
     const stop = chat.goal.observe(); await flush();
@@ -588,6 +633,45 @@ it('reports adopted live content only after replay and only for the displayed se
 });
 
 describe('production state Tasks authority and hot-path isolation', () => {
+  it('coalesces tool calls into one progress read during a plan without polling for text deltas', async () => {
+    const normal = handle, step = { id: 'steps-1', content: 'Check', status: 'pending', priority: 'medium' };
+    let progressReads = 0;
+    handle = (path, method, body) => path.includes('/todo?') ? (++progressReads, [{ ...step }]) : normal(path, method, body);
+    const { chat } = await chatOwner();
+    emit('server.connected'); await vi.advanceTimersByTimeAsync(200);
+    const before = progressReads, body = { sessionID: 's', assistantMessageID: 'run' };
+    for (let i = 0; i < 50; i++) emit('session.text.delta', { ...body, ordinal: 0, delta: 'x' });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(progressReads).toBe(before);
+    step.status = 'completed';
+    for (const id of ['one', 'two']) emit('session.tool.called', { ...body, id, name: 'read', input: {} });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(progressReads).toBe(before + 1);
+    expect(chat.tasks()).toEqual([step]);
+  });
+  it('reads plan steps on reopen and terminal refresh, preserving newer progress across failures and late reads', async () => {
+    const normal = handle, first = { id: 'steps-1', content: 'Inspect', status: 'pending', priority: 'medium' };
+    let response: unknown = [{ ...first, id: 'todos-1', content: 'Internal' }, first];
+    handle = (path, method, body) => path.startsWith('/api/session/s/todo?') ? response : normal(path, method, body);
+    const { chat } = await chatOwner();
+    expect(chat.tasks()).toEqual([first]);
+    const late = deferred<unknown>();
+    response = late.promise;
+    await chat.load(false, ['messages']); await flush();
+    const completed = { ...first, status: 'completed' };
+    response = [completed];
+    emit('server.connected'); emit('session.idle', { sessionID: 's' });
+    await vi.advanceTimersByTimeAsync(200); await flush();
+    expect(chat.tasks()).toEqual([completed]);
+    late.resolve([]); await flush();
+    expect(chat.tasks()).toEqual([completed]);
+    response = null;
+    await chat.load(false, ['messages']); await flush();
+    expect(chat.tasks()).toEqual([completed]);
+    response = [];
+    await chat.load(false, ['messages']); await flush();
+    expect(chat.tasks()).toEqual([]);
+  });
   const tool = (content: string, id = 'write') => ({ type: 'tool', id, name: 'todowrite', state: { status: 'completed', input: JSON.stringify({ todos: [{ content, status: 'in_progress', priority: 'medium' }] }) } });
   async function measuredTasks() {
     const module = await import('./chat-tasks-model');

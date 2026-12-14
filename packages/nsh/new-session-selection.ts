@@ -1,16 +1,14 @@
 import { unique } from 'radashi';
 
 import { createNativeCatalogCache, nativeCatalogCache } from './catalog-cache';
-import { persistCatalogAgents, persistCatalogRuntimeDefaults, persistCatalogPreferences, persistCatalogProviders } from './catalog-persistence';
+import { persistCatalogPreferences, persistCatalogProviders } from './catalog-persistence';
 import { modelCost, modelHasReasoning, modelHasToolCall, modelReleased, normalizeModelModalities, pickerPreferences, preferenceUpdate, rawModelVariants, type ModelRef } from './chat-models-helpers';
 import { t } from './i18n';
 import { createStore } from './kit/store';
 import { list, record, text, unwrap, type Row } from './model';
-import { projectDraftAgent, selectableAgent } from './new-session-ui-helpers';
 import { query, type request } from './runtime';
 
 type Providers = { providers: Row[]; partial: boolean; complete: boolean };
-export const agentCatalogPath = (directory: string) => directory ? `/api/agent?location%5Bdirectory%5D=${encodeURIComponent(directory)}` : '/api/agent';
 const catalogKey = (scope: string | undefined, directory: string, domain: string) => JSON.stringify([scope ?? null, domain === 'preferences' ? null : directory, domain]);
 
 function sameJsonValue(a: unknown, b: unknown): boolean {
@@ -109,17 +107,16 @@ export function rememberNewSessionProviders(directory: string, scope: string | u
 export function createNewSessionCatalog(directory: string, current: () => boolean, send: typeof request, scope?: string) {
   const cache = scope ? nativeCatalogCache : createNativeCatalogCache();
   const key = (domain: string) => catalogKey(scope, directory, domain);
-  const seed = cache.peek<Providers>(key('providers')), saved = cache.peek<Row>(key('preferences')), agentSeed = cache.peek<Row[]>(key('agents'));
+  const seed = cache.peek<Providers>(key('providers')), saved = cache.peek<Row>(key('preferences'));
   const populated = (rows: Row[]) => rows.some(provider => Object.keys(record(provider.models)).length > 0);
-  const pickPreferences = (value: Row): Row => Object.fromEntries(['favoriteModels', 'recentModels', 'hiddenModels', 'providerOrder', 'defaultAgent'].filter(k => value[k] !== undefined).map(k => [k, value[k]]));
+  const pickPreferences = (value: Row): Row => Object.fromEntries(['favoriteModels', 'recentModels', 'hiddenModels', 'providerOrder'].filter(k => value[k] !== undefined).map(k => [k, value[k]]));
   const [state, setState] = createStore({
-    providers: (seed?.providers ?? []) as Row[], agents: (agentSeed ?? []) as Row[], preferences: (saved ?? {}) as Row,
-    providersReady: !!seed && (seed.complete || populated(seed.providers)), preferencesReady: !!saved, agentsReady: !!agentSeed,
-    runtimeDefaults: (cache.peek<{ defaultAgent?: string }>(key('runtimeDefaults')) ?? {}),
+    providers: (seed?.providers ?? []) as Row[], preferences: (saved ?? {}) as Row,
+    providersReady: !!seed && (seed.complete || populated(seed.providers)), preferencesReady: !!saved,
     busy: false, refreshing: false, error: '', partial: seed?.partial ?? false, resolved: false,
   });
   let alive = true, serial = 0;
-  const ready = (mode: 'model' | 'agent' | 'preferences') => mode === 'model' ? state.providersReady() && state.preferencesReady() : mode === 'preferences' ? state.preferencesReady() : state.agentsReady();
+  const ready = (mode: 'model' | 'preferences') => mode === 'model' ? state.providersReady() && state.preferencesReady() : state.preferencesReady();
 
   function syncFromCache() {
     if (!alive) return;
@@ -128,10 +125,6 @@ export function createNewSessionCatalog(directory: string, current: () => boolea
     if (nextSeed && (nextSeed.complete || populated(nextSeed.providers))) Object.assign(patch, { providers: nextSeed.providers, partial: nextSeed.partial, providersReady: true });
     const nextSaved = !state.preferencesReady() ? cache.peek<Row>(key('preferences')) : undefined;
     if (nextSaved) Object.assign(patch, { preferences: nextSaved, preferencesReady: true });
-    const nextAgents = !state.agentsReady() ? cache.peek<Row[]>(key('agents')) : undefined;
-    if (nextAgents) Object.assign(patch, { agents: nextAgents, agentsReady: true });
-    const nextRuntimeDefaults = !state.runtimeDefaults().defaultAgent ? cache.peek<{ defaultAgent?: string }>(key('runtimeDefaults')) : undefined;
-    if (nextRuntimeDefaults) patch.runtimeDefaults = nextRuntimeDefaults;
     if (Object.keys(patch).length) setState(patch);
   }
   function setPreferences(value: Row) {
@@ -152,7 +145,7 @@ export function createNewSessionCatalog(directory: string, current: () => boolea
     if (response.ok === false || response.success === false) throw new Error(t('assistants.composer.selectionSaveFailed'));
     setPreferences({ ...latest, ...patch });
   }
-  async function load(mode: 'model' | 'agent' | 'preferences') {
+  async function load(mode: 'model' | 'preferences') {
     if (!alive || !current()) return;
     syncFromCache();
     const ticket = ++serial, valid = () => alive && ticket === serial && current(), isReady = ready(mode), failures: string[] = [];
@@ -174,19 +167,7 @@ export function createNewSessionCatalog(directory: string, current: () => boolea
       if (Object.keys(patch).length) setState(patch);
     });
     try {
-      if (mode === 'agent') await apply<Row[]>('agents', async previous => {
-        const value = await send(agentCatalogPath(directory)), envelope = record(value), response = unwrap(value);
-        if (!Array.isArray(response) || envelope.ok === false || envelope.failed === true || envelope.partial === true || envelope.complete === false) throw new Error('new-session-invalid-agent-catalog');
-        const next = list(response).filter(selectableAgent).map(projectDraftAgent);
-        if (previous && sameJsonValue(previous, next)) return previous;
-        persistCatalogAgents(scope, directory, next); return next;
-      }, value => {
-        const patch: Partial<ReturnType<typeof setState.peek>> = {};
-        if (!sameJsonValue(state.agents(), value)) patch.agents = value;
-        if (!state.agentsReady()) patch.agentsReady = true;
-        if (Object.keys(patch).length) setState(patch);
-      });
-      else if (mode === 'preferences') await loadPreferences();
+      if (mode === 'preferences') await loadPreferences();
       else await Promise.all([
         apply<Providers>('providers', async previous => {
           const body = record(await send(directory ? `/api/config/catalog/providers?${query(directory)}` : '/api/config/catalog/providers'));
@@ -213,19 +194,5 @@ export function createNewSessionCatalog(directory: string, current: () => boolea
       if (alive && ticket === serial) setState({ busy: false, refreshing: false });
     }
   }
-  /** Optional runtime default agent (Web's synced config). Only default resolution calls this;
-   *  absence or failure never blocks or errors the picker. */
-  async function loadRuntimeDefaults() {
-    if (!alive || !current()) return;
-    try {
-      const value = await cache.refresh(key('runtimeDefaults'), async () => {
-        const entries = unwrap(await send(`/api/config?${query(directory)}`));
-        const merged: Row = Array.isArray(entries) ? Object.assign({}, ...list(entries).map(e => e.type === 'document' ? record(e.info) : {})) : record(entries);
-        const next = { ...(text(merged.default_agent) ? { defaultAgent: text(merged.default_agent) } : {}) };
-        persistCatalogRuntimeDefaults(scope, directory, next); return next;
-      });
-      if (alive && current()) setState('runtimeDefaults', value);
-    } catch { /* optional layer */ }
-  }
-  return { ...state, loadRuntimeDefaults, syncFromCache, setPreferences, persistPreference, load, dispose: () => { alive = false; serial++; } };
+  return { ...state, syncFromCache, setPreferences, persistPreference, load, dispose: () => { alive = false; serial++; } };
 }

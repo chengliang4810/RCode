@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { rankSettingsAgentSelectItems, rankSettingsModelSelectItems, readSettingsModels, settingsCatalogModels, settingsSummaryModelPatch, settingsSummaryDefaults, settingsSummaryPrompts, settingsVisibleAgents } from './settings-defaults-core';
+import { rankSettingsModelSelectItems, readSettingsModels, settingsCatalogModels, settingsSummaryModelPatch, settingsSummaryDefaults, settingsSummaryPrompts } from './settings-defaults-core';
 import { createSettingsTransaction } from './settings-protocol';
 
 const providers = [{ id: 'p', models: { 'model/with/slash': { name: 'Real model', variants: { high: {}, low: {} } }, hidden: { hidden: true }, other: {} } }];
@@ -16,13 +16,7 @@ describe('Settings defaults authoritative choices', () => {
     expect(settingsSummaryModelPatch('p/model/with/slash', models)).toEqual({ summaryModelMode: 'provider', summaryProviderID: 'p', summaryModelID: 'model/with/slash' });
     expect(settingsSummaryModelPatch('', models)).toEqual({ summaryModelMode: 'provider', summaryProviderID: '', summaryModelID: '' });
   });
-  it('keeps eligible custom defaults, excluding disabled and hidden roles and subagents', () => {
-    const rows = [{ name: 'build' }, { name: 'visible-subagent', mode: 'subagent' }, { name: 'disabled', disabled: true }, { name: 'internal', hidden: true }, { name: 'nested', options: { hidden: true } }];
-    expect(settingsVisibleAgents({ data: rows }).map(item => item.name)).toEqual(['build']);
-    expect(() => settingsVisibleAgents({ data: null })).toThrow();
-    expect(() => settingsVisibleAgents({ ok: false, data: [] })).toThrow();
-  });
-  it('reads Summary location-less while preserving the directory for Sessions', async () => {
+  it('reads Summary without a location and preserves explicit catalog directories', async () => {
     const send = vi.fn(async () => ({ schemaVersion: 1, providers }));
     await readSettingsModels(send, {});
     expect(send).toHaveBeenLastCalledWith('/api/config/catalog/providers');
@@ -63,7 +57,7 @@ describe('Summary prompts and write failures', () => {
 });
 
 describe('Settings select scored ranking', () => {
-  it('ranks default/summary model select items with Electron scoreModelSearch tiers and recency', () => {
+  it('ranks model select items with scoreModelSearch tiers and recency', () => {
     const catalogProviders = [
       {
         id: 'cursor',
@@ -97,20 +91,5 @@ describe('Settings select scored ranking', () => {
     expect(rankSettingsModelSelectItems('glm 5.2', items, catalog, prefs, '').items.map(i => i.value)).toEqual([
       'anthropic/glm',
     ]);
-  });
-
-  it('ranks default agent select items by exact/prefix/fuzzy relevance', () => {
-    const agentRows = [
-      { name: 'code-reviewer', displayName: 'Code Reviewer', description: 'Reviews PRs' },
-      { name: 'plan', displayName: 'Plan', description: 'Planning mode' },
-      { name: 'build', displayName: 'Build', description: 'Default builder' },
-    ];
-    const items = [
-      { value: '', title: 'Default' },
-      ...agentRows.map(a => ({ value: a.name, title: a.name })),
-    ];
-    expect(rankSettingsAgentSelectItems('', items, agentRows).items).toEqual(items);
-    expect(rankSettingsAgentSelectItems('plan', items, agentRows).items[0]?.value).toBe('plan');
-    expect(rankSettingsAgentSelectItems('buidl', items, agentRows).items[0]?.value).toBe('build');
   });
 });

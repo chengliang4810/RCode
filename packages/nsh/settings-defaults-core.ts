@@ -1,4 +1,4 @@
-import { record, text, type Row } from './model';
+import { text, type Row } from './model';
 import { scoreByFuzzyQuery } from './shared/lib/search/fuzzySearch';
 import { pickerModels, rankPickerSearchEntries, type ModelRef, type PickerModel } from './chat-models-helpers';
 import { settingsObject, settingsRows, type SettingsRequest, readSettingsCollection } from './settings-protocol';
@@ -32,8 +32,6 @@ export function settingsSummaryModelPatch(value: string, models: PickerModel[]):
   if (value && !selected) throw new Error('Selected model is not in the authoritative catalog');
   return { summaryModelMode: 'provider', summaryProviderID: selected?.providerID || '', summaryModelID: selected?.modelID || '' };
 }
-export const settingsVisibleAgents = (value: unknown): Row[] =>
-  settingsRows(Array.isArray(value) ? value : settingsObject(value).data).filter(a => text(a.name) && a.mode !== 'subagent' && a.disabled !== true && a.hidden !== true && record(a.options).hidden !== true);
 export const readSettingsModels = async (send: SettingsRequest, preferences: Row, directory?: string) =>
   settingsCatalogModels(await readSettingsCollection(send, 'providers', directory), preferences);
 
@@ -65,20 +63,4 @@ export function rankSettingsModelSelectItems<T extends { value: string; title: s
   const extra = items.filter(item => !seen.has(item.value));
   const extraMatches = scoreByFuzzyQuery(extra, term, item => [item.title, item.value]).map(e => e.item);
   return { items: [...rankedItems, ...extraMatches] };
-}
-
-export function rankSettingsAgentSelectItems<T extends { value: string; title: string }>(
-  query: string,
-  items: readonly T[],
-  agents: readonly Row[],
-): { items: T[] } {
-  const term = query.trim();
-  if (!term) return { items: [...items] };
-  const byName = new Map(agents.map(a => [text(a.name), a]));
-  return {
-    items: scoreByFuzzyQuery([...items], term, item => {
-      const agent = byName.get(item.value);
-      return agent ? [item.title, text(agent.displayName), text(agent.description)] : [item.title, item.value];
-    }).map(e => e.item),
-  };
 }

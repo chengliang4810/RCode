@@ -94,9 +94,11 @@ pub fn summary(row: &SessionSummary) -> Result<Value> {
     if let Some(archived) = row.archived_at {
         time["archived"] = archived.into();
     }
-    Ok(
-        json!({"id":row.id,"parentID":row.parent_id,"title":row.name,"directory":row.cwd,"location":{"directory":row.cwd},"time":time,"metadata":row.metadata,"model":row.model,"agent":row.agent}),
-    )
+    let mut info = json!({"id":row.id,"parentID":row.parent_id,"title":row.name,"directory":row.cwd,"location":{"directory":row.cwd},"time":time,"metadata":row.metadata,"model":row.model});
+    if !row.agent.is_empty() && row.parent_id.is_some() {
+        info["agent"] = row.agent.as_str().into();
+    }
+    Ok(info)
 }
 
 pub(super) fn update_selection(model: &mut Value, body: &Body) {
@@ -107,7 +109,13 @@ pub(super) fn update_selection(model: &mut Value, body: &Body) {
             model["modelID"] = model_id.as_str().into();
         }
         Body::ThinkingLevelChange { thinking_level } => {
-            model["variant"] = thinking_level.as_str().into()
+            if thinking_level == "off" {
+                if let Some(selection) = model.as_object_mut() {
+                    selection.remove("variant");
+                }
+            } else {
+                model["variant"] = thinking_level.as_str().into();
+            }
         }
         _ => {}
     }
@@ -200,12 +208,16 @@ pub fn session_info(session: &Session) -> Result<Value> {
     if let Some(archived) = archived {
         time["archived"] = archived.into();
     }
-    let mut info = json!({"id":header.id,"title":title,"time":time,"directory":header.cwd,"agent":session.selected_agent(),
+    let mut info = json!({"id":header.id,"title":title,"time":time,"directory":header.cwd,
         "location":{"directory":header.cwd},"model":selection(&branch)});
     if let Some(id) = &session.tree.staged {
         info["revert"] = json!({"messageID":id,"files":[]});
     }
     info["parentID"] = parent;
+    let agent = session.agent();
+    if !agent.is_empty() {
+        info["agent"] = agent.into();
+    }
     if let Some(metadata) = session.metadata() {
         info["metadata"] = metadata.clone();
     }
@@ -436,19 +448,12 @@ fn project(
         turn.observe(entry);
     }
     let mut model = selection(&branch[..offset]);
-    let mut agent = branch[..offset]
-        .iter()
-        .rev()
-        .find_map(|entry| crate::native::agent_name(&entry.body))
-        .unwrap_or_default();
+    let agent = session.agent();
     let mut i = offset;
     while i < end {
         let entry = branch[i];
         turn.observe(entry);
         update_selection(&mut model, &entry.body);
-        if let Some(name) = crate::native::agent_name(&entry.body) {
-            agent = name;
-        }
         if !role_matches(entry, role) {
             i += 1;
             continue;
@@ -470,7 +475,10 @@ fn project(
             &branch[i..next]
         };
         let entry = segment[0];
-        let mut info = json!({"sessionID":session.header().id,"id":entry.id,"time":{"created":millis(&entry.timestamp)?},"model":model,"agent":agent});
+        let mut info = json!({"sessionID":session.header().id,"id":entry.id,"time":{"created":millis(&entry.timestamp)?},"model":model});
+        if !agent.is_empty() {
+            info["agent"] = agent.into();
+        }
         let mut parts = match &entry.body {
             Body::Custom { custom_type, .. } if custom_type == crate::recovery::INTERRUPTED => {
                 rows.push(

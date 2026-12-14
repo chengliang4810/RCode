@@ -8,8 +8,6 @@ import { newSessionUIEntry, newSessionUIHost, newSessionUIScenarios } from './ne
 import { prepareNewSessionNativeFixture } from './tests/new-session-native-runner';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
-// The agent picker uses a 500 ms timer started by PressDown. Hold past that deadline on the headless pointer.
-const holdAgent = 'await app.drag("id:new-session-agent", { x: 0, y: 0 }, { hold: 650 });';
 
 /** NSH keys headless Storage by web-host path: never reuse a bundle between scenarios. */
 function run(entry: string, hostSource: string, steps: readonly string[], platform: 'macos' | 'android' = 'macos') {
@@ -32,7 +30,7 @@ function run(entry: string, hostSource: string, steps: readonly string[], platfo
 for (const [name, steps] of Object.entries(newSessionUIScenarios)) {
   test(`native new-session page: ${name} (isolated fake Host and Storage)`, () => {
     run(newSessionUIEntry, newSessionUIHost, ['await app.waitFor("id:new-session-fixture-open");',
-      ...steps.map(step => step === 'await app.longPress("id:new-session-agent");' ? holdAgent : step)], ['modelAgentVariant', 'favoritePreservesSelection', 'agentLongPressRelease'].includes(name) ? 'android' : 'macos');
+      ...steps], ['modelVariant', 'favoritePreservesSelection'].includes(name) ? 'android' : 'macos');
   }, 95_000);
 }
 

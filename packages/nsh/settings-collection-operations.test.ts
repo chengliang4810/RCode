@@ -5,18 +5,18 @@ test('copy names use the complete captured catalog without writing', () => {
   expect(collectionCopyName('review', [{ name: 'review-copy' }, { name: 'review-copy-2' }])).toBe('review-copy-3');
 });
 test('rename preserves every captured config field and retries only verification after an uncertain create', async () => {
-  const send = vi.fn(async (_path: string, method?: string, _body?: unknown): Promise<unknown> => { if (method === 'POST') throw new Error('offline'); return { scope: 'project', source: 'md', config: { prompt: 'body', custom: { retain: true } } }; });
-  const rename = createCollectionRename({ domain: 'agents', name: 'old', nextName: 'new', scope: 'project', directory: '/captured', config: { prompt: 'body', custom: { retain: true } } }, send, () => true);
+  const send = vi.fn(async (_path: string, method?: string, _body?: unknown): Promise<unknown> => { if (method === 'POST') throw new Error('offline'); return { scope: 'project', source: 'json', config: { prompt: 'body', model: 'p/m#high' } }; });
+  const rename = createCollectionRename({ domain: 'agents', name: 'old', nextName: 'new', scope: 'project', directory: '/captured', config: { prompt: 'body', model: 'p/m#high' } }, send, () => true);
   expect(send).not.toHaveBeenCalled();
   await expect(rename.advance()).rejects.toThrow('offline');
   await rename.advance();
   expect(send.mock.calls.filter(call => call[1] === 'POST')).toHaveLength(1);
   expect(send.mock.calls.filter(call => call[1] === 'DELETE')).toHaveLength(0);
   expect(rename.phase()).toBe('created');
-  expect(send.mock.calls[0]).toEqual(['/api/config/agents/new?directory=%2Fcaptured', 'POST', { prompt: 'body', custom: { retain: true }, scope: 'project' }]);
+  expect(send.mock.calls[0]).toEqual(['/api/config/agents/new?directory=%2Fcaptured', 'POST', { native: { prompt: 'body', model: 'p/m#high' }, scope: 'project' }]);
 });
 test('delete failure retains the new entity and never replays create or delete automatically', async () => {
-  const send = vi.fn(async (_path: string, method?: string): Promise<unknown> => { if (method === 'DELETE') throw new Error('offline'); if (method !== 'POST') return { config: { prompt: 'body' } }; return { success: true }; });
+  const send = vi.fn(async (_path: string, method?: string): Promise<unknown> => { if (method === 'DELETE') throw new Error('offline'); if (method !== 'POST') return { source: 'json', scope: 'user', config: { prompt: 'body' } }; return { success: true }; });
   const rename = createCollectionRename({ domain: 'agents', name: 'old', nextName: 'new', scope: 'user', config: { prompt: 'body' } }, send, () => true);
   await expect(rename.advance()).rejects.toThrow('offline');
   expect(rename.phase()).toBe('delete-unknown');

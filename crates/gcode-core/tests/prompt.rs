@@ -286,6 +286,19 @@ async fn native_prompts_use_stable_ids_and_prioritize_steering() -> io::Result<(
         id,
         events,
     };
+    let queued = json!({"id":"msg_b","text":"msg_b","delivery":"queue","requireRunning":true});
+    let refused = client
+        .call("POST", "prompt", queued.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::WouldBlock);
+    assert!(client
+        .app
+        .sessions
+        .snapshot(&client.id)?
+        .entries()
+        .iter()
+        .all(|entry| entry.id != "msg_b"));
     let first = json!({"id":"msg_a","text":"第一轮"});
     let admitted = client.call("POST", "prompt", first.clone()).await?;
     assert_eq!(admitted["delivery"], "steer");
@@ -294,7 +307,10 @@ async fn native_prompts_use_stable_ids_and_prioritize_steering() -> io::Result<(
         client.call("GET", "active", Value::Null).await?[&client.id]["type"],
         "running"
     );
-    for id in ["msg_b", "msg_c", "msg_d", "msg_b"] {
+    let accepted = client.call("POST", "prompt", queued).await?;
+    assert_eq!(accepted["delivery"], "queue");
+    assert!(accepted["payload"].get("requireRunning").is_none());
+    for id in ["msg_c", "msg_d", "msg_b"] {
         client
             .call(
                 "POST",
@@ -1051,5 +1067,106 @@ async fn completed_tools_are_durable_while_another_is_running() -> io::Result<()
         listener.accept().unwrap_err().kind(),
         io::ErrorKind::WouldBlock
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupted_queue_is_recoverable_once_without_replaying_into_a_new_turn() -> io::Result<()>
+{
+    let (dir, app, listener) = Project::open()?;
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let client = Client {
+        id: app.sessions.create(&dir.0)?.header().id.clone(),
+        app: Arc::new(app),
+        events,
+    };
+    let path = dir.0.join("pending.txt");
+    std::fs::write(&path, "PRIVATE_ATTACHMENT_XR55")?;
+    let file = json!({"uri":url::Url::from_file_path(&path).unwrap().as_str(),"mime":"text/plain","name":"pending.txt"});
+    client
+        .call("POST", "prompt", json!({"id":"first","text":"start"}))
+        .await?;
+    let (blocked, _) = receive(&listener)?;
+    let queued = json!({"id":"pending_b","text":"QUEUED_XR75","files":[file],"delivery":"queue"});
+    let steer = json!({"id":"pending_c","text":"STEER_XR77","delivery":"steer"});
+    for payload in [&queued, &steer, &queued] {
+        let receipt = client.call("POST", "prompt", payload.clone()).await?;
+        assert_eq!(receipt["delivery"], payload["delivery"]);
+    }
+    client
+        .call("POST", "compact", json!({"delivery":"queue"}))
+        .await?;
+    let active = client.call("GET", "active", Value::Null).await?;
+    let run = &active[&client.id]["runID"];
+    let stop = json!({"runID":run,"recoveryID":"owner"});
+    let result = client.call("POST", "interrupt", stop.clone()).await?;
+    drop(blocked);
+    assert_eq!(finished(&mut rx, true).await?, ["first"]);
+    let items = &result["stoppedInbox"];
+    assert_eq!(items.as_array().unwrap().len(), 2);
+    assert_eq!(items[0]["id"], "pending_b");
+    assert_eq!(items[0]["payload"]["files"][0], file);
+    assert_eq!(items[1]["id"], "pending_c");
+    assert_eq!(items[1]["stoppedRunID"], *run);
+    assert_eq!(items[1]["suspended"], true);
+    assert_eq!(client.call("GET", "inbox", Value::Null).await?, *items);
+    assert!(client
+        .call(
+            "POST",
+            "interrupt",
+            json!({"runID":run,"recoveryID":"other"})
+        )
+        .await?
+        .get("token")
+        .is_none());
+    assert!(client
+        .call("DELETE", "inbox/pending_b", Value::Null)
+        .await
+        .is_err());
+    assert!(client
+        .call("POST", "ack-stopped-inbox", json!({"token":"wrong"}))
+        .await
+        .is_err());
+    assert!(client.call("POST", "prompt", queued.clone()).await.is_err());
+    client
+        .call("POST", "prompt", json!({"id":"second","text":"next"}))
+        .await?;
+    let (second, request) = receive(&listener)?;
+    for secret in ["QUEUED_XR75", "STEER_XR77", "PRIVATE_ATTACHMENT_XR55"] {
+        assert!(!request["messages"].to_string().contains(secret));
+    }
+    assert_eq!(
+        client.call("POST", "interrupt", stop.clone()).await?,
+        result
+    );
+    assert_eq!(client.call("GET", "inbox", Value::Null).await?, *items);
+    assert!(client.call("POST", "prompt", steer).await.is_err());
+    let ack = json!({"token":result["token"]});
+    for _ in 0..2 {
+        assert_eq!(
+            client
+                .call("POST", "ack-stopped-inbox", ack.clone())
+                .await?,
+            json!({"ok":true})
+        );
+    }
+    assert_eq!(
+        client.call("POST", "interrupt", stop).await?["stoppedInbox"],
+        json!([])
+    );
+    assert_eq!(client.call("GET", "inbox", Value::Null).await?, json!([]));
+    respond(second, json!({"content":"done"}))?;
+    assert_eq!(finished(&mut rx, false).await?, ["second"]);
+    assert!(client.call("POST", "prompt", queued).await.is_err());
+    let mut edited = items[0]["payload"].clone();
+    edited["id"] = "edited".into();
+    edited["text"] = "revised".into();
+    client.call("POST", "prompt", edited).await?;
+    let (third, request) = receive(&listener)?;
+    assert!(request["messages"]
+        .to_string()
+        .contains("PRIVATE_ATTACHMENT_XR55"));
+    respond(third, json!({"content":"done"}))?;
+    assert_eq!(finished(&mut rx, false).await?, ["edited"]);
     Ok(())
 }

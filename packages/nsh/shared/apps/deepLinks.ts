@@ -90,7 +90,7 @@ export function parseDeepLink(raw: string | null | undefined): DeepLinkIntent | 
     return null;
   }
 
-  if (![`${DEEP_LINK_SCHEME}:`, 'legacylink:', 'legacylinky:'].includes(url.protocol)) {
+  if (url.protocol !== `${DEEP_LINK_SCHEME}:`) {
     return null;
   }
 

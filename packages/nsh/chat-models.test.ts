@@ -14,7 +14,7 @@ beforeAll(() => {
   // NSH's headless host is one self-contained entry, without URL or module-loader APIs.
   writeFileSync(fixture, `export function createHost() {
     let selection = { providerID: 'fixture', id: 'current', variant: 'low' };
-    let agent = 'build', recentFailed = false, modelWrites = 0;
+    let recentFailed = false, modelWrites = 0;
     let settings = { unrelated: 'preserve', hiddenModels: [{ providerID: 'fixture', modelID: 'hidden' }], favoriteModels: [], recentModels: [{ providerID: 'other', modelID: 'second', variant: 'high' }] };
     return { call(name, input) {
       if (name !== 'runtime.request') throw new Error('Unexpected bridge call');
@@ -25,18 +25,13 @@ beforeAll(() => {
         { id: 'other', name: 'Other provider', models: { second: { id: 'second', name: 'Second native model', variants: { low: {}, high: {} } } } },
         { id: 'openai', name: 'OpenAI', models: { overflow: { id: 'overflow', name: 'Overflow model', variants: { high: {}, one: {}, low: {}, medium: {}, xhigh: {}, two: {}, three: {}, four: {}, ultra: {} } } } }
       ] } };
-      if (pathname === '/api/agent') return { status: 200, body: [{ name: 'build', mode: 'primary' }, { name: 'plan', mode: 'primary' }, { name: 'hidden-agent', hidden: true }, { name: 'child', mode: 'subagent' }] };
-      if (pathname === '/api/session/test-session') return { status: 200, body: { id: 'test-session', model: selection, agent } };
+      if (pathname === '/api/session/test-session') return { status: 200, body: { id: 'test-session', model: selection } };
       if (pathname === '/api/session/test-session/model') {
         modelWrites++;
         if (modelWrites > 1) throw new Error('Selection must not be resent after recent failure');
         selection = input.body.model;
         if (!(selection.id === 'second' && selection.providerID === 'other' && selection.variant === 'high') && !(selection.id === 'overflow' && selection.providerID === 'openai' && selection.variant === 'ultra')) throw new Error('Wrong exact model or remembered variant');
         return { status: 200, body: {} };
-      }
-      if (pathname === '/api/session/test-session/agent') {
-        if ((input.body.agent !== 'plan' && !(agent === 'plan' && input.body.agent === '')) || input.body.model) throw new Error('Wrong independent agent write');
-        agent = input.body.agent; return { status: 200, body: {} };
       }
       if (pathname === '/api/config/settings') {
         if (input.method === 'PUT') {
@@ -58,7 +53,7 @@ beforeAll(() => {
     return { call(name, input) {
       const pathname = input.path.split('?')[0];
       const body = pathname === '/api/config/catalog/providers' ? { schemaVersion: 1, providers }
-        : pathname === '/api/session/test-session' ? { id: 'test-session', model: { providerID: 'p0', id: 'm0-0' }, agent: 'build' } : {};
+        : pathname === '/api/session/test-session' ? { id: 'test-session', model: { providerID: 'p0', id: 'm0-0' } } : {};
       return { status: 200, body };
     } };
   }`);
@@ -186,25 +181,6 @@ test('a failed recent-write closes the sheet silently and never resends the succ
     'expect(app.texts().join("\\n")).not.toMatch(/Retry recent only/);',
   ]);
 }, 75_000);
-test('agent sheet has no model tab and writes agent independently', () => {
-  run([
-    'await app.press("id:open-agent");',
-    'await app.waitFor("id:model-agent-plan");',
-    'expect(app.shows("id:model-agent-hidden-agent")).toBe(false);',
-    'expect(app.shows("id:model-agent-child")).toBe(false);',
-    'expect(app.shows("id:model-provider-fixture")).toBe(false);',
-    'await app.press("id:model-agent-plan");',
-    'await app.waitFor("id:open-agent");',
-    'await app.press("id:open-agent");',
-    'await app.waitFor("id:model-agent-plan");',
-    'expect(app.texts()).toContain("Reset to default");',
-    'await app.press("id:model-agent-plan");',
-    'await app.waitFor("id:open-agent");',
-    'await app.press("id:open-agent");',
-    'await app.waitFor("id:model-agent-plan");',
-    'expect(app.texts()).not.toContain("Reset to default");',
-  ]);
-}, 75_000);
 test('overflow has seven inline variants plus Default, a full secondary list, back and close; choosing closes without waiting on recents', () => {
   run([
     'await app.press("id:open-model");',
@@ -265,7 +241,7 @@ test('unavailable catalog renders centered SVG banner and retry action without s
         return { status: 200, body: { schemaVersion: 1, providers: [{ id: 'fixture', name: 'Fixture provider', models: { current: { id: 'current', name: 'Recovered model' } } }] } };
       }
       if (pathname === '/api/config/settings') return { status: 200, body: { favoriteModels: [], recentModels: [] } };
-      if (pathname === '/api/session/test-session') return { status: 200, body: { id: 'test-session', model: { providerID: 'fixture', id: 'current' }, agent: 'build' } };
+      if (pathname === '/api/session/test-session') return { status: 200, body: { id: 'test-session', model: { providerID: 'fixture', id: 'current' } } };
       throw new Error('Unexpected picker wire ' + pathname);
     } };
   }`);
@@ -287,18 +263,12 @@ test('unavailable catalog renders centered SVG banner and retry action without s
 test('empty catalog shows centered SVG illustration with add-provider guidance action and no search-empty copy', () => {
   const emptyHost = path.join(temporary, 'empty-host.js');
   writeFileSync(emptyHost, `export function createHost() {
-    let agent = 'retired', reads = 0;
     return { call(name, input) {
       if (name !== 'runtime.request') throw new Error('Unexpected bridge call');
       const pathname = input.path.split('?')[0];
       if (pathname === '/api/config/catalog/providers') return { status: 200, body: { schemaVersion: 1, providers: [] } };
       if (pathname === '/api/config/settings') return { status: 200, body: { favoriteModels: [], recentModels: [] } };
-      if (input.path === '/api/agent?location%5Bdirectory%5D=%2Ffixture%2Fproject') return ++reads === 1 ? { status: 503, body: {} } : { status: 200, body: [] };
-      if (pathname === '/api/session/test-session') return { status: 200, body: { id: 'test-session', model: {}, agent } };
-      if (pathname === '/api/session/test-session/agent' && input.method === 'POST' && agent === 'retired' && reads > 1 && input.body.agent === '' && !input.body.model) {
-        agent = '';
-        return { status: 200, body: {} };
-      }
+      if (pathname === '/api/session/test-session') return { status: 200, body: { id: 'test-session', model: {} } };
       throw new Error('Unexpected picker wire ' + pathname);
     } };
   }`);
@@ -312,22 +282,6 @@ test('empty catalog shows centered SVG illustration with add-provider guidance a
     'expect(app.texts()).not.toContain("No providers or models match your search.");',
     'await app.press("id:model-picker-open-providers");',
     'await app.waitFor("id:fixture-providers-opened");',
-  ], emptyHost);
-  run([
-    'await app.press("id:open-agent");',
-    'await app.waitFor("id:model-picker-error");',
-    'expect(app.shows("id:agent-picker-reset-default")).toBe(false);',
-    'await app.press("id:model-picker-retry");',
-    'await app.waitFor("id:agent-picker-reset-default");',
-    'expect(app.shows("id:model-picker-retry")).toBe(false);',
-    'await app.press("id:agent-picker-reset-default");',
-    'await app.waitFor("id:open-agent");',
-    'await app.press("id:open-agent");',
-    'await app.waitFor("id:model-picker-empty");',
-    'expect(app.shows("id:agent-picker-reset-default")).toBe(false);',
-    'expect(app.shows("id:model-picker-retry")).toBe(true);',
-    'expect(app.shows("id:model-picker-error")).toBe(false);',
-    'expect(app.shows("id:model-agent-build")).toBe(false);',
   ], emptyHost);
 }, 75_000);
 

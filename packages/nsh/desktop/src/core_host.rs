@@ -1245,14 +1245,14 @@ mod tests {
             &path,
             r#"{"version":1,"overrides":{"git.commit.generate":"legacy\nkeep"},"extra":1}"#,
         )?;
-        let split = call("DELETE", "/api/magic-prompts/git.commit.generate.visible")
+        assert_eq!(call("GET", route).await.unwrap()["body"]["overrides"], json!({}));
+        let reset = call("DELETE", "/api/magic-prompts/git.commit.generate.visible")
             .await
             .unwrap();
-        assert_eq!(
-            split["body"]["overrides"],
-            json!({"git.commit.generate.instructions":"keep"})
-        );
-        assert_eq!(split["body"]["extra"], 1);
+        assert_eq!(reset["body"]["overrides"], json!({}));
+        assert_eq!(reset["body"]["extra"], 1);
+        let stored: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        assert_eq!(stored["overrides"], json!({"git.commit.generate":"legacy\nkeep"}));
         for broken in [
             "{",
             r#"{"version":2,"overrides":{}}"#,
@@ -1563,7 +1563,18 @@ mod tests {
         assert!(!crate::native_terminal::registered(&b));
         drop((first, second));
         tokio::task::yield_now().await;
-        std::fs::remove_dir_all(dir)
+        // ConPTY releases the shell's working directory after the tab is unregistered.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let result = std::fs::remove_dir_all(&dir);
+            if !cfg!(windows)
+                || !matches!(&result, Err(error) if error.raw_os_error() == Some(32))
+                || std::time::Instant::now() >= deadline
+            {
+                return result;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
     }
 
     fn test_host(desktop: Arc<Desktop>) -> Arc<CoreHost> {
@@ -1783,32 +1794,45 @@ mod tests {
         assert!(!data.join("native-port").exists());
         let (status, agents) = send(port, "GET", "/api/agent", &owner, Value::Null).await?;
         assert_eq!(status, 200);
-        assert_eq!(agents, json!([]));
+        let names = ["scout", "planner", "worker", "reviewer"];
+        let rows = agents.as_array().unwrap();
+        assert_eq!(rows.len(), names.len());
+        for (row, name) in rows.iter().zip(names) {
+            assert_eq!(row["name"], name);
+            assert!(row.get("mode").is_none());
+            assert_eq!(row["scope"], "builtin");
+            assert_eq!(row["builtin"], true);
+        }
         let (status, metadata) = send(
             port,
             "POST",
             "/api/config/agents/metadata",
             &owner,
-            json!({"names":[]}),
+            json!({"names":names}),
         )
         .await?;
         assert_eq!(status, 200);
-        assert_eq!(metadata, json!({"agents":{},"disabled":[]}));
+        assert_eq!(metadata["disabled"], json!([]));
+        for name in names {
+            assert_eq!(metadata["agents"][name]["scope"], "builtin");
+            assert_eq!(metadata["agents"][name]["builtin"], true);
+        }
         let role = "/api/config/agents/reviewer";
-        let payload = json!({"scope":"user","native":{"system":"Check the changes"}});
-        assert_eq!(send(port, "POST", role, &owner, payload).await?.0, 200);
-        let (status, detail) = send(
-            port,
-            "GET",
-            "/api/config/agents/reviewer/config",
-            &owner,
-            Value::Null,
-        )
-        .await?;
+        let detail_path = "/api/config/agents/reviewer/config";
+        let (status, builtin) = send(port, "GET", detail_path, &owner, Value::Null).await?;
         assert_eq!(status, 200);
+        assert_eq!(builtin["scope"], "builtin");
+        let payload = json!({"scope":"user","native":{"prompt":"Check the changes"}});
+        assert_eq!(send(port, "POST", role, &owner, payload).await?.0, 200);
+        let (status, detail) = send(port, "GET", detail_path, &owner, Value::Null).await?;
+        assert_eq!(status, 200);
+        assert_eq!(detail["scope"], "user");
         assert_eq!(detail["config"]["prompt"], "Check the changes");
         let remove = json!({"scope":"user"});
         assert_eq!(send(port, "DELETE", role, &owner, remove).await?.0, 200);
+        let (status, restored) = send(port, "GET", detail_path, &owner, Value::Null).await?;
+        assert_eq!(status, 200);
+        assert_eq!(restored, builtin);
         let (status, voice) = send(port, "GET", "/api/voice/settings", &owner, Value::Null).await?;
         assert_eq!(status, 200);
         assert_eq!(voice["sttProvider"], "local");

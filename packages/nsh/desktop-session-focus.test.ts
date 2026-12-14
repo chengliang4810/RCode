@@ -568,10 +568,10 @@ describe('Desktop NSH session switch composer focus', () => {
     for (const fn of cleanups) fn();
   });
 
-  it('wires session-switch focus consumption in desktop chat, new session, and titlebar switcher', () => {
+  it('wires session-switch focus consumption in desktop chat, new session, and sidebar selection', () => {
     const chatSrc = readFileSync(path.join(root, 'desktop-chat.tsx'), 'utf8');
     const newSessionSrc = readFileSync(path.join(root, 'desktop-new-session.tsx'), 'utf8');
-    const titlebarSrc = readFileSync(path.join(root, 'desktop-titlebar.tsx'), 'utf8');
+    const sidebarSrc = readFileSync(path.join(root, 'desktop-sidebar.tsx'), 'utf8');
     const appSrc = readFileSync(path.join(root, 'desktop-application.tsx'), 'utf8');
     const miniChatSrc = readFileSync(path.join(root, 'desktop-mini-chat.tsx'), 'utf8');
 
@@ -580,8 +580,8 @@ describe('Desktop NSH session switch composer focus', () => {
     expect(chatSrc).toContain('composerInputReady.set(Boolean(r))');
     expect(newSessionSrc).toContain('desktopState.pendingComposerFocus()');
     expect(newSessionSrc).toContain('draftInputReady.set(Boolean(r))');
-    expect(titlebarSrc).toContain('focusComposerAfterSwitcherClose');
-    expect(titlebarSrc).toContain('desktopRequestComposerFocus()');
+    expect(sidebarSrc).toContain('desktopOpenSession(session);');
+    expect(sidebarSrc).toContain('focusRevision: untracked(desktopState.sidebarFocusRevision)');
     expect(appSrc).toContain('openDesktopMiniChatWindow(');
     expect(miniChatSrc).toContain('<LazyDesktopChat');
     expect(miniChatSrc).toContain('miniChat');

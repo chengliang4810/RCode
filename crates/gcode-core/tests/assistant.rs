@@ -259,7 +259,7 @@ async fn contact_retains_memories_across_reset_and_restart() -> io::Result<()> {
         "POST",
         "/api/config/agents/build",
         &json!({
-            "scope":"user","native":{"model":"connection/vendor/coding","system":"Coding only XR47"}
+            "scope":"user","native":{"model":"connection/vendor/coding","prompt":"Coding only XR47"}
         }),
     )
     .unwrap()?;

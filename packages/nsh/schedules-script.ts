@@ -180,7 +180,7 @@ const extractTruncatedArgs = (raw: string): unknown[] => {
     }
     if (ch === '{') {
       const obj: Record<string, unknown> = {};
-      for (const field of ['project', 'directory', 'prompt', 'title', 'name', 'arguments', 'message', 'text', 'query', 'path', 'reuse', 'reportTo', 'branch', 'agent']) {
+      for (const field of ['project', 'directory', 'prompt', 'title', 'name', 'arguments', 'message', 'text', 'query', 'path', 'reuse', 'reportTo', 'branch']) {
         const extracted = extractTruncatedField(trimmed.slice(i), field);
         if (extracted) obj[field] = extracted;
       }
@@ -387,7 +387,7 @@ export function describeTraceEntry(
     const sessionTitle = text(res.title) || text(opts.title);
     const reused = res.reused === true;
     const model = formatModelRef(opts.model);
-    const meta = [model, text(opts.branch), text(opts.agent), sessionTitle && sessionTitle !== projectLabel ? sessionTitle : ''].filter(Boolean).join(' · ');
+    const meta = [model, text(opts.branch), sessionTitle && sessionTitle !== projectLabel ? sessionTitle : ''].filter(Boolean).join(' · ');
     if (sessionID) knownSessions?.set(sessionID, { label: projectLabel || sessionTitle || sessionID, directory, title: sessionTitle || ctx.taskName || projectLabel });
     const details: TraceStepDetail[] = [];
     const prompt = compactPreview(text(opts.prompt));
@@ -431,7 +431,7 @@ export function describeTraceEntry(
       if (output) details.push({ label: t('sessions.scheduledTasks.script.run.field.result'), value: output });
     }
     const opts = record(args[2]);
-    const meta = [formatModelRef(opts.model), text(opts.agent)].filter(Boolean).join(' · ');
+    const meta = [formatModelRef(opts.model)].filter(Boolean).join(' · ');
     return {
       kind: 'session',
       icon: entry.name === 'sessions.command' ? 'terminal' : 'chat-1',

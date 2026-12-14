@@ -623,8 +623,8 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     /// promote a client bearer, use Relay, or alter Host scope classification.
     func passkeyTransport(expectedHost: RuntimeHostScope) throws -> PasskeyTransport {
         let admission = try admit(expectedHost, required: true), connection = admission.connection
-        guard connection.relay == nil else { throw PasskeyFailure.locked }
-        let key = connection.id + "\n" + (connection.authorizationID ?? "legacy")
+        guard connection.relay == nil, let authorization = connection.authorizationID else { throw PasskeyFailure.locked }
+        let key = connection.id + "\n" + authorization
         let current = { [weak self] in
             guard let self else { return false }
             return (try? self.checkHost(connection, generation: admission.generation, expected: expectedHost)) != nil

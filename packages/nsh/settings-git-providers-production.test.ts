@@ -58,7 +58,6 @@ function fixture(kind: 'git' | 'providers', options?: { desktop?: boolean }) {
     './settings-search-core': { createSettingsTargetNavigation: () => ({ onScroll() {}, reveal() {} }) },
     './shared/contracts/custom-provider-protocol': custom, './settings-provider-removal': removal,
     './settings-model-draft': modelDraft,
-    './settings-integration': { SettingsIntegration: 'Integration' },
     './provider-logo': { NativeProviderLogo: 'NativeProviderLogo' },
     './chat-identity': { NativeModelLogo: 'NativeModelLogo' },
     './desktop-theme': {

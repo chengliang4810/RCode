@@ -3,8 +3,8 @@ import { buildDeepLink } from './shared/apps/deepLinks';
 import { deepLinkSettingsPage, nativePairingLink, parseNativeDeepLink, resolveDeepLinkTarget } from './deep-links';
 
 describe('NSH external deep links', () => {
-  it('accepts the GCode vocabulary and receive-only aliases', () => {
-    for (const scheme of ['gcode', 'legacylink', 'legacylinky']) {
+  it('accepts GCode links', () => {
+    for (const scheme of ['gcode', 'GCODE']) {
       expect(parseNativeDeepLink(`${scheme}://session/ses_1?dir=%2Frepo%20one`)).toEqual({ type: 'session', sessionId: 'ses_1', directory: '/repo one' });
       expect(parseNativeDeepLink(`${scheme}://new?path=%2Frepo&prompt=hello%20world`)).toMatchObject({ type: 'new-session', directory: '/repo', prompt: 'hello world' });
     }
@@ -26,9 +26,13 @@ describe('NSH external deep links', () => {
     expect(parseNativeDeepLink(`gcode://new?prompt=${'a'.repeat(16384)}`)).toBeNull();
   });
 
-  it('normalizes legacy pairing links at the native redemption boundary', () => {
+  it('rejects foreign schemes at the native redemption boundary', () => {
     const pairing = buildDeepLink({ type: 'connect', pairing: { v: 2, pairingId: 'fixture', secret: 'test-only', candidates: [{ type: 'lan', url: 'http://127.0.0.1:3000' }] } });
-    expect(nativePairingLink(pairing.replace('gcode://', 'legacylinky://'))).toBe(pairing);
+    expect(nativePairingLink(pairing)).toBe(pairing);
+    for (const scheme of ['legacylink', 'legacylinky']) {
+      expect(nativePairingLink(pairing.replace('gcode://', scheme + '://'))).toBeUndefined();
+      expect(parseNativeDeepLink(scheme + '://session/ses_1')).toBeNull();
+    }
     expect(nativePairingLink('gcode://connect?v=1&p=old')).toBeUndefined();
     expect(nativePairingLink('gcode://connect?v=2&p=invalid')).toBeUndefined();
   });

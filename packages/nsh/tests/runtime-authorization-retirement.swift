@@ -38,7 +38,9 @@ import NativeShell
         SavedConnection(id: id, label: id, url: URL(string: "https://\(id.lowercased()).synthetic.invalid")!, token: "synthetic-\(id)", lastUsedAt: 0, editorVersion: "version-1", authorizationID: auth)
     }
     static func bytes(_ rows: [SavedConnection], selected: String? = "live") throws -> Data {
-        try JSONEncoder().encode(ConnectionEditorRecords(connections: rows, selected: selected))
+        var records = ConnectionEditorRecords()
+        try records.commit(ConnectionEditorRecords(connections: rows, selected: selected)) { _ in }
+        return try JSONEncoder().encode(records)
     }
     private static func cold(_ count: Int = 2) throws -> RetirementRuntimeFixture {
         let retired = (0..<count).map { row("old-\($0)", "auth-old-\($0)") }
@@ -149,13 +151,10 @@ import NativeShell
             try clean.status(0, 0)
             try check(calls.isEmpty && clean.store.selected?.authorizationID == "auth-live", "metadata/background manufactured retirement")
             clean.runtime.stop()
-            let legacy = try RetirementRuntimeFixture(bytes([row("live")]))
-            legacy.runtime.setForeground(true)
-            legacy.runtime.onAuthorizationRetired = { id, auth in calls.append(try pair(id, auth)) }
-            try await legacy.call("connection.remove", ["id": "live"])
-            try legacy.status(0, 0)
-            try check(calls.isEmpty, "legacy nil manufactured authorization cleanup")
-            legacy.runtime.stop()
+            do {
+                _ = try RetirementRuntimeFixture(bytes([row("live")]))
+                fatalError("Missing authorization was accepted")
+            } catch {}
         case "retirement-remove", "retirement-remove-failure", "retirement-connect", "retirement-connect-failure":
             f.runtime.setForeground(true)
             let pending = f.store.pendingAuthorizationRetirements, previous = f.store.selected!, persisted = f.store.memoryPersisted

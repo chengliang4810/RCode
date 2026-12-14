@@ -14,7 +14,7 @@ describe('production route assembly and current-Host theme authority (no native 
     const custom = structuredClone(getDefaultTheme(true)); custom.metadata = { ...custom.metadata, id: 'context-custom', name: 'Actual custom Host theme' };
     custom.colors.primary.base = '#123456'; custom.colors.status.warning = '#654321';
     for (const useSystemTheme of [false, true]) {
-      const appearance = await appearanceFromSettings({ themeId: custom.metadata.id, themeVariant: 'dark', darkThemeId: custom.metadata.id, useSystemTheme }, async () => ({ themes: [custom] }));
+      const appearance = await appearanceFromSettings({ themeVariant: 'dark', darkThemeId: custom.metadata.id, useSystemTheme }, async () => ({ themes: [custom] }));
       expect(appearance.contextUsageTokens.dark).toMatchObject({ primary: '#123456', warning: '#654321', success: custom.colors.status.success, subtle: custom.colors.surface.subtle });
       expect(appearance.cssVars.dark.primary).toBe(appearance.cssVars.dark.foreground);
       expect(appearance.contextUsageTokens.dark.primary).not.toBe(appearance.cssVars.dark.primary);
@@ -39,12 +39,11 @@ describe('production route assembly and current-Host theme authority (no native 
     const exports: Record<string, unknown> = {};
     vm.runInNewContext(source, { exports, require: (id: string) => { if (!(id in modules)) throw new Error('Route imported a root/browser owner: ' + id); return modules[id]; }, jsx: (type: unknown, props: unknown) => ({ type, props }) });
     const appearance = await appearanceFromSettings({ themeVariant: 'dark' }, async () => ({ themes: [] }));
-    const remote = selected === 'fr' ? { hubId: 'fixture-hub', hostId: 'fixture-host', instanceId: 'fixture-instance' } : undefined;
-    const props = { chat: {}, target: { kind: 'session', id: 'actual', directory: '/actual', remote }, scope: { hostID: 'actual', generation: 1, sessionID: 'actual', directory: '/actual' }, current, active: true, appearance };
+    const props = { chat: {}, target: { kind: 'session', id: 'actual', directory: '/actual' }, scope: { hostID: 'actual', generation: 1, sessionID: 'actual', directory: '/actual' }, current, active: true, appearance };
     props.chat = { messageScope: props.scope };
     const render = exports.ContextUsageRoute as (input: typeof props) => { type: string; props: { projection: { owner: unknown }; locale: string; palette: unknown; timeFormat: string; onRetry: () => void } };
     const output = render(props);
-    expect(createPageOperations).toHaveBeenCalledWith(expect.any(Function), remote);
+    expect(createPageOperations).toHaveBeenCalledWith(expect.any(Function));
     expect(captureHostRequest).toHaveBeenCalledOnce();
     expect(output.type).toBe('production-page'); expect(output.props.projection.owner).toBe(owner);
     expect(output.props.locale).toBe(selected === 'system' ? 'zh-TW' : 'fr'); expect(output.props.palette).toBe(appearance.contextUsageTokens.dark);

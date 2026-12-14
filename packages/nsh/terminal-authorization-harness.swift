@@ -4,13 +4,18 @@ import NativeShell
 @main struct TerminalAuthorizationHarness {
     @MainActor static func main() async throws {
         let scenario = CommandLine.arguments[1], app = NshAppView()
-        let store: ConnectionStore
-        if scenario == "legacy" {
-            let bytes = try JSONSerialization.data(withJSONObject: ["connections": [["id": "legacy", "label": "Legacy", "url": "http://127.0.0.1:1", "token": "synthetic", "lastUsedAt": 0]], "selected": "legacy"])
-            store = try ConnectionStore(memoryData: bytes)
-        } else {
-            store = try ConnectionStore(); try store.save(url: URL(string: "http://127.0.0.1:1")!, token: "synthetic", label: "A")
+        if scenario == "incomplete" {
+            let bytes = try JSONSerialization.data(withJSONObject: ["connections": [["id": "partial", "label": "Test", "url": "http://127.0.0.1:1", "token": "synthetic", "lastUsedAt": 0]], "selected": "partial"])
+            do {
+                _ = try ConnectionStore(memoryData: bytes)
+                preconditionFailure("Accepted incomplete record")
+            } catch {
+                print("PASS \(scenario)")
+                return
+            }
         }
+        let store = try ConnectionStore()
+        try store.save(url: URL(string: "http://127.0.0.1:1")!, token: "synthetic", label: "A")
         let original = store.selected!, originalAuthorization = original.authorizationID
         let runtime = RuntimeBridge(app: app, store: store, hostIO: RuntimeHostIO(json: { _, _ in (200, ["authorized": true]) }))
         runtime.setForeground(true)
@@ -38,11 +43,10 @@ import NativeShell
                 do { _ = try await call("connection.connect", args); preconditionFailure() } catch {}
                 precondition(callbacks == 0 && store.selected!.authorizationID == originalAuthorization)
             } else { _ = try await call("connection.connect", args); precondition(callbacks == 1 && store.selected!.authorizationID != originalAuthorization) }
-        case "remove", "callback-failure", "legacy":
+        case "remove", "callback-failure":
             _ = try await call("connection.remove", ["id": original.id])
             precondition(store.selected == nil)
-            if scenario == "legacy" { precondition(callbacks == 0) }
-            else if scenario == "callback-failure" {
+            if scenario == "callback-failure" {
                 precondition(callbacks == 1 && runtime.authorizationRetirementStatus["pending"] as? Int == 1 && runtime.authorizationRetirementStatus["failed"] as? Int == 1)
                 runtime.onAuthorizationRetired = { id, authorization in callbacks += 1; precondition(id == original.id && authorization == originalAuthorization && store.selected == nil) }
                 await runtime.retryAuthorizationRetirements()

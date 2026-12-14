@@ -3,7 +3,6 @@ export const newSessionUIEntry = 'new-session-fixture.tsx';
 export const newSessionUIHost = 'tests/new-session-host.js';
 
 const press = (sel: string) => `await app.press(${JSON.stringify(sel)});`;
-const longPress = (sel: string) => `await app.longPress(${JSON.stringify(sel)});`;
 const waitFor = (sel: string, opts?: string) => `await app.waitFor(${JSON.stringify(sel)}${opts ? `, ${opts}` : ''});`;
 const gone = (sel: string) => waitFor(sel, '{ state: "gone" }');
 const type = (sel: string, text: string) => `await app.type(${JSON.stringify(sel)}, ${JSON.stringify(text)});`;
@@ -31,29 +30,13 @@ export const newSessionUIScenarios = {
     type('id:new-session-composer', 'Preserve this local draft'), back, ...open(),
     value('id:new-session-composer', 'Preserve this local draft'),
   ],
-  modelAgentVariant: [
+  modelVariant: [
     ...open(), press('id:new-session-model'),
     waitFor('id:model-favorites >> id:model-variant-fixture-gpt-model'),
     press('id:model-favorites >> id:model-variant-fixture-gpt-model'),
     press('id:model-favorites >> id:model-effort-fixture-gpt-model-high'), gone(search),
-    enabled('id:new-session-agent'), longPress('id:new-session-agent'),
-    waitFor(search), waitFor('id:model-agent-plan'), press('id:model-agent-plan'), gone(search),
+    shows('id:new-session-agent', false),
     ...send('Send captured configuration'),
-  ],
-  agentCycle: [
-    ...open(),
-    press('id:new-session-agent'), waitFor('label:Plan'), shows(search, false),
-    press('id:new-session-agent'), waitFor('label:Build'), shows(search, false),
-    press('id:new-session-agent'), waitFor('label:Plan'), shows(search, false),
-    ...send('Cycle primary catalog'),
-  ],
-  agentLongPressRelease: [
-    ...open(), waitFor('label:Build'),
-    longPress('id:new-session-agent'), waitFor(search), waitFor('id:model-agent-build'),
-    press('id:model-agent-build'), gone(search), waitFor('label:Build'),
-    longPress('id:new-session-agent'), waitFor(search), waitFor('id:model-agent-plan'),
-    back, gone(search), waitFor('label:Build'), shows('label:Plan', false),
-    ...send('Long press preserves Build'),
   ],
   favoritePreservesSelection: [
     ...open(), press('id:new-session-model'),

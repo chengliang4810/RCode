@@ -332,6 +332,14 @@ async fn discovery_preserves_local_values_and_only_saves_selected_models() {
             base_url: format!("{base_url}/proxy/v1/models/?v=3"),
             models: vec![],
         };
+        let budget = Model::suggest("claude-haiku-4-5", &catalog, &c);
+        if protocol == Protocol::Anthropic {
+            assert_eq!(budget.metadata.reasoning_levels, ["low", "medium", "high"]);
+        } else {
+            assert!(budget.metadata.reasoning_levels.is_empty());
+        }
+        let unknown = Model::suggest("unknown-claude-haiku-4-5", &catalog, &c);
+        assert!(unknown.metadata.reasoning_levels.is_empty());
         let mut manual = Model::suggest("custom", &catalog, &c);
         manual.metadata.max_output = 2048;
         c.models.push(manual);
@@ -949,5 +957,66 @@ fn reject_ambiguous_absolute_addresses_even_with_exact_marker() {
         "https:example.com#",
     ] {
         assert_eq!(endpoints(Protocol::Chat, address), Err(Error::Address));
+    }
+}
+
+#[tokio::test]
+async fn claude_budget_requests_preserve_answer_room_and_exact_urls() {
+    for (model, effort, max, budget) in [
+        ("claude-opus-4-5", "low", 32768, 2048),
+        ("claude-opus-4-5-20251101", "medium", 32768, 8192),
+        ("claude-sonnet-4-5", "high", 32768, 16384),
+        ("claude-sonnet-4-5-20250929", "high", 4096, 3072),
+        ("claude-haiku-4-5", "medium", 2048, 1024),
+        ("claude-haiku-4-5-20251001", "low", 2500, 1476),
+    ] {
+        let (url, task) = exchange(sample(Protocol::Anthropic)).await;
+        let client = Client::new(Protocol::Anthropic, &format!("{url}/custom/route#"), "").unwrap();
+        let mut r = request();
+        r.model = model.into();
+        r.effort = Some(effort.into());
+        r.max_output = max;
+        client.stream(&r, |_| {}).await.unwrap();
+        let (head, body) = task.await.unwrap();
+        assert!(head.starts_with("POST /custom/route "));
+        assert_eq!(body["max_tokens"], max);
+        assert_eq!(
+            body["thinking"],
+            json!({"type":"enabled","budget_tokens":budget})
+        );
+        assert!(body.get("output_config").is_none());
+        r.max_output = 2047;
+        assert_eq!(
+            client.stream(&r, |_| {}).await.unwrap_err(),
+            Error::InvalidRequest
+        );
+    }
+}
+
+#[tokio::test]
+async fn claude_budget_does_not_override_adaptive_or_openai_requests() {
+    for p in [Protocol::Chat, Protocol::Responses, Protocol::Anthropic] {
+        let (url, task) = exchange(sample(p)).await;
+        let client = Client::new(p, &url, "").unwrap();
+        let mut r = request();
+        r.model = if p == Protocol::Anthropic {
+            "claude-opus-4-6"
+        } else {
+            "claude-opus-4-5"
+        }
+        .into();
+        r.effort = Some("high".into());
+        r.max_output = 4096;
+        client.stream(&r, |_| {}).await.unwrap();
+        let (_, body) = task.await.unwrap();
+        match p {
+            Protocol::Chat => assert_eq!(body["reasoning_effort"], "high"),
+            Protocol::Responses => assert_eq!(body["reasoning"]["effort"], "high"),
+            Protocol::Anthropic => {
+                assert_eq!(body["thinking"], json!({"type":"adaptive"}));
+                assert_eq!(body["output_config"]["effort"], "high");
+            }
+        }
+        assert!(body["thinking"].get("budget_tokens").is_none());
     }
 }

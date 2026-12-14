@@ -8,48 +8,20 @@ use std::{
     path::Path,
 };
 
-pub(super) fn agent_name(body: &Body) -> Option<&str> {
-    match body {
-        Body::Custom { custom_type, data } if custom_type == "gcode.agent" => {
-            let name = data["name"].as_str()?;
-            Some(if name == "build" && data["explicit"] != true {
-                ""
-            } else {
-                name
-            })
-        }
-        _ => None,
-    }
-}
-
 impl Session {
     pub fn agent(&self) -> &str {
-        match self.selected_agent() {
-            "" => "build",
-            name => name,
-        }
-    }
-
-    pub fn selected_agent(&self) -> &str {
-        self.branch()
-            .into_iter()
+        self.entries()
+            .iter()
             .rev()
-            .find_map(|entry| agent_name(&entry.body))
+            .find_map(|entry| match &entry.body {
+                Body::Custom { custom_type, data }
+                    if custom_type == "gcode.parent" && data["child"] == self.header.id =>
+                {
+                    data["agent"].as_str()
+                }
+                _ => None,
+            })
             .unwrap_or_default()
-    }
-
-    pub fn set_agent(&mut self, name: &str) -> Result<()> {
-        if (!name.is_empty() && name.trim().is_empty()) || name.chars().any(char::is_control) {
-            return Err(invalid("invalid agent name"));
-        }
-        let name = name.trim();
-        if name != self.selected_agent() {
-            self.append(Body::Custom {
-                custom_type: "gcode.agent".into(),
-                data: json!({"name": name, "explicit": !name.is_empty()}),
-            })?;
-        }
-        Ok(())
     }
 }
 
@@ -132,13 +104,17 @@ impl Session {
         }
     }
 
-    pub fn set_parent(&mut self, parent: &str) -> Result<()> {
-        if !valid_id(parent) || parent == self.header.id {
+    pub fn set_parent(&mut self, parent: &str, agent: &str) -> Result<()> {
+        if !valid_id(parent)
+            || parent == self.header.id
+            || agent.trim() != agent
+            || agent.chars().any(char::is_control)
+        {
             return Err(invalid("invalid parent session"));
         }
         self.append(Body::Custom {
             custom_type: "gcode.parent".into(),
-            data: json!({"parent":parent,"child":self.header.id}),
+            data: json!({"parent":parent,"child":self.header.id,"agent":agent}),
         })?;
         Ok(())
     }
@@ -283,6 +259,12 @@ impl Repository {
     }
 
     fn create_native(&self, body: &Value, directory: Option<&str>) -> Result<Value> {
+        if body.get("agent").is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "only delegated sessions have agents",
+            ));
+        }
         if let Some(parent) = body["parentID"].as_str() {
             self.resolve(parent)?;
         }
@@ -319,11 +301,8 @@ impl Repository {
             self.create(cwd)?
         };
         let m = &body["model"];
-        if let Some(agent) = body["agent"].as_str() {
-            s.set_agent(agent)?;
-        }
         if let Some(parent) = body["parentID"].as_str() {
-            s.set_parent(parent)?;
+            s.set_parent(parent, "")?;
         }
         if !body["metadata"].is_null() {
             s.update_metadata(&body["metadata"])?;
@@ -434,11 +413,6 @@ impl Repository {
                 s.notify(&emit, "session.revert.committed", json!({}));
                 Ok(info)
             }),
-            ("POST", _, "agent") => (|| {
-                let mut session = self.resume(sid)?;
-                session.set_agent(field("agent")?)?;
-                session_info(&session)
-            })(),
             ("POST", _, "model") => (|| {
                 let model = &body["model"];
                 let required = |name: &str| {

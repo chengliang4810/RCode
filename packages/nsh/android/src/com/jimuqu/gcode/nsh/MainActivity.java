@@ -384,7 +384,7 @@ public final class MainActivity extends Activity {
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return;
         Uri url = intent.getData();
         String scheme = url.getScheme();
-        if (scheme == null || !Set.of("gcode", "legacylink", "legacylinky").contains(scheme.toLowerCase(Locale.ROOT))
+        if (scheme == null || !"gcode".equalsIgnoreCase(scheme)
             || url.toString().length() > 16384) {
             return;
         }

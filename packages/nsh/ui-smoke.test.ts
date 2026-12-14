@@ -370,12 +370,12 @@ test("native engine opens a real TSX chat and sends through the native boundary"
     'await app.waitFor("id:composer-dictation");',
     'const card = app.layout("id:composer-glass"), attach = app.layout("id:composer-attach");',
     'const mic = app.layout("id:composer-dictation"), send = app.layout("id:send");',
-    'const agent = app.layout("id:chat-agent-selection"), model = app.layout("id:chat-selection");',
-    'for (const control of [attach, mic, agent, model]) expect(Math.abs(control.height - 47) <= 1).toBe(true);',
+    'const model = app.layout("id:chat-selection");',
+    'for (const control of [attach, mic, model]) expect(Math.abs(control.height - 47) <= 1).toBe(true);',
     'expect(Math.round(send.height)).toBe(44);',
     'expect(Math.round(attach.x - card.x)).toBe(10);',
     'expect(Math.round(card.x + card.width - send.x - send.width)).toBe(10);',
-    'for (const gap of [mic.x - attach.x - attach.width, model.x - agent.x - agent.width, send.x - model.x - model.width]) expect(gap >= 6 && gap <= 7).toBe(true);',
+    'for (const gap of [mic.x - attach.x - attach.width, model.x - mic.x - mic.width, send.x - model.x - model.width]) expect(gap >= 6 && gap <= 7).toBe(true);',
     'expect(app.enabled("id:send")).toBe(false);',
     'expect(app.shows("id:send-disc")).toBe(true);',
     'expect(app.shows("id:send-arrow")).toBe(true);',
@@ -416,8 +416,8 @@ test('Android session composer enlarges the shared toolbar geometry at 320dp', (
     'const [micWidth, micHeight] = size("composer-dictation");',
     'expect(micWidth >= 25 && micWidth <= 26 && micHeight >= 38 && micHeight <= 39).toBe(true);',
     'expect(app.layout("id:composer-dictation").x > app.layout("id:composer-attach").x).toBe(true);',
-    'expect(size("chat-agent-selection")[0] >= 25).toBe(true);',
-    'for (const id of ["chat-agent-selection", "chat-selection"]) expect(Math.abs(size(id)[1] - 28) <= 1).toBe(true);',
+    'expect(app.shows("id:chat-agent-selection")).toBe(false);',
+    'for (const id of ["chat-selection"]) expect(Math.abs(size(id)[1] - 28) <= 1).toBe(true);',
     'await app.press("id:composer-attach");',
     'await app.waitFor("id:composer-attach-options");',
     'await app.back();',
@@ -556,7 +556,7 @@ test('session composer snaps below the header and preserves the draft across dra
   ], true);
 }, 60_000);
 
-test('native model picker restores model, thinking variant and Agent from the authoritative selection', () => {
+test('native model picker restores model and thinking variant from the authoritative selection', () => {
   const steps = [
     'await app.waitFor("text:Native conversation");',
     'await app.press("text:Native conversation");',
@@ -577,17 +577,7 @@ test('native model picker restores model, thinking variant and Agent from the au
     'await app.waitFor("id:chat-selection");',
     'await app.waitFor("text:High");',
     'if (app.shows("id:compact-edit")) await app.press("id:compact-edit");',
-    'await app.press("id:chat-agent-selection");',
-    'await app.waitFor("label:plan");',
-    'expect(app.shows("id:model-agent-plan")).toBe(false);',
-    'await app.waitUntil(() => app.enabled("id:chat-agent-selection"));',
-    'await app.drag("id:chat-agent-selection", { x: 0, y: 0 }, { hold: 650 });',
-    'await app.waitFor("id:model-agent-build");',
-    'expect(app.texts()).not.toContain("Hidden subagent");',
-    'expect(app.shows("id:model-search")).toBe(false);',
-    'await app.press("id:model-agent-build");',
-    'await app.waitFor("id:chat-selection");',
-    'await app.waitFor("label:build");',
+    'expect(app.shows("id:chat-agent-selection")).toBe(false);',
     'expect(app.texts().join("\\n")).not.toMatch(/Unexpected request|HTTP 4/);',
   ].join('\n');
   const result = spawnSync(cli, ['test', 'App.tsx', '--web-host', 'tests/host.js'], { cwd: directory, input: steps, encoding: 'utf8', timeout: 45_000 });

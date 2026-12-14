@@ -8,7 +8,7 @@ export function createHost({ hostID = 'new-session-fixture', lease = 'new-sessio
   const attachmentPicks = new Map();
   const sessions = new Map(), inbox = new Map(), prompts = [];
   if (initialSession) { sessions.set(initialSession.id, initialSession); inbox.set(initialSession.id, []); }
-  let settings = { defaultAgent: 'build', favoriteModels: [{ providerID: 'fixture', modelID: 'gpt-model', variant: 'high' }], recentModels: [{ providerID: 'fixture', modelID: 'claude-model' }] };
+  let settings = { favoriteModels: [{ providerID: 'fixture', modelID: 'gpt-model', variant: 'high' }], recentModels: [{ providerID: 'fixture', modelID: 'claude-model' }] };
   const settingsWrites = [], projectWrites = [], files = new Map();
   const home = '/fixture/home', configDirectory = home + '/.config/gcode/projects';
   // Explicit paths for the two fixture projects, including projectId's no-btoa
@@ -18,7 +18,6 @@ export function createHost({ hostID = 'new-session-fixture', lease = 'new-sessio
     [configDirectory + '/path__fixture_project.json', '/fixture/project'],
     [configDirectory + '/path_L2ZpeHR1cmUvb3RoZXI.json', '/fixture/other'],
     [configDirectory + '/path__fixture_other.json', '/fixture/other'],
-    ['/fixture/project/.gcode/gcode.json', '/fixture/project'], ['/fixture/other/.gcode/gcode.json', '/fixture/other'],
   ]);
   let configDirectoryMade = false;
   const clone = value => JSON.parse(JSON.stringify(value));
@@ -43,14 +42,12 @@ export function createHost({ hostID = 'new-session-fixture', lease = 'new-sessio
   // never opened the pickers still carries that captured default.
   function assertSubmission(session, body) {
     const expected = {
-      'Send captured configuration': { agent: 'plan', model: { providerID: 'fixture', id: 'gpt-model', variant: 'high' } },
-      'Cycle primary catalog': { agent: 'plan', model: { providerID: 'fixture', id: 'claude-model' } },
-      'Long press preserves Build': { agent: 'build', model: { providerID: 'fixture', id: 'claude-model' } },
-      'Favorites preserve captured selection': { agent: 'build', model: { providerID: 'fixture', id: 'gpt-model', variant: 'low' } },
+      'Send captured configuration': { model: { providerID: 'fixture', id: 'gpt-model', variant: 'high' } },
+      'Favorites preserve captured selection': { model: { providerID: 'fixture', id: 'gpt-model', variant: 'low' } },
     }[body.text];
     if (!expected) return;
-    const actual = { ...(session.agent ? { agent: session.agent } : {}), ...(session.model ? { model: session.model } : {}) };
-    if (actual.agent !== expected.agent || !!actual.model !== !!expected.model || ['providerID', 'id', 'variant'].some(key => actual.model?.[key] !== expected.model?.[key])) throw new Error('New-session fixture captured selection mismatch: ' + JSON.stringify(actual));
+    const actual = { ...(session.model ? { model: session.model } : {}) };
+    if (!!actual.model !== !!expected.model || ['providerID', 'id', 'variant'].some(key => actual.model?.[key] !== expected.model?.[key])) throw new Error('New-session fixture captured selection mismatch: ' + JSON.stringify(actual));
     if (body.text === 'Favorites preserve captured selection') {
       const favorites = settings.favoriteModels;
       if (settingsWrites.filter(patch => !patch.recentModels).length !== 3 || settingsWrites.filter(patch => patch.recentModels).length !== 1 || favorites.length !== 2 || !favorites.some(ref => ref.providerID === 'fixture' && ref.modelID === 'gpt-model' && ref.variant === 'low') || !favorites.some(ref => ref.providerID === 'fixture' && ref.modelID === 'claude-model')) throw new Error('New-session fixture favorite persistence mismatch');
@@ -140,7 +137,7 @@ export function createHost({ hostID = 'new-session-fixture', lease = 'new-sessio
         return ok({ skills: [{ name: 'fixture-review', path: params.get('directory') + '/.agents/skills/fixture-review/SKILL.md', scope: 'project', source: 'agents', description: 'Fixture skill' }] });
       }
       if (path === '/api/config/catalog/providers') { route.expect('GET', ['directory'], ['directory']); return ok({ schemaVersion: 1, providers: [{ id: 'fixture', name: 'Fixture provider', models: { 'gpt-model': { id: 'gpt-model', name: 'GPT fixture', variants: { low: {}, high: {} }, limit: { context: 128000 }, capabilities: { toolcall: true, reasoning: true } }, 'claude-model': { id: 'claude-model', name: 'Claude fixture', variants: { high: {} } } } }] }); }
-      if (path === '/api/agent') { route.expect('GET', ['location[directory]'], ['location[directory]']); return ok({ data: [{ name: 'build', mode: 'primary', description: 'Build fixture' }, { name: 'plan', mode: 'primary' }, { name: 'explore', mode: 'subagent' }] }); }
+      if (path === '/api/agent') { route.expect('GET', ['location[directory]'], ['location[directory]']); return ok({ data: [{ name: 'explore', mode: 'subagent' }] }); }
       if (path === '/api/skill') { route.expect('GET', ['location[directory]'], ['location[directory]']); return ok({ data: [{ id: 'fixture-review', name: 'Review', description: 'Fixture skill' }] }); }
       if (path === '/api/fs/find') { route.expect('GET', ['location[directory]', 'query', 'type', 'limit'], ['location[directory]', 'type', 'limit']); if (!params.has('query')) throw new Error('Missing new-session fixture search query'); return ok({ data: [{ type: params.get('type'), path: 'src/a.ts' }] }); }
       if (path === '/api/command') { route.expect('GET', ['location[directory]'], ['location[directory]']); return ok({ data: [{ name: 'fixture-command', description: 'Registered native command' }] }); }
@@ -155,7 +152,7 @@ export function createHost({ hostID = 'new-session-fixture', lease = 'new-sessio
       if (path === '/api/session' && method === 'POST') {
         route.expect('POST');
         if (!input.body || !input.body.location || typeof input.body.location.directory !== 'string' || !input.body.location.directory) throw new Error('Invalid new-session fixture create directory');
-        const session = { id: `ses_draft_${++creates}`, title: 'Created draft fixture', location: input.body.location, ...(input.body.metadata ? { metadata: input.body.metadata } : {}), time: { updated: creates } };
+        const session = { id: `ses_draft_${++creates}`, title: 'Created draft fixture', model: input.body.model, location: input.body.location, ...(input.body.metadata ? { metadata: input.body.metadata } : {}), time: { updated: creates } };
         sessions.set(session.id, session); inbox.set(session.id, []);
         if (loseCreate) {
           loseCreate = false;
@@ -166,16 +163,15 @@ export function createHost({ hostID = 'new-session-fixture', lease = 'new-sessio
         return ok({ data: session });
       }
       if (path === '/api/session') { route.expect('GET', ['directory', 'search', 'limit', 'order', 'archived', 'parentID', 'cursor']); return ok({ items: [...sessions.values()], next: null }); }
-      const match = /^\/api\/session\/([^/]+)(?:\/(model|agent|message(?:\/[^/]+)?|inbox|permission\/request|form|prompt|command|shell))?$/.exec(path);
+      const match = /^\/api\/session\/([^/]+)(?:\/(model|message(?:\/[^/]+)?|inbox|permission\/request|form|prompt|command|shell))?$/.exec(path);
       if (!match) throw new Error('Unexpected new-session fixture route: ' + input.path);
-      const suffix = match[2] || '', writing = ['model', 'agent', 'prompt', 'command', 'shell'].includes(suffix);
+      const suffix = match[2] || '', writing = ['model', 'prompt', 'command', 'shell'].includes(suffix);
       route.expect(writing ? 'POST' : 'GET', suffix === 'message' ? ['directory', 'limit', 'order', 'cursor'] : ['directory'], writing ? ['directory'] : []);
       const session = sessions.get(decodeURIComponent(match[1]));
       if (!session) return { status: 404, body: { error: 'Fixture session not found' } };
       if (params.has('directory') && params.get('directory') !== session.location.directory) throw new Error('Unexpected new-session fixture session directory');
       if (!suffix) return ok({ data: session });
       if (suffix === 'model' && method === 'POST') { session.model = input.body.model; return ok({}); }
-      if (suffix === 'agent' && method === 'POST') { session.agent = input.body.agent; return ok({}); }
       if (suffix === 'message') return ok({ data: [] });
       if (suffix.startsWith('message/')) return { status: 404, body: { error: 'Fixture input has not been promoted' } };
       if (suffix === 'inbox') return ok(inbox.get(session.id));

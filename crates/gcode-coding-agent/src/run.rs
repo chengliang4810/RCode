@@ -65,6 +65,9 @@ impl<'a> Run<'a> {
                 available.push(tool.clone());
             }
         }
+        if let Some(allowed) = &self.control.role_tools {
+            available.retain(|tool| allowed.contains(&tool.name));
+        }
         if let Some(read) = available.iter_mut().find(|tool| tool.name == "read") {
             read.description = gcode_tools::read_description(self.client.supports_images()).into();
         }

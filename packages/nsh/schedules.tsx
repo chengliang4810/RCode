@@ -287,7 +287,6 @@ function ScheduledTaskDetailBody(props: DetailActions & { item: Row }) {
          <If when={exec().kind === 'script'} else={<SettingsGroup description={t('sessions.scheduledTasks.script.legacy.readOnly')}>
           <SettingsRow label={t('sessions.scheduledTasks.editor.prompt.label')} layout="stacked"><TextView markdown={text(exec().prompt)} selectable styles={nativeCodeTextViewStyles()} class="text-sm text-foreground" /></SettingsRow>
           <SettingsRow label={t('sessions.scheduledTasks.editor.model.label')} separated><SettingsValue>{[text(exec().providerID), text(exec().modelID)].filter(Boolean).join(' / ')}</SettingsValue></SettingsRow>
-          <If when={!!exec().agent}><SettingsRow label={t('sessions.scheduledTasks.editor.agent.label')} separated><SettingsValue>{text(exec().agent)}</SettingsValue></SettingsRow></If>
           <If when={!!exec().variant}><SettingsRow label={t('sessions.scheduledTasks.editor.thinkingLevel.label')} separated><SettingsValue>{text(exec().variant)}</SettingsValue></SettingsRow></If>
          </SettingsGroup>}><SettingsGroup label={t('sessions.scheduledTasks.script.editor.code.label')}><ScheduleCode source={text(exec().source)} label={t('sessions.scheduledTasks.script.editor.code.label')} minRows={24} maxRows={48} /></SettingsGroup></If>
       </If>

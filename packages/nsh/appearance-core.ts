@@ -5,7 +5,7 @@ import { withBaseTextFloor } from './shared/lib/theme/baseTextColors';
 import { UI_FONT_OPTIONS, CODE_FONT_OPTIONS, DEFAULT_UI_FONT, DEFAULT_MONO_FONT } from './shared/lib/fontOptions';
 import { MOBILE_SEMANTIC_TYPOGRAPHY, SEMANTIC_TYPOGRAPHY, getTypographyVariable, type SemanticTypographyKey } from './shared/lib/typography';
 import { agentAvatarThemeTokens } from './shared/lib/agentAvatarPalette';
-import { DEFAULT_FOLLOW_UP_BEHAVIOR, isFollowUpBehavior, normalizeFollowUpBehavior, type FollowUpBehavior } from './shared/lib/followUpBehavior';
+import { DEFAULT_FOLLOW_UP_BEHAVIOR, isFollowUpBehavior, type FollowUpBehavior } from './shared/lib/followUpBehavior';
 import { contextUsageThemeTokens, type ContextUsagePalette } from './context-usage-palette';
 import { nativeDiffLayoutPreference, type NativeDiffLayoutPreference } from './chat-changes-layout';
 import type { NativeMessageStreamTransport } from './runtime';
@@ -52,7 +52,7 @@ const boundedNum = (v: unknown, def: number, min: number, max: number, err: stri
 
 export function nativeAppearanceModeFromSettings(value: unknown): NativeAppearanceMode {
   const s = object(value);
-  return s.useSystemTheme === true ? 'system' : s.themeVariant === 'light' || s.themeVariant === 'dark' ? s.themeVariant : getThemeById(nonempty(s.themeId) ?? '')?.metadata.variant ?? 'system';
+  return s.useSystemTheme === true ? 'system' : s.themeVariant === 'light' || s.themeVariant === 'dark' ? s.themeVariant : 'system';
 }
 
 /** Resolves a built-in theme by id only when its variant matches the requested appearance. */
@@ -119,7 +119,7 @@ export function desktopRuntimeThemeDocument(appearance: AppliedNativeAppearance)
 /** Same explicit preference fields written by Web ThemeSystemProvider; never PUT an entire settings snapshot. */
 export function nativeAppearanceModePatch(appearance: NativeAppearance, mode: NativeAppearanceMode, systemVariant: 'light' | 'dark') {
   const variant = mode === 'system' ? systemVariant : mode;
-  return { useSystemTheme: mode === 'system', themeVariant: variant, themeId: appearance.themeIDs[variant], lightThemeId: appearance.themeIDs.light, darkThemeId: appearance.themeIDs.dark };
+  return { useSystemTheme: mode === 'system', themeVariant: variant, lightThemeId: appearance.themeIDs.light, darkThemeId: appearance.themeIDs.dark };
 }
 
 const hexWithAlpha = (c: string, alpha: number): string => {
@@ -183,7 +183,7 @@ export function defaultNativeToolThemeTokens(variant: 'light' | 'dark'): ReturnT
 /** Only a successful Host snapshot may choose defaults; missing themes remain a failure. */
 export async function appearanceFromSettings(value: unknown, loadCustom: () => Promise<unknown>): Promise<NativeAppearance> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Host appearance settings');
-  const s = object(value), legacyID = nonempty(s.themeId);
+  const s = object(value);
   let custom: Theme[] | undefined;
   const lookup = async (id: string) => {
     const builtIn = getThemeById(id); if (builtIn) return builtIn;
@@ -194,11 +194,11 @@ export async function appearanceFromSettings(value: unknown, loadCustom: () => P
     }
     return custom.find(t => t.metadata.id === id);
   };
-  const legacyTheme = legacyID && s.themeVariant === undefined ? await lookup(legacyID) : legacyID ? getThemeById(legacyID) : undefined;
-  if (legacyID && s.themeVariant === undefined && !legacyTheme) throw new Error('Host selected theme is unavailable in native appearance');
-  const variant = s.themeVariant === 'light' || s.themeVariant === 'dark' ? s.themeVariant : legacyTheme?.metadata.variant;
-  const mode: NativeAppearanceMode = s.useSystemTheme === true ? 'system' : variant ?? 'system';
-  const ids = { light: nonempty(s.lightThemeId) || (variant === 'light' ? legacyID : undefined) || getDefaultTheme(false).metadata.id, dark: nonempty(s.darkThemeId) || (variant === 'dark' ? legacyID : undefined) || getDefaultTheme(true).metadata.id };
+  const mode = nativeAppearanceModeFromSettings(s);
+  const ids = {
+    light: nonempty(s.lightThemeId) ?? getDefaultTheme(false).metadata.id,
+    dark: nonempty(s.darkThemeId) ?? getDefaultTheme(true).metadata.id,
+  };
   const resolve = async (id: string, expected: 'light' | 'dark') => {
     const resolved = await lookup(id);
     if (!resolved || resolved.metadata.variant !== expected) throw new Error('Host selected theme is unavailable in native appearance');
@@ -218,8 +218,7 @@ export async function appearanceFromSettings(value: unknown, loadCustom: () => P
   const uiOpt = fontOpt(s.uiFont, UI_FONT_OPTIONS, DEFAULT_UI_FONT), monoOpt = fontOpt(s.monoFont, CODE_FONT_OPTIONS, DEFAULT_MONO_FONT), ui = uiOpt.source?.family || 'system-ui';
   const fontSize = boundedNum(s.fontSize, 100, 50, 200, 'Invalid Host font scale');
   const terminalFontSize = Math.round(boundedNum(s.terminalFontSize, 13, 9, 52, 'Invalid Host terminal font size'));
-  // Host settings follow persistence.ts precedence, not the local queue store's `immediate` migration.
-  const followUpBehavior = isFollowUpBehavior(s.followUpBehavior) ? s.followUpBehavior : typeof s.queueModeEnabled === 'boolean' ? normalizeFollowUpBehavior(undefined, s.queueModeEnabled) : s.followUpBehavior === undefined && s.queueModeEnabled === undefined ? DEFAULT_FOLLOW_UP_BEHAVIOR : null;
+  const followUpBehavior = s.followUpBehavior === undefined ? DEFAULT_FOLLOW_UP_BEHAVIOR : isFollowUpBehavior(s.followUpBehavior) ? s.followUpBehavior : null;
   const rendererFamily = (theme: Theme) => {
     // The renderer's scoped font follows theme config, independently of the user/composer UI font.
     const source = theme.config?.fonts?.sans; if (!source) return ui;

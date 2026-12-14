@@ -87,7 +87,7 @@ beforeEach(() => {
   harness.readers = [];
   harness.disk.clear();
   harness.write.mockReset().mockImplementation(async (key: string, value: string) => { harness.disk.set(key, value); });
-  harness.request.mockReset().mockResolvedValue({ themeId: 'jetbrains-dark', themeVariant: 'dark', uiFont: 'system', monoFont: 'system-mono', fontSize: 125, timeFormatPreference: '24h' });
+  harness.request.mockReset().mockResolvedValue({ darkThemeId: 'jetbrains-dark', themeVariant: 'dark', uiFont: 'system', monoFont: 'system-mono', fontSize: 125, timeFormatPreference: '24h' });
   harness.native.mockReset().mockImplementation(async (name) => name === 'appearance.reset' ? { revision: 1 } : { uiFontFamily: 'system-ui', monoFontFamily: 'monospace', assistantFontFamilies: { light: 'JetBrains Mono', dark: 'JetBrains Mono' }, unsupportedFonts: [] });
   harness.setColorScheme.mockReset();
   harness.setTheme.mockReset();
@@ -174,7 +174,7 @@ describe('NativeAppearanceSync root integration', () => {
     expect(harness.native.mock.calls.filter(([name]) => name === 'appearance.apply')).toHaveLength(1);
   });
   it('matches the corrected touch typography geometry: scaled body leading and fixed composer zoom floor', async () => {
-    harness.request.mockResolvedValue({ themeId: 'jetbrains-dark', themeVariant: 'dark', fontSize: 105 });
+    harness.request.mockResolvedValue({ darkThemeId: 'jetbrains-dark', themeVariant: 'dark', fontSize: 105 });
     const appearance = await import('./appearance'); appearance.NativeAppearanceSync(); await flush();
     expect(appearance.nativeChatTextStyle('user')).toEqual(expect.objectContaining({ fontSize: 15.75, lineHeight: 25.59375 }));
     expect(appearance.nativeChatTextStyle('composer')).toEqual(expect.objectContaining({ fontSize: 16, lineHeight: 24 }));
@@ -200,7 +200,7 @@ describe('NativeAppearanceSync root integration', () => {
     harness.epoch++; rerun(); expect(appearance.nativeAppearance.current()).toBe(prior); await flush();
     expect(appearance.nativeAppearance.current()?.cssVars).toBe(prior.cssVars);
     expect(harness.readers.at(-1)?.scope).toEqual({ hostID: 'two', lease: 'lease-3' });
-    next.resolve({ themeId: 'jetbrains-dark', themeVariant: 'dark', fontSize: 150 }); await flush();
+    next.resolve({ darkThemeId: 'jetbrains-dark', themeVariant: 'dark', fontSize: 150 }); await flush();
     expect(appearance.nativeAppearance.current()).toMatchObject({ fontSize: 150, sourceHost: { hostID: 'two', generation: 3 } });
   });
   it('same-Host lease renewal retains canonical prior after read failure, rejects old authority and ignores a late old read before explicit recovery', async () => {
@@ -217,11 +217,11 @@ describe('NativeAppearanceSync root integration', () => {
     const calls = harness.request.mock.calls.length;
     await expect(oldReader.send('/api/config/settings', 'PUT', { fontSize: 50 })).rejects.toThrow('Retired appearance fixture lease');
     expect(harness.request).toHaveBeenCalledTimes(calls);
-    old.resolve({ themeId: 'nord-light', themeVariant: 'light', fontSize: 50 }); await pending; await flush();
+    old.resolve({ lightThemeId: 'nord-light', themeVariant: 'light', fontSize: 50 }); await pending; await flush();
     expect(appearance.nativeAppearance.current()?.cssVars).toBe(prior.cssVars);
     expect(appearance.nativeAppearance.current()?.fontSize).toBe(prior.fontSize);
     expect(appearance.nativeAppearance.error()).toBe('renewed reader offline');
-    harness.request.mockResolvedValueOnce({ themeId: 'jetbrains-dark', themeVariant: 'dark', fontSize: 150 });
+    harness.request.mockResolvedValueOnce({ darkThemeId: 'jetbrains-dark', themeVariant: 'dark', fontSize: 150 });
     await appearance.refreshNativeAppearance();
     expect(appearance.nativeAppearance.current()).toMatchObject({ fontSize: 150, sourceHost: { hostID: 'one', generation: 2 } });
     expect(appearance.nativeAppearance.error()).toBe('');
@@ -235,7 +235,7 @@ describe('NativeAppearanceSync root integration', () => {
     harness.connection = { id: 'other', url: 'https://other.example' }; harness.epoch++; rerun();
     expect(appearance.nativeAppearance.current()).toBeNull(); await flush();
     expect(appearance.nativeAppearance.current()).toBeNull(); expect(appearance.nativeAppearance.error()).toBe('new Host offline');
-    old.resolve({ themeId: 'nord-light', themeVariant: 'light' }); await pending;
+    old.resolve({ lightThemeId: 'nord-light', themeVariant: 'light' }); await pending;
     expect(appearance.nativeAppearance.current()).toBeNull(); expect(appearance.nativeAppearance.error()).toBe('new Host offline');
     await appearance.refreshNativeAppearance();
     expect(appearance.nativeAppearance.current()?.sourceHost.hostID).toBe('other');
@@ -262,7 +262,7 @@ describe('NativeAppearanceSync root integration', () => {
     await appearance.refreshNativeAppearance(); expect(appearance.nativeAppearance.error()).toBe('');
   });
   it('saves color mode to canonical Host fields, preserves both selected themes and re-reads instead of storing local appearance', async () => {
-    let settings = { themeId: 'jetbrains-dark', themeVariant: 'dark', useSystemTheme: false, lightThemeId: 'jetbrains-light', darkThemeId: 'jetbrains-dark', fontSize: 105 };
+    let settings = { themeVariant: 'dark', useSystemTheme: false, lightThemeId: 'jetbrains-light', darkThemeId: 'jetbrains-dark', fontSize: 105 };
     harness.request.mockImplementation(async (_path, method, body) => {
       if (method === 'PUT') settings = { ...settings, ...body };
       return settings;
@@ -272,19 +272,19 @@ describe('NativeAppearanceSync root integration', () => {
     await appearance.saveNativeAppearanceMode('light', () => true, harness.request);
     expect(harness.request.mock.calls).toEqual([
       ['/api/config/settings'],
-      ['/api/config/settings', 'PUT', { useSystemTheme: false, themeVariant: 'light', themeId: 'jetbrains-light', lightThemeId: 'jetbrains-light', darkThemeId: 'jetbrains-dark' }],
+      ['/api/config/settings', 'PUT', { useSystemTheme: false, themeVariant: 'light', lightThemeId: 'jetbrains-light', darkThemeId: 'jetbrains-dark' }],
       ['/api/config/settings'],
     ]);
     expect(appearance.nativeAppearance.current()?.mode).toBe('light'); expect(appearance.nativeAppearance.saving()).toBe(false);
     harness.request.mockClear(); await appearance.saveNativeAppearanceMode('system', () => true, harness.request);
-    expect(harness.request).toHaveBeenCalledWith('/api/config/settings', 'PUT', expect.objectContaining({ useSystemTheme: true, themeVariant: 'dark', themeId: 'jetbrains-dark' }));
+    expect(harness.request).toHaveBeenCalledWith('/api/config/settings', 'PUT', expect.objectContaining({ useSystemTheme: true, themeVariant: 'dark', darkThemeId: 'jetbrains-dark' }));
     expect(appearance.nativeAppearance.current()?.mode).toBe('system');
   });
   it('failed canonical writes retain the prior mode and expose only a safe error to settings callers', async () => {
     const appearance = await import('./appearance'); appearance.NativeAppearanceSync(); await flush();
     harness.request.mockImplementation(async (_path, method) => {
       if (method === 'PUT') throw new Error('sensitive Host URL and settings sentinel');
-      return { themeId: 'jetbrains-dark', themeVariant: 'dark', useSystemTheme: false };
+      return { darkThemeId: 'jetbrains-dark', themeVariant: 'dark', useSystemTheme: false };
     });
     await expect(appearance.saveNativeAppearanceMode('light', () => true, harness.request)).rejects.toThrow('chat.chatInput.toast.reloadFailed');
     expect(appearance.nativeAppearance.current()?.mode).toBe('dark');
@@ -301,14 +301,14 @@ describe('NativeAppearanceSync root integration', () => {
     harness.native.mockImplementation(async name => name === 'appearance.reset' ? { revision: 1 } : {
       uiFontFamily: 'system-ui', monoFontFamily: 'monospace', assistantFontFamilies: { light: 'JetBrains Mono', dark: 'JetBrains Mono' }, unsupportedFonts: [], systemColorScheme: 'light',
     });
-    let settings = { themeId: 'jetbrains-dark', themeVariant: 'dark', useSystemTheme: false, lightThemeId: 'jetbrains-light', darkThemeId: 'jetbrains-dark' };
+    let settings = { themeVariant: 'dark', useSystemTheme: false, lightThemeId: 'jetbrains-light', darkThemeId: 'jetbrains-dark' };
     harness.request.mockImplementation(async (_path, method, body) => { if (method === 'PUT') settings = { ...settings, ...body }; return settings; });
     const appearance = await import('./appearance'); appearance.NativeAppearanceSync(); await flush();
     await appearance.saveNativeAppearanceMode('system', () => true, harness.request);
-    expect(harness.request).toHaveBeenCalledWith('/api/config/settings', 'PUT', expect.objectContaining({ useSystemTheme: true, themeVariant: 'light', themeId: 'jetbrains-light' }));
+    expect(harness.request).toHaveBeenCalledWith('/api/config/settings', 'PUT', expect.objectContaining({ useSystemTheme: true, themeVariant: 'light', lightThemeId: 'jetbrains-light' }));
   });
   it('fences an old polling result and prevents duplicate writes while a color-mode mutation is pending', async () => {
-    let settings = { themeId: 'jetbrains-dark', themeVariant: 'dark', useSystemTheme: false };
+    let settings = { darkThemeId: 'jetbrains-dark', themeVariant: 'dark', useSystemTheme: false };
     harness.request.mockImplementation(async (_path, method, body) => { if (method === 'PUT') settings = { ...settings, ...body }; return settings; });
     const appearance = await import('./appearance'); appearance.NativeAppearanceSync(); await flush();
     const old = deferred<unknown>(); harness.request.mockReturnValueOnce(old.promise);
@@ -318,7 +318,7 @@ describe('NativeAppearanceSync root integration', () => {
     const mutation = appearance.saveNativeAppearanceMode('light', () => true, harness.request); await flush();
     await expect(appearance.saveNativeAppearanceMode('dark', () => true, harness.request)).rejects.toThrow();
     const before = harness.request.mock.calls.length; await appearance.refreshNativeAppearance(); expect(harness.request).toHaveBeenCalledTimes(before);
-    old.resolve({ themeId: 'nord-light', themeVariant: 'light' }); await polling;
+    old.resolve({ lightThemeId: 'nord-light', themeVariant: 'light' }); await polling;
     expect(appearance.nativeAppearance.current()?.mode).toBe('dark');
     write.resolve(settings); await mutation;
     expect(appearance.nativeAppearance.current()?.themeIDs.light).toBe('carbonfox-light');
@@ -330,7 +330,7 @@ describe('NativeAppearanceSync root integration', () => {
     const pending = appearance.saveNativeAppearanceMode('light', () => true, harness.request); await flush();
     if (boundary === 'other Host') harness.connection = { id: 'other', url: 'https://other.example' };
     harness.epoch++; rerun(); await flush();
-    read.resolve({ themeId: 'jetbrains-dark', themeVariant: 'dark' }); await pending;
+    read.resolve({ darkThemeId: 'jetbrains-dark', themeVariant: 'dark' }); await pending;
     expect(harness.request.mock.calls.filter(([, method]) => method === 'PUT')).toHaveLength(0);
     expect(appearance.nativeAppearance.saving()).toBe(false);
   });
@@ -448,7 +448,7 @@ describe('NativeAppearanceSync root integration', () => {
   });
   it('never paints dark-mode gray text on light colorScheme while a fixed-dark snapshot is still loaded', async () => {
     harness.scheme = 'dark';
-    harness.request.mockResolvedValue({ themeId: 'cursor-dark', themeVariant: 'dark', useSystemTheme: false, lightThemeId: 'carbonfox-light', darkThemeId: 'cursor-dark' });
+    harness.request.mockResolvedValue({ themeVariant: 'dark', useSystemTheme: false, lightThemeId: 'carbonfox-light', darkThemeId: 'cursor-dark' });
     const appearance = await import('./appearance'); appearance.NativeAppearanceSync(); await flush();
     expect(appearance.nativeAppearance.current()?.mode).toBe('dark');
     expect(appearance.nativeChatTextStyle('assistant').color?.toLowerCase()).toBe('#dedede');

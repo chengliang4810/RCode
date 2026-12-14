@@ -9,7 +9,6 @@ export function createHost({ countAssistantSnapshots = false } = {}) {
   let assistantSnapshots = 0;
   let attachmentPicks = 0;
   let selectedModel = { id: 'Native test model', providerID: 'fixture' };
-  let selectedAgent = 'build';
   const runtimeScope = { hostID: 'fixture', lease: 'synthetic-chat-lease' };
   const cleanupOwner = 'synthetic-cache-root';
   return {
@@ -101,9 +100,8 @@ export function createHost({ countAssistantSnapshots = false } = {}) {
         'Native test model': { id: 'Native test model', name: 'Native test model', variants: { low: {}, high: {} } },
         'second-model': { id: 'second-model', name: 'Second native model', variants: { low: {}, high: {} } },
       } }] };
-      else if (path.startsWith('/api/agent?')) body = { data: [{ id: 'build', name: 'Build', mode: 'primary' }, { id: 'plan', name: 'Plan', mode: 'primary' }, { id: 'child', name: 'Hidden subagent', mode: 'subagent' }] };
+      else if (path.startsWith('/api/agent?')) body = { data: [{ id: 'child', name: 'Hidden subagent', mode: 'subagent' }] };
       else if (path.startsWith('/api/session/ses_1/model?') && input.method === 'POST') { selectedModel = input.body.model; body = { data: { model: selectedModel } }; }
-      else if (path.startsWith('/api/session/ses_1/agent?') && input.method === 'POST') { selectedAgent = input.body.agent; body = { data: { agent: selectedAgent } }; }
       else if (path === "/api/gcode/scheduled-tasks")
         body = { tasks: [], failedProjectIds: [] };
       else if (path.startsWith('/api/gcode/scheduled-task-runs?')) body = { runs: [], complete: true, nextCursor: null };
@@ -141,7 +139,7 @@ export function createHost({ countAssistantSnapshots = false } = {}) {
       else if (path.includes("/permission") || path.includes("/form"))
         body = { data: [] };
       else if (path === "/api/session/ses_1" || path.startsWith('/api/session/ses_1?'))
-        body = { data: { id: "ses_1", execution: { type: "idle" }, model: selectedModel, agent: selectedAgent } };
+        body = { data: { id: "ses_1", execution: { type: "idle" }, model: selectedModel } };
       else throw new Error("Unexpected request: " + path);
       return { status: 200, body };
     },

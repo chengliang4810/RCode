@@ -22,10 +22,10 @@ export function createHost() {
     if (input.path === '/fixture/commands/audit' && input.method === 'GET') return { status: 200, body: { attempts } };
     if (input.path === '/fixture/preferences/audit' && input.method === 'GET') return { status: 200, body: { writes: preferenceWrites, preferences: { ...preferences } } };
     if (input.path === '/api/config/catalog/providers?directory=%2Fnative%2Fproject' && input.method === 'GET') return { status: 200, body: { schemaVersion: 1, providers: [{ id: 'example', name: 'Example provider', models: { model: { name: 'Example model', variants: { deep: {} }, capabilities: { tools: true, input: ['text'] } } } }] } };
-    if (input.path === '/api/agent?location%5Bdirectory%5D=%2Fnative%2Fproject' && input.method === 'GET') return { status: 200, body: { data: [{ name: 'build', mode: 'primary' }, { name: 'plan', mode: 'primary' }] } };
+    if (input.path === '/api/agent?location%5Bdirectory%5D=%2Fnative%2Fproject' && input.method === 'GET') return { status: 200, body: [{ id: 'build', name: 'build', scope: 'user', native: true }, { id: 'plan', name: 'plan', scope: 'user', native: true }] };
     if (input.path === '/api/config/agents/metadata?directory=%2Fnative%2Fproject' && input.method === 'POST') {
       if (!input.body || Object.keys(input.body).join(',') !== 'names' || JSON.stringify(input.body.names) !== JSON.stringify(['build', 'plan'])) throw new Error('Unexpected settings Agent metadata payload');
-      return { status: 200, body: { agents: { build: { scope: 'user' }, plan: { scope: 'user' } } } };
+      return { status: 200, body: { disabled: [], agents: { build: { scope: 'user' }, plan: { scope: 'user' } } } };
     }
     if (input.path === '/api/config/settings' && input.method === 'GET') return { status: 200, body: { favoriteModels: [], recentModels: [], hiddenModels: [], ...preferences } };
     if (input.path === '/api/config/themes' && input.method === 'GET') return { status: 200, body: { themes: [] } };

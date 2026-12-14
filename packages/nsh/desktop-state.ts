@@ -22,7 +22,6 @@ export type DesktopFirstSendHandoff = Readonly<{
   quotes: readonly string[];
   createdAt: number;
   model?: { providerID: string; id: string; variant?: string };
-  agent?: string;
   isCommand?: boolean;
   workspaceId?: string;
   workspaceContext?: string;

@@ -31,7 +31,7 @@ import {
   type ScopeLaneController,
 } from './kit';
 import { isVisibleGlobalSession } from './shared/lib/session-retention-policy';
-import { id as randomId, list, messagesFrom, nameOf, projectsFrom, record, sessionActivityAt, sessionsFrom, text, unwrap, type Message, type Project, type ProjectSortOrder, type Row, type Session } from './model';
+import { id as randomId, list, nameOf, projectsFrom, record, sessionActivityAt, sessionsFrom, text, unwrap, type Project, type ProjectSortOrder, type Row, type Session } from './model';
 import { mergeDirectoryPagedSessions, readSessionArchiveEvent } from './session-catalog';
 import { resolveActiveProjectsAttention } from './desktop-host-pool';
 import {
@@ -156,7 +156,8 @@ import {
   type DesktopSidebarNavigableItem,
 } from './desktop-sidebar-focus';
 import { cachedCatalogFor } from './desktop-model-catalog';
-import { nativeUserCopyText } from './transcript-body-model';
+import { cloneDesktopSession, exportSessionContent, SessionExportTooLarge } from './desktop-session-actions';
+import { DesktopSessionTree } from './desktop-session-tree';
 import { resolveDesktopSessionHoverModel, type DesktopSessionHoverModel } from './desktop-session-hover-core';
 import { createSessionHoverCardController, DesktopSessionHoverCard } from './desktop-session-hover';
 import { createSettingsClientUpdate, hasClientUpdateOffer } from './settings-client-update';
@@ -229,38 +230,6 @@ function buildDesktopExportFilename(sessionTitle?: string | null): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 60);
   return `${safe || 'session'}-${new Date().toISOString().split('T')[0]}.md`;
-}
-
-function formatDesktopMessageTimestamp(timestamp?: number): string {
-  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp <= 0) return '';
-  const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) return '';
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  return `${date.toLocaleDateString()} ${hours}:${minutes}`;
-}
-
-function formatDesktopSessionMarkdown(messages: readonly Message[], sessionTitle?: string | null): string {
-  const title = sessionTitle?.trim() || 'Session';
-  const date = new Date().toISOString().split('T')[0];
-  const header = `# ${title}\n\n*Exported on ${date}*\n\n---\n\n`;
-  const blocks = messages
-    .map(msg => {
-      const body = (msg.role === 'user' ? nativeUserCopyText(msg) : msg.text).trim();
-      if (!body) return '';
-      const role = msg.role === 'user' ? 'User' : 'Assistant';
-      const ts = formatDesktopMessageTimestamp(msg.time?.created);
-      const model =
-        msg.role !== 'user'
-          ? msg.providerID && msg.modelID
-            ? `${msg.providerID}/${msg.modelID}`
-            : msg.modelID || msg.providerID || ''
-          : '';
-      const details = ts && model ? `${ts} (${model})` : ts || model;
-      return `${details ? `**${role}**\n\n*${details}*` : `**${role}**`}\n\n${body}`;
-    })
-    .filter(Boolean);
-  return header + blocks.join('\n\n---\n\n');
 }
 
 function createSessionTitleGeneratingSignal(session: () => Session) {
@@ -1443,6 +1412,10 @@ export function DesktopSidebar(props: {
   const hostLane = createDesktopHostLane(alive);
   const pendingSmartTitles = createKeySet<string>();
   const syncingSessionIds = createKeySet<string>();
+  const treeSession = signal<Session | null>(null);
+  const cloning = new Set<string>();
+  const exporting = new Set<string>();
+  cleanup(hostLane.onRetire(() => treeSession.set(null)));
   const syncingProjectIds = createKeySet<string>();
   const loadingMoreProjectIds = createKeySet<string>();
   const localDirPageState = new Map<string, { cursor: string | null; exhausted: boolean }>();
@@ -3203,27 +3176,44 @@ export function DesktopSidebar(props: {
     }
   }
 
-  async function exportSessionMarkdown(session: Session) {
-    if (!session.directory) {
-      desktopShowToast(t('sessions.sidebar.session.export.nothingToExport'), 'error');
-      return;
-    }
+  async function cloneSession(session: Session) {
+    if (!session.directory || cloning.has(session.id)) return;
+    cloning.add(session.id);
     try {
       const lane = hostLane.capture();
-      const raw = await lane.request(`${sessionPath(session.id, 'message')}?${query(session.directory)}&limit=500`);
-      if (!lane.current()) return;
-      const page = messagesFrom(raw, false, 500);
-      if (page.messages.length === 0) {
+      const copy = await cloneDesktopSession(session, lane.request, () => lane.current());
+      if (!copy || !lane.current()) return;
+      runInWindow(() => {
+        desktopOpenSession(copy);
+        void refresh();
+      });
+    } catch {
+      if (alive()) desktopShowToast(t('sessions.sidebar.session.cloneFailed'), 'error');
+    } finally {
+      cloning.delete(session.id);
+    }
+  }
+
+  async function exportSessionMarkdown(session: Session) {
+    if (!session.directory || exporting.has(session.id)) return;
+    exporting.add(session.id);
+    try {
+      const lane = hostLane.capture();
+      const content = await exportSessionContent(session, path => lane.request(path), () => lane.current());
+      if (!lane.current() || content === null) return;
+      if (!content) {
         desktopShowToast(t('sessions.sidebar.session.export.nothingToExport'), 'error');
         return;
       }
       const res = await native<{ saved?: boolean; cancelled?: boolean; path?: string }>('desktop.saveFile', {
         filename: buildDesktopExportFilename(session.title),
-        content: formatDesktopSessionMarkdown(page.messages, session.title),
+        content,
       });
-      if (res?.saved) desktopShowToast(t('sessions.sidebar.session.export.success'), 'success');
-    } catch {
-      desktopShowToast(t('common.unavailable'), 'error');
+      if (lane.current() && res?.saved) desktopShowToast(t('sessions.sidebar.session.export.success'), 'success');
+    } catch (error) {
+      if (alive()) desktopShowToast(t(error instanceof SessionExportTooLarge ? 'sessions.sidebar.session.export.tooLarge' : 'common.unavailable'), 'error');
+    } finally {
+      exporting.delete(session.id);
     }
   }
 
@@ -3364,6 +3354,7 @@ export function DesktopSidebar(props: {
     const att = attentionStore();
     const unread = scopeKey ? (att.snapshot(scopeKey).unseenBySession[session.id] ?? 0) > 0 : false;
     const syncing = syncingSessionIds.peekHas(session.id);
+    const menuLane = hostLane.lane();
     const { folders } = resolveFolderScope(session.directory);
     const currentFolder = folders.find(f => f.sessionIds.includes(session.id));
 
@@ -3413,10 +3404,22 @@ export function DesktopSidebar(props: {
         },
       },
       {
+        label: t('sessions.sidebar.session.menu.cloneSession'),
+        icon: menuIcon('file-copy'),
+        disabled: !session.directory || cloning.has(session.id),
+        onSelect: () => { if (menuLane?.current()) void cloneSession(session); },
+      },
+      {
+        label: t('sessions.sidebar.session.menu.sessionTree'),
+        icon: menuIcon('git-branch'),
+        disabled: !session.directory,
+        onSelect: () => { if (menuLane?.current()) treeSession.set(session); },
+      },
+      {
         label: t('sessions.sidebar.session.menu.exportMarkdown'),
         icon: menuIcon('download'),
-        disabled: !session.directory,
-        onSelect: () => { void exportSessionMarkdown(session); },
+        disabled: !session.directory || exporting.has(session.id),
+        onSelect: () => { if (menuLane?.current()) void exportSessionMarkdown(session); },
       },
       {
         label: t('sessions.sidebar.session.menu.refreshTranscript'),
@@ -4843,6 +4846,13 @@ export function DesktopSidebar(props: {
       {/* Bottom Footer matching Electron SidebarFooter */}
       <DesktopSidebarFooter />
       </View>
+
+      <DesktopSessionTree
+        session={treeSession}
+        lane={hostLane}
+        onClose={() => treeSession.set(null)}
+        onChanged={session => { desktopBumpSessionSync(session.id); void refresh(); }}
+      />
 
       {/* Create Session Folder Modal (Liquid Glass) */}
       <DesktopModalOverlay

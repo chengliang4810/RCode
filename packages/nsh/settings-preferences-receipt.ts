@@ -12,7 +12,7 @@ function validated(value: unknown): PreferenceReceipt {
   const row = record(value), patch = record(row.patch), submitted = record(row.submitted), edits = record(row.edits);
   if (typeof row.acknowledged !== 'boolean' || !Number.isSafeInteger(row.revision) || Number(row.revision) < 0 || !Object.keys(patch).length) throw new Error('invalid-preference-receipt');
   for (const [key, item] of Object.entries(patch)) {
-    if (['themeId', 'lightThemeId', 'darkThemeId'].includes(key)) {
+    if (['lightThemeId', 'darkThemeId'].includes(key)) {
       if (typeof item !== 'string' || !item.trim()) throw new Error('invalid-preference-theme');
     } else if (key === 'themeVariant') {
       if (item !== 'light' && item !== 'dark') throw new Error('invalid-preference-theme');

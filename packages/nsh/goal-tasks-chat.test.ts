@@ -190,7 +190,7 @@ describe('production App Goal/Tasks/Changes (headless engine, not UIKit or real 
       'await app.waitFor("id:chat-queue");',
       `await app.waitFor(${JSON.stringify(`id:chat-queue >> text:${queuedText}`)});`,
       'expect(app.shows("text:Native test model")).toBe(true);',
-      'expect(app.shows("label:build")).toBe(true);',
+      'expect(app.shows("label:build")).toBe(false);',
       ...metadataReceipt(receipt(0, 0, 0, 1, 1)),
     ]);
   }, 75_000);
@@ -242,8 +242,8 @@ describe('production App Goal/Tasks/Changes (headless engine, not UIKit or real 
       ...chatSteps(longSelection.modelName),
       'await app.press("id:compact-edit");',
       'expect(app.enabled("id:stop")).toBe(true);',
-      'expect(app.shows("id:chat-agent-selection")).toBe(true);',
-      'expect(app.shows("label:build")).toBe(true);',
+      'expect(app.shows("id:chat-agent-selection")).toBe(false);',
+      'expect(app.shows("label:build")).toBe(false);',
       `expect(app.shows(${JSON.stringify(`label:${longSelectionLabel}`)})).toBe(true);`,
       `expect(app.shows(${JSON.stringify(`id:chat-selection >> text:${longEffortLabel}`)})).toBe(true);`,
       'expect(app.enabled("id:chat-selection")).toBe(true);',

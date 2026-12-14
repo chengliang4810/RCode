@@ -18,8 +18,14 @@ describe('Native magic prompts', () => {
     expect(commandPromptEntries.map(entry => entry.id)).toEqual(magicCommands.map(command => command.prompt));
     expect(magicPromptGroups.flatMap(group => group.entries.map(({ id, label }) => ({ id, label })))).toMatchSnapshot();
   });
-  it('migrates legacy combined prompts without overriding newer split values', () => {
-    expect(parseMagicOverrides({ version: 1, overrides: { 'git.commit.generate': ' visible\n instructions ', 'git.commit.generate.visible': 'new split', ignored: 123 } })).toEqual({ 'git.commit.generate': ' visible\n instructions ', 'git.commit.generate.visible': 'new split', 'git.commit.generate.instructions': 'instructions' });
+  it('uses only split prompt fields', () => {
+    expect(parseMagicOverrides({ version: 1, overrides: {
+      'git.commit.generate': ' visible\n instructions ',
+      'git.pr.generate': ' old ',
+      'git.commit.generate.visible': 'new split',
+      'git.pr.generate.instructions': '',
+      ignored: 123,
+    } })).toEqual({ 'git.commit.generate.visible': 'new split', 'git.pr.generate.instructions': '' });
     expect(() => parseMagicOverrides({ version: 1 })).toThrow('Invalid settings response');
     expect(() => parseMagicOverrides({ version: 2, overrides: {} })).toThrow('Invalid magic prompts version');
   });
@@ -89,10 +95,15 @@ describe('Magic Prompts native editor', () => {
     expect(editor.value(id)).toBe(nativeMagicDefaults[id]);
     expect(editor.value('git.commit.generate.instructions')).toBe('other draft');
   });
-  it('resets all overrides and drafts only after server success, including unknown future overrides', async () => {
-    const { editor, send } = fixture({ [id]: 'before', 'future.prompt': 'keep until confirmed' }); await editor.load(); editor.setDraft(id, 'unsaved');
+  it('resets known overrides across command and Git prompts only after server success', async () => {
+    const command = 'session.explore.visible';
+    const { editor, send } = fixture({ [id]: 'before', [command]: 'keep until confirmed', 'future.prompt': 'unknown' });
+    await editor.load();
+    expect(editor.snapshot().overrides).toEqual({ [id]: 'before', [command]: 'keep until confirmed' });
+    editor.setDraft(id, 'unsaved');
     send.mockRejectedValueOnce(new Error('network')); await editor.resetAll();
-    expect(editor.value(id)).toBe('unsaved'); expect(editor.snapshot().overrides['future.prompt']).toBe('keep until confirmed');
+    expect(editor.value(id)).toBe('unsaved');
+    expect(editor.snapshot().overrides[command]).toBe('keep until confirmed');
     await editor.resetAll();
     expect(send).toHaveBeenLastCalledWith('/api/magic-prompts', 'DELETE', undefined);
     expect(editor.snapshot().drafts).toEqual({}); expect(editor.snapshot().overrides).toEqual({});

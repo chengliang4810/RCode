@@ -26,21 +26,6 @@ export function createSettingsLaneOwner(send: SettingsRequest, current: () => bo
 }
 
 export const scopedSettingsPath = (path: string, directory?: string) => directory ? `${path}${path.includes('?') ? '&' : '?'}directory=${encodeURIComponent(directory)}` : path;
-export const integrationSettingsPath = (integrationID: string, suffix = '', directory?: string) => `/api/integration/${encodeURIComponent(integrationID)}${suffix}${directory ? `?location%5Bdirectory%5D=${encodeURIComponent(directory)}` : ''}`;
-export const integrationPayload = (value: unknown) => settingsObject(settingsObject(value).data);
-
-export function providerStartupErrorKey(error: unknown) {
-  const failure = asRecord(error);
-  if (failure.status !== 502) return null;
-  if (failure.code === 'SHARED_SERVICE_BINARY_NOT_FOUND') return 'tour.binaryMissing';
-  if (failure.code === 'SHARED_SERVICE_BINARY_DENIED') return 'tour.binaryDenied';
-  return 'chat.emptyState.runtimeUnreachable';
-}
-
-export function settingsAuthorizationCode(value: string): string {
-  const trimmed = value.trim();
-  try { return new URL(trimmed).searchParams.get('code')?.trim() || trimmed; } catch { return trimmed; }
-}
 
 export function visibleArchivedSettingsSession(value: Row): boolean {
   if (!(Number(asRecord(value.time).archived) > 0) || value.parentID) return false;
@@ -110,10 +95,22 @@ export function settingsProviderModelsPatch(snapshot: unknown, providerID: strin
   return { hiddenModels: added ? retained : [...retained, ...[...ids].map(modelID => ({ providerID, modelID }))] };
 }
 
+export function subagentScope(value: unknown): 'user' | 'project' | 'builtin' {
+  if (value !== 'user' && value !== 'project' && value !== 'builtin') throw new Error('Invalid subagent scope');
+  return value;
+}
+
+function subagentRows(value: unknown): Row[] {
+  const rows = settingsRows(value);
+  for (const row of rows) {
+    const scope = subagentScope(row.scope);
+    if (!row.name || typeof row.name !== 'string' || row.id !== row.name || row.native !== true || (scope === 'builtin') !== (row.builtin === true)) throw new Error('Invalid subagent identity');
+  }
+  return rows;
+}
+
 export async function readSettingsAgentCatalog(send: SettingsRequest, directory?: string): Promise<Row[]> {
-  const raw = await send(`/api/agent${directory ? `?location%5Bdirectory%5D=${encodeURIComponent(directory)}` : ''}`);
-  const listed = settingsRows(Array.isArray(raw) ? raw : settingsObject(raw).data);
-  return listed.map(item => typeof item.id === 'string' && item.id && item.id !== item.name ? { ...item, name: item.id, displayName: item.name } : item);
+  return subagentRows(await send(`/api/agent${directory ? `?location%5Bdirectory%5D=${encodeURIComponent(directory)}` : ''}`));
 }
 
 export async function readSettingsCollection(send: SettingsRequest, domain: SettingsDomain, directory?: string): Promise<Row[]> {
@@ -131,29 +128,32 @@ export async function readSettingsCollection(send: SettingsRequest, domain: Sett
   }
   const rows = await readSettingsAgentCatalog(send, directory);
   const metadata = settingsObject(await send(scoped('/api/config/agents/metadata'), 'POST', { names: rows.map(item => item.name) }));
-  const agents = settingsObject(metadata.agents), names = new Set(rows.map(item => item.name));
-  const mapped = rows.map(item => {
-    const src = asRecord(agents[String(item.name)]), sources = asRecord(src.sources);
-    return { ...item, scope: src.scope || asRecord(sources.md).scope || asRecord(sources.json).scope, document: sources.document };
-  });
-  const disabled = metadata.disabled === undefined ? [] : settingsRows(metadata.disabled);
-  return [...mapped, ...disabled.filter(item => typeof item.name === 'string' && !names.has(item.name)).map(item => ({ ...item, disabled: true, mode: item.mode || 'primary' }))];
+  const agents = settingsObject(metadata.agents);
+  const disabled = subagentRows(metadata.disabled);
+  const names = new Set<string>();
+  for (const item of [...rows, ...disabled]) {
+    const name = String(item.name);
+    if (names.has(name) || settingsObject(agents[name]).scope !== item.scope) throw new Error('Inconsistent subagent metadata');
+    names.add(name);
+  }
+  return [...rows, ...disabled];
 }
 
 const MUTATION_KEYS = {
-  agents: ['description', 'mode', 'model', 'system', 'steps', 'hidden', 'disabled', 'color'],
-  mcp: ['type', 'command', 'url', 'environment', 'headers', 'oauth', 'timeout', 'enabled', 'scope'],
+  agents: ['description', 'model', 'prompt', 'steps', 'hidden', 'disabled', 'color'],
+  mcp: ['type', 'command', 'url', 'environment', 'headers', 'description', 'timeout', 'enabled'],
 } as const;
 
 /** Only documented domain fields cross the wire; never serialize a whole catalog row. */
 export function settingsMutation(domain: SettingsDomain, name: string, draft: Row, create: boolean, directory?: string) {
+  if (domain === 'agents' && subagentScope(draft.scope) === 'builtin') throw new Error('Built-in subagents are read-only');
   if (domain === 'skills.installed' && settingsSkillReadOnly(draft)) throw new Error('Built-in skills are read-only');
   const pick = (keys: readonly string[]) => Object.fromEntries(keys.filter(key => draft[key] !== undefined).map(key => [key, draft[key]]));
   let path = `/api/config/${domain === 'skills.installed' ? 'skills' : domain}/${encodeURIComponent(name)}`;
   let body: Row;
-  if (domain === 'agents') body = { native: pick(MUTATION_KEYS.agents), scope: draft.scope || 'user' };
-  else if (domain === 'commands') body = pick(create ? ['description', 'template', 'agent', 'model', 'scope'] : ['description', 'template', 'agent', 'model']);
-  else if (domain === 'mcp') body = pick(MUTATION_KEYS.mcp);
+  if (domain === 'agents') body = { native: pick(MUTATION_KEYS.agents), scope: draft.scope };
+  else if (domain === 'commands') body = pick(create ? ['description', 'template', 'model', 'scope'] : ['description', 'template', 'model']);
+  else if (domain === 'mcp') body = { ...pick(MUTATION_KEYS.mcp), scope: 'user' };
   else if (domain === 'skills.installed') body = pick(create ? ['name', 'description', 'instructions', 'scope', 'source', 'supportingFiles'] : ['description', 'instructions', 'supportingFiles', 'targetPath']);
   else throw new Error('Provider models use their dedicated mutation');
   return { path: scopedSettingsPath(path, directory), method: create ? 'POST' : 'PATCH', body };

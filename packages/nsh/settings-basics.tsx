@@ -344,7 +344,7 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
       <SettingsConfirmButton inNavigationBar={!!props.registerHeader} testID={s.behaviorReadback() ? 'settings-behavior-retry' : 'settings-basics-save'} icon={s.behaviorReadback() ? 'refresh' : 'check'} disabled={state.busy() || (isDesktop() && !basicsDirty())} onPress={() => { void save(); }} label={t(s.behaviorReadback() ? 'settings.voice.volcengine.retry' : 'sidebarFilesTree.menu.save')} />
     </SettingsPageActions></If>
     <If when={!!state.error() || !!state.notice()}><SettingsFeedback state={state} /></If>
-    <If when={props.page === 'sessions' || props.page === 'summary-ai'}><SettingsDefaults {...props} onReveal={reveal} /></If>
+    <If when={props.page === 'summary-ai'}><SettingsDefaults {...props} onReveal={reveal} /></If>
     <If when={props.page === 'sessions'}><SettingsSessions operation={state.operation} active={pageActive} target={props.target} onReveal={reveal} /></If>
     <If when={props.page === 'sessions' && !!props.retention}><SettingsSessionRetentionSection controller={props.retention!} active={props.active === true} target={props.target} onReveal={reveal} /></If>
     <If when={props.page === 'instances'}><SettingsConnections {...props} state={state} active={pageActive} onReveal={reveal} /></If>

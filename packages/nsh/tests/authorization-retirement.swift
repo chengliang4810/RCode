@@ -6,7 +6,9 @@ import Foundation
         SavedConnection(id: id, label: id, url: URL(string: "https://\(id.lowercased()).synthetic.invalid")!, token: "synthetic-credential-\(id)", lastUsedAt: 1, relay: relay, editorVersion: "version-1", authorizationID: authorization)
     }
     static func bytes(_ rows: [SavedConnection], selected: String? = "A") throws -> Data {
-        try JSONEncoder().encode(ConnectionEditorRecords(connections: rows, selected: selected))
+        var records = ConnectionEditorRecords()
+        try records.commit(ConnectionEditorRecords(connections: rows, selected: selected)) { _ in }
+        return try JSONEncoder().encode(records)
     }
     static func rejected(_ work: () throws -> Void) {
         do { try work(); fatalError("expected failure") } catch {}
@@ -29,14 +31,20 @@ import Foundation
             print(store.memoryPersisted!.base64EncodedString()); return
         }
         switch mode {
-        case "legacy":
-            var legacy = try object(bytes([row("A", nil)])); legacy.removeValue(forKey: "pendingAuthorizationRetirements")
-            let old = try ConnectionStore(memoryData: JSONSerialization.data(withJSONObject: legacy))
-            precondition(old.writes == 0 && old.pendingAuthorizationRetirements.isEmpty && old.selected?.authorizationID == nil)
-            try old.remove("A"); precondition(old.pendingAuthorizationRetirements.isEmpty)
-            let legacyReauth = try ConnectionStore(memoryData: JSONSerialization.data(withJSONObject: legacy))
-            try legacyReauth.save(url: a.url, token: a.token, label: "Reauthorized legacy")
-            precondition(legacyReauth.selected?.authorizationID != nil && legacyReauth.pendingAuthorizationRetirements.isEmpty)
+        case "incomplete":
+            var missing = try object(bytes([a]))
+            missing.removeValue(forKey: "pendingAuthorizationRetirements")
+            rejected { _ = try ConnectionStore(memoryData: JSONSerialization.data(withJSONObject: missing)) }
+            for key in ["editorVersion", "authorizationID", "transportID"] {
+                var invalid = try object(bytes([a]))
+                var rows = invalid["connections"] as! [[String: Any]]
+                rows[0].removeValue(forKey: key)
+                invalid["connections"] = rows
+                rejected { _ = try ConnectionStore(memoryData: JSONSerialization.data(withJSONObject: invalid)) }
+                rows[0][key] = "legacy"
+                invalid["connections"] = rows
+                rejected { _ = try ConnectionStore(memoryData: JSONSerialization.data(withJSONObject: invalid)) }
+            }
             let valid = try ConnectionStore(memoryData: bytes([a]))
             let restarted = try ConnectionStore(memoryData: valid.memoryPersisted)
             precondition(restarted.selected?.authorizationID == first && restarted.pendingAuthorizationRetirements.isEmpty && restarted.writes == 0)
@@ -139,7 +147,7 @@ import Foundation
             let newKey = RelayConfiguration(relayUrl: relay.relayUrl, serverId: relay.serverId, hostEncPubJwk: ["x": "synthetic-new-key"])
             try rekey.replace(id: "A", version: "version-1", url: a.url, token: a.token, label: "A", relay: newKey)
             precondition(rekey.selected?.authorizationID != first && rekey.pendingAuthorizationRetirements == [retiredA])
-            var records = ConnectionEditorRecords(connections: [a], selected: "A")
+            var records = try JSONDecoder().decode(ConnectionEditorRecords.self, from: bytes([a]))
             let changedToken = SavedConnection(id: a.id, label: a.label, url: a.url, token: "synthetic-forged", lastUsedAt: a.lastUsedAt, editorVersion: a.editorVersion, authorizationID: first)
             let changedURL = SavedConnection(id: a.id, label: a.label, url: URL(string: "https://forged.invalid")!, token: a.token, lastUsedAt: a.lastUsedAt, editorVersion: a.editorVersion, authorizationID: first)
             var changedRelay = a; changedRelay.relay = relay

@@ -9,7 +9,7 @@ import { appearanceFromSettings } from './appearance-core';
 const directory = path.dirname(fileURLToPath(import.meta.url));
 
 test('Android default appearance uses its system mono renderer without a startup font warning, preserving explicit unsupported choices', async () => {
-  const appearance = await appearanceFromSettings({ themeId: 'jetbrains-dark', themeVariant: 'dark', useSystemTheme: false }, async () => ({ themes: [] }));
+  const appearance = await appearanceFromSettings({ darkThemeId: 'jetbrains-dark', themeVariant: 'dark', useSystemTheme: false }, async () => ({ themes: [] }));
   const parent = process.env.GCODE_TMP_DIR || path.join(os.tmpdir(), 'gcode');
   mkdirSync(parent, { recursive: true });
   const root = mkdtempSync(path.join(parent, 'android-font-defaults-'));

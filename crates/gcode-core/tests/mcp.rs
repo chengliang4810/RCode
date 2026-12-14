@@ -165,6 +165,57 @@ async fn expired_remote_session_reconnects_only_on_next_request() -> io::Result<
 }
 
 #[tokio::test]
+async fn mcp_description_round_trips_without_exposing_server_credentials() -> io::Result<()> {
+    let (dir, app, _listener) = Project::open()?;
+    let path = "/api/config/mcp/docs";
+    let cfg = json!({"type":"remote","enabled":false,"url":"https://example.invalid/mcp",
+        "headers":{"X-Test":"private-value"},"description":"Docs","scope":"user"});
+    app.mcp.route("POST", path, &cfg).await.unwrap().unwrap();
+    for patch in [
+        json!({"description":false}),
+        json!({"description":"x".repeat(4097)}),
+        json!({"scope":"project"}),
+        json!({"oauth":{"clientId":"client"}}),
+    ] {
+        assert!(app.mcp.route("PATCH", path, &patch).await.unwrap().is_err());
+    }
+    let row = app
+        .mcp
+        .route("GET", path, &Value::Null)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row["description"], "Docs");
+    assert!(!row.to_string().contains("private-value"));
+    let patch = json!({"description":"Team docs"});
+    app.mcp.route("PATCH", path, &patch).await.unwrap().unwrap();
+    drop(app);
+    let app = Application::open(&dir.0)?;
+    let rows = app
+        .mcp
+        .route("GET", "/api/config/mcp", &Value::Null)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rows[0]["description"], "Team docs");
+    assert_eq!(rows[0]["scope"], "user");
+    assert!(!rows.to_string().contains("private-value"));
+    app.mcp
+        .route("PATCH", path, &json!({"description":""}))
+        .await
+        .unwrap()
+        .unwrap();
+    let row = app
+        .mcp
+        .route("GET", path, &Value::Null)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row["description"], "");
+    Ok(())
+}
+
+#[tokio::test]
 async fn configured_tools_reach_model_and_disabled_client_stops() -> io::Result<()> {
     let (dir, app, listener) = Project::open()?;
     let path = "/api/config/mcp/arithmetic";

@@ -15,7 +15,7 @@ if (!['ios', 'android'].includes(platform) || (recipeOnly ? args.length > 1 : pl
   throw new Error('Usage: node build-ota-sdk.mjs ios|android [android ABI ...] | --source-hash [ios|android] | --verify-source [ios|android]');
 }
 const output = fileURLToPath(new URL('../.nsh/', import.meta.url));
-const archiveHash = '3208c3c59f5c0dca5e294e8e0123d33c52ffcf1d2ddc65d27976d0066a8c0d0a';
+const archiveHash = '0916a4db9f0e503bb33a7a0f32ce1fda5c4aca0d6f78e22c51e8bc8a756787c9';
 const patches = [];
 
 // Upstream's packaged launchers already own verification, trial and rollback.
@@ -476,7 +476,8 @@ public enum NshSVG {
     `    // Detents make their own translation and fade, only while the sheet
     // shows with some (\`Detents::graph\`): a sheet without them makes no
     // more of the graph than the nodes above.
-    let detents = Detents::new(&props, cx, motion);`,
+    let presented_height = signal(None::<Points>);
+    let detents = Detents::new(&props, cx, motion, presented_height);`,
     `    let ignore_host_keyboard = signal(false);
     let was_shown = stored(false);
     effect(move || {
@@ -501,7 +502,8 @@ public enum NshSVG {
     // Detents make their own translation and fade, only while the sheet
     // shows with some (\`Detents::graph\`): a sheet without them makes no
     // more of the graph than the nodes above.
-    let detents = Detents::new(&props, cx, motion, ignore_host_keyboard);`);
+    let presented_height = signal(None::<Points>);
+    let detents = Detents::new(&props, cx, motion, presented_height, ignore_host_keyboard);`);
   edit('crates/nsh-base/src/sheet.rs',
     `                    let lift = keyboard_lift();
                     let above = Length::from(lift);`,
@@ -523,7 +525,12 @@ public enum NshSVG {
 }
 
 impl Detents {
-    fn new(props: &SheetProps, cx: Scope<SheetEvent>, motion: SheetMotion) -> Self {`,
+    fn new(
+        props: &SheetProps,
+        cx: Scope<SheetEvent>,
+        motion: SheetMotion,
+        presented_height: Signal<Option<Points>>,
+    ) -> Self {`,
     `    /// A finger moves it.
     dragging: Stored<bool>,
     ignore_host_keyboard: Signal<bool>,
@@ -543,6 +550,7 @@ impl Detents {
         props: &SheetProps,
         cx: Scope<SheetEvent>,
         motion: SheetMotion,
+        presented_height: Signal<Option<Points>>,
         ignore_host_keyboard: Signal<bool>,
     ) -> Self {`);
   edit('crates/nsh-base/src/sheet.rs',
@@ -1044,10 +1052,6 @@ impl Detents {
                 clearJsResponder();
                 if (block && v != null) {
                     jsResponderActive = true;`);
-  edit('crates/nsh-platform-android/java/com/longbridge/nsh/StackBox.java', `import android.graphics.Canvas;
-import android.graphics.ColorFilter;`, `import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.ColorFilter;`);
   edit('crates/nsh-platform-android/java/com/longbridge/nsh/StackBox.java', `import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -1080,9 +1084,6 @@ import android.view.animation.DecelerateInterpolator;`);
     private float swipeDownX, swipeDownY, swipeStartX, swipeDragX;
     private boolean swipeDownBlocked;
     private VelocityTracker swipeVelocity;
-    private final Paint swipeScrimPaint = new Paint();
-    private final Paint swipeEdgePaint = new Paint();
-
     private boolean canContentSwipe() {
         if (!canSwipe() || transition != null || navTransition != null || navPending != null
                 || backProgress >= 0 || getWidth() <= 0) {
@@ -1176,6 +1177,7 @@ import android.view.animation.DecelerateInterpolator;`);
     }
 
     private void abortContentSwipe() {
+        if (swipeState == SWIPE_DRAGGING && top() != null) tell(top(), Native.GESTURE_CANCEL, true);
         resetSwipeTracker();
     }
 
@@ -1202,6 +1204,7 @@ import android.view.animation.DecelerateInterpolator;`);
         slideLayer(lower);
         slideLayer(upper);
         place(lower, upper, 0f, getWidth(), false);
+        tell(upper, Native.TRANSITION_START, true);
         invalidate();
     }
 
@@ -1240,6 +1243,7 @@ import android.view.animation.DecelerateInterpolator;`);
         resetSwipeTracker();
         ScreenBox upper = top();
         if (upper == null || !isVisibleStack()) {
+            if (upper != null) tell(upper, Native.GESTURE_CANCEL, true);
             settle(new ArrayList<>());
             return;
         }
@@ -1269,6 +1273,7 @@ import android.view.animation.DecelerateInterpolator;`);
     }
 
     private void cancelContentSwipeFrom(float progress) {
+        if (top() != null) tell(top(), Native.GESTURE_CANCEL, true);
         if (shown.size() < 2) {
             settle(new ArrayList<>());
             return;
@@ -1312,29 +1317,6 @@ import android.view.animation.DecelerateInterpolator;`);
             transition = null;
         }
         super.onDetachedFromWindow();
-    }
-
-    @Override
-    protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
-        int w = getWidth();
-        if (w > 0 && getChildCount() >= 2 && child == getChildAt(getChildCount() - 1)) {
-            float edge = child.getTranslationX();
-            if (edge > 0.5f && edge < w) {
-                float remaining = 1f - Math.max(0f, Math.min(1f, edge / w));
-                int scrimAlpha = Math.round(0x22 * remaining);
-                if (scrimAlpha > 0) {
-                    swipeScrimPaint.setColor(Color.argb(scrimAlpha, 0, 0, 0));
-                    canvas.drawRect(0, 0, edge, getHeight(), swipeScrimPaint);
-                }
-                int edgeAlpha = Math.round(0x24 * remaining);
-                if (edgeAlpha > 0) {
-                    float stroke = Math.max(1f, mounter.density);
-                    swipeEdgePaint.setColor(Color.argb(edgeAlpha, 0, 0, 0));
-                    canvas.drawRect(Math.max(0f, edge - stroke), 0, edge, getHeight(), swipeEdgePaint);
-                }
-            }
-        }
-        return super.drawChild(canvas, child, drawingTime);
     }
 
     @Override
@@ -1440,7 +1422,8 @@ import android.view.animation.DecelerateInterpolator;`);
         abortContentSwipe();
         // A change through a shader still running ends first: its screens`);
   edit('crates/nsh-platform-android/java/com/longbridge/nsh/StackBox.java', `    private void animate(ScreenBox lower, ScreenBox upper, boolean push, boolean fade, float progress,
-                         List<ScreenBox> leaving) {
+                         List<ScreenBox> leaving, boolean started) {
+        if (!started) tell(upper, Native.TRANSITION_START, !push);
         float w = getWidth();
         lower.setVisibility(VISIBLE);
         upper.setVisibility(VISIBLE);
@@ -1455,7 +1438,8 @@ import android.view.animation.DecelerateInterpolator;`);
         a.setDuration(push ? 300 : Math.round(300 * (1 - progress)));
         a.setInterpolator(new DecelerateInterpolator(1.5f));
         a.addUpdateListener(x -> place(lower, upper, (float) x.getAnimatedValue(), w, fade));`, `    private void animate(ScreenBox lower, ScreenBox upper, boolean push, boolean fade, float progress,
-                         List<ScreenBox> leaving) {
+                         List<ScreenBox> leaving, boolean started) {
+        if (!started) tell(upper, Native.TRANSITION_START, !push);
         animate(lower, upper, push, fade, progress, leaving, push ? 300 : Math.round(300 * (1 - progress)));
     }
 
@@ -1490,6 +1474,7 @@ import android.view.animation.DecelerateInterpolator;`);
         slideLayer(lower);
         slideLayer(top());
         place(lower, top(), 0, getWidth(), false);
+        tell(top(), Native.TRANSITION_START, true);
     }
 
     /** Predictive back: the finger moved (\`progress\` 0..1). */
@@ -1516,6 +1501,7 @@ import android.view.animation.DecelerateInterpolator;`);
             }
         });
         a.start();
+        tell(upper, Native.GESTURE_CANCEL, true);
     }`, `    /** Predictive back: the gesture started. */
     void backStarted() {
         abortContentSwipe();
@@ -1533,6 +1519,7 @@ import android.view.animation.DecelerateInterpolator;`);
         slideLayer(lower);
         slideLayer(top());
         place(lower, top(), 0, getWidth(), false);
+        tell(top(), Native.TRANSITION_START, true);
         invalidate();
     }
 

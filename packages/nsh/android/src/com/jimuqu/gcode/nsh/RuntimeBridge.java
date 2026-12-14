@@ -2307,7 +2307,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
      */
     private PasskeyTransport passkeyTransport(HostAdmission admission) throws Exception {
         final ConnectionEditorConnection connection = admission.connection;
-        if (connection.relay != null) throw new PasskeyFailure(PasskeyFailure.LOCKED);
+        if (connection.relay != null || connection.authorizationID == null) throw new PasskeyFailure(PasskeyFailure.LOCKED);
         final RuntimeHostScope expected = admission.expectedHost;
         final java.util.function.BooleanSupplier current = () -> {
             try {
@@ -2317,8 +2317,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                 return false;
             }
         };
-        final String key = connection.id + "\n"
-            + (connection.authorizationID == null ? "legacy" : connection.authorizationID);
+        final String key = connection.id + "\n" + connection.authorizationID;
         final PasskeyManagementSession session;
         synchronized (stateLock) {
             checkHost(connection, admission.generation, expected);

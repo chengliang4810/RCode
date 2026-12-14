@@ -20,7 +20,7 @@ export function NativeNewSessionModal<T extends string>(props: {
     const phase = () => (presentation()?.generation === id ? presentation()!.phase : 'native-dismissing');
     const active = () => props.active() && props.value === value && presentation()?.generation === id && (phase() === 'sheet-opening' || phase() === 'open');
     const close = () => { if (owner.close(id)) props.onClose(); };
-    const picker = value === 'model' || value === 'agent' || value === 'project' || value === 'branch';
+    const picker = value === 'model' || value === 'project' || value === 'branch';
     const sheet = createModelPickerSheet(close, picker && platform.os === 'android'), fixedActions = sheet.native && (value === 'project' || value === 'branch');
     const finish = () => { const result = owner.dialogClosed(id); if (result === 'interrupted') props.onClose(); if (result !== 'stale') props.onDismiss?.(value); };
     return <NativeSheet detent={sheet.detent()} onDetentChange={sheet.onDetentChange} open={['native-opening', 'native-opening-cancelled', 'sheet-opening', 'open'].includes(phase())}

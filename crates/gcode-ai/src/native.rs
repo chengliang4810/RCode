@@ -41,13 +41,15 @@ impl From<Error> for NativeError {
 fn provider(c: &Connection, catalog: &Catalog) -> Value {
     let models:Map<_,_>=c.models.iter().map(|m|{
  let meta=&m.metadata;
+ let budget=m.budget_levels(c);
+ let levels=budget.as_ref().unwrap_or(&meta.reasoning_levels);
  let mut limit=json!({"context":meta.context_window,"output":meta.max_output});
  for key in &m.cleared_limits{limit[key]=Value::Null}
  let tools=m.tools.or_else(||catalog.tool_call(&m.id,&c.base_url)).unwrap_or(true);
  (m.id.clone(),json!({
  "id":m.id,"providerID":c.id,"name":m.name.as_ref().unwrap_or(&m.id),
- "limit":limit,"variants":meta.reasoning_levels,
- "capabilities":{"tools":tools,"toolcall":tools,"input":meta.input_types,"output":["text"],"reasoning":!meta.reasoning_levels.is_empty()},
+ "limit":limit,"variants":levels,
+ "capabilities":{"tools":tools,"toolcall":tools,"input":meta.input_types,"output":["text"],"reasoning":!levels.is_empty()},
  "cost":m.pricing(catalog,c)
  }))
  }).collect();

@@ -54,6 +54,7 @@ export type DesktopContextUsageViewModel = {
   tokenBreakdown: DesktopContextTokenBreakdown;
   cacheHitRate: ReturnType<typeof computeCacheHitRate>;
   totalAssistantCost: number;
+  hasUnpricedAssistant: boolean;
   sessionTpsLabel: string | null;
   contextLimit: number | null;
   window: {
@@ -246,20 +247,6 @@ export function countDesktopContextRawPageItems(payload: unknown): number {
   return Array.isArray(data) ? data.length : 0;
 }
 
-function encodeDesktopContextCursor(cursor: string): string {
-  if (!/^msg_[A-Za-z0-9_]+$/.test(cursor)) return cursor;
-  const raw = JSON.stringify({ id: cursor, order: 'desc', direction: 'next' });
-  const b64 =
-    typeof btoa === 'function'
-      ? btoa(raw)
-      : Buffer.from(raw, 'utf8').toString('base64');
-  return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-/**
- * Build runtime-compliant `/api/session/:id/message` query paths.
- * First page sends `order=desc`; subsequent cursor pages omit `order` (runtime rejects `order` + `cursor`).
- */
 export function buildDesktopContextMessagePagePath(
   sessionId: string,
   directory: string,
@@ -269,7 +256,7 @@ export function buildDesktopContextMessagePagePath(
   if (directory) params.push(`directory=${encodeURIComponent(directory)}`);
   params.push(`limit=${options.limit}`);
   if (options.cursor) {
-    params.push(`cursor=${encodeURIComponent(encodeDesktopContextCursor(options.cursor))}`);
+    params.push(`cursor=${encodeURIComponent(options.cursor)}`);
   } else {
     params.push('order=desc');
   }
@@ -430,10 +417,11 @@ export function buildDesktopContextUsageViewModel(input: {
     cache: { read: tokenBreakdown.cacheRead, write: tokenBreakdown.cacheWrite },
   });
 
-  const totalAssistantCost = assistantMessages.reduce((sum, message) => {
-    const cost = toNonNegativeNumber((message.info as { cost?: unknown }).cost);
-    return sum + cost;
-  }, 0);
+  let totalAssistantCost = 0, hasUnpricedAssistant = false;
+  for (const { info } of assistantMessages) {
+    if (typeof info.cost === 'number' && Number.isFinite(info.cost) && info.cost >= 0) totalAssistantCost += info.cost;
+    else hasUnpricedAssistant = true;
+  }
 
   const sessionTpsSteps: AssistantTpsInput[] = [];
   for (const turn of turnProjection?.turns ?? []) {
@@ -548,6 +536,7 @@ export function buildDesktopContextUsageViewModel(input: {
     tokenBreakdown,
     cacheHitRate,
     totalAssistantCost,
+    hasUnpricedAssistant,
     sessionTpsLabel: sessionTpsLabel && sessionTpsLabel.length > 0 ? sessionTpsLabel : null,
     contextLimit,
     window: {
@@ -567,7 +556,8 @@ export function formatDesktopContextNumber(value: number, locale: string): strin
   }
 }
 
-export function formatDesktopContextMoney(value: number, locale: string): string {
+export function formatDesktopContextMoney(value: number, locale: string, hasUnpricedAssistant: boolean): string {
+  if (hasUnpricedAssistant) return value > 0 ? '≥' + formatDesktopContextMoney(value, locale, false) : '—';
   const safe = Number.isFinite(value) && value > 0 ? value : 0;
   const digits = safe > 0 && safe < 0.01 ? 4 : 2;
   try {

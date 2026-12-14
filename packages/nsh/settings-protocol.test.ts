@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createSettingsArchiveRestore, createSettingsTransaction, integrationPayload, integrationSettingsPath, readSettingsCollection, scopedSettingsPath, settingsAuthorizationCode, settingsMutation, settingsObject, visibleArchivedSettingsSession } from './settings-protocol';
+import { createSettingsArchiveRestore, createSettingsTransaction, readSettingsCollection, scopedSettingsPath, settingsMutation, settingsObject, visibleArchivedSettingsSession } from './settings-protocol';
 
 describe('native settings wire contracts', () => {
   it('keeps archived catalog ownership identical to mobile rather than promoting system sessions', () => {
@@ -10,13 +10,6 @@ describe('native settings wire contracts', () => {
     expect(visibleArchivedSettingsSession({ time: { archived: 1 }, title: '[Scheduled] hidden' })).toBe(false);
     expect(visibleArchivedSettingsSession({ time: { archived: 1 }, title: 'Real project session' })).toBe(true);
   });
-  it('keeps the official integration response envelope and location query', () => {
-    expect(integrationSettingsPath('mcp/team', '/connect/key', '/project a')).toBe('/api/integration/mcp%2Fteam/connect/key?location%5Bdirectory%5D=%2Fproject%20a');
-    expect(integrationPayload({ data: { attemptID: 'attempt', mode: 'code' } })).toEqual({ attemptID: 'attempt', mode: 'code' });
-    expect(() => integrationPayload({ mode: 'code' })).toThrow('Invalid settings response');
-    expect(settingsAuthorizationCode('https://auth.example/callback?code=fixture%20code&state=fixture')).toBe('fixture code');
-    expect(settingsAuthorizationCode(' raw-code ')).toBe('raw-code');
-  });
   it('retains directory and encoded entity identity without an origin or credential', () => {
     expect(settingsMutation('agents', 'team/agent', { description: 'draft', scope: 'project', token: 'must-not-cross', id: 'catalog-only' }, false, '/project a')).toEqual({
       path: '/api/config/agents/team%2Fagent?directory=%2Fproject%20a', method: 'PATCH', body: { native: { description: 'draft' }, scope: 'project' },
@@ -24,7 +17,7 @@ describe('native settings wire contracts', () => {
     expect(scopedSettingsPath('/api/config/skills?summary=true', '/workspace')).toBe('/api/config/skills?summary=true&directory=%2Fworkspace');
   });
   it('uses domain-specific bodies, not JSON snapshots of server entities', () => {
-    expect(settingsMutation('commands', 'review', { template: 'review $ARGUMENTS', model: '', scope: 'user', document: { revision: 3 } }, false).body).toEqual({ template: 'review $ARGUMENTS', model: '' });
+    expect(settingsMutation('commands', 'review', { template: 'review $ARGUMENTS', model: '', agent: 'legacy', scope: 'user', document: { revision: 3 } }, false).body).toEqual({ template: 'review $ARGUMENTS', model: '' });
     expect(settingsMutation('mcp', 'server', { type: 'local', command: ['npx', '-y', 'a b'], enabled: false, scope: 'user', status: 'connected' }, true).body).toEqual({ type: 'local', command: ['npx', '-y', 'a b'], enabled: false, scope: 'user' });
     expect(settingsMutation('skills.installed', 'native', { description: 'help', instructions: 'body', supportingFiles: { 'ref.md': 'content' }, targetPath: '/chosen', name: 'ignored' }, false)).toMatchObject({ path: '/api/config/skills/native', method: 'PATCH', body: { description: 'help', instructions: 'body', supportingFiles: { 'ref.md': 'content' }, targetPath: '/chosen' } });
   });
@@ -38,21 +31,23 @@ describe('native settings wire contracts', () => {
     await expect(readSettingsCollection(vi.fn().mockResolvedValue({ skills: null }), 'skills.installed')).rejects.toThrow('Invalid settings collection');
     await expect(readSettingsCollection(vi.fn().mockResolvedValue({ skills: [] }), 'skills.installed')).resolves.toEqual([]);
   });
-  it('merges authoritative agent metadata without dropping the actual request model', async () => {
-    const send = vi.fn().mockResolvedValueOnce([{ id: 'review', name: 'review', model: { providerID: 'p', modelID: 'm' }, permissions: [] }]).mockResolvedValueOnce({ agents: { review: { scope: 'project', sources: { document: { revision: 5 } } } } });
-    const result = await readSettingsCollection(send, 'agents', '/project');
-    expect(send.mock.calls).toEqual([
+  it('preserves active and disabled subagent identities and rejects an inconsistent catalog', async () => {
+    const active = { id: 'review', name: 'review', native: true, scope: 'project', model: 'p/m#high' };
+    const disabled = { id: 'worker', name: 'worker', scope: 'user', disabled: true, native: true };
+    const metadata = { agents: { review: { scope: 'project' }, worker: { scope: 'user' } }, disabled: [disabled] };
+    const calls: unknown[] = [];
+    const rows = await readSettingsCollection(async (...args) => {
+      calls.push(args);
+      return args[1] === 'POST' ? metadata : [active];
+    }, 'agents', '/project');
+    expect(calls).toEqual([
       ['/api/agent?location%5Bdirectory%5D=%2Fproject'],
       ['/api/config/agents/metadata?directory=%2Fproject', 'POST', { names: ['review'] }],
     ]);
-    expect(result[0]).toMatchObject({ scope: 'project', model: { providerID: 'p', modelID: 'm' }, document: { revision: 5 } });
-  });
-  it('keys agent config by the runtime id and keeps the catalog name for display', async () => {
-    const send = vi.fn().mockResolvedValueOnce({ data: [{ id: 'explore', name: 'Explore', mode: 'subagent' }, { name: 'legacy' }] }).mockResolvedValueOnce({ agents: { explore: { scope: 'user' } } });
-    const result = await readSettingsCollection(send, 'agents');
-    expect(send.mock.calls[1]).toEqual(['/api/config/agents/metadata', 'POST', { names: ['explore', 'legacy'] }]);
-    expect(result).toMatchObject([{ id: 'explore', name: 'explore', displayName: 'Explore', scope: 'user' }, { name: 'legacy' }]);
-    expect(result[1]).not.toHaveProperty('displayName');
+    expect(rows).toEqual([active, disabled]);
+    await expect(readSettingsCollection(async () => ({ data: [active] }), 'agents')).rejects.toThrow();
+    await expect(readSettingsCollection(async () => [{ ...active, id: 'other' }], 'agents')).rejects.toThrow();
+    await expect(readSettingsCollection(async (_, method) => method ? { ...metadata, disabled: [active] } : [active], 'agents')).rejects.toThrow();
   });
 });
 

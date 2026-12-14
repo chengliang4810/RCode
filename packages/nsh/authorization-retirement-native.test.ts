@@ -53,7 +53,7 @@ beforeAll(() => {
   expect(compiled.status, compiled.stderr || compiled.error?.message).toBe(0);
 }, 90_000);
 afterAll(() => { if (temporary) rmSync(temporary, { recursive: true, force: true }); });
-for (const scenario of ['legacy', 'atomic', 'metadata', 'replacement', 'ack', 'aba-relay', 'replacement-variants', 'ack-generation', 'capacity', 'malformed', 'notification-idempotence']) {
+for (const scenario of ['incomplete', 'atomic', 'metadata', 'replacement', 'ack', 'aba-relay', 'replacement-variants', 'ack-generation', 'capacity', 'malformed', 'notification-idempotence']) {
   test(`durable authorization retirement: ${scenario}`, () => {
     const result = spawnSync(binary, [scenario], { encoding: 'utf8', timeout: 10_000 });
     expect(result.status, result.stderr || result.error?.message).toBe(0);

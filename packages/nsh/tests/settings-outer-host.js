@@ -21,7 +21,7 @@ export function createHost({ nativePicker = false } = {}) {
   const notificationFields = ['nativeNotificationsEnabled', 'notifyOnCompletion', 'notifyOnSubtasks', 'notifyOnError', 'notifyOnQuestion', 'notifyOnScheduledTasks', 'notifyOnAssistants', 'notifyOnGoals'];
   let settings = {
     projects: [
-      { id: 'project', path: '/fixture/project', label: 'Native workspace', icon: 'code', color: 'primary', defaultModel: 'fixture/model', unknown: { retained: true } },
+      { id: 'project', path: '/fixture/project', label: 'Native workspace', icon: 'code', color: 'primary', unknown: { retained: true } },
       { id: 'other', path: '/fixture/other', label: 'Unrelated workspace', unknown: 7 },
     ],
     activeProjectId: 'other', responseStyleEnabled: false, responseStylePreset: 'concise',
@@ -29,7 +29,7 @@ export function createHost({ nativePicker = false } = {}) {
     notificationTemplates: { completion: 'Preserved Web template' },
     hiddenModels: [{ providerID: 'unrelated', modelID: 'preserved' }],
     summaryModelMode: 'disabled', summaryProviderID: 'fixture', summaryModelID: 'old-model', summaryCommitPrompt: 'Preserved prompt',
-    fontSize: 100, defaultAgent: '',
+    fontSize: 100,
   };
   let content = 'Original rules\n';
   return { call(name, input) {
@@ -136,9 +136,6 @@ export function createHost({ nativePicker = false } = {}) {
         // A transport status alone is not an atomic rejection receipt.
         if (body.fontSize === 125) return { status: 409, body: { error: 'Fixture preference conflict after persistence' } };
         failPreferenceConfirmation = true;
-      } else if (method === 'PUT' && 'defaultAgent' in body) {
-        if (body.defaultAgent !== 'build' || Object.keys(body).length !== 1) throw new Error('Agent selection lost its visibility contract');
-        settings = { ...settings, ...body };
       } else if (method === 'PUT') {
         behaviorAttempts++;
         if (documentWrites !== 1) throw new Error('Already committed behavior document was written twice');
@@ -171,7 +168,6 @@ export function createHost({ nativePicker = false } = {}) {
     if (path === '/api/integration?location%5Bdirectory%5D=%2Ffixture%2Fproject') return { status: 200, body: { data: [{ id: 'fixture', methods: [], connections: [] }] } };
     if (path === '/api/config/providers/sources?directory=%2Ffixture%2Fproject') return { status: 200, body: { fixture: { files: [{ path: '/fixture/project/settings.json', scope: 'project' }], origin: 'config' } } };
     if (path === '/api/config/themes') return { status: 200, body: { themes: [] } };
-    if (path === '/api/agent?location%5Bdirectory%5D=%2Ffixture%2Fproject') return { status: 200, body: { data: [{ name: 'build' }, { name: 'visible-subagent', mode: 'subagent' }, { name: 'hidden-agent', options: { hidden: true } }] } };
     if (path === '/api/config/providers/model' && method === 'PUT') {
       if (Object.keys(body).sort().join(',') !== 'context,directory,inputModalities,modelId,name,output,providerId,tools,vision' || body.providerId !== 'fixture' || body.modelId !== 'model' || body.directory !== '/fixture/project'
         || typeof body.name !== 'string' || typeof body.tools !== 'boolean' || typeof body.vision !== 'boolean'

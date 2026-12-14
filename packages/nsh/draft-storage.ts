@@ -11,14 +11,8 @@ export const draftStorage = {
     const bridge = call;
     if (!bridge) return Storage.getItem(key);
     const saved = await bridge('draftStorage.read', { key });
-    if (typeof saved === 'string') return saved;
-    if (saved !== null) throw new Error('draft_storage_invalid_response');
-    const legacy = await Storage.getItem(key);
-    if (legacy === null) return null;
-    // Copy first. The original remains authoritative until the file write succeeds.
-    await write(bridge, key, legacy);
-    await Storage.removeItem(key).catch(() => {});
-    return legacy;
+    if (saved === null || typeof saved === 'string') return saved;
+    throw new Error('draft_storage_invalid_response');
   },
   setItem: (key: string, value: string): Promise<void> => call ? write(call, key, value) : Storage.setItem(key, value),
 };

@@ -90,32 +90,36 @@ async fn text_only_goal_pauses_without_requesting_an_update_tool() -> io::Result
 }
 
 #[tokio::test]
-async fn role_step_limit_pauses_goal_without_starting_a_new_turn() -> io::Result<()> {
+async fn child_role_cannot_limit_goal() -> io::Result<()> {
     let (dir, app, listener) = Project::open()?;
     let app = Arc::new(app);
     app.role_request(
         "POST",
-        "/api/config/agents/build",
+        "/api/config/agents/research",
         &json!({"scope":"user","native":{"steps":1}}),
     )
     .unwrap()?;
     let id = app.sessions.create(&dir.0)?.header().id.clone();
-    app.sessions.resume(&id)?.set_agent("build")?;
     let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
         let (stream, request) = receive(&listener)?;
-        assert!(request.get("tools").is_none());
+        assert!(request["tools"].to_string().contains("update_goal"));
         let prompt = request["messages"][0]["content"].as_str().unwrap();
         assert!(prompt.contains("Active user goal: verify XR99"));
-        assert!(!prompt.contains("update_goal"));
-        assert!(prompt.contains("<tools>\n(none)\n</tools>"));
-        assert!(request["messages"].to_string().contains("verify XR99"));
-        respond(stream, json!({"content":"Verification pending"}))
+        assert!(!prompt.contains("final step allowed"));
+        let args = json!({"status":"complete","reason":"verified"});
+        respond(
+            stream,
+            json!({"tool_calls":[{"index":0,"id":"goal1","type":"function","function":{"name":"update_goal","arguments":args.to_string()}}]}),
+        )?;
+        let (stream, request) = receive(&listener)?;
+        assert!(!request["tools"].to_string().contains("update_goal"));
+        respond(stream, json!({"content":"Verified"}))
     });
-    let paused = wait(command(&app, &id, "verify XR99").await?, false).await?;
+    let completed = wait(command(&app, &id, "verify XR99").await?, false).await?;
     worker.await??;
-    assert_eq!(paused["status"], "paused");
-    assert_eq!(paused["reason"], "step_limit");
-    assert_eq!(paused, get(&app, &id).await?);
+    assert_eq!(completed["status"], "complete");
+    assert_eq!(completed["reason"], "verified");
+    assert_eq!(completed, get(&app, &id).await?);
     Ok(())
 }
 

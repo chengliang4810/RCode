@@ -266,17 +266,6 @@ fn history(s: &Scheduler, projects: &[Value], query: &Query) -> Result<Value> {
 }
 
 impl Application {
-    pub(super) fn scheduled_model_explicit(&self, dispatch: &Dispatch) -> bool {
-        let e = &dispatch.presentation["execution"];
-        if !e.is_object() || (!text(e, "providerID").is_empty() && !text(e, "modelID").is_empty()) {
-            return true;
-        }
-        text(e, "kind") == "script"
-            && template(text(e, "source"), text(&dispatch.presentation, "projectId"))
-                .map(|(_, query)| !query.is_empty())
-                .unwrap_or(true)
-    }
-
     pub(super) fn validate_scheduled_project(&self, dispatch: &Dispatch) -> Result<()> {
         if dispatch.run.project_id.is_none() {
             return Ok(());
@@ -405,6 +394,12 @@ impl Application {
         }
         .ok_or_else(missing)?;
         let e = &row["execution"];
+        if [row, e].iter().any(|item| item.get("agent").is_some()) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "agents can only be selected for delegated tasks",
+            ));
+        }
         let (prompt, query) = match text(e, "kind") {
             "script" => template(text(e, "source"), scope)?,
             "prompt" | "session" | "" => (text(e, "prompt").to_owned(), String::new()),

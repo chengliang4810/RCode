@@ -1,4 +1,4 @@
-import { computed, effect, Image, reduceMotion, signal, Text, token, untracked, View, type ViewRef } from 'nsh';
+import { computed, Image, token, View } from 'nsh';
 import { getModelBrandLogoCandidates, resolveModelBrand } from './shared/lib/modelBrand';
 import gpt from './assets/model-icons/gpt.svg';
 import claude from './assets/model-icons/claude.svg';
@@ -53,31 +53,4 @@ export function NativeModelLogo(props: { modelID?: string | null; providerID?: s
 
 export function nativeAgentAccent(name?: string) {
   return nativeAgentPalette(name, nativeAgentPaletteTokens()).background;
-}
-
-/** How long the Agent name stays open after a switch before collapsing. */
-export const AGENT_CYCLE_LABEL_HOLD_MS = 1000;
-
-export function NativeAgentCycleLabel(props: { testID?: string; agent: string; label: string; visible: boolean }) {
-  const open = signal(untracked(() => props.visible));
-  let slot: ViewRef | null = null;
-  effect(() => {
-    const next = props.visible;
-    if (next === untracked(open)) return;
-    if (!untracked(reduceMotion)) slot?.animateLayout({ type: 'easeOut', duration: 280 });
-    open.set(next);
-  });
-
-  return <View
-    ref={node => { slot = node; }}
-    testID={open() ? props.testID : undefined}
-    accessibilityElementsHidden={!open()}
-    style={{ flexDirection: 'row', width: open() ? undefined : 0, overflow: 'hidden' }}
-  >
-    <Text class="text-xs pl-1 pr-0.5" style={{
-      flexShrink: 0, maxWidth: 160, numberOfLines: 1, color: nativeAgentAccent(props.agent),
-      opacity: open() ? 1 : 0, transitionProperty: 'opacity',
-      transitionDuration: reduceMotion() ? 0 : 180, transitionTimingFunction: 'ease-in-out',
-    }}>{props.label}</Text>
-  </View>;
 }

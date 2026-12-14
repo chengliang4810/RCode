@@ -453,9 +453,7 @@ export function SettingsPreferences(props: SettingsCallbacks & SettingsRoute & {
       if (lane.current()) showSaved();
       return;
     }
-    const cur = settingsObject(await lane.request('/api/config/settings'));
-    if (!lane.current()) return;
-    await writePreferences(lane, { [variant === 'light' ? 'lightThemeId' : 'darkThemeId']: id, ...(nativeAppearanceModeFromSettings(cur) === variant ? { themeId: id, themeVariant: variant } : {}) });
+    await writePreferences(lane, { [variant === 'light' ? 'lightThemeId' : 'darkThemeId']: id });
   }, op, true);
   const selectThemeMode = (next: string) => disabled() ? Promise.resolve() : perform(async lane => {
     if ((next !== 'system' && next !== 'light' && next !== 'dark')) return;

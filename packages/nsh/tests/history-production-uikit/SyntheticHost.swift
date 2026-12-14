@@ -390,7 +390,7 @@ final class HistoryProductionHost {
             try r.expect("GET")
             var settings: [String: Any] = ["projects": [["id": "history-project", "name": "History production workspace", "path": Self.directory]], "nativeNotificationsEnabled": false, "sessionGoalEnabled": false, "collapsibleUserMessages": false, "chatRenderMode": "sorted", "activityRenderMode": "collapsed", "showReasoningTraces": true, "sessionRetentionEnabled": false]
             if appearanceProfile == "reference-105" {
-                let reference: [String: Any] = ["themeId": "jetbrains-dark", "themeVariant": "dark", "lightThemeId": "nightowl-light", "darkThemeId": "jetbrains-dark", "useSystemTheme": true, "fontSize": 105, "monoFont": "system-mono", "uiFont": "system", "chatRenderMode": "sorted", "diffLayoutPreference": "dynamic"]
+                let reference: [String: Any] = ["themeVariant": "dark", "lightThemeId": "nightowl-light", "darkThemeId": "jetbrains-dark", "useSystemTheme": true, "fontSize": 105, "monoFont": "system-mono", "uiFont": "system", "chatRenderMode": "sorted", "diffLayoutPreference": "dynamic"]
                 settings.merge(reference) { _, profile in profile }
                 record("synthetic-appearance-read", ["activeProfiles": activeProfiles])
             }

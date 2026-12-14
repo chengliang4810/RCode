@@ -822,6 +822,102 @@ pub fn pick_local_directory() -> Result<Option<PathBuf>, String> {
     }
 }
 
+#[cfg(windows)]
+fn commit_export(path: &Path, temp: &Path, replace: bool) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::{null, null_mut};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileW(source: *const u16, destination: *const u16) -> i32;
+        fn ReplaceFileW(
+            destination: *const u16,
+            replacement: *const u16,
+            backup: *const u16,
+            flags: u32,
+            exclude: *mut std::ffi::c_void,
+            reserved: *mut std::ffi::c_void,
+        ) -> i32;
+    }
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let destination = wide(path);
+    let replacement = wide(temp);
+    // ReplaceFileW preserves the destination ACL instead of inheriting the folder ACL.
+    let ok = unsafe {
+        if replace {
+            ReplaceFileW(
+                destination.as_ptr(),
+                replacement.as_ptr(),
+                null(),
+                0,
+                null_mut(),
+                null_mut(),
+            )
+        } else {
+            MoveFileW(replacement.as_ptr(), destination.as_ptr())
+        }
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", windows, test))]
+fn save_export(
+    path: &Path,
+    content: &[u8],
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> std::io::Result<bool> {
+    use std::fs::{self, OpenOptions};
+    use std::io::{ErrorKind, Write};
+    use std::sync::atomic::Ordering;
+
+    let existing = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && !meta.permissions().readonly() => {
+            OpenOptions::new().write(true).open(path)?;
+            Some(meta.permissions())
+        }
+        Ok(_) => return Err(ErrorKind::PermissionDenied.into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let temp = path.with_file_name(format!(".gcode-{}.tmp", random_uuid()));
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temp)?;
+    let result = (|| {
+        file.write_all(content)?;
+        #[cfg(unix)]
+        if let Some(mode) = &existing {
+            file.set_permissions(mode.clone())?;
+        }
+        file.sync_all()?;
+        drop(file);
+        if cancelled.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
+        #[cfg(windows)]
+        commit_export(path, &temp, existing.is_some())?;
+        #[cfg(not(windows))]
+        if existing.is_some() {
+            fs::rename(&temp, path)?;
+        } else {
+            fs::hard_link(&temp, path)?;
+        }
+        Ok(true)
+    })();
+    if !matches!(result, Ok(true)) || (cfg!(not(windows)) && existing.is_none()) {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}
+
 pub fn save_text_file(default_name: &str, content: &str) -> Result<Option<PathBuf>, String> {
     save_bytes_file(default_name, content.as_bytes())
 }
@@ -868,8 +964,9 @@ pub fn save_bytes_file_cancellable(
             return Ok(None);
         }
         let path = PathBuf::from(chosen);
-        std::fs::write(&path, content).map_err(|e| format!("save_write_failed: {e}"))?;
-        Ok(Some(path))
+        let saved = save_export(&path, content, cancelled)
+            .map_err(|e| format!("save_write_failed: {e}"))?;
+        Ok(saved.then_some(path))
     }
 
     #[cfg(target_os = "windows")]
@@ -878,7 +975,7 @@ pub fn save_bytes_file_cancellable(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let escaped_name = file_name.replace('\'', "''");
         let script = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.SaveFileDialog; $d.FileName = '{escaped_name}'; $d.Filter = 'All Files (*.*)|*.*'; if ($d.ShowDialog() -eq 'OK') {{ $d.FileName }}"
+            "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.SaveFileDialog; $d.OverwritePrompt = $true; $d.FileName = '{escaped_name}'; $d.Filter = 'All Files (*.*)|*.*'; if ($d.ShowDialog() -eq 'OK') {{ $d.FileName }}"
         );
         let output = Command::new("powershell")
             .args(["-STA", "-NoProfile", "-Command", &script])
@@ -893,8 +990,9 @@ pub fn save_bytes_file_cancellable(
             return Ok(None);
         }
         let path = PathBuf::from(chosen);
-        std::fs::write(&path, content).map_err(|e| format!("save_write_failed: {e}"))?;
-        Ok(Some(path))
+        let saved = save_export(&path, content, cancelled)
+            .map_err(|e| format!("save_write_failed: {e}"))?;
+        Ok(saved.then_some(path))
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -1154,6 +1252,34 @@ mod tests {
         resolve_is_dev_mode, windows_tz_id_to_iana,
     };
     use std::path::Path;
+
+    #[test]
+    fn export_save_preserves_the_previous_file_until_commit() -> std::io::Result<()> {
+        use std::{fs, sync::atomic::AtomicBool};
+        let root = std::env::temp_dir().join(super::random_uuid());
+        fs::create_dir(&root)?;
+        let path = root.join("会话.md");
+        let ready = AtomicBool::new(false);
+        assert!(super::save_export(&path, b"old", &ready)?);
+        assert!(!super::save_export(
+            &path,
+            b"partial",
+            &AtomicBool::new(true)
+        )?);
+        assert_eq!(fs::read(&path)?, b"old");
+        assert!(super::save_export(&path, b"complete", &ready)?);
+        assert_eq!(fs::read(&path)?, b"complete");
+        assert_eq!(fs::read_dir(&root)?.count(), 1);
+        let original = fs::metadata(&path)?.permissions();
+        let mut read_only = original.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(&path, read_only)?;
+        assert!(super::save_export(&path, b"blocked", &ready).is_err());
+        assert_eq!(fs::read(&path)?, b"complete");
+        fs::set_permissions(&path, original)?;
+        fs::remove_file(path)?;
+        fs::remove_dir(root)
+    }
 
     #[test]
     fn resolves_dev_mode_and_distinct_app_id() {

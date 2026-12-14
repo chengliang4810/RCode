@@ -265,7 +265,7 @@ it('same-Host foreground builds a new operation lane while preserving the Chat, 
   expect(chat.messageScope.generation).toBe(state.epoch()); expect(chat.messagesResolved()).toBe(true);
   const fallback = handler;
   handler = (path, method, body) => path === '/api/session/active' ? { s: { type: 'running', runID: 'run_resumed' } } : fallback(path, method, body);
-  await chat.stop(); expect(mutations().at(-1).body).toEqual({ runID: 'run_resumed' }); expect(mutations().at(-1).expectedHost).toEqual(state.app.runtimeScope());
+  await chat.stop(); expect(mutations().at(-1).body).toEqual({ runID: 'run_resumed', recoveryID: expect.any(String) }); expect(mutations().at(-1).expectedHost).toEqual(state.app.runtimeScope());
   expect(state.resumeChatOperations()).toBe(0);
 });
 
@@ -289,7 +289,7 @@ it('an old preparation continuation cannot dispatch or clear the resumed lane, e
   expect(mutations()).toHaveLength(before); expect(chat.draft()).toBe('new draft');
   const fallback = handler;
   handler = (path, method, body) => path === '/api/session/active' ? { s: { type: 'running', runID: 'run_resumed' } } : fallback(path, method, body);
-  await chat.stop(); expect(mutations().at(-1).body).toEqual({ runID: 'run_resumed' }); expect(mutations().at(-1).expectedHost).toEqual(nextScope);
+  await chat.stop(); expect(mutations().at(-1).body).toEqual({ runID: 'run_resumed', recoveryID: expect.any(String) }); expect(mutations().at(-1).expectedHost).toEqual(nextScope);
 });
 
 it('old page completions cannot overwrite prior windows or clear newer flights after foreground reconstruction', async () => {

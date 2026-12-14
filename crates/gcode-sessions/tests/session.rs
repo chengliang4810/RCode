@@ -93,7 +93,10 @@ fn copies_isolate_session_ownership_style_and_undo_across_reverts() -> Result<()
     let repo = Repository::open(&scratch.0)?;
     let mut source = repo.create(&scratch.0)?;
     let sid = source.header().id.clone();
-    source.set_agent("review")?;
+    source.append(gcode_sessions::Body::Custom {
+        custom_type: "example".into(),
+        data: json!({"topic":"review"}),
+    })?;
     let root = source.leaf().unwrap().id.clone();
     let mut input = Message::User {
         text: "检查原文".into(),
@@ -121,14 +124,13 @@ fn copies_isolate_session_ownership_style_and_undo_across_reverts() -> Result<()
         custom_type: "gcode.child.start".into(),
         data: json!({"id":"job","sessionId":"ses_old"}),
     })?;
-    source.set_agent("design")?;
     let cloned = source.clone_branch()?;
     let fork = source.fork_at(&reply)?;
     let clone_id = cloned.header().id.clone();
     let fork_id = fork.header().id.clone();
     drop((cloned, fork));
     source.revert_to(&turn)?;
-    assert_eq!(source.agent(), "review");
+    assert_eq!(source.agent(), "");
     assert!(history(&source)?.is_empty());
     assert_eq!(fs::read_to_string(&file)?, "after");
     let rewound = source.clone_branch()?;
@@ -141,10 +143,10 @@ fn copies_isolate_session_ownership_style_and_undo_across_reverts() -> Result<()
     source.switch_to(Some(&reply))?;
     drop((rewound, source, repo));
     let repo = Repository::open(&scratch.0)?;
-    for (id, role) in [(&clone_id, "design"), (&fork_id, "review")] {
+    for id in [&clone_id, &fork_id] {
         let session = repo.snapshot(id)?;
         let info = gcode_sessions::projection::session_info(&session)?;
-        assert_eq!(info["agent"], role);
+        assert!(info.get("agent").is_none());
         assert_eq!(info["metadata"]["gcode"]["workspaceId"], "project");
         assert_eq!(info["metadata"]["gcode"]["worktree"]["branch"], "feature");
         assert!(info["metadata"]["gcode"]["worker"].is_null());
@@ -181,53 +183,43 @@ fn copies_isolate_session_ownership_style_and_undo_across_reverts() -> Result<()
 }
 
 #[test]
-fn agent_selection_follows_branch_and_original_message_after_restart() -> Result<()> {
+fn delegated_session_role_stays_on_the_child_after_restart() -> Result<()> {
     let scratch = Scratch::create()?;
     let repo = Repository::open(&scratch.0)?;
     let mut session = repo.create(&scratch.0)?;
-    assert_eq!(session.agent(), "build");
-    assert_eq!(session.selected_agent(), "");
-    session.append(gcode_sessions::Body::Custom {
-        custom_type: "gcode.agent".into(),
-        data: json!({"name":"build"}),
-    })?;
-    assert_eq!(session.selected_agent(), "");
-    session.set_agent("review")?;
-    let first = session.append_message(json!({"role":"user","content":"x".repeat(270_000)}))?;
     let sid = session.header().id.clone();
-    let url = format!("/api/session/{sid}");
-    drop(session);
-    assert_eq!(
-        repo.route("POST", &format!("{url}/agent"), &json!({"agent":"design"}))
-            .unwrap()?["agent"],
-        "design"
-    );
-    let mut session = repo.resume(&sid)?;
-    let second = session.append_message(json!({"role":"user","content":"second"}))?;
-    assert_eq!(session.clone_branch()?.agent(), "design");
-    assert_eq!(session.fork_at(&first)?.agent(), "review");
-    drop(session);
-    drop(repo);
+    session.append_message(json!({"role":"user","content":"main"}))?;
+    let mut child = repo.create(&scratch.0)?;
+    child.set_parent(&sid, "planner")?;
+    let child_id = child.header().id.clone();
+    child.append_message(json!({"role":"user","content":"x".repeat(270_000)}))?;
+    child.append_message(json!({"role":"assistant","content":"answer"}))?;
+    assert_eq!(child.clone_branch()?.agent(), "");
+    drop((session, child, repo));
     let repo = Repository::open(&scratch.0)?;
     let get = |path: &str| repo.route("GET", path, &json!({})).unwrap();
-    assert_eq!(get(&url)?["agent"], "design");
-    let page = get(&format!("{url}/message?limit=1"))?;
-    assert_eq!(page["data"][0]["agent"], "design");
-    let next = page["cursor"]["next"].as_str().unwrap();
+    assert!(get(&format!("/api/session/{sid}"))?.get("agent").is_none());
+    assert!(get(&format!("/api/session/{sid}/message"))?["data"][0]
+        .get("agent")
+        .is_none());
+    assert_eq!(repo.snapshot(&child_id)?.agent(), "planner");
     assert_eq!(
-        get(&format!("{url}/message?limit=1&cursor={next}"))?["data"][0]["info"]["agent"],
-        "review"
+        get(&format!("/api/session/{child_id}"))?["agent"],
+        "planner"
     );
-    repo.resume(&sid)?.switch_to(Some(&first))?;
-    assert_eq!(get(&url)?["agent"], "review");
-    let list = get("/api/gcode/session-index")?;
-    let rows = list["directories"][0]["sessions"].as_array().unwrap();
+    let path = format!("/api/session/{child_id}/message?limit=1");
+    let first = get(&path)?;
+    assert_eq!(first["data"][0]["agent"], "planner");
+    let next = first["cursor"]["next"].as_str().unwrap();
     assert_eq!(
-        rows.iter().find(|row| row["id"] == sid).unwrap()["agent"],
-        "review"
+        get(&format!("{path}&cursor={next}"))?["data"][0]["info"]["agent"],
+        "planner"
     );
-    repo.resume(&sid)?.switch_to(Some(&second))?;
-    assert_eq!(repo.snapshot(&sid)?.agent(), "design");
+    let all = repo.list(None, false, "", 0, 20)?;
+    assert_eq!(
+        all.items.iter().find(|r| r.id == child_id).unwrap().agent,
+        "planner"
+    );
     Ok(())
 }
 
@@ -1003,7 +995,7 @@ fn recover_unfinished_delegation_once_without_replaying_user_input() -> Result<(
         let mut child = repo.create(&scratch.0)?;
         let parent_id = parent.header().id.clone();
         let child_id = child.header().id.clone();
-        child.set_parent(&parent_id)?;
+        child.set_parent(&parent_id, "worker")?;
         let turn = parent.append_message(json!({"role":"user","content":"parallel"}))?;
         record(
             &mut parent,
@@ -1075,7 +1067,7 @@ fn explicit_delegation_outcomes_survive_restart() -> Result<()> {
     for status in ["failed", "stopped", "completed"] {
         let mut child = repo.create(&scratch.0)?;
         let sid = child.header().id.clone();
-        child.set_parent(&parent.header().id)?;
+        child.set_parent(&parent.header().id, "worker")?;
         child.append_message(json!({"role":"user","content":status}))?;
         for action in ["start", "end"] {
             parent.append(Body::Custom {
@@ -1246,6 +1238,143 @@ fn revert_changes_only_the_persistent_conversation_cursor() -> Result<()> {
     session.switch_to(Some(&c))?;
     assert_eq!(session.branch().len(), 1);
     assert_eq!(fs::read_to_string(code)?, "created");
+    Ok(())
+}
+
+#[test]
+fn exact_tree_navigation_round_trips_across_pages_without_rewriting_drafts() -> Result<()> {
+    use std::io::ErrorKind;
+    let scratch = Scratch::create()?;
+    let repo = Repository::open(&scratch.0)?;
+    let mut session = repo.create(&scratch.0)?;
+    let sid = session.header().id.clone();
+    let route = |method: &str, suffix: &str, body: serde_json::Value| {
+        repo.route(method, &format!("/api/session/{sid}/{suffix}"), &body)
+            .unwrap()
+    };
+    let jump = |leaf: Option<&str>, expected: Option<&str>| {
+        route(
+            "POST",
+            "branch",
+            json!({"leafID":leaf,"expectedLeafID":expected}),
+        )
+    };
+    let title = session.append(Body::SessionInfo {
+        name: "Branches".into(),
+    })?;
+    let question = session.append_message(json!({"role":"user","content":[
+        {"type":"text","text":"   你好\n"},
+        {"type":"image","mimeType":"image/png","data":"SECRET_IMAGE"},
+        {"type":"text","text":"  跨页"}
+    ]}))?;
+    let call = session.append_message(json!({"role":"assistant","content":[
+        {"type":"thinking","thinking":"SECRET_THINKING"},
+        {"type":"text","text":"🦀".repeat(500)},
+        {"type":"toolCall","id":"first","name":"read","arguments":{"path":"SECRET_PATH"}},
+        {"type":"toolCall","id":"second","name":"ls","arguments":{}}
+    ]}))?;
+    let result = |id: &str| json!({"role":"toolResult","toolCallId":id,"content":"SECRET_RESULT"});
+    let partial = session.append_message(result("second"))?;
+    let tree = route("GET", "tree?limit=1", json!({}))?;
+    assert_eq!(tree["leafID"], partial);
+    let page = |cursor: &str| route("GET", &format!("tree?limit=1&cursor={cursor}"), json!({}));
+    assert_eq!(page(&question)?["data"][0]["navigable"], false);
+    let path = session.path().to_owned();
+    let bytes = fs::read(&path)?;
+    assert_eq!(
+        jump(None, Some(&partial)).unwrap_err().kind(),
+        ErrorKind::WouldBlock
+    );
+    assert_eq!(fs::read(&path)?, bytes);
+    let complete = session.append_message(result("first"))?;
+    let answer = session.append_message(json!({"role":"assistant","content":"done"}))?;
+    let original = session.append(Body::Custom {
+        custom_type: "gcode.usage".into(),
+        data: json!({"entry":answer}),
+    })?;
+    drop(session);
+    let mut cursor = title;
+    for expected in [&question, &call, &partial, &complete, &answer, &original] {
+        let next = page(&cursor)?;
+        assert_eq!(next["leafID"], original);
+        assert!(!next.to_string().contains("SECRET_"));
+        let item = &next["data"][0];
+        assert_eq!(item["id"], *expected);
+        assert_eq!(item["onBranch"], true);
+        if expected == &question {
+            assert_eq!(item["preview"], "你好 跨页");
+            assert_eq!(item["leafID"], question);
+        } else if expected == &call {
+            assert_eq!(item["navigable"], true);
+            assert_eq!(item["leafID"], complete);
+            assert_eq!(item["preview"].as_str().unwrap().chars().count(), 160);
+            assert!(item["preview"].as_str().unwrap().ends_with('…'));
+        } else if expected == &answer {
+            assert_eq!(item["leafID"], original);
+        } else {
+            assert!(item.get("preview").is_none());
+        }
+        if expected == &original {
+            assert!(next["cursor"]["next"].is_null());
+        } else {
+            assert_eq!(next["cursor"]["next"], *expected);
+        }
+        cursor = expected.clone();
+    }
+    for bad in [
+        json!({"leafID":question}),
+        json!({"leafID":question,"entryID":question,"expectedLeafID":original}),
+        json!({"leafID":question,"expectedLeafID":false}),
+        json!({"leafID":partial,"expectedLeafID":original}),
+        json!({"leafID":call,"expectedLeafID":original}),
+    ] {
+        assert_eq!(
+            route("POST", "branch", bad).unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
+    }
+    let exact = jump(Some(&question), Some(&original))?;
+    assert_eq!(exact["leafID"], question);
+    assert!(exact.get("editorText").is_none() && exact.get("editorFiles").is_none());
+    let before = fs::read(&path)?;
+    for bad in [
+        json!({"leafID":null,"expectedLeafID":original}),
+        json!({"entryID":question,"expectedLeafID":null}),
+    ] {
+        let failure = repo
+            .route_with_events(
+                "POST",
+                &format!("/api/session/{sid}/branch"),
+                &bad,
+                |_, _| panic!("conflict emitted a change"),
+            )
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(failure.kind(), ErrorKind::AlreadyExists);
+    }
+    assert_eq!(fs::read(&path)?, before);
+    assert_eq!(jump(Some(&complete), Some(&question))?["leafID"], complete);
+    assert!(jump(None, Some(&complete))?["leafID"].is_null());
+    assert_eq!(jump(Some(&original), None)?["leafID"], original);
+    let restored = Repository::open(&scratch.0)?.snapshot(&sid)?;
+    assert_eq!(restored.leaf().unwrap().id, original);
+    assert_eq!(restored.entries().len(), 7);
+    drop(restored);
+    let draft = route(
+        "POST",
+        "branch",
+        json!({"entryID":question,"expectedLeafID":original}),
+    )?;
+    assert_eq!(draft["editorText"], "   你好\n  跨页");
+    assert_eq!(
+        draft["editorFiles"][0]["url"],
+        "data:image/png;base64,SECRET_IMAGE"
+    );
+    assert_eq!(draft["leafID"], tree["data"][0]["id"]);
+    assert_eq!(
+        jump(Some(&original), draft["leafID"].as_str())?["leafID"],
+        original
+    );
     Ok(())
 }
 
@@ -1546,7 +1675,7 @@ fn pi_fork_positions_select_inactive_history_and_isolate_session_lifecycle() -> 
     let repo = Repository::open(&scratch.0)?;
     let parent = repo.create(&scratch.0)?;
     let mut source = repo.create(&scratch.0)?;
-    source.set_parent(&parent.header().id)?;
+    source.set_parent(&parent.header().id, "worker")?;
     let sid = &source.header().id.clone();
     let first = source.append_message(json!({"role":"user","content":"question"}))?;
     let call = record(
@@ -1863,14 +1992,26 @@ fn native_routes_preserve_active_writer_and_conversation_branches() -> Result<()
         assert!(send("POST", "/api/session", request).is_err());
     }
     assert_eq!(repo.list(None, false, "", 0, 20)?.total, 1);
-    assert_eq!(
-        send(
+    assert!(repo
+        .route(
             "POST",
             "/api/session/ses_native/agent",
-            json!({"agent":"build"})
-        )?["agent"],
-        "build"
-    );
+            &json!({"agent":"planner"})
+        )
+        .is_none());
+    for agent in [json!("planner"), json!(""), json!(null)] {
+        assert_eq!(
+            send(
+                "POST",
+                "/api/session",
+                json!({"agent":agent,"location":{"directory":tmp.0}})
+            )
+            .unwrap_err()
+            .kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+    }
+    assert_eq!(repo.list(None, false, "", 0, 20)?.total, 1);
     let selected = send(
         "POST",
         "/api/session/ses_native/model",
@@ -1879,6 +2020,19 @@ fn native_routes_preserve_active_writer_and_conversation_branches() -> Result<()
     assert_eq!(selected["model"]["id"], "chosen");
     let restored = send("GET", "/api/session/ses_native", json!({}))?;
     assert_eq!(restored["model"], selected["model"]);
+    for variant in [json!(null), json!("none"), json!("low")] {
+        let saved = send(
+            "POST",
+            "/api/session/ses_native/model",
+            json!({"model":{"providerID":"custom","id":"chosen","variant":variant}}),
+        )?;
+        let current = send("GET", "/api/session/ses_native", json!({}))?;
+        assert_eq!(current["model"], saved["model"]);
+        assert_eq!(current["model"]["variant"], variant);
+        if variant.is_null() {
+            assert!(current["model"].get("variant").is_none());
+        }
+    }
     let mut active = repo.resume("ses_native")?;
     let id = gcode_sessions::new_message_id()?;
     let msg = Message::User {
@@ -2158,7 +2312,7 @@ fn content_search_follows_active_branches_and_exact_native_anchors() -> Result<(
             .unwrap()
     };
     let mut child = repo.create(&dir)?;
-    child.set_parent(&session.header().id)?;
+    child.set_parent(&session.header().id, "worker")?;
     child.append_message(json!({"role":"assistant","content":"needle"}))?;
     let mut scheduled = repo.create(&dir)?;
     scheduled.append(Body::Custom {

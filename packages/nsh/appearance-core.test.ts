@@ -4,7 +4,7 @@ import { getThemeById, themes } from './shared/lib/theme/themes';
 import { agentAvatarThemeTokens } from './shared/lib/agentAvatarPalette';
 import { nativeAssistantTps, nativeReasoningPresentation } from './chat-preferences-core';
 
-const settings = { themeId: 'jetbrains-dark', themeVariant: 'dark', useSystemTheme: false, fontSize: 120, uiFont: 'system', monoFont: 'system-mono' };
+const settings = { darkThemeId: 'jetbrains-dark', themeVariant: 'dark', useSystemTheme: false, fontSize: 120, uiFont: 'system', monoFont: 'system-mono' };
 const fonts = { uiFontFamily: 'system-ui', monoFontFamily: 'monospace', assistantFontFamilies: { light: 'JetBrains Mono', dark: 'JetBrains Mono' }, unsupportedFonts: [] };
 const custom = vi.fn(async () => ({ themes: [] }));
 const deferred = <T>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; };
@@ -44,20 +44,17 @@ describe('Host-authoritative native appearance mapping', () => {
     for (const value of ['immediate', 'invalid', '', null, false, 0, {}]) {
       expect((await appearanceFromSettings({ followUpBehavior: value }, custom)).followUpBehavior).toBeNull();
     }
-    for (const value of ['false', null, 0, {}]) {
-      expect((await appearanceFromSettings({ queueModeEnabled: value }, custom)).followUpBehavior).toBeNull();
-    }
   });
-  it.each([false, true])('uses canonical follow-up values before legacy queueModeEnabled=%s', async queueModeEnabled => {
-    for (const followUpBehavior of ['steer', 'queue']) {
-      expect((await appearanceFromSettings({ followUpBehavior, queueModeEnabled }, custom)).followUpBehavior).toBe(followUpBehavior);
-    }
-    for (const followUpBehavior of [undefined, 'immediate', 'invalid', null]) {
-      expect((await appearanceFromSettings({ followUpBehavior, queueModeEnabled }, custom)).followUpBehavior).toBe(queueModeEnabled ? 'queue' : 'steer');
-    }
+  it.each(['steer', 'queue'])('reads the configured follow-up behavior %s', async followUpBehavior => {
+    expect((await appearanceFromSettings({ followUpBehavior }, custom)).followUpBehavior).toBe(followUpBehavior);
+  });
+  it('uses the system mode and independent default theme IDs', async () => {
+    expect(await appearanceFromSettings({}, custom)).toMatchObject({
+      mode: 'system', themeIDs: { light: 'carbonfox-light', dark: 'cursor-dark' },
+    });
   });
   it.each(themes.map(({ metadata: { id, variant } }) => ({ id, variant })))('maps the built-in $id theme from Host settings', async ({ id, variant }) => {
-    const appearance = await appearanceFromSettings({ themeId: id, themeVariant: variant }, custom);
+    const appearance = await appearanceFromSettings({ [variant === 'light' ? 'lightThemeId' : 'darkThemeId']: id, themeVariant: variant }, custom);
     expect(appearance.themeIDs[variant]).toBe(id);
     expect(Object.keys(appearance.cssVars[variant])).toHaveLength(21);
   });
@@ -73,7 +70,7 @@ describe('Host-authoritative native appearance mapping', () => {
     expect(appearance.cssVars.dark['accent-foreground']).toBe(source.colors.interactive.selectionForeground);
     expect(appearance.agentAvatarTokens.dark).toEqual(agentAvatarThemeTokens(source.colors));
     expect(custom).not.toHaveBeenCalled();
-    const other = await appearanceFromSettings({ themeId: 'nord-light', themeVariant: 'light' }, custom);
+    const other = await appearanceFromSettings({ lightThemeId: 'nord-light', themeVariant: 'light' }, custom);
     expect(other.cssVars.light).toEqual(nativeThemeTokens(getThemeById('nord-light')!));
     expect(other.cssVars.light.background).not.toBe(appearance.cssVars.dark.background);
     // Light themes mirror CSSVariableGenerator neutral 7% foreground accent instead of raw editor selection hues.
@@ -94,9 +91,9 @@ describe('Host-authoritative native appearance mapping', () => {
     expect(value.agentAvatarTokens.dark).toEqual(agentAvatarThemeTokens(getThemeById('flexoki-dark')!.colors));
     await expect(appearanceFromSettings(null, custom)).rejects.toThrow('Invalid Host');
     await expect(appearanceFromSettings({ ...settings, darkThemeId: 'nord-light' }, custom)).rejects.toThrow('unavailable');
-    await expect(appearanceFromSettings({ ...settings, themeId: 'missing' }, custom)).rejects.toThrow('unavailable');
-    await expect(appearanceFromSettings({ themeId: 'missing' }, custom)).rejects.toThrow('unavailable');
-    await expect(appearanceFromSettings({ ...settings, themeId: 'missing' }, async () => { throw new Error('offline'); })).rejects.toThrow('offline');
+    await expect(appearanceFromSettings({ ...settings, darkThemeId: 'missing' }, custom)).rejects.toThrow('unavailable');
+    await expect(appearanceFromSettings({ lightThemeId: 'missing' }, custom)).rejects.toThrow('unavailable');
+    await expect(appearanceFromSettings({ ...settings, darkThemeId: 'missing' }, async () => { throw new Error('offline'); })).rejects.toThrow('offline');
   });
   it('loads a selected custom JSON theme and fails closed on CSS expressions or malformed catalog data', async () => {
     const theme = structuredClone(getThemeById('jetbrains-dark')!);
@@ -105,13 +102,13 @@ describe('Host-authoritative native appearance mapping', () => {
     theme.colors.surface.elevatedForeground = '#b1a190e0';
     theme.colors.chat = { ...theme.colors.chat, userMessage: '#aabbccdd', assistantMessage: '#bbcceedd' };
     const load = vi.fn(async () => ({ themes: [theme] }));
-    const result = await appearanceFromSettings({ ...settings, themeId: 'custom-dark' }, load);
+    const result = await appearanceFromSettings({ ...settings, darkThemeId: 'custom-dark' }, load);
     expect(result.cssVars.dark).toMatchObject({ background: theme.colors.surface.background, foreground: '#DEDEDE',
       'card-foreground': '#DEDEDE', 'chat-user-foreground': '#DEDEDE', 'chat-assistant-foreground': '#DEDEDE' });
     expect(load).toHaveBeenCalledOnce();
     theme.colors.surface.background = 'url(https://invalid.example)';
-    await expect(appearanceFromSettings({ ...settings, themeId: 'custom-dark' }, load)).rejects.toThrow('hexadecimal');
-    await expect(appearanceFromSettings({ ...settings, themeId: 'missing' }, async () => ({}))).rejects.toThrow('catalog');
+    await expect(appearanceFromSettings({ ...settings, darkThemeId: 'custom-dark' }, load)).rejects.toThrow('hexadecimal');
+    await expect(appearanceFromSettings({ ...settings, darkThemeId: 'missing' }, async () => ({}))).rejects.toThrow('catalog');
   });
   it('uses shared mobile semantic sizes and Host UI scale, not UI scale for browser-local code size', async () => {
     const appearance = { ...await appearanceFromSettings(settings, custom), ...fonts };
@@ -316,7 +313,7 @@ describe('one root appearance synchronization lane', () => {
     h.sync.setScope({ ...one, hostID: 'two', generation: 2 });
     expect(h.current()).toBeNull();
     await h.sync.refresh();
-    const second = h.current(); old.resolve({ themeId: 'nord-light', themeVariant: 'light' }); await pending;
+    const second = h.current(); old.resolve({ lightThemeId: 'nord-light', themeVariant: 'light' }); await pending;
     expect(h.current()).toBe(second); expect(h.apply).toHaveBeenCalledTimes(2);
     h.sync.setScope({ ...one, generation: 3 }); expect(h.current()).toBeNull();
   });
@@ -349,7 +346,7 @@ describe('one root appearance synchronization lane', () => {
   });
   it('builds a valid NSH desktop runtime theme document preserving base tokens without unparseable shadows', async () => {
     const base = await appearanceFromSettings(
-      { useSystemTheme: false, themeVariant: 'light', themeId: 'flexoki-light', lightThemeId: 'flexoki-light', darkThemeId: 'cursor-dark', uiFont: 'inter', monoFont: 'jetbrains-mono' },
+      { useSystemTheme: false, themeVariant: 'light', lightThemeId: 'flexoki-light', darkThemeId: 'cursor-dark', uiFont: 'inter', monoFont: 'jetbrains-mono' },
       async () => ({ themes: [] }),
     );
     const applied: AppliedNativeAppearance = {

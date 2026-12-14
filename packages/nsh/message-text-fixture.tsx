@@ -16,7 +16,7 @@ function Fixture() {
   const themeSampleMounted = signal(false), themeSnapshotMode = signal('');
   const applyThemeSnapshot = async (mode: 'light' | 'dark') => {
     const parsed = await appearanceFromSettings(
-      { useSystemTheme: false, themeVariant: mode, themeId: mode === 'dark' ? 'vesper-dark' : 'ayu-light', lightThemeId: 'ayu-light', darkThemeId: 'vesper-dark' },
+      { useSystemTheme: false, themeVariant: mode, lightThemeId: 'ayu-light', darkThemeId: 'vesper-dark' },
       async () => ({ themes: [] }),
     );
     const applied = {

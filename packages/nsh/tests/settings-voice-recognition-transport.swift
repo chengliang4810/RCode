@@ -404,22 +404,17 @@ import NativeShell
             runtime.setForeground(false); runtime.setForeground(true)
             do { try await queued.value; try check(false, "queued old owner borrowed new admission") } catch RuntimeHostScopeFailure.stale {}
             try check(io.hostRequests.isEmpty && io.http.isEmpty && io.upgrades.isEmpty, "queued rejected write performed I/O")
-        case "authorization-legacy":
-            let legacy = SavedConnection(id: "legacy", label: "legacy", url: URL(string: "https://legacy-fixture.invalid")!, token: "fixture-legacy", lastUsedAt: 0)
-            try check(legacy.authorizationID == nil, "old initializer fabricated durable proof")
-            let bytes = try JSONEncoder().encode(ConnectionEditorRecords(connections: [legacy], selected: legacy.id))
-            let memory = try ConnectionStore(memoryData: bytes)
-            let isolated = RuntimeBridge(app: NshAppView(), store: memory, voiceRecognitionIO: io.io, hostIO: io.hostIO)
-            isolated.setForeground(true)
-            try check(memory.selected!.authorizationID == nil && memory.memoryWrites == 0 && memory.snapshot["runtimeScope"] == nil, "cold legacy decode silently migrated Keychain")
-            let row = (isolated.snapshot["connections"] as! [[String: Any]])[0]
-            try check(row["authorizationID"] == nil && isolated.snapshot["runtimeScope"] != nil, "ephemeral foreground lease was mistaken for durable proof")
-            try memory.edit(ConnectionEditorInput(["id": legacy.id, "version": "legacy", "label": "legacy metadata"], rename: true))
-            try memory.select(legacy.id)
-            try check(memory.selected!.authorizationID == nil, "metadata/select fabricated legacy cold-restore proof")
-            try memory.replace(id: legacy.id, version: memory.selected!.editorVersion!, url: legacy.url, token: "fixture-real-reauthorization", label: legacy.label, relay: nil)
-            try check(memory.selected!.authorizationID.flatMap(UUID.init(uuidString:)) != nil && memory.memoryWrites == 3, "explicit reauthorization did not create durable proof")
-            isolated.stop()
+        case "authorization-incomplete":
+            var fields = try JSONSerialization.jsonObject(with: store.memoryPersisted!) as! [String: Any]
+            var rows = fields["connections"] as! [[String: Any]]
+            rows[0].removeValue(forKey: "authorizationID")
+            fields["connections"] = rows
+            let invalid = try JSONSerialization.data(withJSONObject: fields)
+            do {
+                _ = try ConnectionStore(memoryData: invalid)
+                fatalError("Missing authorization was accepted")
+            } catch {}
+            try check(io.hostRequests.isEmpty, "Invalid restore performed I/O")
         case "authorization-remove-readd":
             let previous = store.selected!
             try store.remove(previous.id)

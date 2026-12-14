@@ -26,7 +26,6 @@ const FIELDS: &[&str] = &[
     "collapsibleThinkingBlocks",
     "cornerRadius",
     "darkThemeId",
-    "defaultAgent",
     "defaultFileViewerPreview",
     "defaultGitIdentityId",
     "defaultModel",
@@ -126,7 +125,6 @@ const FIELDS: &[&str] = &[
     "summarySessionTitlePrompt",
     "summaryThreshold",
     "terminalFontSize",
-    "themeId",
     "themeVariant",
     "timeFormatPreference",
     "toolCallExpansion",
@@ -351,8 +349,6 @@ fn expose(data: &Settings) -> Result<Value> {
         .collect();
     let mode = match data.get("followUpBehavior").and_then(Value::as_str) {
         Some("queue") => "queue",
-        Some("steer" | "immediate") => "steer",
-        _ if data.get("queueModeEnabled") == Some(&Value::Bool(true)) => "queue",
         _ => "steer",
     };
     out.insert("followUpBehavior".into(), json!(mode));

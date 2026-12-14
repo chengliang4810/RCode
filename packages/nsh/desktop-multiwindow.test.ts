@@ -275,7 +275,6 @@ describe('Multi-window session persistence, quit-freeze protection, and restart 
         id: 'ses-relay-remote',
         title: 'Remote Studio',
         directory: '/srv/studio',
-        remote: { hubId: 'hub-1', hostId: 'host-2', instanceId: 'inst-3', scopeGeneration: 'gen-9' },
       });
     });
 
@@ -347,7 +346,6 @@ describe('Multi-window session persistence, quit-freeze protection, and restart 
         id: 'ses-relay-remote',
         title: 'Remote Studio',
         directory: '/srv/studio',
-        remote: { hubId: 'hub-1', hostId: 'host-2', instanceId: 'inst-3', scopeGeneration: 'gen-9' },
       },
       placement: { x: 240, y: 120, width: 1180, height: 760 },
       fallbackApplied: false,
@@ -600,23 +598,38 @@ describe('Multi-window session persistence, quit-freeze protection, and restart 
     expect(win.state.contextPanelOpen()).toBe(false);
   });
 
+  it('keeps draft terminal tabs on first send and restores them only in their session', () => {
+    const win = createDesktopWindowState('main', { initialConnectionId: 'local' });
+    const first = { id: 'first', directory: '/repo', title: 'First', updated: 1 };
+    runWithDesktopWindowState(win, () => {
+      desktopOpenContextTab({ id: 'term:1', kind: 'terminal', title: 'Shell', directory: '/repo' });
+      desktopOpenSession(first, { firstSend: { messageID: 'send-1', text: 'hello', files: [], quotes: [], createdAt: 1 } });
+      expect(win.state.activeContextTabId()).toBe('term:1');
+      desktopOpenSession({ ...first, id: 'second' });
+      expect(win.state.contextTabs()).toEqual([]);
+      desktopOpenSession(first);
+      expect(win.state.contextTabs().map(tab => tab.id)).toEqual(['term:1']);
+      expect(win.state.activeContextTabId()).toBe('term:1');
+    });
+  });
+
   it('desktopOpenBrowserTab opens and navigates existing browser tab without closing panel', () => {
     const win = createDesktopWindowState('main', { initialConnectionId: 'relay:box' });
-    const remote = { hubId: 'hub-1', hostId: 'remote-1', instanceId: 'inst-1' };
 
     runWithDesktopWindowState(win, () => {
-      desktopOpenBrowserTab('/repo', 'Browser', 'http://127.0.0.1:4173/', remote);
+      desktopOpenBrowserTab('/repo', 'Browser', 'http://127.0.0.1:4173/');
     });
     expect(win.state.contextPanelOpen()).toBe(true);
     expect(win.state.activeContextTabId()).toBe('browser:/repo');
     const first = win.state.contextTabs().find(t => t.id === 'browser:/repo');
     expect(first?.kind === 'browser' ? first.url : undefined).toBe('http://127.0.0.1:4173/');
-    expect(first?.kind === 'browser' ? first.remote : undefined).toEqual(remote);
+    expect(win.boundConnectionId()).toBe('relay:box');
+    expect(first).not.toHaveProperty('remote');
     const firstNonce = first?.kind === 'browser' ? first.navigationNonce : 0;
 
     // Clicking a second local-service link keeps the panel open, updates URL, and bumps navigationNonce.
     runWithDesktopWindowState(win, () => {
-      desktopOpenBrowserTab('/repo', 'Browser', 'http://127.0.0.1:4173/en/', remote);
+      desktopOpenBrowserTab('/repo', 'Browser', 'http://127.0.0.1:4173/en/');
     });
     expect(win.state.contextPanelOpen()).toBe(true);
     expect(win.state.activeContextTabId()).toBe('browser:/repo');

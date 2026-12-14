@@ -234,6 +234,23 @@ impl Model {
             .or_else(|| saved.cloned())
     }
 
+    pub(crate) fn budget_levels(&self, connection: &Connection) -> Option<Vec<String>> {
+        if connection.protocol != Protocol::Anthropic
+            || !crate::encode::uses_thinking_budget(&self.id)
+        {
+            return None;
+        }
+        if self.metadata.max_output < u64::from(crate::encode::MIN_THINKING_OUTPUT) {
+            return Some(Vec::new());
+        }
+        Some(
+            crate::encode::THINKING_BUDGETS
+                .iter()
+                .map(|(level, _)| (*level).to_owned())
+                .collect(),
+        )
+    }
+
     pub fn suggest(id: &str, catalog: &Catalog, connection: &Connection) -> Self {
         let mut metadata = catalog
             .lookup(id, &connection.base_url)
@@ -254,13 +271,17 @@ impl Model {
         if connection.protocol == Protocol::Anthropic {
             metadata.reasoning_levels.retain(|s| s != "minimal")
         }
-        Self {
+        let mut model = Self {
             id: id.to_owned(),
             metadata,
             name: None,
             tools: catalog.tool_call(id, &connection.base_url),
             cleared_limits: Vec::new(),
+        };
+        if let Some(levels) = model.budget_levels(connection) {
+            model.metadata.reasoning_levels = levels;
         }
+        model
     }
 }
 impl ModelStore {
@@ -368,6 +389,9 @@ impl ModelStore {
         let mut resolved = model.clone();
         resolved.metadata.pricing = self.pricing(c, model);
         resolved.tools = self.tool_call(c, model);
+        if let Some(levels) = resolved.budget_levels(c) {
+            resolved.metadata.reasoning_levels = levels;
+        }
         let client = self.client(id)?.with_tool_call(resolved.supports_tools());
         Ok((client, resolved))
     }

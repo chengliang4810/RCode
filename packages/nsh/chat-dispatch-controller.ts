@@ -81,7 +81,7 @@ export function createChatDispatchController(deps: ChatDispatchDeps) {
 
   function outgoingMessage(messageID: string, body: string, files: Array<{ uri: string; name?: string } | ContactAttachmentDescriptor>, sourceAttachments: readonly Attachment[], selection?: NativeNewSessionSelection) {
     const createdAt = Date.now();
-    return messageFrom({ messageID, role: 'user', createdAt, time: { created: createdAt }, model: selection?.model, agent: selection?.agent, parts: [...(contactFlight || body.trim() ? [{ type: 'text', text: body }] : []), ...files.map(f => 'attachmentID' in f ? f : { ...f, type: 'file', filename: f.name, mime: sourceAttachments.find(i => i.kind !== 'contact' && (i.uri === f.uri || i.name === f.name))?.mime })] });
+    return messageFrom({ messageID, role: 'user', createdAt, time: { created: createdAt }, model: selection?.model, parts: [...(contactFlight || body.trim() ? [{ type: 'text', text: body }] : []), ...files.map(f => 'attachmentID' in f ? f : { ...f, type: 'file', filename: f.name, mime: sourceAttachments.find(i => i.kind !== 'contact' && (i.uri === f.uri || i.name === f.name))?.mime })] });
   }
 
   function presentFirstSend(input: Parameters<NonNullable<SendOptions['onPromptDispatch']>>[0]) {

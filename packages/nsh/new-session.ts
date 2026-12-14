@@ -11,8 +11,8 @@ import type { PageOperation } from './page-operations';
 import { native, query, sessionPath } from './runtime';
 import { app, captureHostRequest, epoch, isCurrentHostScope, type createChat, type SendOptions } from './state';
 
-export type NativeNewSessionSelection = { model?: { providerID: string; id: string; variant?: string }; agent?: string };
-type Receipt = { version: 1; revision: number; selection: NativeNewSessionSelection; workspaceId?: string; workspaceContext?: string; admission?: 'preparing' | 'unknown' | 'acknowledged'; configuration?: { model?: 'unknown' | 'acknowledged'; agent?: 'unknown' | 'acknowledged' } } & (
+export type NativeNewSessionSelection = { model?: { providerID: string; id: string; variant?: string } };
+type Receipt = { version: 1; revision: number; selection: NativeNewSessionSelection; workspaceId?: string; workspaceContext?: string; admission?: 'preparing' | 'unknown' | 'acknowledged' } & (
   | { phase: 'draft'; createRejected?: true } | { phase: 'creating'; inputID: string; sessionID?: string } | { phase: 'created' | 'installed'; inputID: string; target: ChatTarget }
 );
 type Lane = { tail: Promise<unknown>; owner: number; submission?: Promise<void> };
@@ -37,17 +37,16 @@ export const pendingNativeNewSession = (options: DraftLocation): Promise<void> |
 
 function selectionFrom(value: unknown): NativeNewSessionSelection {
   const row = record(value), model = record(row.model);
-  if ((row.agent !== undefined && (typeof row.agent !== 'string' || !row.agent)) || (row.model !== undefined && (!text(model.providerID) || !text(model.id) || (model.variant !== undefined && typeof model.variant !== 'string')))) throw new Error('new-session-invalid-selection');
-  return { ...(row.agent ? { agent: text(row.agent) } : {}), ...(row.model !== undefined ? { model: { providerID: text(model.providerID), id: text(model.id), ...(model.variant !== undefined ? { variant: text(model.variant) } : {}) } } : {}) };
+  if (Object.keys(row).some(key => key !== 'model') || (row.model !== undefined && (!text(model.providerID) || !text(model.id) || (model.variant !== undefined && typeof model.variant !== 'string')))) throw new Error('new-session-invalid-selection');
+  return { ...(row.model !== undefined ? { model: { providerID: text(model.providerID), id: text(model.id), ...(model.variant !== undefined ? { variant: text(model.variant) } : {}) } } : {}) };
 }
 function receiptFrom(raw: string | null, directory: string): Receipt {
   if (raw === null) return { version: 1, revision: 0, phase: 'draft', selection: {} };
-  const row = record(JSON.parse(raw)), configuration = record(row.configuration), invalid = (): never => { throw new Error('new-session-invalid-receipt'); };
+  const row = record(JSON.parse(raw)), invalid = (): never => { throw new Error('new-session-invalid-receipt'); };
   if (row.version !== 1 || !Number.isSafeInteger(row.revision) || Number(row.revision) < 0) invalid();
   if ((row.workspaceId !== undefined && (typeof row.workspaceId !== 'string' || !row.workspaceId.trim())) || (row.workspaceContext !== undefined && (typeof row.workspaceContext !== 'string' || !row.workspaceContext || !row.workspaceId))) invalid();
   if (row.admission !== undefined && !['preparing', 'unknown', 'acknowledged'].includes(String(row.admission))) invalid();
-  if (row.configuration !== undefined && (!row.configuration || typeof row.configuration !== 'object' || Array.isArray(row.configuration) || Object.keys(configuration).some(k => k !== 'model' && k !== 'agent') || Object.values(configuration).some(v => v !== 'unknown' && v !== 'acknowledged'))) invalid();
-  const base = { version: 1 as const, revision: Number(row.revision), selection: selectionFrom(row.selection), ...(typeof row.workspaceId === 'string' ? { workspaceId: row.workspaceId } : {}), ...(typeof row.workspaceContext === 'string' ? { workspaceContext: row.workspaceContext } : {}), ...(row.admission ? { admission: row.admission as Receipt['admission'] } : {}), ...(row.configuration !== undefined ? { configuration: configuration as Receipt['configuration'] } : {}) };
+  const base = { version: 1 as const, revision: Number(row.revision), selection: selectionFrom(row.selection), ...(typeof row.workspaceId === 'string' ? { workspaceId: row.workspaceId } : {}), ...(typeof row.workspaceContext === 'string' ? { workspaceContext: row.workspaceContext } : {}), ...(row.admission ? { admission: row.admission as Receipt['admission'] } : {}) };
   if (row.phase === 'draft') return { ...base, phase: 'draft', ...(row.createRejected === true ? { createRejected: true } : {}) };
   if (!text(row.inputID)) invalid();
   if (row.phase === 'creating') {
@@ -128,8 +127,8 @@ export function openNativeNewSession(options: DraftLocation & { sessionMetadata?
   const durable = openDraft(hostID, localTarget(directory, context), { ...draftOptions, discardLocalAttachment: async uri => { const l = state.operation(); if (l?.current() && l.scope) await native('runtime.discardStagedAttachment', { uri, expectedHost: l.scope }); } });
   const owner = ++nextOwner, lane: Lane = lanes.get(key) ?? { tail: Promise.resolve(), owner };
   lane.owner = owner; lanes.set(key, lane);
-  let alive = true, hydrated = false, snapshotRevision = 0, restoredReceipt = false, retired = false, externalOperation = false, admissionWriteUnknown = false;
-  let submitFlight: Promise<NativeNewSessionHandoff | null> | undefined, selectionFlight: Promise<void> | undefined, submitOperation: PageOperation | null = null, firstOperation: PageOperation | null = null;
+  let alive = true, hydrated = false, snapshotRevision = 0, retired = false, externalOperation = false, admissionWriteUnknown = false;
+  let submitFlight: Promise<NativeNewSessionHandoff | null> | undefined, selectionFlight: Promise<void> | undefined, submitOperation: PageOperation | null = null;
 
   const ownsJournal = () => alive && lane.owner === owner;
   const ownedScope = () => { const next = app.connection(); if (next?.id !== connection.id || next?.url !== connection.url || next?.authorizationID !== connection.authorizationID) retired = true; return ownsJournal() && !retired; };
@@ -176,7 +175,6 @@ export function openNativeNewSession(options: DraftLocation & { sessionMetadata?
     try {
       const [saved] = await Promise.all([enqueue(async () => receiptFrom(await draftStorage.getItem(key), directory)), draftReady]);
       hydrated = true;
-      restoredReceipt = saved.phase !== 'draft';
       if (saved.phase === 'draft' && !saved.createRejected && !durable.pendingSend() && !durable.draft() && !durable.attachments().length) {
         delete saved.selection.model;
       }
@@ -202,20 +200,10 @@ export function openNativeNewSession(options: DraftLocation & { sessionMetadata?
   /** The server reports an unset variant as "default"; both mean the model's default effort. */
   const variantOf = (value: unknown) => { const v = text(value); return v === 'default' ? '' : v; };
 
-  /** Fields of the captured selection that the session authority already reports. */
-  const confirmedBy = (authority: Row, selection: NativeNewSessionSelection): NonNullable<Receipt['configuration']> => {
-    const model = record(authority.model);
-    return {
-      ...(selection.model && model.id === selection.model.id && model.providerID === selection.model.providerID && variantOf(model.variant) === variantOf(selection.model.variant) ? { model: 'acknowledged' as const } : {}),
-      ...(selection.agent && authority.agent === selection.agent ? { agent: 'acknowledged' as const } : {}),
-    };
-  };
-  const fullyConfirmed = (configuration: NonNullable<Receipt['configuration']>, selection: NativeNewSessionSelection) => (!selection.model || configuration.model === 'acknowledged') && (!selection.agent || configuration.agent === 'acknowledged');
   const sessionMetadata = () => { const patch = buildSessionWorkspaceMetadataPatch(workspaceId); return patch ? { ...options.sessionMetadata, gcode: { ...record(options.sessionMetadata?.gcode), ...record(patch.gcode) } } : options.sessionMetadata; };
-  /** One create carries the client session ID and the frozen selection; older Hosts ignore unknown fields and fall back to configure(). */
   const createBody = (sessionID: string, selection: NativeNewSessionSelection) => {
     const metadata = sessionMetadata(), model = selection.model;
-    return { id: sessionID, location: { directory }, ...(metadata ? { metadata } : {}), ...(selection.agent ? { agent: selection.agent } : {}), ...(model ? { model: { providerID: model.providerID, id: model.id, ...(model.variant ? { variant: model.variant } : {}) } } : {}) };
+    return { id: sessionID, location: { directory }, ...(metadata ? { metadata } : {}), ...(model ? { model: { providerID: model.providerID, id: model.id, ...(model.variant ? { variant: model.variant } : {}) } } : {}) };
   };
   const createdTarget = (response: Row): ChatTarget => ({ kind: 'session', id: text(response.id), title: text(response.title) || project.name, directory });
   /** Resolve an interrupted create by its client ID: adopt it when the Host has it, otherwise create it once more under the same ID. */
@@ -229,25 +217,13 @@ export function openNativeNewSession(options: DraftLocation & { sessionMetadata?
     return record(unwrap(await captured.request('/api/session', 'POST', createBody(sessionID, selection))));
   }
 
-  async function configure(target: ChatTarget, selection: NativeNewSessionSelection, captured: PageOperation, readOnly: boolean, verified = false) {
-    if (verified) return;
-    const apply = async (field: 'model' | 'agent', path: string, body: unknown) => {
-      if (readOnly || state.receipt().configuration?.[field]) return;
-      assertCurrent(captured);
-      await write({ ...state.receipt(), configuration: { ...state.receipt().configuration, [field]: 'unknown' } }, captured);
-      await captured.request(path, 'POST', body);
-      await write({ ...state.receipt(), configuration: { ...state.receipt().configuration, [field]: 'acknowledged' } }, captured);
-    };
-    // A newly created session is idle. Apply the captured selection once, before
-    // handing ownership to Chat; retries of an installed inbox never reapply it.
-    if (selection.model) { const { providerID, id, variant } = selection.model; await apply('model', `${sessionPath(target.id, 'model')}?${query(directory)}`, { model: { providerID, id, ...(variant ? { variant } : {}) } }); }
-    if (selection.agent) await apply('agent', `${sessionPath(target.id, 'agent')}?${query(directory)}`, { agent: selection.agent });
+  async function verifySelection(target: ChatTarget, selection: NativeNewSessionSelection, captured: PageOperation, created?: Row) {
     assertCurrent(captured);
-    if (!selection.model && !selection.agent) return;
-    const authority = record(unwrap(await captured.request(`/api/session/${encodeURIComponent(target.id)}?${query(directory)}`)));
+    if (!selection.model) return;
+    const authority = created ?? record(unwrap(await captured.request(`/api/session/${encodeURIComponent(target.id)}?${query(directory)}`)));
     assertCurrent(captured);
     const model = record(authority.model);
-    if (authority.id !== target.id || (selection.agent && authority.agent !== selection.agent) || (selection.model && (model.id !== selection.model.id || model.providerID !== selection.model.providerID || variantOf(model.variant) !== variantOf(selection.model.variant)))) throw new Error('new-session-selection-not-confirmed');
+    if (authority.id !== target.id || model.id !== selection.model.id || model.providerID !== selection.model.providerID || variantOf(model.variant) !== variantOf(selection.model.variant)) throw new Error('new-session-selection-not-confirmed');
   }
   function submit(sendOptions: Pick<SendOptions, 'inputMode'> & { presetText?: string; onPreview?: (submission: Pick<Submission, 'id' | 'text' | 'files'>) => void } = {}, acceptedOperation?: PageOperation): Promise<NativeNewSessionHandoff | null> {
     if (submitFlight) return submitFlight;
@@ -258,10 +234,10 @@ export function openNativeNewSession(options: DraftLocation & { sessionMetadata?
       if (!acceptedOperation.current() || acceptedOperation.generation !== assigned.generation) return Promise.reject(new Error('new-session-scope-changed'));
       captured = { ...acceptedOperation, current: () => ownedScope() && acceptedOperation.current() };
     }
-    firstOperation ??= assigned; submitOperation = assigned;
+    submitOperation = assigned;
     const flight = (async () => {
       setState('submitting', true);
-      let createConfirmed = false;
+      let createdInfo: Row | undefined;
       try {
         if (!hydrated || state.status() === 'loading' || state.error() === 'new-session-restore-failed' || durable.status() !== 'ready') await restoration;
         setState('error', '');
@@ -269,8 +245,6 @@ export function openNativeNewSession(options: DraftLocation & { sessionMetadata?
         assertCurrent(captured);
         if (!directory) throw new Error('new-session-directory-required');
         let value = state.receipt();
-        if (value.phase === 'draft') { firstOperation = assigned; restoredReceipt = false; }
-        const readOnly = value.phase !== 'draft' && (firstOperation !== assigned || restoredReceipt);
         if (value.phase === 'draft') {
           if (!durable.pendingSend() && !durable.draft().trim() && !durable.attachments().length) return null;
           if (durable.queueEdit()) throw new Error('new-session-queue-edit-blocked');
@@ -296,34 +270,34 @@ export function openNativeNewSession(options: DraftLocation & { sessionMetadata?
           assertCurrent(captured); setState('knownCreated', null);
           const response = record(unwrap(await captured.request('/api/session', 'POST', createBody(sessionID, value.selection))));
           if (!text(response.id)) throw new Error('Server returned no session ID');
-          const created = createdTarget(response), configuration = confirmedBy(response, value.selection);
-          setState('knownCreated', created); createConfirmed = fullyConfirmed(configuration, value.selection);
+          const created = createdTarget(response);
+          setState('knownCreated', created); createdInfo = response;
           // Retain a known target even if this page was closed during creation.
-          value = await write({ ...value, phase: 'created', inputID: submission.id, target: created, ...(Object.keys(configuration).length ? { configuration } : {}) }, captured, true);
+          value = await write({ ...value, phase: 'created', inputID: submission.id, target: created }, captured, true);
         } else if (value.phase === 'creating') {
-          let created = state.knownCreated(), configuration: NonNullable<Receipt['configuration']> = {};
+          let created = state.knownCreated();
           if (!created && value.sessionID) {
             const response = await resumeCreate(value.sessionID, value.selection, captured);
             if (!text(response.id)) throw new Error('Server returned no session ID');
-            created = createdTarget(response); configuration = confirmedBy(response, value.selection);
-            setState('knownCreated', created); createConfirmed = fullyConfirmed(configuration, value.selection);
+            created = createdTarget(response);
+            setState('knownCreated', created); createdInfo = response;
           }
           if (!created) throw new Error('new-session-restore-failed');
-          value = await write({ ...value, phase: 'created', target: created, ...(Object.keys(configuration).length ? { configuration } : {}) }, captured);
+          value = await write({ ...value, phase: 'created', target: created }, captured);
         }
         assertCurrent(captured);
         if (value.phase !== 'created' && value.phase !== 'installed') throw new Error('new-session-invalid-receipt');
         if (value.phase === 'created') {
           const submission = durable.pendingSend();
           if (!submission || submission.id !== value.inputID || !submission.references) throw new Error('new-session-snapshot-missing');
-          await configure(value.target, value.selection, captured, readOnly, createConfirmed); assertCurrent(captured);
+          await verifySelection(value.target, value.selection, captured, createdInfo); assertCurrent(captured);
           const destination = openDraft(hostID, value.target, draftOptions);
           try {
             await destination.ready; assertCurrent(captured);
-            const references = relocate(submission.references, destination.scope), transferred: Submission = { ...submission, ...(value.selection.model ? { sendModel: value.selection.model } : {}), ...(value.selection.agent ? { agent: value.selection.agent } : {}), files: submission.files.map(f => ({ ...f })), references }, pending = destination.pendingSend();
+            const references = relocate(submission.references, destination.scope), transferred: Submission = { ...submission, ...(value.selection.model ? { sendModel: value.selection.model } : {}), files: submission.files.map(f => ({ ...f })), references }, pending = destination.pendingSend();
             // Resume a crash/write failure between destination flush and the
             // installed receipt without overwriting an unrelated destination.
-            const staged = pending?.id === value.inputID && pending.text === transferred.text && pending.delivery === transferred.delivery && pending.agent === transferred.agent && pending.inputMode === transferred.inputMode && pending.command?.name === transferred.command?.name && pending.command?.text === transferred.command?.text && pending.files.length === transferred.files.length && pending.files.every((f, i) => sameAttachment(f, transferred.files[i])) && refSignature(pending.references) === refSignature(references) && !destination.queueEdit();
+            const staged = pending?.id === value.inputID && pending.text === transferred.text && pending.delivery === transferred.delivery && pending.inputMode === transferred.inputMode && pending.command?.name === transferred.command?.name && pending.command?.text === transferred.command?.text && pending.files.length === transferred.files.length && pending.files.every((f, i) => sameAttachment(f, transferred.files[i])) && refSignature(pending.references) === refSignature(references) && !destination.queueEdit();
             if (!staged) { if (destination.pendingSend() || destination.queueEdit() || destination.draft() || destination.attachments().length) throw new Error('new-session-destination-not-empty'); destination.setDocument(references); destination.attachments.set(transferred.files); destination.pendingSend.set(transferred); }
             await destination.flush(); assertCurrent(captured);
             value = await write({ ...state.receipt(), phase: 'installed', target: value.target, inputID: value.inputID }, captured);
@@ -364,7 +338,7 @@ export function openNativeNewSession(options: DraftLocation & { sessionMetadata?
       durable.attachments.set(durable.attachments().filter(file => !captured.files.some(sent => sameAttachment(file, sent))));
     }
     durable.pendingSend.set(null); await durable.flush(); assertCurrent(cap);
-    await resetToDraft({ ...value, selection: { agent: value.selection.agent } }, cap);
+    await resetToDraft({ ...value, selection: {} }, cap);
   }
   /** Explicit page-level recovery for an `installed` receipt whose handoff never reached `complete`
    *  (app killed, Chat never confirmed). Resets to draft keeping the selection and returns the

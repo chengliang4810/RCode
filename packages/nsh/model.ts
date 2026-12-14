@@ -48,7 +48,7 @@ export type Attachment = SessionAttachment | ContactAttachment;
 export type CompiledFile = { kind?: 'session'; uri: string; name?: string; referenceOnly?: boolean; sourceUri?: string } | ContactAttachment;
 export type SlashCommand = { name: string; text: string };
 export type CompiledSubmission = { text: string; files?: CompiledFile[]; agents?: Array<{ name: string }>; skills?: Array<{ id: string }>; metadata?: Row };
-export type Submission = { id: string; sendModel?: { providerID: string; id: string; variant?: string; sentAt?: number }; agent?: string; text: string; files: Attachment[]; delivery: 'queue' | 'steer'; uncertain: boolean; command?: SlashCommand; inputMode?: 'normal'; compiled?: CompiledSubmission; preparedText?: string; references?: ScopedReferenceDocument; quotes?: readonly string[] };
+export type Submission = { id: string; sendModel?: { providerID: string; id: string; variant?: string; sentAt?: number }; text: string; files: Attachment[]; delivery: 'queue' | 'steer'; requireRunning?: true; uncertain: boolean; command?: SlashCommand; inputMode?: 'normal'; compiled?: CompiledSubmission; preparedText?: string; references?: ScopedReferenceDocument; quotes?: readonly string[] };
 export type QueueEdit = { id: string; text: string; files: Attachment[]; references?: ScopedReferenceDocument['references'] };
 export type RuntimeEvent = { key: 'global' | 'chat'; type: string; body: Row; directory: string; id?: string; created?: number; sequence?: number };
 

@@ -1987,11 +1987,6 @@ export function DesktopShortcutsHelpDialog() {
             combos: actionCombos('toggle_sidebar_view'),
           },
           {
-            icon: 'ai-agent',
-            label: t('helpDialog.item.cycleAgent'),
-            combos: actionCombos('cycle_agent'),
-          },
-          {
             icon: 'ai-generate-2',
             label: t('helpDialog.item.openModelSelector'),
             combos: actionCombos('open_model_selector'),
@@ -2085,12 +2080,6 @@ export function DesktopShortcutsHelpDialog() {
             icon: 'ai-generate-2',
             label: t('helpDialog.item.leaderOpenModel'),
             combos: [leaderDisplay, 'M'],
-            joiner: '→',
-          },
-          {
-            icon: 'ai-agent',
-            label: t('helpDialog.item.leaderOpenAgent'),
-            combos: [leaderDisplay, 'A'],
             joiner: '→',
           },
           {

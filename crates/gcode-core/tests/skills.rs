@@ -117,7 +117,7 @@ fn native_resources_survive_edits_and_resolve_prompt_references() -> io::Result<
     call(
         "POST",
         "config/commands/explain",
-        json!({"template":"Explain $1 and $2","agent":"review","model":"demo/team/model#high","argument-hint":"first second"}),
+        json!({"template":"Explain $1 and $2","model":"demo/team/model#high","argument-hint":"first second"}),
     )?;
     assert_eq!(
         call("GET", "command", Value::Null)?["data"][0]["name"],
@@ -133,21 +133,22 @@ fn native_resources_survive_edits_and_resolve_prompt_references() -> io::Result<
     call("PATCH", command, json!({"description":"Explain two items"}))?;
     let list = call("GET", "command", Value::Null)?;
     assert_eq!(list["data"][0]["model"], "demo/team/model#high");
-    assert_eq!(list["data"][0]["agent"], "review");
+    assert!(list["data"][0].get("agent").is_none());
     assert_eq!(list["data"][0]["argumentHint"], "first second");
     let details = call("GET", command, Value::Null)?;
     assert_eq!(details["sources"]["md"]["model"], "demo/team/model#high");
     for invocation in ["/explain one two", "[command:explain] one two"] {
-        let (prompt, model, agent) =
+        let (prompt, model) =
             app.expand_resources_with_selection(&cwd, &Value::Null, invocation)?;
         assert_eq!(prompt, "Explain one and two");
         assert_eq!(model.as_deref(), Some("demo/team/model#high"));
-        assert_eq!(agent.as_deref(), Some("review"));
     }
-    call("PATCH", command, json!({"model":"","agent":null}))?;
+    assert!(call("PATCH", command, json!({"agent":"worker"})).is_err());
+    assert!(details["sources"]["md"].get("agent").is_none());
+    call("PATCH", command, json!({"model":""}))?;
     assert_eq!(
         app.expand_resources_with_selection(&cwd, &Value::Null, "/explain one two")?,
-        ("Explain one and two".to_owned(), None, None)
+        ("Explain one and two".to_owned(), None)
     );
     assert!(app
         .expand_resources(&cwd, &Value::Null, "/skill:review fix")

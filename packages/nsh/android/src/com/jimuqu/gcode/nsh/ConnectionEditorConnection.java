@@ -50,7 +50,7 @@ public final class ConnectionEditorConnection {
 
     public Map<String, Object> editorValue() {
         Map<String, Object> value = publicValue();
-        value.put("version", editorVersion != null ? editorVersion : "legacy");
+        value.put("version", editorVersion);
         return value;
     }
 

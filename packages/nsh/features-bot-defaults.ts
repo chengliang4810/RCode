@@ -3,19 +3,19 @@ import { mergeConfigDocuments } from './shared/lib/session/projection';
 import { list, record, text, unwrap, type Row } from './model';
 
 export type BotDefaultSelection = { providerID: string; modelID: string; variant?: string };
-export type BotDefaultContext = { directory?: string; selection?: BotDefaultSelection; agent?: string };
+export type BotDefaultContext = { directory?: string; selection?: BotDefaultSelection };
 
 /** One projection of an actual composer choice; never a history/catalog guess. */
 export function createBotCreationContext(generation: () => number) {
   let captured: { generation: number; context: BotDefaultContext } | undefined;
   return {
-    update(directory: string, selection?: BotDefaultSelection, agent?: string) {
-      captured = directory ? { generation: generation(), context: { directory, ...(agent ? { agent } : {}), ...(selection?.providerID && selection.modelID ? { selection: { ...selection } } : {}) } } : undefined;
+    update(directory: string, selection?: BotDefaultSelection) {
+      captured = directory ? { generation: generation(), context: { directory, ...(selection?.providerID && selection.modelID ? { selection: { ...selection } } : {}) } } : undefined;
     },
     snapshot(): BotDefaultContext | undefined {
       if (!captured || captured.generation !== generation()) return undefined;
-      const { directory, selection, agent } = captured.context;
-      return { directory, ...(agent ? { agent } : {}), ...(selection ? { selection: { ...selection } } : {}) };
+      const { directory, selection } = captured.context;
+      return { directory, ...(selection ? { selection: { ...selection } } : {}) };
     },
   };
 }

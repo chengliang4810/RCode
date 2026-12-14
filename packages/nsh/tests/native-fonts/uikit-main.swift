@@ -53,7 +53,7 @@ import CoreText
                 guard let self else { throw CancellationError() }
                 guard let data = input as? [String: Any], data["path"] as? String == "/api/config/settings", data["method"] as? String == "GET",
                       let scope = data["expectedHost"] as? [String: String], scope["hostID"] == "font-fixture", scope["lease"] == "00000000-0000-4000-8000-000000000001" else { throw NativeFontFailure.unsupported }
-                return ["status": 200, "body": ["themeId": "nord-light", "themeVariant": "light", "useSystemTheme": false, "uiFont": self.uiDefinition.id, "monoFont": self.monoDefinition.id]]
+                return ["status": 200, "body": ["lightThemeId": "nord-light", "themeVariant": "light", "useSystemTheme": false, "uiFont": self.uiDefinition.id, "monoFont": self.monoDefinition.id]]
             }
             surface.handle("font.fixture.next") { [weak self] _ async throws -> Any? in
                 guard let self else { throw CancellationError() }

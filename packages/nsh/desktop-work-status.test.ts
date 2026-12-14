@@ -207,7 +207,6 @@ function renderWorkStatus(options: {
       NativeTaskProgress: 'NativeTaskProgress',
     },
     './chat-tasks-model': {
-      createTasksProjection: () => () => todos(),
       summarizeWorkStatusTasks,
     },
     './desktop-motion': { DESKTOP_BTN_TRANSITION: {} },
@@ -334,6 +333,7 @@ function renderWorkStatus(options: {
           title: 'Test',
         },
         messages,
+        todos,
         busy,
         active,
       }),

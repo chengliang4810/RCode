@@ -308,7 +308,7 @@ test.each([
   const otherKey = variant === 'dark' ? 'lightThemeId' : 'darkThemeId';
   const other = variant === 'dark' ? 'jetbrains-light' : 'vesper-dark';
   const fixture = await preferencesFixture({ page: 'appearance', realAppearance: true, host: {
-    themeId: previous, themeVariant: variant, useSystemTheme: true, [key]: previous, [otherKey]: other,
+    themeVariant: variant, useSystemTheme: true, [key]: previous, [otherKey]: other,
   } });
   const picker = () => fixture.nodes().find(node => node.props.testID === `settings-theme-${variant}`)!.props;
   try {

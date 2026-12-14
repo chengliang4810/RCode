@@ -7,7 +7,7 @@ import { request } from './runtime';
 function SelectionFixture() {
   const ready = signal(false);
   void loadConnections().then(() => ready.set(true));
-  const open = signal<'model' | 'agent' | null>(null), active = signal(true), draft = signal(''), blurs = signal(0);
+  const open = signal<'model' | null>(null), active = signal(true), draft = signal(''), blurs = signal(0);
   return <View class="flex-1 p-4 gap-3">
     <Input testID="fixture-composer" value={draft()} onChange={event => draft.set(event.value)} onBlur={() => blurs.set(blurs() + 1)} />
     <Text>{`Input blur count: ${blurs()}`}</Text>

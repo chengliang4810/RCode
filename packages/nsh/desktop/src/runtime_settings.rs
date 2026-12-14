@@ -128,12 +128,12 @@ pub(crate) fn speech_config(
     };
     let fields = stored.as_object_mut().ok_or(ErrorKind::InvalidData)?;
     let reference = fields.remove("credential");
-    let migrate = ["apiKey", "sttApiKey"].iter().any(|k| {
-        fields
-            .get(*k)
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.is_empty())
-    });
+    if fields.contains_key("apiKey") || fields.contains_key("sttApiKey") {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "plaintext voice credentials are unsupported",
+        ));
+    }
     apply(&mut data, &stored).map_err(|_| ErrorKind::InvalidData)?;
     if let Some(handle) = &reference {
         let bytes =
@@ -162,7 +162,7 @@ pub(crate) fn speech_config(
             data["sttApiKey"] = json!("");
         }
     }
-    if patch.is_some() || migrate {
+    if patch.is_some() {
         fs::create_dir_all(root)?;
         let mut public = data.clone();
         let mut secrets = json!({});
@@ -360,14 +360,25 @@ mod tests {
     use super::*;
     #[cfg(windows)]
     #[test]
-    fn voice_migrates_and_rebinds_credentials() -> io::Result<()> {
+    fn voice_rejects_plaintext_and_rebinds_vault_credentials() -> io::Result<()> {
         let root = std::env::temp_dir().join(crate::os::random_uuid());
         fs::create_dir(&root)?;
         let path = root.join("voice-settings.json");
         let secret = crate::os::random_uuid();
-        let legacy = json!({"sttApiKey":secret,"sttServerUrl":"https://example.com/v1"});
-        fs::write(&path, serde_json::to_vec(&legacy)?)?;
-        let view = voice(&root, &json!({}), None)?;
+        for key in ["apiKey", "sttApiKey"] {
+            let bytes = serde_json::to_vec(&json!({(key):secret}))?;
+            fs::write(&path, &bytes)?;
+            let patch = json!({"dictationEnabled":false});
+            for change in [None, Some(&patch)] {
+                let error = voice(&root, &json!({}), change).unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::InvalidData);
+                assert!(!error.to_string().contains(&secret));
+                assert!(fs::read(&path)? == bytes);
+            }
+        }
+        fs::remove_file(&path)?;
+        let patch = json!({"sttApiKey":secret,"sttServerUrl":"https://example.com/v1"});
+        let view = voice(&root, &json!({}), Some(&patch))?;
         assert_eq!(view["sttApiKeyConfigured"], true);
         assert!(!view.to_string().contains(&secret));
         assert!(!fs::read_to_string(&path)?.contains(&secret));
@@ -381,7 +392,7 @@ mod tests {
         fs::remove_dir_all(root)
     }
     #[test]
-    fn legacy_local_dictation_can_be_edited_and_disabled_without_reactivation() -> io::Result<()> {
+    fn enabled_local_dictation_can_be_edited_and_disabled_without_reactivation() -> io::Result<()> {
         let root = std::env::temp_dir().join(crate::os::random_uuid());
         fs::create_dir(&root)?;
         let path = root.join("voice-settings.json");

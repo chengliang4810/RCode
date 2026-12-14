@@ -3,7 +3,6 @@ import { createHost } from './appearance-settings-host';
 
 const expectedHost = { hostID: 'fixture', lease: '00000000-0000-4000-8000-000000000001' };
 const identity = (mode: 'light' | 'dark' | 'system') => ({
-  themeId: mode === 'dark' ? 'jetbrains-dark' : 'jetbrains-light',
   themeVariant: mode === 'dark' ? 'dark' : 'light', useSystemTheme: mode === 'system',
   lightThemeId: 'jetbrains-light', darkThemeId: 'jetbrains-dark',
 });
@@ -22,9 +21,7 @@ it('settings fixture rejects a GET body and malformed PUT before counting attemp
   }
   const invalid = [
     undefined, {}, { ...identity('light'), extra: true },
-    { ...identity('light'), themeId: 'jetbrains-dark' },
-    { ...identity('dark'), themeId: 'jetbrains-light' },
-    { ...identity('system'), themeVariant: 'dark', themeId: 'jetbrains-dark' },
+    { ...identity('system'), themeVariant: 'dark' },
     { ...identity('light'), themeVariant: 'system' },
     { ...identity('light'), useSystemTheme: 'false' },
     { ...identity('light'), useSystemTheme: null },

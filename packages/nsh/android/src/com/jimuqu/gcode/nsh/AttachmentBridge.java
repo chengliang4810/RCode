@@ -318,6 +318,9 @@ public final class AttachmentBridge implements NativeHandlers.Bridge, NativeHand
         }
         try {
             Map<?, ?> args = attachmentArgs(input);
+            if (project && !Arrays.asList("kind", "directory", "expectedHost", "requestId").containsAll(args.keySet())) {
+                throw new AttachmentUploadPolicy.Failure(AttachmentUploadPolicy.Failure.INVALID);
+            }
             String requestID = requestID(args);
             Session next = new Session(requestID, project ? "files" : String.valueOf(args.get("kind")),
                 scope(args.get("expectedHost")), args.get("assistantID") != null);
@@ -354,9 +357,6 @@ public final class AttachmentBridge implements NativeHandlers.Bridge, NativeHand
         AttachmentRuntime host = runtime();
         Object assistantValue = args.get("assistantID");
         if (assistantValue != null && !(assistantValue instanceof String)) {
-            throw new AttachmentUploadPolicy.Failure(AttachmentUploadPolicy.Failure.INVALID);
-        }
-        if (project && assistantValue != null) {
             throw new AttachmentUploadPolicy.Failure(AttachmentUploadPolicy.Failure.INVALID);
         }
         String directory = project ? AttachmentUploadPolicy.projectDirectory(args.get("directory")) : null;

@@ -44,7 +44,7 @@ impl RelayConfiguration {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedConnection {
     pub id: String,
     pub label: String,
@@ -63,7 +63,7 @@ pub struct SavedConnection {
 
 impl SavedConnection {
     pub fn validate_security(&self) -> Result<(), String> {
-        if self.id.starts_with("ssh:") {
+        if self.id.is_empty() || self.id.contains(':') || self.id.chars().any(char::is_control) {
             return Err("unsupported_connection".to_owned());
         }
         Ok(())
@@ -141,58 +141,6 @@ struct StoreFile {
     pending_retirements: Vec<AuthorizationRetirement>,
     #[serde(default)]
     transport_ids: HashMap<String, String>,
-    #[serde(default)]
-    legacy_hosts_imported: bool,
-}
-
-/// Maps an Electron `desktopHosts` entry to a Relay or direct connection.
-/// Loopback URLs without a Relay descriptor are dead local forwards, not machines.
-fn parse_legacy_host(entry: &Value) -> Option<SavedConnection> {
-    let text = |key: &str| {
-        entry
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-    };
-    let token = text("clientToken").unwrap_or_default().to_owned();
-    let relay = entry
-        .get("relay")
-        .and_then(|raw| serde_json::from_value::<RelayConfiguration>(raw.clone()).ok())
-        .and_then(|mut relay| {
-            relay.relay_url = RelayConfiguration::canonical_address(&relay.relay_url).ok()?;
-            Some(relay)
-        });
-    let url = match &relay {
-        Some(_) if token.is_empty() => return None,
-        Some(_) => "https://relay.invalid".to_owned(),
-        None => {
-            let parsed = Url::parse(text("apiUrl").or_else(|| text("url"))?).ok()?;
-            let loopback = matches!(
-                parsed.host_str()?,
-                "localhost" | "127.0.0.1" | "[::1]" | "0.0.0.0"
-            );
-            if loopback || !matches!(parsed.scheme(), "http" | "https") {
-                return None;
-            }
-            parsed.origin().ascii_serialization()
-        }
-    };
-    let label = text("label")
-        .map(str::to_owned)
-        .or_else(|| relay.as_ref().map(|r| r.server_id.clone()))
-        .unwrap_or_else(|| url.clone());
-    Some(SavedConnection {
-        id: random_uuid(),
-        label,
-        url,
-        token,
-        last_used_at: 0.0,
-        relay,
-        editor_version: Some(random_uuid()),
-        authorization_id: Some(random_uuid()),
-        transport_id: None,
-    })
 }
 
 pub struct ConnectionStore {
@@ -211,125 +159,9 @@ fn now_millis() -> f64 {
         .unwrap_or(0.0)
 }
 
-fn home_dir() -> Option<PathBuf> {
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("USERPROFILE")
-            .or_else(|| std::env::var_os("HOME"))
-            .map(PathBuf::from)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        std::env::var_os("HOME").map(PathBuf::from)
-    }
-}
-
-fn legacy_settings_paths(app_data: &std::path::Path) -> Vec<PathBuf> {
-    let mut paths = vec![
-        app_data.join("gcode").join("settings.json"),
-        app_data.join("settings.json"),
-    ];
-    let mut push_unique = |candidate: PathBuf| {
-        if !paths.contains(&candidate) {
-            paths.push(candidate);
-        }
-    };
-    if let Some(home) = home_dir() {
-        #[cfg(target_os = "macos")]
-        {
-            let app_support = home.join("Library").join("Application Support");
-            for dir_name in ["GCode", "GCode Preview"] {
-                push_unique(app_support.join(dir_name).join("gcode-data").join("settings.json"));
-                push_unique(app_support.join(dir_name).join("settings.json"));
-            }
-        }
-        #[cfg(target_os = "windows")]
-        {
-            if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
-                for dir_name in ["GCode", "GCode Preview"] {
-                    push_unique(appdata.join(dir_name).join("gcode-data").join("settings.json"));
-                    push_unique(appdata.join(dir_name).join("settings.json"));
-                }
-            }
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            let xdg_data = std::env::var_os("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".local").join("share"));
-            push_unique(xdg_data.join("gcode").join("settings.json"));
-        }
-        push_unique(home.join(".config").join("gcode").join("settings.json"));
-    }
-    paths
-}
-
 impl ConnectionStore {
     pub fn load() -> Self {
-        let data_dir = app_data_dir();
-        let mut store = Self::load_from_path(data_dir.join("connections.json"));
-        if let Err(error) = store.import_legacy_hosts(&legacy_settings_paths(&data_dir)) {
-            eprintln!("[connections] legacy host import failed: {error}");
-        }
-        store
-    }
-
-    pub fn import_legacy_hosts(&mut self, sources: &[PathBuf]) -> Result<(), String> {
-        if self.state.legacy_hosts_imported {
-            return Ok(());
-        }
-        let mut documents: Vec<(SystemTime, Value)> = sources
-            .iter()
-            .filter_map(|path| {
-                let raw = std::fs::read_to_string(path).ok()?;
-                let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
-                Some((modified, serde_json::from_str(&raw).ok()?))
-            })
-            .collect();
-        if documents.is_empty() {
-            return Ok(());
-        }
-        documents.sort_by_key(|doc| std::cmp::Reverse(doc.0));
-        let entries = |key: &'static str| {
-            documents
-                .iter()
-                .filter_map(move |(_, doc)| doc.get(key).and_then(Value::as_array))
-                .flatten()
-        };
-        let id_of = |entry: &Value| entry.get("id").and_then(Value::as_str).map(str::to_owned);
-
-        let mut seen: HashSet<String> = entries("desktopSshInstances").filter_map(id_of).collect();
-        for entry in entries("desktopHosts") {
-            let Some(legacy_id) = id_of(entry) else {
-                continue;
-            };
-            if seen.contains(&legacy_id) {
-                continue;
-            }
-            let Some(mut connection) = parse_legacy_host(entry) else {
-                continue;
-            };
-            seen.insert(legacy_id);
-            let key = connection.transport_key();
-            if self
-                .state
-                .connections
-                .iter()
-                .any(|c| c.transport_key() == key)
-            {
-                continue;
-            }
-            connection.transport_id = Some(
-                self.state
-                    .transport_ids
-                    .entry(key)
-                    .or_insert_with(random_uuid)
-                    .clone(),
-            );
-            self.state.connections.push(connection);
-        }
-        self.state.legacy_hosts_imported = true;
-        self.persist()
+        Self::load_from_path(app_data_dir().join("connections.json"))
     }
 
     pub fn load_from_path(path: PathBuf) -> Self {
@@ -337,20 +169,26 @@ impl ConnectionStore {
             .ok()
             .and_then(|raw| {
                 let mut data: Value = serde_json::from_str(&raw).ok()?;
-                let mut inactive = Vec::new();
-                if let Some(entries) = data.get_mut("connections").and_then(Value::as_array_mut) {
-                    entries.retain_mut(|entry| {
-                        if entry["id"].as_str().is_some_and(|id| id.starts_with("ssh:"))
-                            || entry["sshHostId"].is_string()
-                        {
-                            inactive.push(entry.take());
-                            return false;
-                        }
-                        true
-                    });
-                }
+                let entries = data.as_object_mut()?.remove("connections");
                 let mut state: StoreFile = serde_json::from_value(data).ok()?;
-                if inactive.iter().any(|entry| entry["id"].as_str() == state.selected.as_deref()) {
+                let mut inactive = Vec::new();
+                if let Some(entries) = entries {
+                    let Value::Array(entries) = entries else {
+                        return None;
+                    };
+                    for entry in entries {
+                        match SavedConnection::deserialize(&entry) {
+                            Ok(connection) if connection.validate_security().is_ok() => {
+                                state.connections.push(connection);
+                            }
+                            _ => inactive.push(entry),
+                        }
+                    }
+                }
+                if inactive
+                    .iter()
+                    .any(|entry| entry["id"].as_str() == state.selected.as_deref())
+                {
                     state.selected = None;
                 }
                 state.inactive_connections.extend(inactive);
@@ -1027,52 +865,15 @@ mod tests {
     }
 
     #[test]
-    fn legacy_import_keeps_relay_and_direct_machines_once() {
-        let (mut store, dir) = temp_store();
-        std::fs::create_dir_all(&dir).unwrap();
+    fn connections_load_only_from_the_selected_store() {
+        let (store, dir) = temp_store();
         let settings = dir.join("settings.json");
-        let relay = json!({
-            "relayUrl": "wss://relay.example.invalid/ws",
-            "serverId": "srv-1",
-            "hostEncPubJwk": { "kty": "EC", "crv": "P-256", "x": "x", "y": "y" }
-        });
-        std::fs::write(
-            &settings,
-            json!({
-                "desktopSshInstances": [{ "id": "ssh-1" }],
-                "desktopHosts": [
-                    { "id": "ssh-1", "label": "SSH", "url": "http://127.0.0.1:5000", "relay": relay },
-                    { "id": "relay-1", "label": "Relay", "clientToken": "relay-token", "relay": relay },
-                    { "id": "lan-1", "label": "LAN", "url": "http://192.0.2.10:3000/app", "clientToken": "lan-token" },
-                    { "id": "dead-1", "label": "Forward", "url": "http://127.0.0.1:6000" }
-                ]
-            })
-            .to_string(),
-        )
-        .unwrap();
-
-        store
-            .import_legacy_hosts(std::slice::from_ref(&settings))
-            .unwrap();
-        let labels = |store: &ConnectionStore| {
-            store
-                .state
-                .connections
-                .iter()
-                .map(|c| c.label.clone())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(labels(&store), ["Relay", "LAN"]);
-        assert_eq!(store.state.connections[0].token, "relay-token");
-        assert_eq!(store.state.connections[1].url, "http://192.0.2.10:3000");
-        assert!(store.selected().is_none());
-
-        let removed = store.state.connections[0].id.clone();
-        store.state.connections.retain(|c| c.id != removed);
-        store.persist().unwrap();
-        let mut restarted = ConnectionStore::load_from_path(dir.join("connections.json"));
-        restarted.import_legacy_hosts(&[settings]).unwrap();
-        assert_eq!(labels(&restarted), ["LAN"]);
+        let content = r#"{"desktopHosts":[{"id":"other","url":"https://example.invalid"}]}"#;
+        write_atomic_private(&settings, content.as_bytes()).unwrap();
+        let loaded = ConnectionStore::load_from_path(store.path.clone());
+        assert!(loaded.state.connections.is_empty());
+        assert!(!store.path.exists());
+        assert_eq!(std::fs::read_to_string(settings).unwrap(), content);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1229,22 +1030,24 @@ mod tests {
     }
 
     #[test]
-    fn retired_tunnels_stay_inactive_across_store_writes() {
+    fn unsupported_connections_stay_inactive_across_store_writes() {
         let (store, dir) = temp_store();
         let path = store.path.clone();
-        let retired = json!({"id":"ssh:old", "sshHostId":"old", "label":"legacy", "url":"http://127.0.0.1:53210"});
+        let retired = json!({"id":"other", "extra":true, "label":"Unknown", "url":"https://example.invalid", "token":"", "lastUsedAt":1});
         let direct = json!({"id":"direct", "label":"Direct", "url":"https://example.invalid", "token":"", "lastUsedAt":1});
-        let input = json!({"connections":[retired, direct], "selected":"ssh:old"});
+        let mut invalid = direct.clone();
+        invalid["id"] = json!("unsupported:other");
+        let input = json!({"connections":[retired, invalid, direct], "selected":"other"});
         write_atomic_private(&path, &serde_json::to_vec(&input).unwrap()).unwrap();
         let mut loaded = ConnectionStore::load_from_path(path.clone());
         assert!(loaded.selected().is_none());
-        assert!(loaded.activate("ssh:old").is_err());
+        assert!(loaded.activate("other").is_err());
         assert_eq!(loaded.snapshot()["connections"].as_array().unwrap().len(), 1);
         loaded.rename("direct", "Updated").unwrap();
         let restored = ConnectionStore::load_from_path(path);
         assert_eq!(restored.get("direct").unwrap().label, "Updated");
-        assert!(restored.get("ssh:old").is_none());
-        assert_eq!(restored.state.inactive_connections, vec![retired]);
+        assert!(restored.get("other").is_none());
+        assert_eq!(restored.state.inactive_connections, vec![retired, invalid]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

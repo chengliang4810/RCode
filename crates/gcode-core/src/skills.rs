@@ -105,6 +105,9 @@ fn supporting(root: &Path, dir: &Path, rows: &mut Vec<Value>) -> Result<()> {
 }
 
 fn render(path: &Path, name: &str, skill: bool, body: &Value, create: bool) -> Result<String> {
+    if !skill && body.get("agent").is_some() {
+        return Err(invalid());
+    }
     let original = if create {
         String::new()
     } else {
@@ -118,7 +121,7 @@ fn render(path: &Path, name: &str, skill: bool, body: &Value, create: bool) -> R
     let fields: &[&str] = if skill {
         &["disable-model-invocation"]
     } else {
-        &["model", "agent", "argument-hint"]
+        &["model", "argument-hint"]
     };
     let mut skip = false;
     for line in meta.lines() {
@@ -193,7 +196,7 @@ fn file_path(root: &Path, relative: &str) -> Result<PathBuf> {
 impl Application {
     pub fn expand_resources(&self, cwd: &Path, body: &Value, text: &str) -> Result<String> {
         self.expand_resources_with_selection(cwd, body, text)
-            .map(|(text, _, _)| text)
+            .map(|(text, _)| text)
     }
 
     pub fn expand_resources_with_selection(
@@ -201,7 +204,7 @@ impl Application {
         cwd: &Path,
         body: &Value,
         text: &str,
-    ) -> Result<(String, Option<String>, Option<String>)> {
+    ) -> Result<(String, Option<String>)> {
         let _guard = lock(&CHANGES)?;
         let catalog = Catalog::resources(&self.home, Some(cwd));
         let mut expanded = text.to_owned();
@@ -247,10 +250,10 @@ impl Application {
         }
         if let Some((template, args)) = selected {
             instructions.push_str(&template.expand(args));
-            return Ok((instructions, template.model.clone(), template.agent.clone()));
+            return Ok((instructions, template.model.clone()));
         }
         instructions.push_str(&expanded);
-        Ok((instructions, None, None))
+        Ok((instructions, None))
     }
 
     pub fn skill_request(&self, method: &str, path: &str, body: &Value) -> Option<Result<Value>> {
@@ -323,7 +326,7 @@ impl Application {
                     json!({"skills":rows,"diagnostics":diagnostics})
                 });
             }
-            let mut rows:Vec<_>=catalog.templates.values().filter(|t|!matches!(t.name.as_str(),"goal"|"plan"|"bug")).map(|t|json!({"id":t.name,"name":t.name,"reference":t.name,"scope":scope(&t.path),"description":t.description,"template":t.content,"argumentHint":t.argument_hint,"model":t.model,"agent":t.agent,"isBuiltIn":false})).collect();
+            let mut rows:Vec<_>=catalog.templates.values().filter(|t|!matches!(t.name.as_str(),"goal"|"plan"|"bug")).map(|t|json!({"id":t.name,"name":t.name,"reference":t.name,"scope":scope(&t.path),"description":t.description,"template":t.content,"argumentHint":t.argument_hint,"model":t.model,"isBuiltIn":false})).collect();
             for name in ["plan", "goal"] {
                 rows.push(json!({"name":name,"isBuiltIn":true}))
             }
@@ -415,7 +418,6 @@ impl Application {
                 if !skill {
                     let template = &catalog.templates[&name];
                     md["model"] = json!(template.model);
-                    md["agent"] = json!(template.agent);
                     md["argumentHint"] = json!(template.argument_hint);
                 }
                 return Ok(

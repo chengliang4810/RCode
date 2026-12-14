@@ -186,6 +186,24 @@ test('Android cancels a waiting picker, queued selection and in-flight project u
             bridge.onActivityResult(activity.requestCode,0,null);
           };
           if (pick(view)!=null) throw new AssertionError("stale picker result adopted");
+          var upload=Map.<String,Object>of("requestId","upload","expectedHost",host,"directory","/fixture");
+          int beforeInvalid=activity.launches;
+          for (String key : List.of("overwrite","assistantID","path")) {
+            var invalid=new HashMap<>(upload);
+            invalid.put(key, key.equals("overwrite") ? Boolean.TRUE : null);
+            try {
+              call(view,"runtime.uploadProjectFile",invalid);
+              throw new AssertionError("accepted unexpected project upload field: " + key);
+            } catch (ExecutionException rejected) {
+              if (!"attachment_upload_invalid".equals(rejected.getCause().getMessage())) throw rejected;
+            }
+          }
+          if (activity.launches!=beforeInvalid || ForegroundHold.held()) throw new AssertionError("invalid upload opened picker");
+          var explicitKind=new HashMap<>(upload);
+          explicitKind.put("kind","files");
+          activity.onPick=()->bridge.onActivityResult(activity.requestCode,0,null);
+          if (call(view,"runtime.uploadProjectFile",explicitKind)!=null || activity.launches!=beforeInvalid+1 || ForegroundHold.held())
+            throw new AssertionError("valid project picker did not cancel cleanly");
           try(var server=new java.net.ServerSocket(0,1,java.net.InetAddress.getByName("127.0.0.1"))) {
             runtime.port=server.getLocalPort();
             server.setSoTimeout(3000);
@@ -194,7 +212,6 @@ test('Android cancels a waiting picker, queued selection and in-flight project u
               result.data=new android.net.Uri();
               bridge.onActivityResult(activity.requestCode,android.app.Activity.RESULT_OK,result);
             };
-            var upload=Map.<String,Object>of("requestId","upload","expectedHost",host,"directory","/fixture");
             var blocked=start(view,"runtime.uploadProjectFile",upload);
             try(var socket=server.accept()) {
               socket.setSoTimeout(3000);

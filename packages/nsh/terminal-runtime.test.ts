@@ -19,6 +19,6 @@ for (const mode of ['direct', 'relay']) for (const scenario of ['routes', 'optio
 for (const mode of ['direct', 'relay']) for (const scenario of ['routes', 'cancel-open', 'generation-http', 'resource-admission', 'host-a-b-a', 'host-background', ...(mode === 'direct' ? ['authorization-roundtrip'] : []), 'rename']) {
   it(`unchanged ASR/resource/admission owner regression ${mode}: ${scenario}`, async () => { expect(await runTerminalFixture(regression, [scenario, mode], 8000)).toBe(`PASS ${scenario} ${mode === 'relay'}`); }, 12000);
 }
-for (const scenario of ['non-revocations', 'failed-remove', 'reauthorize', 'failed-reauthorize', 'remove', 'callback-failure', 'legacy']) {
+for (const scenario of ['non-revocations', 'failed-remove', 'reauthorize', 'failed-reauthorize', 'remove', 'callback-failure', 'incomplete']) {
   it(`production successful-persist-only authorization retirement: ${scenario}`, async () => { expect(await runTerminalFixture(authorizations, [scenario], 8000)).toBe(`PASS ${scenario}`); }, 12000);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createChatStatusPopovers, createTasksProjection, resolveTaskSources, summarizeTasks, summarizeWorkStatusTasks, type NativeTask } from './chat-tasks-model';
+import { createChatStatusPopovers, createTasksProjection, mergePlanSteps, planSteps, resolveTaskSources, summarizeTasks, summarizeWorkStatusTasks, type NativeTask } from './chat-tasks-model';
 import { messageFrom, type Row } from './model';
 
 const task = (content: string, status = 'pending'): NativeTask => ({ content, status, priority: 'medium' });
@@ -7,6 +7,15 @@ const message = (id: string, parts: Row[]) => messageFrom({ id, type: 'assistant
 const write = (todos: unknown, status = 'completed', name = 'todowrite'): Row => ({ type: 'tool', name, state: { input: { todos }, status } });
 
 describe('Tasks authoritative source projection', () => {
+  it('replaces and clears only plan entries in the transcript, without projecting additional internal todos', () => {
+    const existing = { ...task('Existing'), id: 'todos-1' }, step = { ...task('Inspect'), id: 'steps-1' };
+    const transcript = createTasksProjection()([message('m', [write([existing, step])])])!;
+    const done = { ...step, status: 'completed' };
+    expect(mergePlanSteps(transcript, undefined)).toBe(transcript);
+    expect(mergePlanSteps(transcript, planSteps([{ ...existing, id: 'todos-2' }, done]))).toEqual([existing, done]);
+    expect(mergePlanSteps(transcript, planSteps([]))).toEqual([existing]);
+    expect(() => planSteps([{ id: 'steps-1' }])).toThrow();
+  });
   it('uses newest usable todowrite in content/record order, not ID/time, including running writes', () => {
     const project = createTasksProjection();
     expect(project([message('z', [write([task('old')])]), message('a', [write([task('earlier')]), write([task('current', 'in_progress')], 'running')])])).toEqual([task('current', 'in_progress')]);

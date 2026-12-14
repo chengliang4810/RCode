@@ -96,9 +96,7 @@ impl Application {
                 .try_into()
                 .map_err(Error::other)?,
         };
-        let mut control = Control::new(Inbox::new(mode));
-        control.agent = session.selected_agent().to_owned();
-        let control = Arc::new(control);
+        let control = Arc::new(Control::new(Inbox::new(mode)));
         lock(&control.inbox)?.compacting = true;
         let sid = sid.to_owned();
         {
@@ -110,6 +108,7 @@ impl Application {
                 sid.clone(),
                 Active {
                     goal_boot: None,
+                    recovery: None,
                     run_id: gcode_sessions::new_run_id()?,
                     control: control.clone(),
                     children: Default::default(),

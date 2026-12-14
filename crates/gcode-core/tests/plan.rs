@@ -10,24 +10,21 @@ async fn plan_survives_reopen_and_requires_explicit_confirmation() -> io::Result
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn final_step_preserves_plan_without_inviting_tool_calls() -> io::Result<()> {
+async fn child_role_cannot_limit_plan_or_confirmed_turn() -> io::Result<()> {
     reopened_plan(true).await
 }
 
-async fn reopened_plan(final_step: bool) -> io::Result<()> {
+async fn reopened_plan(configure_child: bool) -> io::Result<()> {
     let (dir, app, listener) = Project::open()?;
-    if final_step {
+    if configure_child {
         app.role_request(
             "POST",
-            "/api/config/agents/build",
+            "/api/config/agents/research",
             &json!({"scope":"user","native":{"steps":1}}),
         )
         .unwrap()?;
     }
     let id = app.sessions.create(&dir.0)?.header().id.clone();
-    if final_step {
-        app.sessions.resume(&id)?.set_agent("build")?;
-    }
     drop(app);
     for (text, allowed) in [("检查项目", false), ("confirm", true)] {
         let app = Arc::new(gcode_core::Application::open(&dir.0)?);
@@ -47,19 +44,14 @@ async fn reopened_plan(final_step: bool) -> io::Result<()> {
         .unwrap()?;
         let (socket, body) = receive(&listener)?;
         let prompt = body["messages"][0]["content"].as_str().unwrap();
-        if final_step {
-            assert!(body.get("tools").is_none());
-            assert!(!prompt.contains("Full tool access enabled"));
-            assert!(!prompt.contains("bash tool"));
-            assert!(prompt.contains(if allowed { "[DONE:n]" } else { "Plan:" }));
-        } else {
-            let tools = body["tools"].as_array().unwrap();
-            for name in ["write", "edit"] {
-                assert_eq!(tools.iter().any(|t| t["function"]["name"] == name), allowed);
-                assert_eq!(prompt.contains(&format!("- {name}:")), allowed);
-            }
-            assert!(tools.iter().any(|t| t["function"]["name"] == "bash"));
+        let tools = body["tools"].as_array().unwrap();
+        for name in ["write", "edit"] {
+            assert_eq!(tools.iter().any(|t| t["function"]["name"] == name), allowed);
+            assert_eq!(prompt.contains(&format!("- {name}:")), allowed);
         }
+        assert!(tools.iter().any(|t| t["function"]["name"] == "bash"));
+        assert!(!prompt.contains("final step allowed"));
+        assert!(prompt.contains(if allowed { "[DONE:n]" } else { "Plan:" }));
         let reply = if allowed {
             "[DONE:1]"
         } else {

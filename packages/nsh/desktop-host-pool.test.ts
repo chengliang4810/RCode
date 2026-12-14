@@ -1178,7 +1178,6 @@ describe('desktopHostPool multi-active HostRuntime pool', () => {
                   partial: false,
                   complete: true,
                 },
-                agents: [{ id: 'build', name: 'build', displayName: 'Build', mode: 'primary' }],
               },
             },
             sessions: {},
@@ -1212,9 +1211,6 @@ describe('desktopHostPool multi-active HostRuntime pool', () => {
       partial: false,
       providers: [{ id: 'codex', name: 'Codex' }],
     });
-    expect(nativeCatalogCache.peek(JSON.stringify([scope, '/local/app', 'agents']))).toEqual([
-      { id: 'build', name: 'build', displayName: 'Build', mode: 'primary' },
-    ]);
 
     releaseCold();
   });

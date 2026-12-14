@@ -306,7 +306,7 @@ mod tests {
         assert_eq!(admitted["properties"]["kind"], "goal");
         assert_eq!(admitted["properties"]["source"]["boundaryID"], "goal_3");
         let mut child = app.sessions.create(&dir)?;
-        child.set_parent(&id)?;
+        child.set_parent(&id, "worker")?;
         let sid = child.header().id.clone();
         drop(child);
         let subtask = || Boundary::Session {

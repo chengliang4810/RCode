@@ -6,7 +6,7 @@ import { normalizeDirectoryKey } from './shared/lib/pathNormalization';
 import { messageWork } from './chat-background-work';
 import { NativeAgentAvatar, NativeAgentAvatarStack } from './chat-identity';
 import { NativeTaskCompleteMark, NativeTaskGlyph, NativeTaskProgress } from './chat-tasks';
-import { createTasksProjection, summarizeWorkStatusTasks } from './chat-tasks-model';
+import { summarizeWorkStatusTasks, type NativeTask } from './chat-tasks-model';
 import { DESKTOP_BTN_TRANSITION } from './desktop-motion';
 import {
   desktopWorkStatusFits,
@@ -100,6 +100,7 @@ function parseChildren(value: unknown, sessionId: string, dir: string): ChildSes
 export function DesktopWorkStatusPanel(props: {
   target: ChatTarget;
   messages: () => readonly Message[];
+  todos: () => readonly NativeTask[];
   busy: () => boolean;
   active?: () => boolean;
   ready?: () => boolean;
@@ -288,9 +289,7 @@ export function DesktopWorkStatusPanel(props: {
     return normalizeDirectoryKey(wt.path) === normalizeDirectoryKey(rootPath) ? null : wt;
   });
 
-  const projectTodos = createTasksProjection();
-  const todos = computed(() => projectTodos(props.messages()) ?? []);
-  const todoSummary = computed(() => summarizeWorkStatusTasks(todos(), props.busy()));
+  const todoSummary = computed(() => summarizeWorkStatusTasks(props.todos(), props.busy()));
   const todoRows = computed(() => todoSummary().rows());
 
   const work = () => sessionWork();

@@ -19,7 +19,6 @@ import { prepareCollectionSearchTarget } from './settings-search-core';
 import * as projectSettings from './project-settings';
 import * as projectCore from './settings-projects-core';
 import * as voiceModels from './settings-voice-models-core';
-import * as integrationForms from './settings-integration-form';
 import * as providerRemoval from './settings-provider-removal';
 import * as modelDraft from './settings-model-draft';
 import * as providerProtocols from './shared/contracts/custom-provider-protocol';
@@ -35,7 +34,7 @@ type Operation = ReturnType<typeof import('./state').captureHostOperation>;
  * captureHostOperation declaration. Inert JSX observes props; it is not an NSH
  * engine, UIKit renderer, lifecycle bridge, microphone or real Host. */
 async function fixture(options: { covered?: boolean; rootToken?: boolean; legacy?: boolean; throughSettingsPage?: boolean; initialTokenGap?: boolean;
-  surface?: 'collection' | 'integration' | 'git' | 'projects' | 'downloads' | 'archive' | 'providers'; props?: Record<string, unknown>;
+  surface?: 'collection' | 'git' | 'projects' | 'downloads' | 'archive' | 'providers'; props?: Record<string, unknown>;
   respond?: (path: string, method: string, body: unknown) => Promise<unknown>;
 } = {}) {
   let observer: (() => void) | null = null;
@@ -131,9 +130,7 @@ async function fixture(options: { covered?: boolean; rootToken?: boolean; legacy
     './settings-skill-files': { SettingsSkillFiles: 'SettingsSkillFiles' }, './settings-mcp-live': { SettingsMcpLive: 'SettingsMcpLive' },
     './settings-mcp-import': { SettingsMcpImport: 'SettingsMcpImport' },
     
-    './settings-providers': { SettingsProviders: 'SettingsProviders' }, './settings-integration-fields': { SettingsIntegrationFields: 'SettingsIntegrationFields' },
-    './settings-integration': { SettingsIntegration: 'SettingsIntegration' },
-    './settings-integration-form': integrationForms,
+    './settings-providers': { SettingsProviders: 'SettingsProviders' },
     './settings-provider-removal': providerRemoval, './shared/contracts/custom-provider-protocol': providerProtocols,
     './settings-model-draft': modelDraft,
     './settings-collections': { SettingsCollection: 'SettingsCollection' }, './settings-git': { SettingsGit: 'SettingsGit' },
@@ -214,7 +211,7 @@ async function fixture(options: { covered?: boolean; rootToken?: boolean; legacy
     const module = evaluate<Record<string, (props: Record<string, unknown>) => Node>>('settings-basics.tsx');
     basics = module.SettingsBasics; modules['./settings-basics'] = module;
   }
-  const surfaces = { collection: ['settings-collections.tsx', 'SettingsCollection'], integration: ['settings-integration.tsx', 'SettingsIntegration'], git: ['settings-git.tsx', 'SettingsGit'], projects: ['settings-projects.tsx', 'SettingsProjects'], downloads: ['settings-voice-models.tsx', 'SettingsVoiceModels'], archive: ['settings-archive.tsx', 'SettingsArchive'], providers: ['settings-providers.tsx', 'SettingsProviders'] } as const;
+  const surfaces = { collection: ['settings-collections.tsx', 'SettingsCollection'], git: ['settings-git.tsx', 'SettingsGit'], projects: ['settings-projects.tsx', 'SettingsProjects'], downloads: ['settings-voice-models.tsx', 'SettingsVoiceModels'], archive: ['settings-archive.tsx', 'SettingsArchive'], providers: ['settings-providers.tsx', 'SettingsProviders'] } as const;
   const [filename, exportName] = options.throughSettingsPage ? ['settings.tsx', 'SettingsPage'] : options.surface ? surfaces[options.surface] : ['settings-basics.tsx', 'SettingsBasics'];
   const page = evaluate<Record<string, (props: Record<string, unknown>) => Node>>(filename)[exportName];
   const tree = page({ page: 'voice', ...options.props, get active() { return active(); }, current: () => ready() && foreground(), get operationToken() { return options.rootToken ? token() : undefined; }, onOpen() {}, onBack() {} });
@@ -433,24 +430,6 @@ describe('persistent Settings page operation recovery (pure production callbacks
     press(page, 'sidebarFilesTree.menu.save'); await flush();
     expect(calls.at(-1)?.body).toEqual({ template: value });
     expect(page.calls.filter(call => call.input.method === 'PATCH').map(call => call.input.expectedHost)).toEqual([{ hostID: 'synthetic-A', lease: 'synthetic-lease-2' }]);
-    page.dispose();
-  });
-
-  it('integration keeps an unsaved secret through resume, clears it on ACK, and later read failures cannot replay POST', async () => {
-    let written = false, failRead = false;
-    const page = await fixture({ surface: 'integration', props: { integrationID: 'example', directory: '/actual/worktree' }, respond: async (path, method, body) => {
-      if (method === 'POST') { expect(path).toBe('/api/integration/example/connect/key?location%5Bdirectory%5D=%2Factual%2Fworktree'); expect(body).toEqual({ key: 'synthetic-secret', answer: {} }); written = true; failRead = true; return {}; }
-      expect(method).toBe('GET'); if (failRead) throw new Error('Synthetic metadata read failure');
-      return { data: { methods: [{ id: 'key', type: 'key' }] } };
-    } });
-    const input = page.one('integration-api-key'); (input.props.onChange as (value: string) => void)('synthetic-secret');
-    await page.suspend(); await page.resume();
-    expect(page.one('integration-api-key')).toBe(input); expect(input.props.value).toBe('synthetic-secret');
-    (page.one('integration-save-key').props.onPress as () => void)(); await flush();
-    expect(written).toBe(true); expect(input.props.value).toBe('');
-    await page.suspend(); failRead = false; await page.resume('synthetic-lease-3');
-    (page.one('integration-save-key').props.onPress as () => void)(); await flush();
-    expect(page.calls.filter(call => call.input.method === 'POST')).toHaveLength(1);
     page.dispose();
   });
 

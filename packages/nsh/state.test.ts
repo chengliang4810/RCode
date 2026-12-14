@@ -217,7 +217,7 @@ describe('production session attachment citations', () => {
   it('sends the host image path and preserves the display names when editing a queued prompt', async () => {
     const state = await import('./state'); await state.loadConnections();
     const { inboxDraft } = await import('./inbox');
-    const chat = state.createChat(target, { selectedAgent: () => 'review' }); chat.active.set(true); await chat.restoreDraft();
+    const chat = state.createChat(target); chat.active.set(true); await chat.restoreDraft();
     chat.setDraftText('See');
     const picked = chat.captureAttachment();
     expect(picked.adopt([
@@ -228,10 +228,11 @@ describe('production session attachment citations', () => {
     handle = (path, method, body) => path.includes('/prompt?')
       ? { id: (body as { id: string }).id, sessionID: target.id, type: 'user', payload: body }
       : normal(path, method, body);
+    emit('session.execution.started', { sessionID: 's' });
     expect(await chat.send({ delivery: 'queue' })).toBe(true);
     const payload = requests().find(input => input.path.includes('/prompt?')).body;
     expect(payload.text.trim()).toBe('See [/host/photo one.png] [report.pdf]');
-    expect(payload.agent).toBe('review');
+    expect(payload).not.toHaveProperty('agent');
     expect(inboxDraft({ payload }, { directory: target.directory }).text).toBe(original);
     expect(chat.attachments()).toEqual([]);
   });
@@ -1288,9 +1289,179 @@ describe('native chat authority and lifecycle', () => {
     handle = (path, method, body) => path === '/api/session/active' ? { s: { type: 'running', runID: 'run_first' } } : normal(path, method, body);
     emit('session.execution.started', { sessionID: 's' });
     await chat.stop();
-    expect(requests().filter(input => input.method === 'POST')).toEqual([{ path: '/api/session/s/interrupt?directory=%2Frepo&resume=true', method: 'POST', body: { runID: 'run_first' }, expectedHost: { hostID: 'one', lease: 'one-lease' } }]);
+    expect(requests().filter(input => input.method === 'POST')).toEqual([{ path: '/api/session/s/interrupt?directory=%2Frepo&resume=true', method: 'POST', body: { runID: 'run_first', recoveryID: expect.any(String) }, expectedHost: { hostID: 'one', lease: 'one-lease' } }]);
     expect(chat.busy()).toBe(true);
     emit('session.execution.interrupted', { sessionID: 's', reason: 'user' }); expect(chat.busy()).toBe(false);
+  });
+  it('restores steering before follow-ups and preserves edits while stopping without replay on lost receipts', async () => {
+    const state = await import('./state'); await state.loadConnections(); const chat = state.createChat(target); await flush();
+    const normal = handle, release = deferred<boolean>();
+    let claims = 0, acknowledgements = 0;
+    handle = async (path, method, body) => {
+      if (path === '/api/session/active') return { s: { type: 'running', runID: 'run_first' } };
+      if (path.includes('/interrupt?')) {
+        if (++claims === 1) throw new Error('lost receipt');
+        await release.promise;
+        return { interrupted: true, token: 'batch', stoppedInbox: [
+          { id: 'q1', sessionID: 's', stoppedRunID: 'run_first', suspended: true, delivery: 'queue', payload: { text: 'later', files: [{ uri: 'file:///repo/a.txt', name: 'a.txt' }] } },
+          { id: 's1', sessionID: 's', stoppedRunID: 'run_first', suspended: true, delivery: 'steer', payload: { text: 'now' } },
+          { id: 'q2', sessionID: 's', stoppedRunID: 'run_first', suspended: true, delivery: 'queue', payload: { text: 'last' } },
+        ] };
+      }
+      if (path.includes('/ack-stopped-inbox?')) {
+        if (++acknowledgements === 1) throw new Error('lost receipt');
+        return { ok: true };
+      }
+      return normal(path, method, body);
+    };
+    chat.draft.set('editing');
+    const first = chat.stop(), second = chat.stop();
+    await flush();
+    chat.draft.set('new draft'); release.resolve(true);
+    await Promise.all([first, second]);
+    expect(chat.draft()).toBe('now\n\nlater\n\nlast\n\nnew draft');
+    expect(chat.attachments().map(file => file.name)).toEqual(['a.txt']);
+    const interrupts = requests().filter(input => input.path.includes('/interrupt?'));
+    expect(interrupts).toHaveLength(2); expect(interrupts[0].body).toEqual(interrupts[1].body);
+    expect(acknowledgements).toBe(2);
+    expect(requests().some(input => input.path.includes('/prompt?'))).toBe(false);
+  });
+  it('reports scoped runtime warnings without exposing hook output or terminating the turn', async () => {
+    const state = await import('./state'); await state.loadConnections();
+    const warnings: string[] = [];
+    const chat = state.createChat(target, { onRuntimeWarning: source => warnings.push(source) });
+    await flush();
+    emit('session.execution.started', { sessionID: 's' });
+    emit('gcode:session-hook-error', { sessionID: 'other', message: 'unrelated' });
+    emit('gcode:session-hook-error', { sessionID: 's', message: 'server: MCP_CONNECTION_FAILED' });
+    emit('gcode:session-hook-error', { sessionID: 's', message: 'private hook output' });
+    expect(warnings).toEqual(['MCP', 'Hook']);
+    expect(chat.busy()).toBe(true);
+    expect(chat.executionError()).toBe('');
+  });
+  it.each([true, false])('holds a non-persistable stop until the edited prompt is admitted (persistence %s)', async persist => {
+    const state = await import('./state'); await state.loadConnections();
+    const chat = state.createChat(target, { deviceChatPreferences: () => ({ persistChatDraft: persist, allowPromptingSubagentSessions: false }) });
+    await flush();
+    const normal = handle;
+    let acks = 0;
+    const image = { uri: persist ? 'data:image/png;base64,iVBORw0KGgo=' : 'file:///repo/photo.png', name: 'photo.png', mime: 'image/png' };
+    handle = (path, method, body) => {
+      if (path === '/api/session/active') return { s: { type: 'running', runID: 'current' } };
+      if (path.includes('/interrupt?')) return { interrupted: true, token: 'batch', stoppedInbox: [
+        { id: 'held', sessionID: 's', stoppedRunID: 'current', suspended: true, delivery: 'queue', payload: { text: 'restored', files: [image] } },
+      ] };
+      if (path.includes('/ack-stopped-inbox?')) { acks++; return { ok: true }; }
+      if (path.includes('/prompt?')) return { id: (body as { id: string }).id, sessionID: 's' };
+      return normal(path, method, body);
+    };
+    chat.setDraftText('existing');
+    await chat.stop();
+    expect(acks).toBe(0);
+    expect(chat.draft()).toBe('restored\n\nexisting');
+    expect(chat.attachments()).toEqual([image]);
+    const stored = harness.storage.get(chat.referenceScope.draft)!;
+    expect(stored).not.toContain('restored');
+    expect(stored).not.toContain(image.uri);
+    expect(JSON.parse(stored).stopRecovery.applied).toBe(false);
+    if (!persist) expect(stored).not.toContain('existing');
+    chat.setDraftText('edited');
+    expect(await chat.send()).toBe(true);
+    await flush();
+    expect(acks).toBe(1);
+    expect(requests().find(i => i.path.includes('/prompt?')).body.files[0].uri).toBe(image.uri);
+  });
+  it('defers the transfer until preferences load and merges the previously stored draft exactly once', async () => {
+    const state = await import('./state'); await state.loadConnections();
+    const initial = state.createChat(target); await flush();
+    initial.setDraftText('saved'); await initial.flushDraft(); initial.dispose();
+    let ready = false;
+    const chat = state.createChat(target, { deviceChatPreferences: () => ready ? { persistChatDraft: true, allowPromptingSubagentSessions: false } : null });
+    await flush();
+    const normal = handle;
+    handle = (path, method, body) => {
+      if (path === '/api/session/active') return { s: { type: 'running', runID: 'current' } };
+      if (path.includes('/interrupt?')) return { interrupted: true, token: 'batch', stoppedInbox: [
+        { id: 'held', sessionID: 's', stoppedRunID: 'current', suspended: true, delivery: 'steer', payload: { text: 'restored' } },
+      ] };
+      if (path.includes('/ack-stopped-inbox?')) return { ok: true };
+      return normal(path, method, body);
+    };
+    await chat.stop();
+    expect(requests().some(i => i.path.includes('/ack-stopped-inbox?'))).toBe(false);
+    const saved = JSON.parse(harness.storage.get(chat.referenceScope.draft)!);
+    expect(saved.draft).toBe('saved'); expect(saved.stopRecovery.applied).toBe(false);
+    ready = true; harness.effects.forEach(work => work()); await flush(); await flush();
+    expect(chat.draft()).toBe('restored\n\nsaved');
+    expect(requests().filter(i => i.path.includes('/ack-stopped-inbox?'))).toHaveLength(1);
+  });
+  it('does not let a previous failed stop acknowledgement prevent stopping a different run', async () => {
+    const state = await import('./state'); await state.loadConnections();
+    const chat = state.createChat(target); await flush();
+    const normal = handle;
+    let runID = 'old';
+    handle = (path, method, body) => {
+      if (path === '/api/session/active') return { s: { type: 'running', runID } };
+      if (path.includes('/interrupt?')) return runID === 'new' ? { interrupted: true } : { interrupted: true, token: 'batch', stoppedInbox: [
+        { id: 'held', sessionID: 's', stoppedRunID: 'old', suspended: true, delivery: 'queue', payload: { text: 'restored' } },
+      ] };
+      if (path.includes('/ack-stopped-inbox?')) throw new Error('lost receipt');
+      return normal(path, method, body);
+    };
+    await chat.stop(); runID = 'new'; await chat.stop();
+    expect(requests().filter(i => i.path.includes('/interrupt?')).map(i => i.body.runID)).toEqual(['old', 'new']);
+    expect(chat.draft()).toBe('restored');
+  });
+  it('retains the stopped batch until the local draft write succeeds', async () => {
+    const state = await import('./state'); await state.loadConnections();
+    const chat = state.createChat(target); await flush();
+    const normal = handle;
+    handle = (path, method, body) => {
+      if (path === '/api/session/active') return { s: { type: 'running', runID: 'current' } };
+      if (path.includes('/interrupt?')) return { interrupted: true, token: 'batch', stoppedInbox: [
+        { id: 'large', sessionID: 's', stoppedRunID: 'current', suspended: true, delivery: 'queue', payload: { text: 'a'.repeat(750_001) } },
+      ] };
+      if (path.includes('/ack-stopped-inbox?')) return { ok: true };
+      return normal(path, method, body);
+    };
+    await chat.stop();
+    expect(chat.draft().length).toBe(750_001);
+    expect(chat.draftStatus()).toBe('error');
+    expect(requests().some(input => input.path.includes('/ack-stopped-inbox?'))).toBe(false);
+    chat.setDraftText('edited');
+    await chat.stop();
+    expect(chat.draft()).toBe('edited');
+    expect(chat.draftStatus()).toBe('ready');
+    expect(requests().filter(input => input.path.includes('/ack-stopped-inbox?'))).toHaveLength(1);
+  });
+  it('reopens an interrupted acknowledgement without duplicating text or dropping references', async () => {
+    const state = await import('./state'); await state.loadConnections();
+    const first = state.createChat(target); await flush();
+    const normal = handle;
+    let connected = false;
+    handle = (path, method, body) => {
+      if (path === '/api/session/active') return { s: { type: 'running', runID: 'current' } };
+      if (path.includes('/interrupt?')) return { interrupted: true, token: 'stopped-batch', stoppedInbox: [
+        { id: 's2', sessionID: 's', stoppedRunID: 'current', suspended: true, delivery: 'steer', payload: { text: 'fix [skill:review]', skills: [{ id: 'review' }] } },
+      ] };
+      if (path.includes('/ack-stopped-inbox?')) {
+        if (!connected) throw new Error('offline');
+        return { ok: true };
+      }
+      return normal(path, method, body);
+    };
+    first.draft.set('keep this');
+    await first.stop();
+    const saved = JSON.parse(harness.storage.get(first.referenceScope.draft)!);
+    expect(saved.stopRecovery.applied).toBe(true);
+    expect(saved.references).toHaveLength(1);
+    expect(JSON.stringify(saved)).not.toContain('stopped-batch');
+    first.dispose(); connected = true;
+    const second = state.createChat(target); await flush(); await flush();
+    expect(second.draft()).toBe(saved.draft);
+    expect(JSON.parse(harness.storage.get(second.referenceScope.draft)!).stopRecovery).toBeUndefined();
+    const interrupts = requests().filter(input => input.path.includes('/interrupt?'));
+    expect(interrupts).toHaveLength(2); expect(interrupts[0].body).toEqual(interrupts[1].body);
   });
   it('retains native execution failure before an assistant row exists until a new execution starts', async () => {
     const state = await import('./state'); await state.loadConnections(); const chat = state.createChat(target); await flush();

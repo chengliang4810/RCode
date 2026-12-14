@@ -268,20 +268,16 @@ function createFixture(opts?: {
   const toasts: Array<{ message: string; kind?: string }> = [];
   const sentCalls: Array<{ options?: SendOptions; compiled?: unknown }> = [];
   const beforeSend = vi.fn();
-  const cycleAgent = vi.fn();
   const inputFocus = vi.fn();
   const inputSetSelection = vi.fn();
   const loadCommands = vi.fn(opts?.loadCommands ?? (async () => {}));
 
   const defaultRequest = async (path: string) => {
     if (path.startsWith('/api/agent')) {
-      return {
-        data: [
-          { name: 'reviewer', description: 'Reviews code diffs carefully', mode: 'subagent' },
-          { name: 'explorer', description: 'Searches codebase fast', mode: 'subagent' },
-          { name: 'build', description: 'Primary agent', mode: 'primary' },
-        ],
-      };
+      return [
+        { id: 'reviewer', name: 'reviewer', description: 'Reviews code diffs carefully' },
+        { id: 'scout', name: 'scout', description: 'Searches codebase fast' },
+      ];
     }
     if (path.startsWith('/api/skill')) {
       return {
@@ -390,7 +386,6 @@ function createFixture(opts?: {
     inputRef: () => ({ focus: inputFocus, setSelection: inputSetSelection }) as never,
     onBeforeSend: beforeSend,
     nextPrompt: opts?.nextPrompt,
-    onCycleAgent: cycleAgent,
     actions,
     onToast: (message, kind) => toasts.push({ message, kind }),
     searchDelayMs: 0,
@@ -412,7 +407,6 @@ function createFixture(opts?: {
     sentCalls,
     toasts,
     beforeSend,
-    cycleAgent,
     loadCommands,
     request,
     inputFocus,
@@ -733,7 +727,7 @@ describe('Desktop Composer `@` References / Mentions & Chips', () => {
     expect(afterSecond.text).toBe('');
     expect(afterSecond.references).toHaveLength(0);
   });
-  it('supports mid-text `@` trigger via selection cursor, IME composition suppression, Tab agent cycling, and handleInputSubmit', async () => {
+  it('supports mid-text `@` trigger via selection cursor, IME composition suppression, and handleInputSubmit', async () => {
     const fx = createFixture();
 
     // Mid-text `@` trigger at cursor 10 of "Check @aut please"
@@ -757,11 +751,8 @@ describe('Desktop Composer `@` References / Mentions & Chips', () => {
     expect(fx.docSig().text).toBe('Check @src/auth.ts please');
     expect(fx.docSig().references).toHaveLength(1);
 
-    // Tab / Shift+Tab cycles agent when no popup is open
-    expect(fx.controller.handleKeyDown({ key: 'Tab' })).toBe(true);
-    expect(fx.cycleAgent).toHaveBeenCalledWith(1);
-    expect(fx.controller.handleKeyDown({ key: 'Tab', modifiers: { shift: true } })).toBe(true);
-    expect(fx.cycleAgent).toHaveBeenCalledWith(-1);
+    expect(fx.controller.handleKeyDown({ key: 'Tab' })).toBe(false);
+    expect(fx.controller.handleKeyDown({ key: 'Tab', modifiers: { shift: true } })).toBe(false);
   });
 });
 
@@ -850,16 +841,13 @@ describe('Desktop Composer Native Keymap Navigation & Focus Preservation', () =>
     fx.controller.handleBlur();
     fx.controller.handleFocus();
     fx.controller.handleChange('mine');
-    expect(mockRuntime.pressKeymap('tab')).toBe(true);
+    expect(mockRuntime.pressKeymap('tab')).toBe(false);
     expect(fx.docSig().text).toBe('mine');
-    expect(fx.cycleAgent).toHaveBeenCalledWith(1);
     fx.controller.handleChange('');
-    expect(mockRuntime.pressKeymap('shift+tab')).toBe(true);
-    expect(fx.cycleAgent).toHaveBeenCalledWith(-1);
+    expect(mockRuntime.pressKeymap('shift+tab')).toBe(false);
     expect(mockRuntime.pressKeymap('tab')).toBe(true);
     expect(fx.docSig().text).toBe('Run tests');
     expect(fx.inputSetSelection).toHaveBeenCalledWith(9);
-    expect(fx.cycleAgent).toHaveBeenCalledTimes(2);
     expect(fx.send).not.toHaveBeenCalled();
   });
 
@@ -867,8 +855,8 @@ describe('Desktop Composer Native Keymap Navigation & Focus Preservation', () =>
     const draftSig = mockRuntime.nsh.signal('');
     const revSig = mockRuntime.nsh.signal(0);
     const scopeSig = mockRuntime.nsh.signal<ReferenceScope>(makeScope());
-    const cycleAgent = vi.fn();
-    const onModEnter = vi.fn();
+    const onModEnter = vi.fn(), queueAllowed = mockRuntime.nsh.signal(false);
+    let queued = 0;
 
     const ctrl = createDesktopComposerController({
       trackFocus: true,
@@ -893,7 +881,8 @@ describe('Desktop Composer Native Keymap Navigation & Focus Preservation', () =>
       insertReference: () => false,
       send: async () => true,
       onModEnter,
-      onCycleAgent: cycleAgent,
+      canQueueShortcut: queueAllowed,
+      onQueueShortcut: () => { queued++; },
       translate: key => key,
     });
 
@@ -948,19 +937,24 @@ describe('Desktop Composer Native Keymap Navigation & Focus Preservation', () =>
     expect(ctrl.slashOpen()).toBe(false);
     expect(ctrl.inputFocused()).toBe(true);
 
-    // Tab cycles agent when no popup is open; Mod+Enter triggers onModEnter
-    expect(mockRuntime.pressKeymap('tab')).toBe(true);
-    expect(cycleAgent).toHaveBeenCalledWith(1);
-    expect(mockRuntime.pressKeymap('shift+tab')).toBe(true);
-    expect(cycleAgent).toHaveBeenCalledWith(-1);
+    expect(mockRuntime.pressKeymap('tab')).toBe(false);
+    expect(mockRuntime.pressKeymap('shift+tab')).toBe(false);
     expect(mockRuntime.pressKeymap('mod+enter')).toBe(true);
     expect(onModEnter).toHaveBeenCalledTimes(1);
-
+    expect(mockRuntime.pressKeymap('alt+enter')).toBe(false);
+    queueAllowed.set(true);
+    expect(mockRuntime.pressKeymap('alt+enter')).toBe(true);
+    ctrl.handleCompositionChange({ composing: true });
+    expect(mockRuntime.pressKeymap('alt+enter')).toBe(false);
+    ctrl.handleCompositionChange({ composing: false });
+    expect(queued).toBe(1);
 
     // Blurring closes popup and releases keymap bindings
     ctrl.handleChange('/');
     expect(ctrl.slashOpen()).toBe(true);
+    expect(mockRuntime.pressKeymap('alt+enter')).toBe(false);
     ctrl.handleBlur();
+    expect(mockRuntime.pressKeymap('alt+enter')).toBe(false);
     expect(ctrl.slashOpen()).toBe(false);
     expect(mockRuntime.getBoundKeys().filter(b => b.key === 'up' || b.key === 'down')).toHaveLength(0);
   });
@@ -969,7 +963,12 @@ describe('Desktop Composer Native Keymap Navigation & Focus Preservation', () =>
     const dir = path.dirname(fileURLToPath(import.meta.url));
     const chatSource = readFileSync(path.join(dir, 'desktop-chat.tsx'), 'utf8');
     const newSessionSource = readFileSync(path.join(dir, 'desktop-new-session.tsx'), 'utf8');
-
+    for (const source of [chatSource, newSessionSource]) {
+      expect(source).not.toContain('/api/agent');
+      expect(source).not.toContain('toggle-agent-picker');
+      expect(source).not.toContain('onCycleAgent');
+      expect(source).toContain('model-button');
+    }
     expect(chatSource).not.toContain('captureKeys={[...composer.captureKeys()]}');
     expect(chatSource).toContain('trackFocus: true');
     expect(chatSource).toContain('onFocus={composer.handleFocus}');

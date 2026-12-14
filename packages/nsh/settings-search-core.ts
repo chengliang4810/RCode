@@ -36,15 +36,14 @@ const toItems = (rows: readonly SearchRow[]): SettingsSearchItem[] =>
   }));
 
 const collectionSearchItems: readonly SettingsSearchItem[] = toItems([
-  ['agents', 'agents.name', 'settings.agents.page.field.agentName', 'agent name 智能体 名称'],
-  ['agents', 'agents.mode', 'settings.agents.page.field.mode', 'primary subagent visibility 模式', 'settings.agents.page.field.modeTooltip'],
+  ['agents', 'agents.name', 'settings.agents.page.field.agentName', 'subagent agent name 子智能体 智能体 名称'],
   ['agents', 'agents.scope', 'settings.agents.page.field.scope', 'scope project user global 范围 项目'],
   ['agents', 'agents.model', 'settings.agents.page.field.overrideModel', 'model provider variant 模型 思考'],
   ['agents', 'agents.system-prompt', 'settings.agents.page.section.systemPrompt', 'prompt instructions 系统 提示词'],
   ['mcp', 'mcp.server', 'settings.mcp.page.server.title', 'server name transport 服务器'],
   ['mcp', 'mcp.command', 'settings.mcp.page.connection.command', 'stdio local command 本地 命令'],
   ['mcp', 'mcp.environment', 'settings.mcp.page.env.title', 'env variables api key 环境变量'],
-  ['mcp', 'mcp.advanced', 'settings.mcp.page.advanced.title', 'oauth headers timeout 认证 请求头 超时'],
+  ['mcp', 'mcp.advanced', 'settings.mcp.page.advanced.title', 'headers timeout 请求头 超时'],
 ]);
 
 const skillEditorTargets = new Set(['skills.basic-information', 'skills.description', 'skills.instructions', 'skills.supporting-files']);
@@ -94,7 +93,6 @@ export const settingsSearchItems: readonly SettingsSearchItem[] = [
     ['instances', 'instances.add', 'mobile.instances.addTitle', 'add pairing QR link 配对 扫码 链接'],
 
     // AI & Models
-    ['summary-ai', 'sessions.default-agent', 'settings.gcode.defaults.field.defaultAgent', 'default agent 默认 智能体'],
     ['summary-ai', 'summary-ai.configuration', 'settings.gcode.defaults.summary.providerModel', 'summary model provider 摘要 模型', 'settings.gcode.defaults.summary.description'],
     ['summary-ai', 'summary-ai.test-connection', 'settings.gcode.defaults.summary.testConnection', 'test connection 连接 测试'],
     ['summary-ai', 'summary-ai.commit-prompt', 'settings.gcode.defaults.summary.commitPrompt', 'git commit prompt 提交 提示词'],

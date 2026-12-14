@@ -124,16 +124,6 @@ const MODIFIER_ONLY_KEYS = new Set([
   'os',
 ]);
 
-/** Actions folded into another one; saved overrides for legacy ids still apply. */
-const LEGACY_SHORTCUT_IDS: Readonly<Record<string, readonly string[]>> = {
-  toggle_terminal: ['toggle_bottom_panel'],
-};
-
-/**
- * Canonical desktop shortcut catalog aligned with `packages/nsh/shared/lib/shortcuts.ts`.
- * IDs, default combos, aliases, and legacy IDs share the exact wire format stored in
- * `/api/config/settings` (`shortcutOverrides`).
- */
 export const DESKTOP_SHORTCUT_ACTIONS: readonly DesktopShortcutAction[] = [
   {
     id: 'open_command_palette',
@@ -365,12 +355,6 @@ export const DESKTOP_SHORTCUT_ACTIONS: readonly DesktopShortcutAction[] = [
     customizable: true,
   },
   {
-    id: 'cycle_agent',
-    defaultCombo: 'tab',
-    label: 'Cycle agent',
-    customizable: true,
-  },
-  {
     id: 'toggle_sidebar_view',
     defaultCombo: 'mod+e',
     label: 'Toggle sidebar view',
@@ -564,20 +548,12 @@ export function getCustomizableDesktopShortcutActions(): readonly DesktopShortcu
   return DESKTOP_SHORTCUT_ACTIONS.filter(action => action.customizable === true);
 }
 
-export function getDesktopLegacyShortcutIds(actionId: string): readonly string[] {
-  return LEGACY_SHORTCUT_IDS[actionId] ?? [];
-}
-
 export function getDesktopShortcutOverride(
   actionId: string,
   overrides?: Readonly<Record<string, DesktopShortcutCombo>>,
 ): DesktopShortcutCombo | undefined {
-  if (!overrides) return undefined;
-  for (const id of [actionId, ...getDesktopLegacyShortcutIds(actionId)]) {
-    const value = overrides[id];
-    if (typeof value === 'string') return value;
-  }
-  return undefined;
+  const value = overrides?.[actionId];
+  return typeof value === 'string' ? value : undefined;
 }
 
 export function getDefaultDesktopShortcutCombos(action: DesktopShortcutAction): DesktopShortcutCombo[] {
@@ -901,21 +877,12 @@ export function applyDesktopShortcutBinding(
     writeDesktopActionCombos(nextOverrides, conflict, remaining);
   }
 
-  for (const id of [action.id, ...conflicts.map(c => c.id)]) {
-    for (const legacyId of getDesktopLegacyShortcutIds(id)) {
-      delete nextOverrides[legacyId];
-    }
-  }
-
   persistDesktopShortcutOverrides(nextOverrides);
 }
 
 export function resetDesktopShortcutBinding(actionId: string): void {
   const nextOverrides = { ...untracked(desktopShortcutOverrides) };
   delete nextOverrides[actionId];
-  for (const legacyId of getDesktopLegacyShortcutIds(actionId)) {
-    delete nextOverrides[legacyId];
-  }
   persistDesktopShortcutOverrides(nextOverrides);
 }
 

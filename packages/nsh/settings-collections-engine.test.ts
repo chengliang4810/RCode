@@ -10,14 +10,24 @@ function run(steps: string[], platform: 'macos' | 'android' = 'macos') {
     expect(result.status, result.stdout + result.stderr).toBe(0);
 }
 // Prepared only: this file launches NSH. Do not include it in pure Vitest commands.
-test('production Agent editor displays object model/variant and stored prompt; patches one field', () => run([
+test('built-in subagent displays its localized purpose without write actions', () => run([
+  'await app.waitFor("text:Search code and gather context");',
+  'await app.press("text:scout");',
+  'await app.waitFor("id:settings-description");',
+  'expect(app.value("id:settings-description")).toBe("Search code and gather context");',
+  'expect(app.enabled("id:settings-description")).toBe(false);',
+  'expect(app.shows("id:settings-entity-delete")).toBe(false);',
+  'expect(app.shows("label:Save")).toBe(false);',
+]), 75_000);
+
+test('production subagent editor displays model and variant and stored prompt; patches one field', () => run([
   'await app.waitFor("text:review");', 'await app.press("text:review");',
   'await app.waitFor("id:features-model-picker >> text:Example model");',
   'await app.waitFor("id:features-model-picker >> text:Deep");',
   'expect(app.shows("id:features-model-picker >> text:Example model")).toBe(true);',
   'expect(app.shows("id:features-model-picker >> text:Deep")).toBe(true);',
-  'await app.waitFor("id:settings-system");',
-  'expect(app.value("id:settings-system")).toBe("Stored fixture prompt");',
+  'await app.waitFor("id:settings-prompt");',
+  'expect(app.value("id:settings-prompt")).toBe("Stored fixture prompt");',
   'await app.waitUntil(() => app.enabled("id:settings-description"));', 'await app.type("id:settings-description", "Edited fixture");', 'await app.waitUntil(() => app.enabled("label:Save"));', 'await app.press("label:Save");',
   'await app.waitFor("label:Done");', 'await app.press("id:collections-fixture-audit");',
   'await app.waitUntil(() => app.texts().some(text => text.includes("\\"agentWrites\\":1")));',
@@ -28,27 +38,28 @@ test('production Agent editor displays object model/variant and stored prompt; p
 test('copying a role without a step limit preserves the stored prompt', () => run([
   'await app.waitFor("text:review"); await app.press("label:review >> nth=1");',
   'await app.waitFor("text:Duplicate"); await app.press("text:Duplicate");',
-  'await app.waitFor("id:settings-system");',
-  'expect(app.value("id:settings-system")).toBe("Stored fixture prompt");',
+  'await app.waitFor("id:settings-prompt");',
+  'expect(app.value("id:settings-prompt")).toBe("Stored fixture prompt");',
   'expect(app.value("id:settings-steps")).toBe("");',
   'await app.waitUntil(() => app.enabled("label:Save")); await app.press("label:Save");',
   'await app.waitFor("label:Done"); await app.press("id:collections-fixture-audit");',
   'await app.waitUntil(() => app.texts().some(text => text.includes("\\"agentWrites\\":1")));',
 ]), 75_000);
 
-test('built-in role stays enabled and clearing its step limit submits null', () => run([
+test('clearing the project subagent step limit submits null', () => run([
   'await app.waitFor("text:build"); await app.press("text:build");',
   'await app.waitFor("id:settings-steps");',
   'expect(app.value("id:settings-steps")).toBe("3");',
-  'expect(app.enabled("label:Disabled >> nth=0") && app.enabled("label:Disabled >> nth=1")).toBe(false);',
+  'expect(app.shows("text:Mode")).toBe(false);',
+  'expect(app.shows("text:Permissions")).toBe(false);',
   'await app.clear("id:settings-steps");',
   'await app.waitUntil(() => app.enabled("label:Save")); await app.press("label:Save");',
   'await app.waitFor("label:Done"); await app.press("id:collections-fixture-audit");',
   'await app.waitUntil(() => app.texts().some(text => text.includes("\\"agentWrites\\":1")));',
 ]), 75_000);
 
-test('production MCP JSON parse/cancel never writes or connects; reviewed import retains OAuth', () => {
-  const source = JSON.stringify({ mcp: { imported: { type: 'remote', url: 'https://mcp.example.test', oauth: { clientId: 'example-client', scope: 'read write', redirectUri: 'https://callback.example.test' } } } });
+test('production MCP JSON parse/cancel never writes or connects; reviewed import retains the description', () => {
+  const source = JSON.stringify({ mcp: { imported: { type: 'remote', url: 'https://mcp.example.test', description: 'Team docs' } } });
   run([
     'await app.press("id:collections-fixture-mcp");', 'await app.waitFor("id:mcp-import-open");', 'await app.waitUntil(() => app.enabled("id:mcp-import-open"));', 'await app.press("id:mcp-import-open");',
     'await app.waitFor("id:mcp-import-sheet");', 'await app.waitFor("id:mcp-import-source");',
@@ -57,8 +68,9 @@ test('production MCP JSON parse/cancel never writes or connects; reviewed import
     'await app.waitUntil(() => !app.shows("id:mcp-import-source"));',
     'await app.press("id:collections-fixture-audit");', 'await app.waitUntil(() => app.texts().some(text => text.includes("\\"mcpWrites\\":0")));',
     'await app.waitUntil(() => app.enabled("id:mcp-import-open"));', 'await app.press("id:mcp-import-open");', 'await app.waitFor("id:mcp-import-source");', `await app.type("id:mcp-import-source", ${JSON.stringify(source)});`,
-    'await app.press("id:mcp-import-apply");', 'await app.waitFor("id:mcp-oauth-scope");',
-    'expect(app.value("id:mcp-oauth-scope")).toBe("read write");',
+    'await app.press("id:mcp-import-apply");', 'await app.waitFor("id:settings-url");',
+    'expect(app.shows("id:mcp-oauth-scope")).toBe(false);',
+    'expect(app.value("id:settings-description")).toBe("Team docs");',
     'await app.waitUntil(() => !app.shows("id:mcp-import-source"));',
     'await app.press("id:collections-fixture-audit");', 'await app.waitUntil(() => app.texts().some(text => text.includes("\\"mcpWrites\\":0")));',
     'await app.waitUntil(() => app.enabled("label:Save"));', 'await app.press("label:Save");', 'await app.waitFor("label:Done");',
@@ -70,6 +82,8 @@ test('production Commands and Skills keep list navigation and distinct save scop
   'await app.press("id:collections-fixture-commands");', 'await app.waitFor("text:collect-evidence");',
   'await app.press("text:collect-evidence");', 'await app.waitFor("id:settings-template");',
   'expect(app.value("id:settings-template")).toBe("Original command template");',
+  'expect(app.shows("text:Override Agent")).toBe(false);',
+  'expect(app.shows("text:Override Model")).toBe(true);',
   'await app.type("id:settings-template", "Revised command");', 'await app.waitUntil(() => app.enabled("label:Save"));',
   'await app.press("label:Save");', 'await app.waitFor("label:Done");', 'await app.press("label:Done");',
   'await app.waitFor("text:collect-evidence");', 'await app.press("text:collect-evidence");', 'await app.waitFor("id:settings-template");',

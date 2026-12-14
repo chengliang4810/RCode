@@ -19,16 +19,9 @@ const owns = (value: Record<string, string>, key: string) => Object.prototype.ha
 export function parseMagicOverrides(value: unknown): Record<string, string> {
   const body = settingsObject(value);
   if (body.version !== 1) throw new Error('Invalid magic prompts version');
-  const overrides = Object.fromEntries(Object.entries(settingsObject(body.overrides)).filter((e): e is [string, string] => typeof e[1] === 'string'));
-  // Identical persisted compatibility to the Web editor: split the two legacy combined prompts.
-  for (const id of ['git.commit.generate', 'git.pr.generate']) {
-    const legacy = overrides[id];
-    if (typeof legacy !== 'string') continue;
-    const nl = legacy.indexOf('\n'), visible = (nl === -1 ? legacy : legacy.slice(0, nl)).trim(), instructions = nl === -1 ? '' : legacy.slice(nl + 1).trim();
-    if (!owns(overrides, id + '.visible') && visible) overrides[id + '.visible'] = visible;
-    if (!owns(overrides, id + '.instructions') && instructions) overrides[id + '.instructions'] = instructions;
-  }
-  return overrides;
+  return Object.fromEntries(Object.entries(settingsObject(body.overrides)).filter(
+    (entry): entry is [string, string] => owns(nativeMagicDefaults, entry[0]) && typeof entry[1] === 'string',
+  ));
 }
 
 export function createMagicPromptsEditor(send: SettingsRequest, current: () => boolean, changed: (snapshot: MagicPromptsSnapshot) => void) {

@@ -304,6 +304,8 @@ test('Summary AI model edits enable provider mode without rewriting its unrelate
     'await app.press("id:settings-nav-summary-ai");',
     'await app.waitFor("id:settings-summary-model");',
     'await app.waitUntil(() => app.enabled("id:settings-summary-model"));',
+    'expect(app.shows("id:settings-defaults-agent")).toBe(false);',
+    'expect(app.shows("id:settings-defaults-model")).toBe(false);',
     'await app.press("id:settings-summary-model");',
     'await app.waitFor("text:Fixture model");',
     'await app.press("text:Fixture model");',
@@ -488,20 +490,5 @@ test('Archived sessions opens the project and preview, then retries restore by v
     'await app.press("id:archived-session-restore");',
     'await app.waitFor("text:Back to projects");',
     'expect(app.shows("text:Archived fixture transcript")).toBe(false);',
-  ]);
-}, 45_000);
-
-test('Session defaults offer only eligible primary agents', () => {
-  nativeTest([
-    'await app.waitFor("id:settings-nav-summary-ai");',
-    'await app.press("id:settings-nav-summary-ai");',
-    'await app.waitUntil(() => app.enabled("id:settings-defaults-agent"));',
-    'expect(app.shows("id:settings-defaults-model")).toBe(false);',
-    'await app.press("id:settings-defaults-agent");',
-    'await app.waitFor("text:build");',
-    'expect(app.texts().includes("visible-subagent")).toBe(false);',
-    'expect(app.texts().includes("hidden-agent")).toBe(false);',
-    'await app.press("text:build");',
-    'await app.waitFor("text:Saved");',
   ]);
 }, 45_000);

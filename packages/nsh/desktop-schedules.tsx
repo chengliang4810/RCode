@@ -941,12 +941,6 @@ function DesktopScheduleDetailInspector(props: {
               <SettingsValue>{modelLabel()}</SettingsValue>
             </SettingsRow>
 
-            <If when={!!exec().agent}>
-              <SettingsRow label={t('sessions.scheduledTasks.editor.agent.label')} separated>
-                <SettingsValue>{text(exec().agent)}</SettingsValue>
-              </SettingsRow>
-            </If>
-
             <If when={!!exec().variant}>
               <SettingsRow label={t('sessions.scheduledTasks.editor.thinkingLevel.label')} separated>
                 <SettingsValue>{text(exec().variant)}</SettingsValue>

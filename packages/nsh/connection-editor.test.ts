@@ -11,7 +11,7 @@ import { dict as pl } from './shared/lib/i18n/messages/pl';
 import { dict as ptBR } from './shared/lib/i18n/messages/pt-BR';
 import { dict as uk } from './shared/lib/i18n/messages/uk';
 
-const descriptor = { id: 'synthetic-id', version: 'legacy', label: 'Original', url: 'https://host.example.invalid', transport: 'direct' as const };
+const descriptor = { id: 'synthetic-id', version: 'version-1', label: 'Original', url: 'https://host.example.invalid', transport: 'direct' as const };
 const snapshot = { connections: [], selected: descriptor.id };
 
 describe('connection metadata editor', () => {
@@ -21,7 +21,7 @@ describe('connection metadata editor', () => {
     expect(() => connectionEditorDescriptor({ ...descriptor, id: 'different' }, descriptor.id)).toThrow('connection_editor_invalid');
   });
   it('validates complete names with the same UTF-16 limit as the native form', () => {
-    expect(connectionEditorInput(descriptor, ' New name ')).toEqual({ id: descriptor.id, version: 'legacy', label: 'New name' });
+    expect(connectionEditorInput(descriptor, ' New name ')).toEqual({ id: descriptor.id, version: 'version-1', label: 'New name' });
     for (const name of ['', '  ', 'a\nb', 'x'.repeat(121), '😀'.repeat(61)]) expect(() => connectionEditorInput(descriptor, name)).toThrow('connection_editor_invalid');
     expect(connectionEditorInput(descriptor, '😀'.repeat(60)).label.length).toBe(120);
   });
@@ -31,14 +31,14 @@ describe('connection metadata editor', () => {
     await editor.load(descriptor.id);
     await expect(editor.save('Draft name')).rejects.toThrow('connection_editor_storage');
     expect(await editor.save('Draft name')).toBe(snapshot);
-    expect(write.mock.calls).toEqual(Array(2).fill(['connection.rename', { id: descriptor.id, version: 'legacy', label: 'Draft name' }]));
+    expect(write.mock.calls).toEqual(Array(2).fill(['connection.rename', { id: descriptor.id, version: 'version-1', label: 'Draft name' }]));
   });
   it('edit preserves identity/version and sends no token, pairing secret or old relay credentials', async () => {
     const write = vi.fn().mockResolvedValue(snapshot);
     const editor = createConnectionEditor({ read: async () => descriptor, write, current: () => true });
     await editor.load(descriptor.id);
     await editor.save('Updated', descriptor.url);
-    expect(write).toHaveBeenCalledExactlyOnceWith('connection.edit', { id: descriptor.id, version: 'legacy', label: 'Updated', url: descriptor.url });
+    expect(write).toHaveBeenCalledExactlyOnceWith('connection.edit', { id: descriptor.id, version: 'version-1', label: 'Updated', url: descriptor.url });
   });
   it('does not replay a pending write and ignores completion after closing', async () => {
     let finish!: (value: typeof snapshot) => void, alive = true;

@@ -185,7 +185,6 @@ function collectionEditorCallbacks(fixture: ReturnType<typeof evaluateHost>, pag
     './native-action-menu': { NativeActionMenuButton: 'NativeActionMenuButton' },
     
     './model-picker': { ModelPicker: 'ModelPicker' },
-    './catalog-persistence': { changedAgentCatalog: signal(null) },
     './native-editor-style': { nativeEditorTextStyle: () => ({}) },
     './model': model, './runtime': fixture.runtime, './state': { captureHostRequest: () => fixture.runtime.bindRequest(runtimeScope()), captureHostOperation, epoch: generation, app: { connection, runtimeScope } },
     './i18n': { t: (key: string) => key }, './Icon': { Icon: 'Icon' }, './settings-protocol': settingsProtocol, './settings-collections-core': collectionsCore,
@@ -294,9 +293,9 @@ describe('hardware shortcut driver contracts (pure; no NSH or browser module exe
   });
 
   it('checks zero duplicate Settings content titles without inventing a native navigation title API', () => {
-    const app = { shows: (selector: string) => selector === 'id:settings-search', texts: () => ['Agents', 'Skills', 'MCP'] };
+    const app = { shows: (selector: string) => selector === 'id:settings-search', texts: () => ['Subagents', 'Skills', 'MCP'] };
     verifySettingsHomeContent(app, expect);
-    expect(() => verifySettingsHomeContent({ ...app, texts: () => ['Settings', 'Agents'] }, expect)).toThrow();
+    expect(() => verifySettingsHomeContent({ ...app, texts: () => ['Settings', 'Subagents'] }, expect)).toThrow();
     expect(() => verifySettingsHomeContent({ ...app, shows: () => false }, expect)).toThrow();
   });
 
@@ -365,7 +364,7 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
     expect(Object.keys(raw).sort()).toEqual(['connections', 'runtimeScope', 'selected']);
     expect(raw).toEqual(snapshot());
     expect(scope).toEqual({ hostID: 'settings-navigation-production', lease: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i) });
-    const renamed = host.call('connection.rename', { id: scope!.hostID, version: 'legacy', label: 'Renamed synthetic Host' }) as ConnectionSnapshot;
+    const renamed = host.call('connection.rename', { id: scope!.hostID, version: 'version-1', label: 'Renamed synthetic Host' }) as ConnectionSnapshot;
     expect(renamed.runtimeScope).toEqual(scope); expect(renamed.selected).toBe(scope!.hostID);
     expect(renamed.connections.find(row => row.id === scope!.hostID)?.label).toBe('Renamed synthetic Host');
     const secondary = host.call('connection.select', { id: 'settings-navigation-production-secondary' }) as ConnectionSnapshot;
@@ -385,7 +384,7 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
     for (const [name, input] of [
       ['connection.select', { id: scope!.hostID, extra: true }], ['connection.select', { id: 'unknown' }],
       ['connection.rename', { id: scope!.hostID, version: 'stale', label: 'Renamed' }],
-      ['connection.rename', { id: scope!.hostID, version: 'legacy', label: 'Renamed', extra: true }],
+      ['connection.rename', { id: scope!.hostID, version: 'version-1', label: 'Renamed', extra: true }],
       ['connection.rotateLease', {}],
     ] as const) expect(() => host.call(name, input)).toThrow();
     expect(snapshot().runtimeScope).toEqual(scope); expect(snapshot().selected).toBe(scope!.hostID);
@@ -406,7 +405,7 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
   it('requires exact current expectedHost on non-GET, validates supplied GET scope, and allows only explicit read-only legacy omission', () => {
     const { host, scope, audit } = isolatedHost();
     const resource = scopedSettingsPath('/api/config/mcp/scope-mcp', actual);
-    const body = { url: 'https://mcp.example.invalid/edited', scope: 'project' };
+    const body = { url: 'https://mcp.example.invalid/edited', scope: 'user' };
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) expect(() => host.call('runtime.request', { path: resource, method, body })).toThrow('Missing settings navigation expectedHost');
     expect(host.call('runtime.request', { path: '/api/config/settings', expectedHost: scope })).toMatchObject({ status: 200 });
     expect(host.call('runtime.request', { path: '/api/config/settings' })).toMatchObject({ status: 200 });
@@ -443,7 +442,7 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
   it.each([
     ['/api/config/agents/build', { native: { description: 'Saved in actual worktree' }, scope: 'project' }],
     ['/api/config/skills/scope-skill', { instructions: 'Actual worktree instructions edited', targetPath: actual + '/.agents/skills/scope-skill/SKILL.md' }],
-    ['/api/config/mcp/scope-mcp', { url: 'https://mcp.example.invalid/edited', scope: 'project' }],
+    ['/api/config/mcp/scope-mcp', { url: 'https://mcp.example.invalid/edited', scope: 'user' }],
   ] as const)('rejects captured %s resumed across await after A→B→A, even though current Host ID is restored', async (path, body) => {
     const { host, scope, snapshot, send, bindRequest, audit } = isolatedHost();
     let resume!: () => void;
@@ -569,7 +568,7 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
     expect(editor.value()).toBe(edited);
     editor.save();
     for (let tick = 0; tick < 100 && editor.lifetime.busy(); tick++) await Promise.resolve();
-    expect(audit().requests.filter(row => row.method === 'PATCH')).toEqual([{ path: '/api/config/mcp/scope-mcp', resource: '/api/config/mcp/scope-mcp?directory=%2Ffixture%2Fsecond%2F.worktrees%2Ftopic', method: 'PATCH', body: { url: edited, scope: 'project' }, expectedHost: scope }]);
+    expect(audit().requests.filter(row => row.method === 'PATCH')).toEqual([{ path: '/api/config/mcp/scope-mcp', resource: '/api/config/mcp/scope-mcp?directory=%2Ffixture%2Fsecond%2F.worktrees%2Ftopic', method: 'PATCH', body: { url: edited, scope: 'user' }, expectedHost: scope }]);
     expect(editor.lifetime.error()).toBe(''); expect(audit().rejected).toEqual([]);
     editor.dispose();
   });
@@ -605,7 +604,7 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
       expect(fixture.audit().writes).toEqual([]);
       editor.save(); await flushCollectionEffects();
       const path = page === 'agents' ? '/api/config/agents/build' : page === 'mcp' ? '/api/config/mcp/scope-mcp' : '/api/config/skills/scope-skill';
-      const body = page === 'agents' ? { native: { description: edited }, scope: 'project' } : page === 'mcp' ? { url: edited, scope: 'project' } : { instructions: edited, targetPath: actual + '/.agents/skills/scope-skill/SKILL.md' };
+      const body = page === 'agents' ? { native: { description: edited }, scope: 'project' } : page === 'mcp' ? { url: edited, scope: 'user' } : { instructions: edited, targetPath: actual + '/.agents/skills/scope-skill/SKILL.md' };
       expect(fixture.audit().writes).toEqual([{ path, directory: actual, body }]);
       expect(fixture.audit().requests.at(-1)?.expectedHost).toEqual(fixture.snapshot().runtimeScope);
       expect(fixture.audit().rejected).toEqual([]); expect(editor.lifetime.error()).toBe('');
@@ -636,12 +635,12 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
     expect(settings.projects[0].path).not.toBe(actual); expect(settings.projects[1].path).not.toBe(actual); expect(settings.lastDirectory).not.toBe(actual);
     const [agent] = await readSettingsCollection(send, 'agents', actual);
     const editor = await nativeAgentEditor(send, agent, actual);
-    expect(editor).toMatchObject({ name: 'build', scope: 'project', system: 'Actual worktree prompt' });
+    expect(editor).toMatchObject({ name: 'build', scope: 'project', prompt: 'Actual worktree prompt' });
     const [skill] = await readSettingsCollection(send, 'skills.installed', actual);
     const detail = await send(scopedSettingsPath('/api/config/skills/scope-skill', actual)) as { sources: { md: { path: string } } };
     expect(skill.name).toBe('scope-skill');
     const [mcp] = await readSettingsCollection(send, 'mcp', actual);
-    expect(mcp).toMatchObject({ name: 'scope-mcp', scope: 'project' });
+    expect(mcp).toMatchObject({ name: 'scope-mcp', scope: 'user' });
     for (const mutation of [
       settingsMutation('agents', 'build', { description: 'Saved in actual worktree', scope: editor.scope }, false, actual),
       settingsMutation('skills.installed', 'scope-skill', { instructions: 'Actual worktree instructions edited', targetPath: detail.sources.md.path }, false, actual),
@@ -651,14 +650,14 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
     expect(audit().writes.map(row => row.directory)).toEqual([actual, actual, actual]);
   });
 
-  it('retains exact rejected MCP inputs for diagnosis without accepting user scope, a wrong URL or unrelated fields', async () => {
+  it('retains exact rejected MCP inputs for diagnosis without accepting project scope, a wrong URL or unrelated fields', async () => {
     const { send, audit, scope } = isolatedHost();
     const resource = scopedSettingsPath('/api/config/mcp/scope-mcp', actual);
     const bodies = [
-      { url: 'https://mcp.example.invalid/edited', scope: 'user' },
-      { url: 'https://mcp.example.invalid/original', scope: 'project' },
-      { url: 'h', scope: 'project' },
-      { url: 'https://mcp.example.invalid/edited', scope: 'project', enabled: true },
+      { url: 'https://mcp.example.invalid/edited', scope: 'project' },
+      { url: 'https://mcp.example.invalid/original', scope: 'user' },
+      { url: 'h', scope: 'user' },
+      { url: 'https://mcp.example.invalid/edited', scope: 'user', enabled: true },
     ];
     for (const body of bodies) await expect(send(resource, 'PATCH', body)).rejects.toThrow();
     expect(audit().requests.filter(row => row.method === 'PATCH')).toEqual(bodies.map(body => ({ path: '/api/config/mcp/scope-mcp', resource, method: 'PATCH', body, expectedHost: scope })));
@@ -672,7 +671,7 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
     const { send, audit } = isolatedHost();
     const [agent] = await readSettingsCollection(send, 'agents');
     expect(agent.name).toBe('global-agent');
-    expect(await nativeAgentEditor(send, agent)).toMatchObject({ scope: 'user', system: 'Global user prompt' });
+    expect(await nativeAgentEditor(send, agent)).toMatchObject({ scope: 'user', prompt: 'Global user prompt' });
     expect((await readSettingsCollection(send, 'skills.installed'))[0].name).toBe('global-skill');
     await send('/api/config/skills/global-skill');
     expect((await readSettingsCollection(send, 'mcp'))[0].name).toBe('global-mcp');
@@ -739,7 +738,7 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
     for (const mutation of [
       settingsMutation('agents', 'build', { description: 'Saved in actual worktree', scope: 'project' }, false, directory),
       settingsMutation('skills.installed', 'scope-skill', { instructions: 'Actual worktree instructions edited', targetPath: actual + '/.agents/skills/scope-skill/SKILL.md' }, false, directory),
-      settingsMutation('mcp', 'scope-mcp', { url: 'https://mcp.example.invalid/edited', scope: 'project' }, false, directory),
+      settingsMutation('mcp', 'scope-mcp', { url: 'https://mcp.example.invalid/edited', scope: 'user' }, false, directory),
     ]) await expect(send(mutation.path, mutation.method, mutation.body)).rejects.toThrow();
     expect(audit().writes).toEqual([]); expect(audit().rejected).toHaveLength(3);
   });
@@ -750,7 +749,7 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
     for (const path of malformed) await expect(send(path)).rejects.toThrow();
     await expect(send('/api/session', 'POST', { location: { directory: actual } })).rejects.toThrow();
     await expect(send('/api/config/settings', 'PUT', { lastDirectory: actual })).rejects.toThrow();
-    await expect(send(scopedSettingsPath('/api/config/mcp/scope-mcp', actual), 'PATCH', { url: 'https://mcp.example.invalid/edited', scope: 'project', injected: true })).rejects.toThrow();
+    await expect(send(scopedSettingsPath('/api/config/mcp/scope-mcp', actual), 'PATCH', { url: 'https://mcp.example.invalid/edited', scope: 'user', injected: true })).rejects.toThrow();
     await expect(send('/api/config/agents/metadata', 'POST', { names: ['build'] })).rejects.toThrow();
     await expect(send('/api/config/mcp', 'GET', {})).rejects.toThrow();
     for (const name of ['notification.request', 'notification.status', 'notification.openSettings', 'notification.live', 'notification.test', 'camera.scan', 'connection.select', 'unknown.call']) expect(() => host.call(name, {})).toThrow();

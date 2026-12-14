@@ -67,7 +67,7 @@ export function settingsPreferenceReadbackMatches(patch: Row, snapshot: Row): bo
   if (!Object.keys(patch).length) return false;
   for (const [key, value] of Object.entries(patch)) {
     let expected: unknown;
-    if (['themeId', 'lightThemeId', 'darkThemeId'].includes(key)) {
+    if (['lightThemeId', 'darkThemeId'].includes(key)) {
       if (typeof value !== 'string' || !value.trim()) return false;
       expected = value;
     } else if (key === 'themeVariant') {
@@ -82,10 +82,6 @@ export function settingsPreferenceReadbackMatches(patch: Row, snapshot: Row): bo
     }
     if (snapshot[key] === undefined && (key === 'mobileKeyboardMode' && expected === 'native')) continue;
     if (snapshot[key] !== expected) return false;
-  }
-  if ('themeId' in patch && 'themeVariant' in patch) {
-    const selected = patch.themeVariant === 'light' ? 'lightThemeId' : 'darkThemeId';
-    if (selected in patch && patch.themeId !== patch[selected]) return false;
   }
   return true;
 }

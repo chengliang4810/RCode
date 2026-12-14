@@ -17,7 +17,7 @@ import { searchTranscriptRows, stepTranscriptSearchIndex, type TranscriptSearchH
 export type ChatResource = { directory: string } & ({ path?: string; targetLine?: number; media?: undefined } | { media: NativeMediaSource });
 export type ChatSessionResource = ChatResource & { expectedHost: RuntimeScope };
 export type ImagePreviewSource = { src: string; current: () => boolean };
-export type ModelPickerMode = 'model' | 'agent' | null;
+export type ModelPickerMode = 'model' | null;
 export type ChatBtwBinding = { owner: BtwOwner; state: Accessor<BtwState>; operation: PageOperation };
 export type ChatStatusPopoversController = { opened: Accessor<ChatStatusPopover>; tasks: (open: boolean) => void; changes: (open: boolean) => void; close: () => void };
 export type PageOperationsLike = { operation: Accessor<PageOperation | null>; current: () => boolean };

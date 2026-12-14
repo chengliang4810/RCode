@@ -46,17 +46,22 @@ export function createHost() {
     if (path === '/api/config/settings' && method === 'GET')
       return new Promise(resolve => setTimeout(() => resolve(ok({ projects: [{ path: '/fixture/project', label: 'Fixture workspace' }] })), 1500));
     if (path === '/api/config/catalog/providers' + directoryQuery && method === 'GET') return ok({ schemaVersion: 1, providers: [{ id: 'example', name: 'Example provider', models: { model: { name: 'Example model', variants: { deep: {} }, capabilities: { tools: true, input: ['text'] } } } }] });
-    if (path === '/api/agent' + locationQuery && method === 'GET') return ok({ data: [{ name: 'review', description: agentDescription, model: { providerID: 'example', modelID: 'model', variant: 'deep' }, mode: 'primary' }, { id: 'build', name: 'build', steps: 3, mode: 'primary' }] });
+    if (path === '/api/agent' + locationQuery && method === 'GET') return ok([
+      { id: 'review', name: 'review', scope: 'project', native: true, description: agentDescription, model: 'example/model#deep' },
+      { id: 'build', name: 'build', scope: 'project', native: true, steps: 3 },
+      { id: 'scout', name: 'scout', scope: 'builtin', builtin: true, native: true },
+    ]);
+    if (path === '/api/config/agents/scout/config' + directoryQuery && method === 'GET') return ok({ source: 'builtin', scope: 'builtin', config: { description: 'Explore', prompt: 'Read the project' } });
     if (path === '/api/config/agents/build/config' + directoryQuery && method === 'GET') return ok({ source: 'json', scope: 'project', config: { steps: 3 } });
     if (path === '/api/config/agents/build' + directoryQuery && method === 'PATCH') {
       if (body.scope !== 'project' || body.native.steps !== null || Object.keys(body.native).length !== 1) throw new Error('Clearing a step limit must preserve other fields');
       agentWrites++;
       return ok({ ok: true });
     }
-    if (path === '/api/config/agents/metadata' + directoryQuery && method === 'POST') return ok({ agents: { review: { scope: 'project' } } });
-    if (path === '/api/config/agents/review/config' + directoryQuery && method === 'GET') return ok({ config: { prompt: 'Stored fixture prompt' } });
+    if (path === '/api/config/agents/metadata' + directoryQuery && method === 'POST') return ok({ disabled: [], agents: { review: { scope: 'project' }, build: { scope: 'project' }, scout: { scope: 'builtin', builtin: true, sources: {} } } });
+    if (path === '/api/config/agents/review/config' + directoryQuery && method === 'GET') return ok({ scope: 'project', source: 'json', config: { description: agentDescription, model: 'example/model#deep', prompt: 'Stored fixture prompt' } });
     if (path === '/api/config/agents/review-copy' + directoryQuery && method === 'POST') {
-      if (body.scope !== 'project' || body.prompt !== 'Stored fixture prompt' || 'steps' in body) throw new Error('Unexpected copy of an unlimited role');
+      if (body.scope !== 'project' || body.native.prompt !== 'Stored fixture prompt' || body.native.model !== 'example/model#deep' || Object.keys(body).sort().join(',') !== 'native,scope' || 'steps' in body.native) throw new Error('Unexpected copy of an unlimited role');
       agentWrites++;
       return ok({ ok: true });
     }
@@ -88,7 +93,7 @@ export function createHost() {
     if (path === '/api/location' + locationQuery && method === 'GET') return ok({ project: { id: 'fixture-project' } });
 
     if (path === '/api/config/mcp/imported' + directoryQuery && method === 'POST') {
-      if (body.oauth?.clientId !== 'example-client' || body.oauth?.scope !== 'read write' || body.oauth?.redirectUri !== 'https://callback.example.test' || body.type !== 'remote') throw new Error('MCP import lost reviewed options');
+      if ('oauth' in body || body.description !== 'Team docs' || body.scope !== 'user' || body.type !== 'remote') throw new Error('MCP import lost reviewed options');
       mcpWrites++; return ok({ ok: true });
     }
     if (path === '/api/config/plugins' && method === 'GET') return ok({ entries: [{ id: 'plugin-entry', spec: 'example-plugin@latest', scope: 'user', parsedKind: 'npm', options: { enabled: true } }], files: [] });

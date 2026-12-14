@@ -1,4 +1,4 @@
-export type McpScope = 'user' | 'project';
+export type McpScope = 'user';
 
 export interface McpDraft {
   name: string;
@@ -8,11 +8,7 @@ export interface McpDraft {
   url: string;
   environment: Array<{ key: string; value: string }>;
   headers: Array<{ key: string; value: string }>;
-  oauthEnabled: boolean;
-  oauthClientId: string;
-  oauthClientSecret: string;
-  oauthScope: string;
-  oauthRedirectUri: string;
+  description?: string;
   timeout: string;
   enabled: boolean;
 }

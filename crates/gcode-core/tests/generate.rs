@@ -121,3 +121,42 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
     }
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn summary_probe_uses_default_model_only_for_an_empty_pair() -> io::Result<()> {
+    let (_project, app, listener) = Project::open()?;
+    let mut connection = app.models()?.connections().next().unwrap().clone();
+    let mut selected = connection.models[0].clone();
+    selected.id = "vendor/selected".into();
+    connection.models.push(selected);
+    app.models()?
+        .save(connection, Credential::Clear)
+        .map_err(io::Error::other)?;
+    app.settings("PUT", &json!({"defaultModel":"connection/vendor/selected"}))?;
+    let route = "/api/small-model/test";
+    for body in [
+        json!({"providerID":"connection","modelID":""}),
+        json!({"providerID":"","modelID":"vendor/model"}),
+        json!({}),
+    ] {
+        assert!(app
+            .generate_request("POST", route, &body)
+            .await
+            .unwrap()
+            .is_err());
+    }
+    let task = tokio::spawn(async move {
+        app.generate_request(
+            "POST",
+            route,
+            &json!({"mode":"provider","providerID":"","modelID":""}),
+        )
+        .await
+        .unwrap()
+    });
+    let (socket, request) = common::receive_json(&listener)?;
+    assert_eq!(request["model"], "vendor/selected");
+    respond(socket, json!({"content":"OK"}))?;
+    assert_eq!(task.await.unwrap()?["ok"], true);
+    Ok(())
+}
