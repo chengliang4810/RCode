@@ -1,6 +1,6 @@
 import { batch, effect, signal, untracked, type Signal } from 'nsh';
 import { draftStorage } from './draft-storage';
-import { record, type Attachment, type ChatTarget, type CompiledSubmission, type QueueEdit, type Submission } from './model';
+import { record, text, type Attachment, type ChatTarget, type CompiledSubmission, type QueueEdit, type Submission } from './model';
 import { attachmentFrom, discardLocalAttachments, sameAttachmentValue, type AttachmentOwner } from './attachments';
 import { insertAttachmentCitations, reconcileAttachmentCitations, removeAttachmentCitation } from './composer-attachments';
 import { rememberComposerSnapshot } from './composer-clipboard';
@@ -105,6 +105,11 @@ function submissionFrom(value: unknown, scope: ReferenceScope, owner: Attachment
   const input = record(value);
   assert(typeof input.id === 'string' && input.id && typeof input.text === 'string' && ['queue', 'steer'].includes(String(input.delivery)) && typeof input.uncertain === 'boolean', 'Invalid saved pending send');
   const next: Submission = { id: input.id as string, text: input.text as string, files: filesFrom(input.files, owner), delivery: input.delivery as Submission['delivery'], uncertain: input.uncertain as boolean };
+  if (input.sendModel !== undefined) {
+    const m = record(input.sendModel);
+    assert(text(m.providerID) && text(m.id) && (m.sentAt === undefined || typeof m.sentAt === 'number'), 'Invalid saved send model');
+    next.sendModel = { providerID: text(m.providerID), id: text(m.id), ...(text(m.variant) ? { variant: text(m.variant) } : {}), ...(typeof m.sentAt === 'number' ? { sentAt: m.sentAt } : {}) };
+  }
   if (input.agent !== undefined) {
     assert(typeof input.agent === 'string' && input.agent.trim().length > 0, 'Invalid saved agent');
     next.agent = input.agent as string;

@@ -1,3 +1,4 @@
+import { modelFromSelection, rememberAdmittedModel, stampModel } from './last-used-model';
 import { batch, cleanup, effect, host, lifecycle, locale, platform, signal, Storage, untracked, type Accessor, type Signal } from 'nsh';
 import { getOrInsertComputed, shake } from 'radashi';
 import { createStore } from './kit/store';
@@ -995,6 +996,7 @@ export function createChat(target: ChatTarget, dependencies: {
   deviceChatPreferences?: () => { allowPromptingSubagentSessions: boolean; persistChatDraft: boolean } | null;
   beforeHistoryPresentationFlush?: (next: NativeHistoryPresentation) => void; beforeOlderHistoryCommit?: () => Promise<void | (() => void)> | undefined;
   canMarkAssistantRead?: () => boolean; onLiveContent?: (event: RuntimeEvent, previous: Message | undefined) => void;
+  sessionSelection?: () => Row;
   selectedAgent?: () => string | undefined;
   pendingModelWrite?: () => Promise<boolean> | undefined; beforeInboxDelivery?: (item: Row) => void;
   onQuotesAdmitted?: (quotes: readonly string[]) => void; onGoalError?: () => void; onQueueError?: (kind: 'failed' | 'unknown') => void;
@@ -2279,6 +2281,8 @@ export function createChat(target: ChatTarget, dependencies: {
   }
   function admitted(submission: Submission, expectedDraftRevision: number, lane: OperationLane) {
     if (!laneCurrent(lane)) return;
+    const model = submission.sendModel;
+    if (model?.sentAt) void rememberAdmittedModel({ ...model, sentAt: model.sentAt });
     batch(() => {
       if (durable.draftRevision() === expectedDraftRevision && durable.matchesDocument(submission.text, submission.references?.references)) durable.setDocument({ text: '', references: [], scope: durable.scope });
       for (const file of attachments()) if (submission.files.some(f => sameAttachment(file, f))) durable.removeAttachment(file);
@@ -2532,6 +2536,10 @@ export function createChat(target: ChatTarget, dependencies: {
           else if (!goalPanel && (!directFirstSessionPrompt || expectedRevert || revert() || pub.historyRepairPending())) await commitStagedRevertBeforeSend(lane, expectedRevert, canDispatch);
         } catch (f) { historyFailed = true; throw f; }
         if (!curr()) throw new Error('Connection changed');
+        if (isSession && !nativeGoal && !submission!.uncertain) {
+          const model = modelFromSelection(dependencies.sessionSelection?.()) ?? submission!.sendModel;
+          if (model) submission = { ...submission!, sendModel: stampModel(model) };
+        }
         await persistPending({ ...submission!, uncertain: true });
         if (!curr() || isSession && !canDispatch() || (nativeGoal || references.references.length) && !refCurr()) throw new Error('Connection changed');
         const admission = resolveSendAdmission(retainedCurrent());

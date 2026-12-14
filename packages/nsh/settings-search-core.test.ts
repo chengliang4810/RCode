@@ -32,7 +32,7 @@ describe('Native Settings field search (streamlined 3-group layout)', () => {
     expect(ids.has('notifications.notifyOnPermission')).toBe(false);
     expect(ids.has('voice.sttProvider')).toBe(true);
     expect(ids.has('voice.voiceProvider')).toBe(false);
-    expect(ids.has('sessions.default-model')).toBe(true);
+    expect(ids.has('sessions.default-model')).toBe(false);
     expect(ids.has('summary-ai.configuration')).toBe(true);
     expect(ids.has('behavior.system-prompt')).toBe(true);
     expect(ids.has('mcp-servers.mcp')).toBe(true);
@@ -52,7 +52,7 @@ describe('Native Settings field search (streamlined 3-group layout)', () => {
 
   it('routes General, Defaults & Summary, MCP, and About queries to the right pages', () => {
     expect(searchSettingsFields('git commit', t).map(item => item.id)).toEqual(['summary-ai.commit-prompt']);
-    expect(searchSettingsFields('default model', t).map(item => item.page)).toContain('summary-ai');
+    expect(searchSettingsFields('default model', t)).toEqual([]);
     expect(searchSettingsFields('AGENTS.md', t).map(item => item.page)).toContain('behavior');
     expect(searchSettingsFields('clear cache', t).map(item => item.page)).toContain('about');
     expect(searchSettingsFields('theme', t).map(item => item.page)).toContain('general');

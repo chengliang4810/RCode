@@ -716,6 +716,7 @@ export function DesktopChat(props: DesktopChatProps) {
     deviceChatPreferences,
     messageStreamTransport: () => nativeAppearance.current()?.messageStreamTransport ?? 'auto',
     includeReasoning: nativeAppearance.showReasoningTraces,
+    sessionSelection: () => desktopSessionSelectionRow(),
     selectedAgent: () => meta.modelInfo().selectedAgent,
     followUpBehavior: () => nativeAppearance.current()?.followUpBehavior ?? null,
     onQuotesAdmitted: admitted => {

@@ -143,6 +143,7 @@ export function Chat(props: ChatPageProps) {
     includeReasoning: nativeAppearance.showReasoningTraces,
     followUpBehavior: () => nativeAppearance.current()?.followUpBehavior ?? null,
     beforeHistoryPresentationFlush: o => { if (scroll) scroll.footer.beforeHistoryPresentationFlush(o); else pendingPresentationFlush = o; },
+    sessionSelection: headerSelection,
     selectedAgent: () => text(headerSelection().agent) || undefined,
     pendingModelWrite: () => pendingModelWrite, onGoalError: () => showChatError('chat.goal.toast.actionFailed'),
     onQueueError: kind => {

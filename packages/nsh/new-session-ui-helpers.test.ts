@@ -95,7 +95,7 @@ describe('native wrapping drag contract', () => {
 
 describe('Agent and favorite selection contracts', () => {
   const agents = [{ name: 'build' }, { name: 'plan', model: { providerID: 'p', modelID: 'pinned' } }, { name: 'hidden', mode: 'subagent' }];
-  const providers = [{ id: 'p', models: { pinned: { id: 'pinned' }, current: { id: 'current' } } }];
+  const providers = [{ id: 'p', models: { pinned: { id: 'pinned', variants: { low: {} } }, current: { id: 'current', variants: { high: {} } } } }];
   const selection = { agent: 'build', model: { providerID: 'p', id: 'current', variant: 'high' } };
   it('uses a visible primary role and parses its stored model and reasoning level', () => {
     const roles = [{ name: 'build', disabled: true }, { name: 'hidden', options: { hidden: true } },
@@ -117,7 +117,7 @@ describe('Agent and favorite selection contracts', () => {
     expect(native.agentDraftSelection({}, 'build', agents, providers)).toEqual({ agent: 'build' });
   });
   it('only assigns explicit roles and keeps the first model for an unassigned draft', () => {
-    expect(native.defaultDraftSelection(agents, providers, { defaultAgent: 'plan', defaultModel: 'p/current#high' })).toEqual({ agent: 'plan', model: { providerID: 'p', id: 'current', variant: 'high' } });
+    expect(native.defaultDraftSelection(agents, providers, { defaultAgent: 'plan' }, {}, { providerID: 'p', id: 'current', variant: 'high' })).toEqual({ agent: 'plan', model: { providerID: 'p', id: 'current', variant: 'high' } });
     expect(native.defaultDraftSelection(agents, providers, {})).toEqual({ model: { providerID: 'p', id: 'pinned' } });
     expect(native.defaultDraftSelection([], [], {})).toEqual({});
   });
@@ -133,11 +133,11 @@ describe('Agent and favorite selection contracts', () => {
     const press = native.createAgentPress({ enabled: () => enabled, cycle, open, schedule: work => setTimeout(work, 500), cancelTimer: timer => clearTimeout(timer as ReturnType<typeof setTimeout>) });
     press.down(); enabled = false; vi.advanceTimersByTime(500); press.up(); press.press(); expect(cycle).not.toHaveBeenCalled(); expect(open).not.toHaveBeenCalled();
   });
-  it('default cascade follows runtime config, recent pick, and then the first model', () => {
+  it('new drafts ignore unsent picks and use the last admitted model', () => {
     const agents = [{ name: 'build', mode: 'primary' }, { name: 'plan', mode: 'primary' }];
     const providers = [{ id: 'beam', models: { 'beam-free': { id: 'beam-free' } } }, { id: 'p', models: { mine: { id: 'mine' } } }];
-    expect(native.defaultDraftSelection(agents, providers, {}, { defaultAgent: 'plan', defaultModel: 'p/mine' })).toEqual({ agent: 'plan', model: { providerID: 'p', id: 'mine' } });
-    expect(native.defaultDraftSelection(agents, providers, { recentModels: [{ providerID: 'gone', modelID: 'x' }, { providerID: 'p', modelID: 'mine' }] })).toEqual({ model: { providerID: 'p', id: 'mine' } });
+    expect(native.defaultDraftSelection(agents, providers, {}, { defaultAgent: 'plan' }, { providerID: 'p', id: 'mine' })).toEqual({ agent: 'plan', model: { providerID: 'p', id: 'mine' } });
+    expect(native.defaultDraftSelection(agents, providers, { recentModels: [{ providerID: 'gone', modelID: 'x' }, { providerID: 'p', modelID: 'mine' }] })).toEqual({ model: { providerID: 'beam', id: 'beam-free' } });
     expect(native.defaultDraftSelection(agents, providers, {})).toEqual({ model: { providerID: 'beam', id: 'beam-free' } });
     expect(native.defaultDraftSelection(agents, [providers[0]], {})).toEqual({ model: { providerID: 'beam', id: 'beam-free' } });
   });

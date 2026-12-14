@@ -1,7 +1,6 @@
 import { effect, host, Picker, platform, Scroll, signal, Text, View } from 'nsh';
 import { colorScheme } from './appearance-colors';
 import { Button } from 'nsh/base';
-import { parseModelIdentifier } from './shared/lib/modelIdentifier';
 import { nativeAppearance } from './appearance';
 import {
   desktopGlassActiveFill,
@@ -18,10 +17,8 @@ import { id as randomId, nameOf, projectsFrom, record, text, type Row } from './
 import { invalidateProjectIcon, NativeProjectIcon } from './projects-icon';
 import { app } from './state';
 import type { SettingsCallbacks, SettingsRoute } from './settings';
-import type { ModelRef } from './chat-models-helpers';
-import { ModelPicker } from './model-picker';
 import { confirmDiscardChanges, createSettingsHeader, createStore, createTimeout, SettingsActionButton, SettingsConfirmButton, SettingsErrorToast, SettingsInputRow, SettingsPageActions, SettingsFeedback, SettingsGroup, SettingsRow, SettingsSheetLoading, SettingsTextInput, SettingsToggleRow, settingsCanvasStyle, settingsPageContent, settingsPageLifetime, settingsPullToRefresh, useSettingsInvalidation, type SettingsOperation } from './settings-controls';
-import { readSettingsCollection, settingsObject, settingsRows } from './settings-protocol';
+import { settingsObject, settingsRows } from './settings-protocol';
 import { projectIconLimit, projectIconMime, projectIconResult, resolveProjectAccentColor, settingsProjectColors, settingsProjectIcons, settingsProjectPatch } from './settings-projects-core';
 import { createProjectSettingsEditor, emptyProjectSettings, projectSettingsActionIcons, projectSettingsActionsValid, projectSettingsErrorKey, projectSettingsIdentityMatches, projectSettingsSetupEditable, type ProjectSettingsAction, type ProjectSettingsSection } from './project-settings';
 import { ProjectWorkspaceFields } from './settings-projects-workspace';
@@ -55,8 +52,8 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
   const isDesktop = () => platform?.desktop === true;
   const state = settingsPageLifetime();
   const [s, setS] = createStore({
-    projects: [] as Row[], draft: {} as Row, changes: {} as Row, providers: [] as Row[], modelsLoading: false, modelsReady: false,
-    modelError: '', committed: false, auxiliary: emptyProjectSettings(), confirming: false, expanded: {} as Record<string, boolean>,
+    projects: [] as Row[], draft: {} as Row, changes: {} as Row,
+    committed: false, auxiliary: emptyProjectSettings(), confirming: false, expanded: {} as Record<string, boolean>,
     iconPicker: null as string | null, identityReadback: false, git: null as boolean | null, gitError: '', workspace: null as WorkspaceDraft | null,
     iconOp: null as 'upload' | 'discover' | 'remove' | null,
     iconNotFound: false,
@@ -119,15 +116,6 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
     app.projects.set(projects.map(item => item === previous ? next : item));
   };
 
-  async function loadModels(op: SettingsOperation | null = state.operation()) {
-    if (!op?.current()) return;
-    const directory = value('path'), ok = () => op.current() && directory === value('path');
-    setS({ modelError: '', modelsLoading: true });
-    try {
-      const providers = await readSettingsCollection(op.request, 'providers', directory);
-      if (ok()) setS({ providers, modelsReady: true, modelsLoading: false });
-    } catch { if (ok()) setS({ modelError: t('native.feedback.operation'), modelsLoading: false }); }
-  }
   async function loadRepository(op: SettingsOperation | null = state.operation()) {
     if (!op?.current()) return;
     const directory = value('path'), ok = () => op.current() && directory === value('path');
@@ -140,9 +128,9 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
   }
   function loadProjectResources(selected: Row, op: SettingsOperation) {
     editor?.replaceLane(null);
-    setS({ auxiliary: emptyProjectSettings(), expanded: {}, git: null, providers: [], modelsReady: false, modelsLoading: false });
+    setS({ auxiliary: emptyProjectSettings(), expanded: {}, git: null });
     editor = createProjectSettingsEditor(op.request, op.current, { id: text(selected.id), path: text(selected.path) }, next => setS('auxiliary', next));
-    void editor.load(); void loadModels(op); void loadRepository(op);
+    void editor.load(); void loadRepository(op);
   }
   const load = (op: SettingsOperation | null = state.operation()) => !op?.current() ? Promise.resolve() : state.perform(async lane => {
     const rows = settingsRows(settingsObject(await lane.request('/api/config/settings')).projects);
@@ -169,7 +157,7 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
   void load();
   state.observeOperation(op => {
     setS({ confirming: false, iconOp: null, iconNotFound: false }); editor?.replaceLane(op);
-    if (op) { if (editor) void editor.resume(); void load(op); if (editor) { void loadModels(op); void loadRepository(op); } }
+    if (op) { if (editor) void editor.resume(); void load(op); if (editor) { void loadRepository(op); } }
   });
   const invalidateProjects = useSettingsInvalidation({ key: ['settings', 'projects', state.identityKey], enabled: () => !editing, busy: () => false, current: state.current, onRefresh: () => { void load(); } });
 
@@ -368,17 +356,12 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
   // Section failures surface as one toast; pulling down reloads every failed read instead of per-row retry buttons.
   const sectionError = () => (['actions', 'setup'] as const).find(sec => !!auxiliary().errors[sec]);
   const reloadFailedSections = () => {
-    if (s.modelError() && !state.busy()) void loadModels();
     if (s.gitError() && !busy()) void loadRepository();
     if (!auxiliary().busy) for (const sec of ['actions', 'setup'] as const) if (auxiliary().errors[sec]) void reloadSection(sec);
   };
   const sectionSave = (sec: ProjectSettingsSection) => <If when={auxiliary().ready[sec] && (editor?.dirty(sec) || auxiliary().pending === sec)}>
     <SettingsConfirmButton testID={`project-${sec}-save`} icon={auxiliary().pending === sec ? 'refresh' : 'check'} disabled={busy() || !!auxiliary().pending && auxiliary().pending !== sec || sec === 'actions' && !projectSettingsActionsValid(auxiliary().actions)} onPress={() => { void editor?.save(sec); }} label={t(auxiliary().pending === sec ? 'settings.voice.volcengine.retry' : sec === 'actions' ? 'settings.projects.actions.actions.save' : 'settings.common.actions.saveChanges')} />
   </If>;
-  const selectedModelRef = (): ModelRef => {
-    const parsed = parseModelIdentifier(value('defaultModel'));
-    return { providerID: parsed?.providerId || '', modelID: parsed?.modelId || '', ...(parsed?.variant ? { variant: parsed.variant } : {}) };
-  };
   const selectedPresetIcon = () => (hasImageIcon() ? undefined : value('icon') || null);
   const selectedAccentColor = () => value('color') || null;
   const workspacePaths = () => projectWorkspacePaths(s.draft());
@@ -421,25 +404,6 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
     <If when={editing && state.ready() && !s.workspace()}>
       <SettingsGroup>
         <SettingsInputRow testID="settings-project-label" label={t('settings.projects.page.field.projectName')} description={isDesktop() ? undefined : value('path')} placeholder={t('settings.projects.page.field.projectNamePlaceholder')} value={value('label')} disabled={disabled()} onChange={next => update('label', next)} />
-        <SettingsRow label={t('settings.gcode.defaults.field.defaultModel')} separated>
-          <ModelPicker
-            testID="settings-project-default-model"
-            value={selectedModelRef()}
-            directory={value('path')}
-            providers={s.providers()}
-            providersReady={s.modelsReady()}
-            loading={s.modelsLoading()}
-            error={s.modelError()}
-            reload={() => loadModels()}
-            current={state.current}
-            request={(...args) => { const lane = state.operation(); return lane?.current() ? lane.request(...args) : Promise.reject(new Error('Runtime changed')); }}
-            disabled={disabled()}
-            allowClear
-            emptyLabel={t('settings.projects.page.field.none')}
-            accessibilityLabel={t('settings.gcode.defaults.field.defaultModel')}
-            onChange={next => update('defaultModel', next.providerID && next.modelID ? `${next.providerID}/${next.modelID}${next.variant ? `#${next.variant}` : ''}` : null)}
-          />
-        </SettingsRow>
         <SettingsRow label={t('settings.projects.page.field.accentColor')} separated layout="stacked">
           <View class="flex-row flex-wrap items-center gap-2">
             <Button

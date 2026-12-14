@@ -6,10 +6,10 @@ import { nativeCatalogCache } from './catalog-cache';
 const STORAGE_PREFIX = 'nsh:catalog-cache:v2:';
 const MAX_DIRECTORIES = 12, MAX_SESSIONS = 64, MAX_PARTITION_BYTES = 384 * 1024, FLUSH_DELAY_MS = 150;
 const MODEL_TEXT_KEYS = ['id', 'name', 'displayName', 'label', 'status', 'release_date'] as const;
-const PREFERENCE_KEYS = ['favoriteModels', 'recentModels', 'hiddenModels', 'providerOrder', 'defaultVariant', 'defaultModel', 'defaultAgent'] as const;
+const PREFERENCE_KEYS = ['favoriteModels', 'recentModels', 'hiddenModels', 'providerOrder', 'defaultAgent'] as const;
 const DIR_FIELDS = ['providers', 'agents', 'runtimeDefaults'] as const;
 
-type PersistedDirectoryEntry = { updatedAt: number; providers?: { providers: Row[]; partial: false; complete: true }; agents?: Row[]; runtimeDefaults?: { defaultAgent?: string; defaultModel?: string } };
+type PersistedDirectoryEntry = { updatedAt: number; providers?: { providers: Row[]; partial: false; complete: true }; agents?: Row[]; runtimeDefaults?: { defaultAgent?: string } };
 type PersistedScopeBucket = { preferences?: Row; directories: Record<string, PersistedDirectoryEntry>; sessions: Record<string, { updatedAt: number; selection: Row }> };
 type PersistedPartition = { version: 1; savedAt: number; scopes: Record<string, PersistedScopeBucket> };
 type PartitionSlot = { data?: PersistedPartition; hydrated: boolean; hydrateFlight?: Promise<void>; writeLane?: Promise<void>; flushTimer?: ReturnType<typeof setTimeout> };
@@ -77,7 +77,7 @@ function parsePartition(raw: string | null): PersistedPartition | null {
     const parsed = record(JSON.parse(raw));
     if (parsed.version !== 1) return null;
     const parseDir = (val: unknown): PersistedDirectoryEntry | undefined => {
-      const e = record(val), p = record(e.providers), oc = pickText(record(e.runtimeDefaults), ['defaultAgent', 'defaultModel']);
+      const e = record(val), p = record(e.providers), oc = pickText(record(e.runtimeDefaults), ['defaultAgent']);
       const next: PersistedDirectoryEntry = {
         updatedAt: typeof e.updatedAt === 'number' ? e.updatedAt : 0,
         ...(p.complete === true && Array.isArray(p.providers) ? { providers: { providers: list(p.providers), partial: false, complete: true } } : {}),
@@ -178,7 +178,7 @@ export function hydratePersistedCatalog(connection: Pick<Connection, 'id' | 'aut
 export const persistCatalogProviders = (scope: string | undefined, dir: string, providers: readonly Row[]) => updateDirectory(scope, dir, { providers: { providers: compactPersistedProviders(providers), partial: false, complete: true } });
 export const persistCatalogAgents = (scope: string | undefined, dir: string, agents: readonly Row[]) => updateDirectory(scope, dir, { agents: [...agents] });
 export const persistCatalogPreferences = (scope: string | undefined, preferences: Row) => updateBucket(scope, b => { b.preferences = compactPersistedPreferences(preferences); });
-export const persistCatalogRuntimeDefaults = (scope: string | undefined, dir: string, runtimeDefaults: { defaultAgent?: string; defaultModel?: string }) => updateDirectory(scope, dir, { runtimeDefaults: { ...runtimeDefaults } });
+export const persistCatalogRuntimeDefaults = (scope: string | undefined, dir: string, runtimeDefaults: { defaultAgent?: string }) => updateDirectory(scope, dir, { runtimeDefaults: { ...runtimeDefaults } });
 export const persistSessionSelection = (scope: string | undefined, selectionKey: string, selection: Row) => { const c = compactPersistedSessionSelection(selection); if (hasKeys(c)) updateBucket(scope, b => { b.sessions[selectionKey] = { updatedAt: Date.now(), selection: c }; }); };
 export const flushPersistedCatalog = () => { for (const [key, slot] of slots) if (slot.flushTimer) void flushPartition(key); };
 export async function retirePersistedCatalogAuthorization(connectionID: string, authorizationID: string) {

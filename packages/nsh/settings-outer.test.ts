@@ -487,28 +487,17 @@ test('Archived sessions opens the project and preview, then retries restore by v
   ]);
 }, 45_000);
 
-test('Sessions defaults select real models, variants and visible subagents without free-form IDs', () => {
+test('Session defaults offer only eligible primary agents', () => {
   nativeTest([
     'await app.waitFor("id:settings-nav-summary-ai");',
     'await app.press("id:settings-nav-summary-ai");',
-    'await app.waitFor("id:settings-defaults-model");',
-    'await app.waitUntil(() => app.enabled("id:settings-defaults-model"));',
-    'await app.press("id:settings-defaults-model");',
-    'await app.waitFor("text:Fixture model");',
-    'await app.press("text:Fixture model");',
-    'await app.waitFor("text:Saved");',
-    'await app.waitUntil(() => app.enabled("id:settings-defaults-model"));',
-    'await app.press("id:settings-defaults-model");',
-    'await app.waitFor("id:model-provider-group-fixture >> id:model-variant-fixture-model");',
-    'await app.press("id:model-provider-group-fixture >> id:model-variant-fixture-model");',
-    'await app.waitFor("text:High");',
-    'await app.press("text:High");',
-    'await app.waitFor("text:Saved");',
     'await app.waitUntil(() => app.enabled("id:settings-defaults-agent"));',
+    'expect(app.shows("id:settings-defaults-model")).toBe(false);',
     'await app.press("id:settings-defaults-agent");',
-    'await app.waitFor("text:visible-subagent");',
+    'await app.waitFor("text:build");',
+    'expect(app.texts().includes("visible-subagent")).toBe(false);',
     'expect(app.texts().includes("hidden-agent")).toBe(false);',
-    'await app.press("text:visible-subagent");',
+    'await app.press("text:build");',
     'await app.waitFor("text:Saved");',
   ]);
 }, 45_000);

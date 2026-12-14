@@ -117,17 +117,17 @@ describe('catalog persistence and stable scope', () => {
   it('hydration never overwrites fresher in-memory catalog entries', async () => {
     const first = await import('./catalog-persistence');
     const scope = first.stableCatalogScope({ id: 'host-1', authorizationID: 'auth-1' })!;
-    first.persistCatalogPreferences(scope, { defaultModel: 'stale-model' });
+    first.persistCatalogPreferences(scope, { defaultAgent: 'stale-agent' });
     await vi.advanceTimersByTimeAsync(200);
 
     vi.resetModules();
     const { nativeCatalogCache } = await import('./catalog-cache');
     const persistence = await import('./catalog-persistence');
     const prefKey = JSON.stringify([scope, null, 'preferences']);
-    nativeCatalogCache.write(prefKey, { defaultModel: 'fresh-model' });
+    nativeCatalogCache.write(prefKey, { defaultAgent: 'fresh-agent' });
 
     await persistence.hydratePersistedCatalog({ id: 'host-1', authorizationID: 'auth-1' });
-    expect(nativeCatalogCache.peek(prefKey)).toEqual({ defaultModel: 'fresh-model' });
+    expect(nativeCatalogCache.peek(prefKey)).toEqual({ defaultAgent: 'fresh-agent' });
   });
 
   it('retirePersistedCatalogAuthorization removes persisted disk data for that authorization', async () => {

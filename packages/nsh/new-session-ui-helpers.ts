@@ -2,7 +2,7 @@ import { isPrimaryMode, resolveAgentModelSelection } from './shared/components/c
 import { BUILTIN_STARTERS, DEFAULT_GLOBAL_STARTERS, getBuiltInStarter, normalizeStarterLabel, sanitizeStarterRefs, starterKey, type DraftStarterRef } from './shared/lib/draftStarters';
 import { parseModelIdentifier } from './shared/lib/modelIdentifier';
 import { createProjectIdFromPath } from './shared/lib/projectId';
-import { modelRefs } from './chat-models-helpers';
+import { rawModelVariants } from './chat-models-helpers';
 import { list, record, text, type Row } from './model';
 import type { NativeNewSessionSelection } from './new-session';
 
@@ -74,9 +74,6 @@ export function agentDraftSelection(selection: NativeNewSessionSelection, agent:
   return { agent, ...(next.providerID && next.modelID ? { model: { providerID: next.providerID, id: next.modelID, ...(variant ? { variant } : !dropChangedVariant || !changed ? (selection.model?.variant !== undefined ? { variant: selection.model.variant } : {}) : {}) } } : {}) };
 }
 
-/** Mirrors Web `resolveDefaultAgentModelSelection` (useConfigStore). Native has no per-project
- *  "last user pick" unit, so the synced `recentModels[0]` stands in just before the last-resort
- *  "first available" model; it never overrides an explicit default. */
 /** Wire agent rows carry `id` (machine key the server expects) and `name` (display label). Like Web's
  *  `projectAgent`, make `name` the selection/send key and keep the label as `displayName`. */
 export const projectDraftAgent = (row: Row): Row => {
@@ -94,18 +91,21 @@ export const draftAgentLabel = (row: Row) => { const label = text(row.displayNam
 export const findDraftAgent = (agents: Row[], key: string | undefined): Row | undefined =>
   !key ? undefined : agents.find(r => text(r.name) === key) ?? agents.find(r => text(r.id) === key) ?? agents.find(r => text(r.displayName) === key);
 
-export function defaultDraftSelection(agents: Row[], providers: Row[], settings: Row, runtimeDefaults: { defaultAgent?: string; defaultModel?: string } = {}): NativeNewSessionSelection {
+export function defaultDraftSelection(agents: Row[], providers: Row[], settings: Row, runtimeDefaults: { defaultAgent?: string } = {}, last?: NativeNewSessionSelection['model']): NativeNewSessionSelection {
   const primary = agents.filter(selectableAgent).map(projectDraftAgent), named = (n: string) => findDraftAgent(primary, n);
   const agent = named(text(settings.defaultAgent)) ?? named(text(runtimeDefaults.defaultAgent));
-  const exists = (pID: string, mID: string) => providers.some(p => text(p.id) === pID && providerModels(p).some(m => text(m.id) === mID));
-  const parsed = parseModelIdentifier(settings.defaultModel), pinned = record(agent?.model), configured = parseModelIdentifier(runtimeDefaults.defaultModel);
-  const recent = modelRefs(settings.recentModels).find(r => exists(r.providerID, r.modelID)), firstProvider = providers.find(r => providerModels(r).length > 0), firstModel = firstProvider && providerModels(firstProvider)[0];
-  const variant = parsed?.variant ?? (text(settings.defaultVariant) || undefined);
-  const model = parsed ? { providerID: parsed.providerId, id: parsed.modelId, ...(variant ? { variant } : {}) }
-    : text(pinned.providerID) && text(pinned.modelID) && exists(text(pinned.providerID), text(pinned.modelID)) ? { providerID: text(pinned.providerID), id: text(pinned.modelID), ...(text(agent?.variant) ? { variant: text(agent?.variant) } : {}) }
-    : configured ? { providerID: configured.providerId, id: configured.modelId, ...(configured.variant ? { variant: configured.variant } : {}) }
-    : recent ? { providerID: recent.providerID, id: recent.modelID, ...(recent.variant ? { variant: recent.variant } : {}) }
-    : firstProvider && firstModel ? { providerID: text(firstProvider.id), id: text(firstModel.id) } : undefined;
+  const available = (providerID: string, id: string, variant?: string) => {
+    if (!providerID || !id) return;
+    const provider = providers.find(p => p.id === providerID);
+    const entry = provider && providerModels(provider).find(m => m.id === id);
+    if (!entry) return;
+    return { providerID, id, ...(variant && rawModelVariants(entry.variants).includes(variant) ? { variant } : {}) };
+  };
+  const pinned = record(agent?.model);
+  const first = providers.find(p => providerModels(p).length > 0);
+  const model = (last && available(last.providerID, last.id, last.variant))
+    ?? available(text(pinned.providerID), text(pinned.modelID), text(agent?.variant))
+    ?? (first ? { providerID: text(first.id), id: text(providerModels(first)[0].id) } : undefined);
   return { ...(agent ? { agent: text(agent.name) } : {}), ...(model ? { model } : {}) };
 }
 

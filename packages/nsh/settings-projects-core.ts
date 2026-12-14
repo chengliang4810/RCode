@@ -104,7 +104,7 @@ export function projectIconResult(action: 'upload' | 'discover' | 'remove', resp
 export function settingsProjectPatch(snapshot: unknown, projectID: string, changes: Row): { projects: Row[] } {
   const projects = settingsRows(settingsObject(snapshot).projects);
   if (!projects.some(project => project.id === projectID)) throw new Error('Project no longer exists');
-  const allowed = ['label', 'icon', 'color', 'iconBackground', 'defaultModel', 'iconImage'];
+  const allowed = ['label', 'icon', 'color', 'iconBackground', 'iconImage'];
   const patch = Object.fromEntries(allowed.filter(key => key in changes).map(key => [key, changes[key]]));
   if ('label' in patch) {
     if (typeof patch.label !== 'string' || !patch.label.trim()) throw new Error('Invalid project label');
@@ -116,12 +116,9 @@ export function settingsProjectPatch(snapshot: unknown, projectID: string, chang
     if (typeof patch.iconBackground !== 'string' || !/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(patch.iconBackground.trim())) throw new Error('Invalid project icon background');
     patch.iconBackground = patch.iconBackground.trim().toLowerCase();
   }
-  if ('defaultModel' in patch && patch.defaultModel !== null && (typeof patch.defaultModel !== 'string' || !/^[^/\s]+\/\S+$/.test(patch.defaultModel))) throw new Error('Invalid project model');
   if ('iconImage' in patch && patch.iconImage !== null) throw new Error('Invalid project icon image');
   return { projects: projects.map(project => {
     if (project.id !== projectID) return project;
-    const next = { ...project, ...patch };
-    if (patch.defaultModel === null) delete next.defaultModel;
-    return next;
+    return { ...project, ...patch };
   }) };
 }

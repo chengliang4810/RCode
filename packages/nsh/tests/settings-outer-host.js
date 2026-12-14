@@ -29,7 +29,7 @@ export function createHost({ nativePicker = false } = {}) {
     notificationTemplates: { completion: 'Preserved Web template' },
     hiddenModels: [{ providerID: 'unrelated', modelID: 'preserved' }],
     summaryModelMode: 'disabled', summaryProviderID: 'fixture', summaryModelID: 'old-model', summaryCommitPrompt: 'Preserved prompt',
-    fontSize: 100, defaultModel: '', defaultVariant: 'old-variant', defaultAgent: '',
+    fontSize: 100, defaultAgent: '',
   };
   let content = 'Original rules\n';
   return { call(name, input) {
@@ -136,15 +136,8 @@ export function createHost({ nativePicker = false } = {}) {
         // A transport status alone is not an atomic rejection receipt.
         if (body.fontSize === 125) return { status: 409, body: { error: 'Fixture preference conflict after persistence' } };
         failPreferenceConfirmation = true;
-      } else if (method === 'PUT' && 'defaultModel' in body) {
-        const variant = nativePicker && settings.defaultModel === 'fixture/model' ? 'high' : '';
-        if (body.defaultModel !== 'fixture/model' || body.defaultVariant !== variant || Object.keys(body).length !== 2) throw new Error('Default model and variant must be saved atomically');
-        settings = { ...settings, ...body };
-      } else if (!nativePicker && method === 'PUT' && 'defaultVariant' in body) {
-        if (body.defaultVariant !== 'high' || Object.keys(body).length !== 1) throw new Error('Variant selection was not catalog-authoritative');
-        settings = { ...settings, ...body };
       } else if (method === 'PUT' && 'defaultAgent' in body) {
-        if ((nativePicker && settings.defaultVariant !== 'high') || body.defaultAgent !== 'visible-subagent' || Object.keys(body).length !== 1) throw new Error('Agent selection lost its visibility contract');
+        if (body.defaultAgent !== 'build' || Object.keys(body).length !== 1) throw new Error('Agent selection lost its visibility contract');
         settings = { ...settings, ...body };
       } else if (method === 'PUT') {
         behaviorAttempts++;

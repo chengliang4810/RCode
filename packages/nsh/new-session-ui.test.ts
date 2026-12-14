@@ -395,11 +395,11 @@ describe('production favorite closures (no native engine)', () => {
     expect(fixture.api.error()).toBeFalsy();
     expect(fixture.request.mock.calls.some(([, method]) => method === 'PUT')).toBe(false);
   });
-  it('uses the default variant for provider rows, remembered only for recent/favorite clicks, and live for current display', async () => {
+  it('ignores obsolete default variants for provider rows, remembered only for recent/favorite clicks, and live for current display', async () => {
     const fixture = models(); await flush();
     fixture.preferences.set({ defaultVariant: 'low', recentModels: [{ providerID: 'p', modelID: 'other', variant: 'high' }] });
     const entry = { providerID: 'p', modelID: 'other', provider: {}, model: { variants: { low: {}, high: {} } } };
-    expect(fixture.api.resolveVariant(entry)).toBe('low');
+    expect(fixture.api.resolveVariant(entry)).toBeUndefined();
     expect(fixture.api.resolveVariant(entry, true)).toBe('high');
     expect(fixture.api.displayVariant({ ...entry, modelID: 'current', variant: 'low' }, true)).toBe('high');
   });

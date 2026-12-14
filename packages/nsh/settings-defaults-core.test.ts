@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { rankSettingsAgentSelectItems, rankSettingsModelSelectItems, readSettingsModels, settingsCatalogModels, settingsDefaultModelPatch, settingsDefaultVariantPatch, settingsSummaryDefaults, settingsSummaryPrompts, settingsVisibleAgents } from './settings-defaults-core';
+import { rankSettingsAgentSelectItems, rankSettingsModelSelectItems, readSettingsModels, settingsCatalogModels, settingsSummaryModelPatch, settingsSummaryDefaults, settingsSummaryPrompts, settingsVisibleAgents } from './settings-defaults-core';
 import { createSettingsTransaction } from './settings-protocol';
 
 const providers = [{ id: 'p', models: { 'model/with/slash': { name: 'Real model', variants: { high: {}, low: {} } }, hidden: { hidden: true }, other: {} } }];
@@ -8,21 +8,13 @@ const models = settingsCatalogModels(providers, { hiddenModels: [{ providerID: '
 describe('Settings defaults authoritative choices', () => {
   it('normalizes keyed catalog IDs without losing slash-containing model IDs, hidden filters or variants', () => {
     expect(models.map(item => item.modelID)).toEqual(['model/with/slash']);
-    expect(settingsDefaultModelPatch('p/model/with/slash', models)).toEqual({ defaultModel: 'p/model/with/slash', defaultVariant: '' });
-    expect(settingsDefaultModelPatch('p/model/with/slash', models, false, 'high')).toEqual({ defaultModel: 'p/model/with/slash', defaultVariant: 'high' });
-    expect(() => settingsDefaultModelPatch('p/model/with/slash', models, false, 'unknown')).toThrow();
-    expect(settingsDefaultVariantPatch('p/model/with/slash', 'high', models)).toEqual({ defaultVariant: 'high' });
-    expect(() => settingsDefaultVariantPatch('p/model/with/slash', 'unknown', models)).toThrow();
   });
-  it('clears default variant atomically on model reset and rejects free-form or hidden selections', () => {
-    expect(settingsDefaultModelPatch('', models)).toEqual({ defaultModel: '', defaultVariant: '' });
-    for (const value of ['p/hidden', 'p/other', 'invented/model']) expect(() => settingsDefaultModelPatch(value, models)).toThrow();
-    expect(settingsDefaultVariantPatch('', '', models)).toEqual({ defaultVariant: '' });
-    expect(() => settingsDefaultVariantPatch('', 'high', models)).toThrow();
+  it('rejects free-form or hidden selections', () => {
+    for (const value of ['p/hidden', 'p/other', 'invented/model']) expect(() => settingsSummaryModelPatch(value, models)).toThrow();
   });
   it('Summary selection always writes provider mode and a complete pair, without touching prompts', () => {
-    expect(settingsDefaultModelPatch('p/model/with/slash', models, true)).toEqual({ summaryModelMode: 'provider', summaryProviderID: 'p', summaryModelID: 'model/with/slash' });
-    expect(settingsDefaultModelPatch('', models, true)).toEqual({ summaryModelMode: 'provider', summaryProviderID: '', summaryModelID: '' });
+    expect(settingsSummaryModelPatch('p/model/with/slash', models)).toEqual({ summaryModelMode: 'provider', summaryProviderID: 'p', summaryModelID: 'model/with/slash' });
+    expect(settingsSummaryModelPatch('', models)).toEqual({ summaryModelMode: 'provider', summaryProviderID: '', summaryModelID: '' });
   });
   it('keeps eligible custom defaults, excluding disabled and hidden roles and subagents', () => {
     const rows = [{ name: 'build' }, { name: 'visible-subagent', mode: 'subagent' }, { name: 'disabled', disabled: true }, { name: 'internal', hidden: true }, { name: 'nested', options: { hidden: true } }];

@@ -719,7 +719,7 @@ describe('native chat authority and lifecycle', () => {
   it.each(['confirmed', 'rejected', 'queued'] as const)('handles a send straight after selecting a model (%s)', async outcome => {
     const state = await import('./state'); await state.loadConnections();
     const modelWrite = deferred<boolean>(), normal = handle;
-    const chat = state.createChat(target, { followUpBehavior: () => 'queue', pendingModelWrite: () => modelWrite.promise });
+    const chat = state.createChat(target, { followUpBehavior: () => 'queue', pendingModelWrite: () => modelWrite.promise, sessionSelection: () => ({ model: { providerID: 'test', id: 'sent', variant: 'high' } }) });
     await chat.draftReady; await flush();
     if (outcome === 'queued') chat.busy.set(true);
     handle = (path, method, body) => path.includes('/prompt?') ? { id: (body as Record<string, unknown>).id, sessionID: 's', type: 'user' } : normal(path, method, body);
@@ -735,9 +735,13 @@ describe('native chat authority and lifecycle', () => {
       expect(onPromptPreview).not.toHaveBeenCalled();
       expect(prompts()).toHaveLength(0);
     }
+    if (outcome !== 'queued') expect(harness.storage.has('nsh:last-used-model')).toBe(false);
     modelWrite.resolve(outcome === 'confirmed');
     expect(await sending).toBe(outcome !== 'rejected');
     expect(prompts()).toHaveLength(outcome === 'rejected' ? 0 : 1);
+    await flush();
+    if (outcome === 'rejected') expect(harness.storage.has('nsh:last-used-model')).toBe(false);
+    else expect(JSON.parse(harness.storage.get('nsh:last-used-model')!)).toMatchObject({ providerID: 'test', id: 'sent', variant: 'high' });
     if (outcome !== 'queued') expect(onPromptPreview).toHaveBeenCalledTimes(outcome === 'confirmed' ? 1 : 0);
     if (outcome === 'rejected') {
       expect(chat.draft()).toBe('Use the selected model');

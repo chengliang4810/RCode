@@ -90,8 +90,6 @@ export const settingsSearchItems: readonly SettingsSearchItem[] = [
     ['instances', 'instances.add', 'mobile.instances.addTitle', 'add pairing QR link 配对 扫码 链接'],
 
     // AI & Models
-    ['summary-ai', 'sessions.default-model', 'settings.gcode.defaults.field.defaultModel', 'default model 模型 provider 默认'],
-    ['summary-ai', 'sessions.default-thinking', 'settings.gcode.defaults.field.defaultThinking', 'thinking reasoning variant 推理 思考'],
     ['summary-ai', 'sessions.default-agent', 'settings.gcode.defaults.field.defaultAgent', 'default agent 默认 智能体'],
     ['summary-ai', 'summary-ai.configuration', 'settings.gcode.defaults.summary.providerModel', 'summary model provider 摘要 模型', 'settings.gcode.defaults.summary.description'],
     ['summary-ai', 'summary-ai.test-connection', 'settings.gcode.defaults.summary.testConnection', 'test connection 连接 测试'],

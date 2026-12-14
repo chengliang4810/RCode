@@ -177,6 +177,9 @@ export function openNativeNewSession(options: DraftLocation & { sessionMetadata?
       const [saved] = await Promise.all([enqueue(async () => receiptFrom(await draftStorage.getItem(key), directory)), draftReady]);
       hydrated = true;
       restoredReceipt = saved.phase !== 'draft';
+      if (saved.phase === 'draft' && !saved.createRejected && !durable.pendingSend() && !durable.draft() && !durable.attachments().length) {
+        delete saved.selection.model;
+      }
       setState('receipt', saved);
       if (saved.phase === 'creating' || (saved.phase === 'draft' && saved.createRejected)) await abandonCreate(saved);
       setState({ status: 'ready', error: '' });
@@ -317,7 +320,7 @@ export function openNativeNewSession(options: DraftLocation & { sessionMetadata?
           const destination = openDraft(hostID, value.target, draftOptions);
           try {
             await destination.ready; assertCurrent(captured);
-            const references = relocate(submission.references, destination.scope), transferred: Submission = { ...submission, ...(value.selection.agent ? { agent: value.selection.agent } : {}), files: submission.files.map(f => ({ ...f })), references }, pending = destination.pendingSend();
+            const references = relocate(submission.references, destination.scope), transferred: Submission = { ...submission, ...(value.selection.model ? { sendModel: value.selection.model } : {}), ...(value.selection.agent ? { agent: value.selection.agent } : {}), files: submission.files.map(f => ({ ...f })), references }, pending = destination.pendingSend();
             // Resume a crash/write failure between destination flush and the
             // installed receipt without overwriting an unrelated destination.
             const staged = pending?.id === value.inputID && pending.text === transferred.text && pending.delivery === transferred.delivery && pending.agent === transferred.agent && pending.inputMode === transferred.inputMode && pending.command?.name === transferred.command?.name && pending.command?.text === transferred.command?.text && pending.files.length === transferred.files.length && pending.files.every((f, i) => sameAttachment(f, transferred.files[i])) && refSignature(pending.references) === refSignature(references) && !destination.queueEdit();
@@ -361,7 +364,7 @@ export function openNativeNewSession(options: DraftLocation & { sessionMetadata?
       durable.attachments.set(durable.attachments().filter(file => !captured.files.some(sent => sameAttachment(file, sent))));
     }
     durable.pendingSend.set(null); await durable.flush(); assertCurrent(cap);
-    await resetToDraft(value, cap);
+    await resetToDraft({ ...value, selection: { agent: value.selection.agent } }, cap);
   }
   /** Explicit page-level recovery for an `installed` receipt whose handoff never reached `complete`
    *  (app killed, Chat never confirmed). Resets to draft keeping the selection and returns the

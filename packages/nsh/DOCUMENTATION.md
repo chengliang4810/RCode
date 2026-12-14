@@ -144,7 +144,7 @@ Windows 隐藏标题栏时，NSH Win32 宿主统一绘制并处理最小化、�
 | `composer-command-router.ts` / `chat-composer-commands.ts` | Chat/新会话共用的本地命令 identity、上下文准入、候选与提交分流和正文 CAS；Chat 只装配既有历史、compact、导航、模型、BTW 与 Timeline owner，不拥有传输或主发送 flight |
 | `composer-send.tsx` | 手机端单一发送/停止触区、语义反色圆盘与提交中反馈 |
 | `voice-activity-icon.tsx` | 会话听写的原生图标，沿用 WebView 的固定语音绿、双层呼吸光晕和减少动态效果设置 |
-| `chat-composer-selection.tsx` / `chat-models*.ts*` / `model-picker.tsx` | 独立 Agent/模型按钮、左侧服务商 Logo 轨道、最近/收藏、模糊搜索、variant 与权威选择；桌面端在悬停或键盘高亮模型行 450ms 后通过右侧 `<Overlay>` 浮层展示供应商、能力图标、输入/输出成本与可点击复制的 `providerID/modelID`，点击模型行思考强度按钮直接在旁侧弹出 `<Overlay>` 子菜单（`DesktopModelVariantOverlay`）选择思考档位而非进入二级页面；`model-picker.tsx` 封装可复用的受控 `ModelPicker`（基于 `ChatModels` `controlled` 模式），PC 端统一为会话同款液态玻璃下拉 Popover、移动端统一为会话同款系统半浮层 `NativeSheet`，同一平台内会话、默认模型、智能摘要、项目、助理、定时任务、Agent 与 Command 的模型选择保持一致交互 |
+| `chat-composer-selection.tsx` / `chat-models*.ts*` / `model-picker.tsx` | 独立 Agent/模型按钮、左侧服务商 Logo 轨道、最近/收藏、模糊搜索、variant 与权威选择；桌面端在悬停或键盘高亮模型行 450ms 后通过右侧 `<Overlay>` 浮层展示供应商、能力图标、输入/输出成本与可点击复制的 `providerID/modelID`，点击模型行思考强度按钮直接在旁侧弹出 `<Overlay>` 子菜单（`DesktopModelVariantOverlay`）选择思考档位而非进入二级页面；`model-picker.tsx` 封装可复用的受控 `ModelPicker`（基于 `ChatModels` `controlled` 模式），PC 端统一为会话同款液态玻璃下拉 Popover、移动端统一为会话同款系统半浮层 `NativeSheet`，同一平台内会话、智能摘要、助理、定时任务、Agent 与 Command 的模型选择保持一致交互 |
 | `model-picker-presentation.tsx` / `provider-logo.tsx` / `model-variant-memory.ts` | Chat/新会话共用的 variant 选项与二级页、非 iOS 高度手势 fallback、Provider 原始 artwork、设备内按 Host/目录/会话/Agent/model 隔离的 variant 偏好 |
 | `native-sheet.tsx` / `sheet-presentation.ts` / `ios/SheetPresentation.swift` | iOS 系统 pageSheet、detents、关闭保护与真实 completion；非 iOS 使用 NSH Sheet |
 | `native-action-menu.tsx` | 跨平台操作菜单原语：移动端统一为 `NativeSheet` 半浮层（禁止 `AlertDialog` `actionSheet`），PC 桌面端统一为 Liquid Glass `<Menu>` 下拉按钮；由 `native-action-menu.test.ts` 静态守护 |
@@ -697,3 +697,7 @@ NSH headless 已测 402×874 的 Logo／状态位置、恢复返回欢迎页、�
 选项弹层的 headless 验证覆盖 402×874 贴边、短视口安全区与滚动、横屏居中、手柄吸附、短拖回弹、正文下拖、输入拖动隔离、忙态、外点和退役；跟踪确认选项退出完成后才启动历史入场，并记录无障碍聚焦命令。VM 测试验证键盘 inset 接线，以及空间缩小时只滚入仍聚焦的输入。简中字体折行、软键盘实际避让／收起和 VoiceOver 焦点仍以同设备 UIKit 复拍为准。
 
 同设备 UIKit 已确认贴边、折行和软键盘基本对齐。`serve-sim /ax` 转发系统 AX 的 label/identifier，且在缺少 identifier 时用树路径填 `id`；NSH 将 Input 的 TSX label/testID 写在外容器，聚焦后 AX 暴露的内层 `UITextField` 因此可能缺两项。iOS 链接输入用已有 metadata owner 给实际 `UITextField` 设置同一国际化名称及每次挂载唯一的编辑器 identifier；原 Input testID 保持用于 NSH 容器。Headless 覆盖深浅色布局及标题聚焦 → 关闭时输入失焦 → 退场完成还焦到入口；修复后 UIKit AX 导出和 VoiceOver 实际播报待同设备复测。
+
+### 新会话模型与思考强度
+
+桌面与移动端各自在应用本地保存一份最近成功发送的模型、服务商和思考强度，所有项目共用。首条消息随待发送草稿传递模型，后续发送读取会话选择。仅在确认接收后更新记录，以发送顺序避免迟到的回执覆盖新选择。切换选项、收藏、最近列表和创建空会话均不更新记录。新会话只采用当前目录可用的模型，失效的思考档位使用模型自身默认值。无匹配记录时使用默认智能体绑定的可用模型或目录首个模型。已编辑的草稿保留自己的选择。

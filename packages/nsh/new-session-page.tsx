@@ -1,3 +1,4 @@
+import { lastUsedModel } from './last-used-model';
 import { projectFileVersion } from './project-file-version';
 import { mobilePressClass } from './mobile-press-motion';
 import { batch, cleanup, computed, effect, Keyboard, keyboardFrame, lifecycle, Overlay, platform, safeArea, signal, Scroll, Text, token, untracked, View, windowSize, type InputRef, type ViewRef } from 'nsh';
@@ -316,12 +317,13 @@ function NativeNewSessionSelection(props: { owner: Ownership['owner']; catalog: 
   let wasActive = false;
   const primaryAgents = computed(() => catalog.agents().map(agent => ({ name: text(agent.name), mode: agent.mode === 'primary' ? 'primary' as const : agent.mode === 'all' ? 'all' as const : undefined })));
   async function applyDefaults() {
+    const last = await lastUsedModel();
     const selection = props.owner.selection();
     // Selections saved before agent projection hold the display label ("Plan"); the server needs the id.
     const stored = selection.agent ? findDraftAgent(catalog.agents(), selection.agent) : undefined, canonical = stored && text(stored.name) !== selection.agent ? text(stored.name) : undefined;
     const legacyDefault = selection.agent === 'build' && catalog.agentsReady() && !stored;
     if (!current() || (selection.agent && selection.model && !canonical && !legacyDefault) || props.owner.phase() !== 'draft' || props.owner.submitting() || (!catalog.agents().length && !catalog.providers().length)) return;
-    const defaults = defaultDraftSelection(catalog.agents(), catalog.providers(), catalog.preferences(), catalog.runtimeDefaults());
+    const defaults = defaultDraftSelection(catalog.agents(), catalog.providers(), catalog.preferences(), catalog.runtimeDefaults(), last);
     // Fill only what is missing; a remembered/explicit pick always wins.
     const agent = canonical ?? (legacyDefault ? undefined : selection.agent) ?? defaults.agent, model = selection.model ?? defaults.model;
     if (!agent && !model && !legacyDefault) return;
@@ -333,7 +335,7 @@ function NativeNewSessionSelection(props: { owner: Ownership['owner']; catalog: 
     if (!current()) return;
     catalog.syncFromCache?.();
     const s = props.owner.selection();
-    if (!s.agent || !s.model || (s.agent === 'build' && catalog.agentsReady() && !findDraftAgent(catalog.agents(), s.agent))) { if (force || (!catalog.runtimeDefaults().defaultAgent && !catalog.runtimeDefaults().defaultModel)) await catalog.loadRuntimeDefaults(); if (current()) await applyDefaults(); }
+    if (!s.agent || !s.model || (s.agent === 'build' && catalog.agentsReady() && !findDraftAgent(catalog.agents(), s.agent))) { if (force || !catalog.runtimeDefaults().defaultAgent) await catalog.loadRuntimeDefaults(); if (current()) await applyDefaults(); }
   }
   async function cycle() {
     if (!current() || state.pending()) return;

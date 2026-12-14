@@ -267,11 +267,14 @@ describe('native new-session durable draft and handoff', () => {
     const draft = await open(); await draft.ready; draft.setDraftText('hello');
     await draft.select({ agent: 'build', model: { providerID: 'p', id: 'm', variant: 'high' } });
     const token = (await draft.submit())!;
+    expect(harness.storage.has('nsh:last-used-model')).toBe(false);
     expect(token.target.id).toBe(creates()[0]?.body.id);
     expect(requests().map(input => `${input.method} ${input.path.split('?')[0]}`)).toEqual(['POST /api/session']);
     const state = await import('./state'), chat = state.createChat(token.target, { createdRootSession: true, disableInitialContextFill: true }); await chat.draftReady; await flush();
     const before = requests().length;
     const { sendNewSessionHandoff } = await import('./new-session'); expect(await sendNewSessionHandoff(chat, token)).toBe(true);
+    await flush();
+    expect(JSON.parse(harness.storage.get('nsh:last-used-model')!)).toMatchObject({ providerID: 'p', id: 'm', variant: 'high' });
     const firstSend = requests().slice(before).map(input => `${input.method} ${input.path.split('?')[0].replace(token.target.id, ':id').replace(token.inputID, ':input')}`);
     const dispatched = firstSend.indexOf('POST /api/session/:id/prompt');
     expect(dispatched).toBeGreaterThanOrEqual(0);

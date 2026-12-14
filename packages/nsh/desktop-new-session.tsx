@@ -1,3 +1,4 @@
+import { lastUsedModel } from './last-used-model';
 import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
 import { shake } from 'radashi';
 import { batch, cleanup, computed, createMotion, effect, keymap, reduceMotion, Scroll, signal, Text, untracked, View, windowSize, type InputRef, type PasteEvent, type ViewRef } from 'nsh';
@@ -774,7 +775,8 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
   let lastHydratedDir = '';
   let lastHydratedBranchScope = '';
   const activeSelectionCatalog = signal<ReturnType<typeof createNewSessionCatalog> | null>(null);
-  const settingsProjects = signal<Row[]>([]);
+  const initialModel = signal<NativeNewSessionSelection['model'] | null>(null);
+  void lastUsedModel().then(model => initialModel.set(model));
 
   function showActionToast(
     title: string,
@@ -1326,7 +1328,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
   // + `nativeCatalogCache` + default selection cascade as NSH mobile (`new-session-page.tsx`),
   // decoupled from starter commands/skills and keyed on stable primitives so unrelated
   // `app.projects()`/`app.sessions()` refreshes never cancel in-flight selection hydration.
-  let lastSettingsScope = '';
   effect(() => {
     const dir = directory();
     const scopeKey = hostScope();
@@ -1340,10 +1341,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
         prevCatalog.dispose();
         activeSelectionCatalog.set(null);
       }
-      if (scopeKey !== lastSettingsScope) {
-        lastSettingsScope = scopeKey;
-        settingsProjects.set([]);
-      }
       if (!scopeKey || !currentLane?.current()) return;
 
       const isCurrent = () => alive() && serial === hydrateSerial && currentLane.current();
@@ -1352,16 +1349,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
         if (isCurrent() && (!method || method === 'GET') && path === '/api/config/settings') {
           const raw = record(result);
           setCatalog('starterRefs', globalStarterRefs(raw));
-          if (Array.isArray(raw.projects)) {
-            settingsProjects.set(
-              list(raw.projects).map(entry => ({
-                ...(text(entry.id) ? { id: text(entry.id) } : {}),
-                ...(text(entry.path) ? { path: text(entry.path) } : {}),
-                ...(Array.isArray(entry.paths) ? { paths: entry.paths } : {}),
-                ...(entry.defaultModel !== undefined ? { defaultModel: entry.defaultModel } : {}),
-              })),
-            );
-          }
         }
         return result;
       };
@@ -1417,14 +1404,14 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     const rawAgents = selCat.agents(), agentsReady = selCat.agentsReady();
     const prefs = selCat.preferences();
     const runtimeDefaults = selCat.runtimeDefaults();
-    const projRows = settingsProjects();
+    const last = initialModel();
+    if (last === null) return;
     const dir = directory();
     const projectId = selectedProject()?.id ?? '';
     const scopeKey = hostScope();
 
     untracked(() => {
       void projectId;
-      const project = selectedProject();
       const effectiveProviders =
         rawProviders.length > 0
           ? rawProviders
@@ -1448,14 +1435,11 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
       }
       if (Object.keys(catalogPatch).length > 0) setCatalog(catalogPatch);
 
-      const mergedSettings: Row =
-        projRows.length > 0 ? { ...prefs, projects: projRows } : prefs;
       const resolved = resolveNewSessionDefaultSelection({
-        project,
-        directory: dir,
+        last,
         agents: rawAgents,
         providers: effectiveProviders,
-        settings: mergedSettings,
+        settings: prefs,
         runtimeDefaults,
       });
 
@@ -2402,6 +2386,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
           if (!isStillCurrent()) return;
           const submission: Submission = {
             ...(sel.agent ? { agent: sel.agent } : {}),
+            ...(sel.model ? { sendModel: sel.model } : {}),
             id: messageID,
             text: sourceText,
             files: pendingFiles.map(f => ({ ...f })),

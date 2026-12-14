@@ -4,23 +4,23 @@ import { projectsFrom } from './model';
 import { settingsMutation, settingsSkillReadOnly, settingsProviderModelsPatch } from './settings-protocol';
 
 describe('native project settings mutation', () => {
-  const selected = { id: 'a', path: '/fixture/a', label: 'Old', iconImage: { updatedAt: 1 }, defaultModel: 'p/m', extension: { enabled: true } };
+  const selected = { id: 'a', path: '/fixture/a', label: 'Old', iconImage: { updatedAt: 1 }, extension: { enabled: true } };
   const unrelated = { id: 'b', path: '/fixture/b', label: 'Other', order: 7 };
   const snapshot = { projects: [selected, unrelated], activeProjectId: 'b', privateHostSetting: true };
   it('patches allowed fields into the fresh collection without serializing unrelated settings', () => {
-    const result = settingsProjectPatch(snapshot, 'a', { label: ' New ', icon: 'code', color: 'keyword', iconBackground: ' #ABC ', defaultModel: 'p/m', activeProjectId: 'a', path: '/wrong', extension: null });
+    const result = settingsProjectPatch(snapshot, 'a', { label: ' New ', icon: 'code', color: 'keyword', iconBackground: ' #ABC ', activeProjectId: 'a', path: '/wrong', extension: null });
     expect(Object.keys(result)).toEqual(['projects']);
     expect(result.projects[0]).toEqual({ ...selected, label: 'New', icon: 'code', color: 'keyword', iconBackground: '#abc' });
     expect(result.projects[1]).toBe(unrelated);
     expect(snapshot.projects[0]).toBe(selected);
   });
-  it('clears an inherited default without dropping custom image metadata', () => {
-    const result = settingsProjectPatch(snapshot, 'a', { defaultModel: null, icon: null, color: null, iconBackground: null });
+  it('clears visual overrides without dropping custom image metadata', () => {
+    const result = settingsProjectPatch(snapshot, 'a', { icon: null, color: null, iconBackground: null });
     expect(result.projects[0]).toEqual({ id: 'a', path: '/fixture/a', label: 'Old', iconImage: { updatedAt: 1 }, extension: { enabled: true }, icon: null, color: null, iconBackground: null });
   });
   it('clears custom image metadata only when iconImage: null is explicitly requested', () => {
     const result = settingsProjectPatch(snapshot, 'a', { icon: 'rocket', iconImage: null });
-    expect(result.projects[0]).toEqual({ id: 'a', path: '/fixture/a', label: 'Old', defaultModel: 'p/m', extension: { enabled: true }, icon: 'rocket', iconImage: null });
+    expect(result.projects[0]).toEqual({ id: 'a', path: '/fixture/a', label: 'Old', extension: { enabled: true }, icon: 'rocket', iconImage: null });
     expect(() => settingsProjectPatch(snapshot, 'a', { iconImage: { updatedAt: 2 } })).toThrow('Invalid project icon image');
   });
   it('resolves project accent colors from active theme colors and readable fallbacks', () => {
@@ -90,7 +90,7 @@ describe('native project settings mutation', () => {
     expect(() => settingsProjectPatch({ projects: [] }, 'a', { label: 'New' })).toThrow('no longer exists');
     expect(() => settingsProjectPatch({}, 'a', { label: 'New' })).toThrow('Invalid settings collection');
   });
-  it.each([{ label: ' ' }, { icon: 'unknown' }, { color: '#ffffff' }, { iconBackground: 'red' }, { defaultModel: 'model-only' }])('rejects invalid metadata without mutating the snapshot: %j', changes => {
+  it.each([{ label: ' ' }, { icon: 'unknown' }, { color: '#ffffff' }, { iconBackground: 'red' }])('rejects invalid metadata without mutating the snapshot: %j', changes => {
     expect(() => settingsProjectPatch(snapshot, 'a', changes)).toThrow();
     expect(snapshot.projects).toEqual([selected, unrelated]);
   });

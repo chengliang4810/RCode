@@ -89,11 +89,9 @@ describe('Actual Settings outer fixture catalog wire (pure injected transport)',
     expect(models[0].model.variants).toEqual({ high: {} });
     expect(paths).toContain('/api/config/catalog/providers?directory=%2Ffixture%2Fproject');
     const agents = settingsVisibleAgents(await send('/api/agent?location%5Bdirectory%5D=%2Ffixture%2Fproject'));
-    expect(agents.map(agent => agent.name)).toEqual(['build', 'visible-subagent']);
-    await send('/api/config/settings', 'PUT', { defaultModel: 'fixture/model', defaultVariant: '' });
-    await send('/api/config/settings', 'PUT', { defaultVariant: 'high' });
-    await send('/api/config/settings', 'PUT', { defaultAgent: 'visible-subagent' });
-    expect(await send('/api/config/settings')).toMatchObject({ defaultModel: 'fixture/model', defaultVariant: 'high', defaultAgent: 'visible-subagent' });
+    expect(agents.map(agent => agent.name)).toEqual(['build']);
+    await send('/api/config/settings', 'PUT', { defaultAgent: 'build' });
+    expect(await send('/api/config/settings')).toMatchObject({ defaultAgent: 'build' });
   });
   it('rejects reads before issuing a snapshot and rejects wrong captured scope for reads and writes', async () => {
     const unopened = createHost();

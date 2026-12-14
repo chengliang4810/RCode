@@ -562,7 +562,7 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
   });
   const preferenceIndex = computed(() => createPickerPreferenceIndex(preferences()));
   const favorite = (e: ModelRef) => isFavoriteModel(e, preferenceIndex());
-  const resolveVariant = (e: PickerModel, clickRemembered = false) => resolvedVariant(e, selectedModel(), preferences(), clickRemembered, draft ? text(preferences().defaultVariant) : rememberedModelVariant(memory(), text(selection().agent), e), preferenceIndex());
+  const resolveVariant = (e: PickerModel, clickRemembered = false) => resolvedVariant(e, selectedModel(), preferences(), clickRemembered, draft ? undefined : rememberedModelVariant(memory(), text(selection().agent), e), preferenceIndex());
   const displayVariant = (e: PickerModel, showProvider = false) => resolveVariant(e, showProvider && !sameModel(e, selectedModel()));
   const busyOrLocked = () => pending() || loading() || !selectionReady();
   const mobileSessionRole = () => !desktop && tab === 'agent' && target?.kind === 'session' && selectionReady()

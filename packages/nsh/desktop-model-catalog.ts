@@ -1,10 +1,10 @@
 import { shake } from 'radashi';
 import { getModelDisplayName } from './shared/lib/modelDisplay';
-import { normalizeModelIdentifier, parseModelIdentifier } from './shared/lib/modelIdentifier';
+import { parseModelIdentifier } from './shared/lib/modelIdentifier';
 import { orderModelVariants } from './shared/lib/modelVariantOrder';
-import { list, record, text, unwrap, type Project, type Row } from './model';
+import { list, record, text, unwrap, type Row } from './model';
 import type { NativeNewSessionSelection } from './new-session';
-import { defaultDraftSelection, projectDraftAgent } from './new-session-ui-helpers';
+import { defaultDraftSelection } from './new-session-ui-helpers';
 
 export type DesktopCatalogModel = {
   providerID: string;
@@ -16,7 +16,6 @@ export type DesktopCatalogModel = {
 
 export type DesktopRuntimeDefaults = {
   defaultAgent?: string;
-  defaultModel?: string;
 };
 
 type DesktopCatalogCacheEntry = {
@@ -78,23 +77,6 @@ export function extractProviderRows(raw: unknown): Row[] {
   const innerObj = record(inner);
   if (Array.isArray(innerObj.providers)) return list(innerObj.providers);
   return [];
-}
-
-/** Parse `/api/config` responses (either a document array or a plain config object). */
-export function parseRuntimeConfig(raw: unknown): DesktopRuntimeDefaults {
-  const unwrapped = unwrap(raw);
-  const merged: Row = Array.isArray(unwrapped)
-    ? Object.assign(
-        {},
-        ...list(unwrapped).map(entry => (entry.type === 'document' ? record(entry.info) : {})),
-      )
-    : record(unwrapped);
-  const defaultAgent = text(merged.default_agent).trim();
-  const defaultModel = text(merged.model).trim();
-  return shake({
-    defaultAgent: defaultAgent || undefined,
-    defaultModel: defaultModel || undefined,
-  });
 }
 
 /**
@@ -201,50 +183,6 @@ export function resolveModelDisplayName(
   return getModelDisplayName(match, fallbackId, { maxLength: 40 });
 }
 
-function readDefaultModelString(value: unknown): string | undefined {
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    return trimmed || undefined;
-  }
-  return normalizeModelIdentifier(value);
-}
-
-/**
- * Resolve a project's configured `defaultModel` by matching `settings.projects`
- * on project `id` or normalized `path`, falling back to `project.defaultModel`.
- */
-export function resolveProjectDefaultModel(
-  project: Project | null,
-  directory: string | undefined,
-  settings: Row,
-): string | undefined {
-  const projectId = project?.id?.trim() ?? '';
-  const targetDir = normalizePath(directory);
-  const projectPath = normalizePath(project?.path);
-
-  const settingsProjects = Array.isArray(settings.projects) ? list(settings.projects) : [];
-  for (const entry of settingsProjects) {
-    const entryId = text(entry.id).trim();
-    const entryPath = normalizePath(text(entry.path));
-    const entryPaths = Array.isArray(entry.paths)
-      ? entry.paths.filter((p): p is string => typeof p === 'string').map(normalizePath)
-      : [];
-
-    const matchesId = Boolean(projectId && entryId && entryId === projectId);
-    const matchesPath = Boolean(
-      (targetDir && (entryPath === targetDir || entryPaths.includes(targetDir))) ||
-        (projectPath && (entryPath === projectPath || entryPaths.includes(projectPath))),
-    );
-
-    if (matchesId || matchesPath) {
-      const configured = readDefaultModelString(entry.defaultModel);
-      if (configured) return configured;
-    }
-  }
-
-  return readDefaultModelString(record(project).defaultModel);
-}
-
 function normalizeProvidersForSelection(providers: Row[]): Row[] {
   return providers.map(provider => {
     const rawModels = provider.models;
@@ -260,108 +198,14 @@ function normalizeProvidersForSelection(providers: Row[]): Row[] {
   });
 }
 
-function normalizeSettingsForSelection(settings: Row): Row {
-  const rawDefaultModel = text(settings.defaultModel).trim();
-  const rawDefaultProvider = text(settings.defaultProvider).trim();
-  if (rawDefaultModel && !parseModelIdentifier(rawDefaultModel) && rawDefaultProvider) {
-    return {
-      ...settings,
-      defaultModel: `${rawDefaultProvider}/${rawDefaultModel}`,
-    };
-  }
-  return settings;
-}
-
-/**
- * Electron-aligned new-session default model & agent resolution:
- * 1. Agent via `defaultDraftSelection` (`settings.defaultAgent` -> `runtimeDefaults.defaultAgent`)
- * 2. Project `defaultModel` (verified present when providers loaded; preserves `#variant` or matching `settings.defaultVariant`)
- * 3. Global `settings.defaultModel` (+ `settings.defaultVariant`)
- * 4. Agent-pinned `agent.model` (+ `agent.variant`)
- * 5. runtime `/api/config` `model` (`runtimeDefaults.defaultModel`)
- * 6. `settings.recentModels[0]` (first existing ref in catalog)
- * 7. First available catalog model
- */
 export function resolveNewSessionDefaultSelection(input: {
-  project: Project | null;
-  directory?: string;
   agents: Row[];
   providers: Row[];
   settings: Row;
   runtimeDefaults?: DesktopRuntimeDefaults;
+  last?: NativeNewSessionSelection['model'];
 }): NativeNewSessionSelection {
-  const normalizedAgents = input.agents.map(projectDraftAgent);
-  const normalizedProviders = normalizeProvidersForSelection(input.providers);
-  const normalizedSettings = normalizeSettingsForSelection(input.settings);
-  const runtimeDefaults = input.runtimeDefaults ?? {};
-
-  const base = defaultDraftSelection(
-    normalizedAgents,
-    normalizedProviders,
-    normalizedSettings,
-    runtimeDefaults,
-  );
-  const agent = base.agent;
-
-  const catalog = parseDesktopProviderCatalog(normalizedProviders);
-  const projectDefault = resolveProjectDefaultModel(
-    input.project,
-    input.directory,
-    normalizedSettings,
-  );
-
-  if (projectDefault) {
-    const parsed = parseModelIdentifier(projectDefault);
-    if (parsed) {
-      const catalogEntry = catalog.find(
-        m => m.providerID === parsed.providerId && m.id === parsed.modelId,
-      );
-      if (catalog.length === 0 || catalogEntry) {
-        const defaultVariant = text(normalizedSettings.defaultVariant).trim() || undefined;
-        let variant = parsed.variant;
-        if (!variant && defaultVariant) {
-          const globalParsed = parseModelIdentifier(normalizedSettings.defaultModel);
-          const sameAsGlobal =
-            globalParsed?.providerId === parsed.providerId &&
-            globalParsed?.modelId === parsed.modelId;
-          if (catalogEntry && catalogEntry.variants.length > 0) {
-            if (catalogEntry.variants.includes(defaultVariant)) {
-              variant = defaultVariant;
-            }
-          } else if (sameAsGlobal) {
-            variant = defaultVariant;
-          }
-        }
-        return shake({
-          agent: agent || undefined,
-          model: shake({
-            providerID: parsed.providerId,
-            id: parsed.modelId,
-            variant: variant || undefined,
-          }),
-        });
-      }
-    }
-  }
-
-  let model = base.model;
-  if (model?.variant && catalog.length > 0) {
-    const catalogEntry = catalog.find(
-      m => m.providerID === model!.providerID && m.id === model!.id,
-    );
-    if (
-      catalogEntry &&
-      catalogEntry.variants.length > 0 &&
-      !catalogEntry.variants.includes(model.variant)
-    ) {
-      model = { providerID: model.providerID, id: model.id };
-    }
-  }
-
-  return shake({
-    agent: agent || undefined,
-    model: model || undefined,
-  });
+  return defaultDraftSelection(input.agents, normalizeProvidersForSelection(input.providers), input.settings, input.runtimeDefaults, input.last);
 }
 
 /**

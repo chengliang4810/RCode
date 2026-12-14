@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { Project, Row } from './model';
+import type { Row } from './model';
 import {
   cacheDesktopCatalog,
   cachePrimaryAgents,
@@ -12,10 +12,8 @@ import {
   clearDesktopCatalogCache,
   nextThinkingVariant,
   parseDesktopProviderCatalog,
-  parseRuntimeConfig,
   resolveModelDisplayName,
   resolveNewSessionDefaultSelection,
-  resolveProjectDefaultModel,
 } from './desktop-model-catalog';
 
 it('replaces a previously populated agent cache with an authoritative empty catalog in its own scope', () => {
@@ -185,53 +183,6 @@ describe('desktop-model-catalog', () => {
     });
   });
 
-  describe('parseRuntimeConfig', () => {
-    it('extracts default_agent and model from plain object or document array', () => {
-      expect(parseRuntimeConfig({ model: 'codex/gpt-6.2-sol', default_agent: 'plan' })).toEqual({
-        defaultAgent: 'plan',
-        defaultModel: 'codex/gpt-6.2-sol',
-      });
-      expect(
-        parseRuntimeConfig({
-          data: [
-            { type: 'document', info: { default_agent: 'build' } },
-            { type: 'document', info: { model: 'agy-tui/gemini-4-neon#high' } },
-          ],
-        }),
-      ).toEqual({
-        defaultAgent: 'build',
-        defaultModel: 'agy-tui/gemini-4-neon#high',
-      });
-    });
-  });
-
-  describe('resolveProjectDefaultModel', () => {
-    const project: Project = { id: 'proj-alpha', name: 'Alpha', path: '/workspace/alpha' };
-
-    it('matches project by id or normalized path in settings.projects', () => {
-      const settings: Row = {
-        projects: [
-          { id: 'proj-alpha', path: '/workspace/alpha', defaultModel: 'agy-tui/gemini-4-neon#high' },
-          { id: 'proj-beta', path: '/workspace/beta/', defaultModel: 'codex/gpt-6.2-sol' },
-        ],
-      };
-      expect(resolveProjectDefaultModel(project, '/workspace/alpha', settings)).toBe(
-        'agy-tui/gemini-4-neon#high',
-      );
-      expect(resolveProjectDefaultModel(null, '/workspace/beta', settings)).toBe('codex/gpt-6.2-sol');
-    });
-
-    it('falls back to project.defaultModel directly when present on project object', () => {
-      const directProject = {
-        ...project,
-        defaultModel: 'codex/gpt-6.2-sol',
-      } as Project;
-      expect(resolveProjectDefaultModel(directProject, '/workspace/alpha', {})).toBe(
-        'codex/gpt-6.2-sol',
-      );
-    });
-  });
-
   describe('resolveNewSessionDefaultSelection', () => {
     const providers: Row[] = [
       {
@@ -262,143 +213,13 @@ describe('desktop-model-catalog', () => {
       { id: 'plan', name: 'plan', mode: 'primary' },
     ];
 
-    const projectA: Project = { id: 'proj-a', name: 'A', path: '/repo/a' };
-    const projectB: Project = { id: 'proj-b', name: 'B', path: '/repo/b' };
-
-    it('enforces exact Electron priority: project > global settings > agent-pinned > /api/config > recentModels > fallback', () => {
-      // 1. Project defaultModel beats everything else
-      const fromProject = resolveNewSessionDefaultSelection({
-        project: projectA,
-        directory: '/repo/a',
-        agents,
-        providers,
-        settings: {
-          projects: [{ id: 'proj-a', path: '/repo/a', defaultModel: 'agy-tui/gemini-4-neon#high' }],
-          defaultModel: 'codex/gpt-6.2-sol',
-          defaultVariant: 'low',
-          recentModels: [{ providerID: 'codex', modelID: 'gpt-recent' }],
-        },
-        runtimeDefaults: { defaultModel: 'codex/gpt-config' },
-      });
-      expect(fromProject).toEqual({
-        agent: undefined,
-        model: { providerID: 'agy-tui', id: 'gemini-4-neon', variant: 'high' },
-      });
-
-      // Project defaultModel without #variant adopts matching settings.defaultVariant
-      const fromProjectWithGlobalVariant = resolveNewSessionDefaultSelection({
-        project: projectA,
-        directory: '/repo/a',
-        agents,
-        providers,
-        settings: {
-          projects: [{ id: 'proj-a', path: '/repo/a', defaultModel: 'agy-tui/gemini-4-neon' }],
-          defaultVariant: 'medium',
-        },
-      });
-      expect(fromProjectWithGlobalVariant.model).toEqual({
-        providerID: 'agy-tui',
-        id: 'gemini-4-neon',
-        variant: 'medium',
-      });
-
-      // Switching to Project B without project default falls back to global settings.defaultModel
-      const fromGlobal = resolveNewSessionDefaultSelection({
-        project: projectB,
-        directory: '/repo/b',
-        agents,
-        providers,
-        settings: {
-          projects: [{ id: 'proj-a', path: '/repo/a', defaultModel: 'agy-tui/gemini-4-neon#high' }],
-          defaultModel: 'codex/gpt-6.2-sol',
-          defaultVariant: 'low',
-          recentModels: [{ providerID: 'codex', modelID: 'gpt-recent' }],
-        },
-        runtimeDefaults: { defaultModel: 'codex/gpt-config' },
-      });
-      expect(fromGlobal).toEqual({
-        agent: undefined,
-        model: { providerID: 'codex', id: 'gpt-6.2-sol', variant: 'low' },
-      });
-
-      // 3. Agent-pinned model beats /api/config and recentModels
-      const fromAgent = resolveNewSessionDefaultSelection({
-        project: projectB,
-        directory: '/repo/b',
-        agents,
-        providers,
-        settings: {
-          defaultAgent: 'build',
-          recentModels: [{ providerID: 'codex', modelID: 'gpt-recent' }],
-        },
-        runtimeDefaults: { defaultModel: 'codex/gpt-config' },
-      });
-      expect(fromAgent).toEqual({
-        agent: 'build',
-        model: { providerID: 'codex', id: 'gpt-agent-pinned', variant: 'medium' },
-      });
-
-      // 4. runtime /api/config model beats recentModels when agent has no pinned model
-      const fromRuntimeDefaults = resolveNewSessionDefaultSelection({
-        project: projectB,
-        directory: '/repo/b',
-        agents,
-        providers,
-        settings: {
-          defaultAgent: 'plan',
-          recentModels: [{ providerID: 'codex', modelID: 'gpt-recent' }],
-        },
-        runtimeDefaults: { defaultModel: 'codex/gpt-config' },
-      });
-      expect(fromRuntimeDefaults).toEqual({
-        agent: 'plan',
-        model: { providerID: 'codex', id: 'gpt-config' },
-      });
-
-      // 5. recentModels[0] beats first available model
-      const fromRecent = resolveNewSessionDefaultSelection({
-        project: projectB,
-        directory: '/repo/b',
-        agents,
-        providers,
-        settings: {
-          defaultAgent: 'plan',
-          recentModels: [
-            { providerID: 'removed', modelID: 'missing' },
-            { providerID: 'codex', modelID: 'gpt-recent' },
-          ],
-        },
-      });
-      expect(fromRecent).toEqual({
-        agent: 'plan',
-        model: { providerID: 'codex', id: 'gpt-recent' },
-      });
-
-      const fromFirstCatalog = resolveNewSessionDefaultSelection({
-        project: projectB,
-        directory: '/repo/b',
-        agents,
-        providers,
-        settings: { defaultAgent: 'plan' },
-      });
-      expect(fromFirstCatalog).toEqual({
-        agent: 'plan',
-        model: { providerID: 'agy-tui', id: 'gemini-4-neon' },
-      });
-    });
-
-    it('falls through when project defaultModel is absent from loaded catalog', () => {
-      const result = resolveNewSessionDefaultSelection({
-        project: projectA,
-        directory: '/repo/a',
-        agents,
-        providers,
-        settings: {
-          projects: [{ id: 'proj-a', path: '/repo/a', defaultModel: 'stale/deleted-model' }],
-          defaultModel: 'codex/gpt-6.2-sol',
-        },
-      });
-      expect(result.model).toEqual({ providerID: 'codex', id: 'gpt-6.2-sol' });
+    it('uses the last admitted model across projects and ignores defaults and picker history', () => {
+      const settings = { defaultAgent: 'build', defaultModel: 'codex/gpt-config', projects: [{ defaultModel: 'agy-tui/gemini-4-neon' }], recentModels: [{ providerID: 'codex', modelID: 'gpt-recent' }] };
+      const last = { providerID: 'codex', id: 'gpt-6.2-sol', variant: 'high' };
+      expect(resolveNewSessionDefaultSelection({ agents, providers, settings, last })).toEqual({ agent: 'build', model: last });
+      expect(resolveNewSessionDefaultSelection({ agents, providers, settings, last: { ...last, variant: 'removed' } }).model).toEqual({ providerID: 'codex', id: last.id });
+      expect(resolveNewSessionDefaultSelection({ agents, providers, settings, last: { ...last, id: 'missing' } }).model).toEqual({ providerID: 'codex', id: 'gpt-agent-pinned', variant: 'medium' });
+      expect(resolveNewSessionDefaultSelection({ agents, providers, settings: { ...settings, defaultAgent: 'plan' } }).model).toEqual({ providerID: 'agy-tui', id: 'gemini-4-neon' });
     });
   });
 
