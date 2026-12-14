@@ -20,7 +20,8 @@ const en = {
   'sessions.scheduledTasks.script.assistant.editPlaceholder': 'Ask {name} to edit “{task}”…',
   'sessions.scheduledTasks.script.assistant.placeholder': 'Ask {name} to schedule a task…',
   'sessions.scheduledTasks.script.assistant.failed': 'Delivery unconfirmed. Check the conversation or retry.',
-  'sessions.scheduledTasks.script.template.modelMatchComment': "Omit model to use the default model, or fuzzy-match one: const model = await gcode.models.match('auto deepseek flash')",
+  'sessions.scheduledTasks.script.interval': "Every {seconds} s after completion",
+  'sessions.scheduledTasks.script.template.modelMatchComment': "Omit model for the default. To select a specific model, use",
   'sessions.scheduledTasks.script.template.noProjects': 'No registered projects',
   'sessions.scheduledTasks.script.template.prompt': 'Describe what the session should do.',
   'sessions.scheduledTasks.script.editor.code.label': 'Workflow',
@@ -109,7 +110,7 @@ const en = {
   'sessions.scheduledTasks.script.errorHint.cpu_slice_exceeded': 'Split long loops, or await a gcode call between chunks.',
   'sessions.scheduledTasks.script.errorHint.call_limit': 'Reduce the calls made inside loops.',
   'sessions.scheduledTasks.script.errorHint.memory_limit': 'Process less data at once.',
-  'sessions.scheduledTasks.script.errorHint.model_unavailable': "Use gcode.models.match('model keywords') or leave model out.",
+  'sessions.scheduledTasks.script.errorHint.model_unavailable': "Use gcode.models.match(\"modelID\") or leave model out.",
   'sessions.scheduledTasks.script.errorHint.result_too_large': 'Return a summary instead of the full data.',
 } as const;
 
@@ -134,7 +135,8 @@ const zhCN: Record<keyof typeof en, string> = {
   'sessions.scheduledTasks.script.assistant.editPlaceholder': '让{name}修改「{task}」…',
   'sessions.scheduledTasks.script.assistant.placeholder': '让{name}创建定时任务，例如每天早上向我问好',
   'sessions.scheduledTasks.script.assistant.failed': '未确认送达，请查看助理对话或重试。',
-  'sessions.scheduledTasks.script.template.modelMatchComment': "不写 model 则使用默认模型；也可按关键词模糊匹配，例如：const model = await gcode.models.match('auto deepseek flash')",
+  'sessions.scheduledTasks.script.interval': "每次结束后间隔 {seconds} 秒",
+  'sessions.scheduledTasks.script.template.modelMatchComment': "省略 model 使用默认模型。指定供应商和模型的示例",
   'sessions.scheduledTasks.script.template.noProjects': '没有已注册的项目',
   'sessions.scheduledTasks.script.template.prompt': '这里写会话要做什么',
   'sessions.scheduledTasks.script.editor.code.label': 'Workflow',
@@ -223,7 +225,7 @@ const zhCN: Record<keyof typeof en, string> = {
   'sessions.scheduledTasks.script.errorHint.cpu_slice_exceeded': '拆开长循环，或在中途等待一次 gcode 调用。',
   'sessions.scheduledTasks.script.errorHint.call_limit': '减少循环里的调用次数。',
   'sessions.scheduledTasks.script.errorHint.memory_limit': '一次少处理一些数据。',
-  'sessions.scheduledTasks.script.errorHint.model_unavailable': "改用 gcode.models.match('模型关键词')，或不写 model 使用默认模型。",
+  'sessions.scheduledTasks.script.errorHint.model_unavailable': "改用 gcode.models.match(\"modelID\")，或不写 model 使用默认模型。",
   'sessions.scheduledTasks.script.errorHint.result_too_large': '返回摘要，不要返回完整数据。',
 };
 
@@ -249,7 +251,8 @@ const zhTW: Record<keyof typeof en, string> = {
   'sessions.scheduledTasks.script.assistant.editPlaceholder': '請{name}修改「{task}」…',
   'sessions.scheduledTasks.script.assistant.placeholder': '請{name}建立排程，例如每天早上向我問好',
   'sessions.scheduledTasks.script.assistant.failed': '尚未確認送達，請查看助理對話或重試。',
-  'sessions.scheduledTasks.script.template.modelMatchComment': "省略 model 則使用預設模型；也可依關鍵字模糊匹配，例如：const model = await gcode.models.match('auto deepseek flash')",
+  'sessions.scheduledTasks.script.interval': "每次結束後間隔 {seconds} 秒",
+  'sessions.scheduledTasks.script.template.modelMatchComment': "省略 model 使用預設模型。指定供應商和模型的範例",
   'sessions.scheduledTasks.script.template.noProjects': '沒有已註冊的專案',
   'sessions.scheduledTasks.script.template.prompt': '這裡寫工作階段要做什麼',
   'sessions.scheduledTasks.script.editor.validation.sourceRequired': '請先寫好腳本。',
@@ -336,7 +339,7 @@ const zhTW: Record<keyof typeof en, string> = {
   'sessions.scheduledTasks.script.errorHint.cpu_slice_exceeded': '拆開長迴圈，或在中途等待一次 gcode 呼叫。',
   'sessions.scheduledTasks.script.errorHint.call_limit': '減少迴圈內的呼叫次數。',
   'sessions.scheduledTasks.script.errorHint.memory_limit': '減少單次處理的資料量。',
-  'sessions.scheduledTasks.script.errorHint.model_unavailable': "改用 gcode.models.match('模型關鍵字')，或省略 model 使用預設模型。",
+  'sessions.scheduledTasks.script.errorHint.model_unavailable': "改用 gcode.models.match(\"modelID\")，或省略 model 使用預設模型。",
   'sessions.scheduledTasks.script.errorHint.result_too_large': '請回傳摘要，避免回傳完整資料。',
 };
 
@@ -366,7 +369,8 @@ const translations = {
   'script.assistant.request': ['定期タスクを作成してください。', '예약 작업을 만들어 주세요.', 'Crée une tâche planifiée pour moi.', 'Crea una tarea programada para mí.', 'Utwórz dla mnie zaplanowane zadanie.', 'Crie uma tarefa agendada para mim.', 'Створи для мене заплановане завдання.'],
   'script.assistant.placeholder': ['{name} にタスクの作成を依頼…', '{name}에게 예약 작업 요청…', 'Demander à {name} de planifier une tâche…', 'Pide a {name} que programe una tarea…', 'Poproś {name} o zaplanowanie zadania…', 'Peça a {name} para agendar uma tarefa…', 'Попросіть {name} запланувати завдання…'],
   'script.assistant.failed': ['送信を確認できません。会話を確認するか再試行してください。', '전송을 확인할 수 없습니다. 대화를 확인하거나 다시 시도하세요.', 'Envoi non confirmé. Vérifiez la conversation ou réessayez.', 'Envío sin confirmar. Revisa la conversación o reintenta.', 'Nie potwierdzono wysyłki. Sprawdź rozmowę lub ponów próbę.', 'Envio não confirmado. Confira a conversa ou tente novamente.', 'Надсилання не підтверджено. Перевірте розмову або повторіть спробу.'],
-  'script.template.modelMatchComment': ["model を省略すると既定モデルを使います。キーワードで曖昧一致もできます：const model = await gcode.models.match('auto deepseek flash')", "model을 생략하면 기본 모델을 사용합니다. 키워드로 퍼지 매칭도 가능합니다: const model = await gcode.models.match('auto deepseek flash')", "Omettez model pour utiliser le modèle par défaut, ou faites une recherche floue : const model = await gcode.models.match('auto deepseek flash')", "Omite model para usar el modelo predeterminado, o busca por palabras clave: const model = await gcode.models.match('auto deepseek flash')", "Pomiń model, aby użyć domyślnego modelu, albo dopasuj po słowach kluczowych: const model = await gcode.models.match('auto deepseek flash')", "Omita model para usar o modelo padrão, ou faça busca aproximada: const model = await gcode.models.match('auto deepseek flash')", "Пропустіть model для типової моделі або підберіть за ключовими словами: const model = await gcode.models.match('auto deepseek flash')"],
+  'script.interval': ["終了から {seconds} 秒後", "완료 후 {seconds}초 간격", "{seconds} s après la fin", "{seconds} s después de finalizar", "{seconds} s po zakończeniu", "{seconds} s após o término", "Через {seconds} с після завершення"],
+  'script.template.modelMatchComment': ["既定モデルを使う場合は model を省略。指定例", "기본 모델을 쓰려면 model을 생략하세요. 모델 지정 예시", "Omettez model pour le modèle par défaut. Exemple de sélection", "Omite model para usar el modelo predeterminado. Ejemplo de selección", "Pomiń model, aby użyć domyślnego modelu. Przykład wyboru", "Omita model para usar o modelo padrão. Exemplo de seleção", "Щоб використати типову модель, пропустіть model. Приклад вибору"],
   'script.template.noProjects': ['登録されたプロジェクトがありません', '등록된 프로젝트가 없습니다', 'Aucun projet enregistré', 'No hay proyectos registrados', 'Brak zarejestrowanych projektów', 'Nenhum projeto registrado', 'Немає зареєстрованих проєктів'],
   'script.template.prompt': ['セッションに任せたい作業を書いてください。', '세션에서 할 일을 적으세요.', 'Décrivez ce que la session doit faire.', 'Describe lo que debe hacer la sesión.', 'Opisz, co ma zrobić sesja.', 'Descreva o que a sessão deve fazer.', 'Опишіть, що має зробити сеанс.'],
   'script.editor.code.label': ['ワークフロー', '워크플로', 'Flux de travail', 'Flujo de trabajo', 'Przepływ pracy', 'Fluxo de trabalho', 'Робочий процес'],
@@ -455,7 +459,7 @@ const translations = {
   'script.errorHint.cpu_slice_exceeded': ['長いループを分割するか、区切りごとに gcode の呼び出しを待ってください。', '긴 반복문을 나누거나 중간에 gcode 호출을 기다리세요.', 'Découpez les longues boucles ou attendez un appel à gcode entre les blocs.', 'Divide los bucles largos o espera una llamada a gcode entre fragmentos.', 'Podziel długie pętle lub zaczekaj na wywołanie gcode między częściami.', 'Divida os laços longos ou aguarde uma chamada a gcode entre os blocos.', 'Розбийте довгі цикли або дочекайтеся виклику gcode між частинами.'],
   'script.errorHint.call_limit': ['ループ内の呼び出しを減らしてください。', '반복문 안의 호출 횟수를 줄이세요.', 'Réduisez les appels effectués dans les boucles.', 'Reduce las llamadas dentro de los bucles.', 'Zmniejsz liczbę wywołań w pętlach.', 'Reduza o número de chamadas dentro dos laços.', 'Зменште кількість викликів усередині циклів.'],
   'script.errorHint.memory_limit': ['一度に処理するデータを減らしてください。', '한 번에 처리하는 데이터의 양을 줄이세요.', 'Traitez moins de données à la fois.', 'Procesa menos datos a la vez.', 'Przetwarzaj mniej danych naraz.', 'Processe menos dados por vez.', 'Обробляйте менше даних за один раз.'],
-  'script.errorHint.model_unavailable': ["gcode.models.match('キーワード') を使うか、model を省略してください。", "gcode.models.match('키워드')를 사용하거나 model을 생략하세요.", "Utilisez gcode.models.match('mots-clés') ou omettez model.", "Usa gcode.models.match('palabras clave') u omite model.", "Użyj gcode.models.match('słowa kluczowe') lub pomiń model.", "Use gcode.models.match('palavras-chave') ou omita model.", "Скористайтеся gcode.models.match('ключові слова') або опустіть model."],
+  'script.errorHint.model_unavailable': ["gcode.models.match(\"modelID\") を使うか、model を省略してください。", "gcode.models.match(\"modelID\")를 사용하거나 model을 생략하세요.", "Utilisez gcode.models.match(\"modelID\") ou omettez model.", "Usa gcode.models.match(\"modelID\") u omite model.", "Użyj gcode.models.match(\"modelID\") lub pomiń model.", "Use gcode.models.match(\"modelID\") ou omita model.", "Скористайтеся gcode.models.match(\"modelID\") або опустіть model."],
   'script.errorHint.result_too_large': ['すべてのデータの代わりに要約を返してください。', '전체 데이터 대신 요약을 반환하세요.', 'Renvoyez un résumé au lieu de toutes les données.', 'Devuelve un resumen en lugar de todos los datos.', 'Zwróć podsumowanie zamiast pełnych danych.', 'Retorne um resumo em vez de todos os dados.', 'Поверніть підсумок замість усіх даних.'],
 } satisfies Record<ShortKey, Translations>;
 

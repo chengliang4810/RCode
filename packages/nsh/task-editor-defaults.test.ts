@@ -33,6 +33,21 @@ describe('Scheduled Task captured defaults', () => {
     (f.header(root, 'features-task-save').props.onPress as () => void)(); await settle();
     expect(f.calls.find(call => call.method === 'PUT')?.body).toMatchObject({ task: { name: 'New task', execution: { kind: 'script', source: 'return "src/main.ts";' } } });
   });
+  it('keeps the original interval and continuation when renaming a script', async () => {
+    const schedule = { kind: 'interval', seconds: 137, timezone: 'Asia/Shanghai' };
+    const execution = { kind: 'script', source: 'await gcode.sessions.create({\n project: "project",\n prompt: `keep`,\n wait: true,\n})', sessionId: 'original', providerID: 'saved', modelID: 'vendor/model', variant: 'medium' };
+    const existing = { ...item, task: { ...item.task, schedule, execution } };
+    const f = featureFixture({ creationContext: context, item: existing });
+    const root = f.element('task'); await settle();
+    const selector = f.find(root, node => node.props.testID === 'features-schedule-type');
+    expect(selector.props.value).toBe('interval');
+    expect(selector.props.items).toContainEqual(expect.objectContaining({ value: 'interval' }));
+    const dry = f.find(root, node => node.type === 'ScheduleDryRun');
+    expect((dry.props.extraBody as () => unknown)()).toEqual({ providerID: 'saved', modelID: 'vendor/model', variant: 'medium' });
+    (f.find(root, node => node.props.testID === 'features-task-name').props.onChange as (value: string) => void)('Renamed');
+    (f.header(root, 'features-task-save').props.onPress as () => void)(); await settle();
+    expect(f.calls.find(call => call.method === 'PATCH')?.body).toEqual({ task: { ...existing.task, name: 'Renamed' } });
+  });
   it('switches project without resetting edited script and retries an explicit 4xx rejection with unchanged draft', async () => {
     let writes = 0;
     const f = featureFixture({ creationContext: context, request: async call => {

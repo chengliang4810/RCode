@@ -339,7 +339,11 @@ export function TaskEditor(props: TaskEditorProps) {
   const projectId = taskEditorProject(props.item, props.creationContext, app.projects());
   const projectNameFor = (pid: string) => app.projects().find(p => p.id === pid)?.name ?? '';
   const selected = props.creationContext?.selection;
-  const preferredModel = selected?.modelID ? selected.modelID.replace(/[-_]+/g, ' ') : '';
+  const preferredModel = selected?.modelID && selected.providerID ? selected : selected?.modelID ?? '';
+  const modelOptions = () => ({
+    ...(execution.providerID && execution.modelID ? { providerID: execution.providerID, modelID: execution.modelID } : {}),
+    ...(execution.variant ? { variant: execution.variant } : {}),
+  });
   let starter = props.item ? '' : newScriptTemplate(projectId, '', preferredModel, projectNameFor(projectId));
   const [cal, setCal] = createStore({ weekPreference: null as EditorWeekPreference | null, error: '', nextPreview: null as CronPreview | null, previewLoading: false });
   const appearance = () => { const v = nativeAppearance.current(); return v?.sourceHost && v.sourceHost.hostID !== capturedHost ? null : v; };
@@ -433,6 +437,7 @@ export function TaskEditor(props: TaskEditorProps) {
   function buildSchedule() {
     requireTrue(f.timezone().trim(), "sessions.scheduledTasks.editor.validation.timezoneRequired");
     const common = { kind: f.kind(), timezone: f.timezone().trim() };
+    if (f.kind() === "interval") return { ...common, seconds: schedule.seconds };
     if (f.kind() === "cron") {
       requireTrue(f.cron().trim(), "sessions.scheduledTasks.editor.validation.cronRequired");
       // The Host's cron-parser is authoritative, including ranges and named days.
@@ -456,7 +461,7 @@ export function TaskEditor(props: TaskEditorProps) {
       state.setCompletion(props.onDone);
       requireTrue(f.name().trim(), "sessions.scheduledTasks.editor.validation.taskNameRequired");
       requireTrue(f.source().trim(), 'sessions.scheduledTasks.script.editor.validation.sourceRequired');
-      const value = { id: taskID() || creationID, name: f.name().trim(), enabled: f.enabled(), schedule: buildSchedule(), execution: { kind: 'script', source: f.source() } };
+      const value = { id: taskID() || creationID, name: f.name().trim(), enabled: f.enabled(), schedule: buildSchedule(), execution: { ...execution, kind: 'script', source: f.source() } };
       const op: FeatureOperation = { action: 'save', method: taskID() ? 'PATCH' : f.projectID() ? 'PUT' : 'POST', path: taskID() ? patchPath() : paths().collection, resourceID: value.id, body: { ...(f.projectID() ? {} : { projectId: '' }), task: value } };
       await saved(await state.commitWrite(op, draft(), recoverOperation, op.body));
     });
@@ -530,7 +535,7 @@ export function TaskEditor(props: TaskEditorProps) {
         {textRow(t('sessions.scheduledTasks.editor.taskName.label'), f.name, disabled, v => form.setField('name', v), { testID: 'features-task-name', separated: true, placeholder: t('sessions.scheduledTasks.editor.taskName.placeholder') })}
       </SettingsGroup>
       <SettingsGroup>
-        <SettingsRow label={t('sessions.scheduledTasks.editor.scheduleType.label')}><SettingsSelect testID="features-schedule-type" label={t('sessions.scheduledTasks.editor.scheduleType.label')} value={f.kind()} disabled={disabled()} items={scheduleKinds.map(v => ({ value: v, title: t(`sessions.scheduledTasks.editor.scheduleType.${v}`) }))} onChange={v => { form.setField('kind', v); if (v === 'cron' && !f.cron()) form.setField('cron', '0 * * * *'); }} /></SettingsRow>
+        <SettingsRow label={t('sessions.scheduledTasks.editor.scheduleType.label')}><SettingsSelect testID="features-schedule-type" label={t('sessions.scheduledTasks.editor.scheduleType.label')} value={f.kind()} disabled={disabled()} items={[...(schedule.kind === "interval" ? [{ value: "interval", title: t('sessions.scheduledTasks.script.interval', { seconds: String(schedule.seconds) }) }] : []), ...scheduleKinds.map(v => ({ value: v, title: t(`sessions.scheduledTasks.editor.scheduleType.${v}`) }))]} onChange={v => { form.setField('kind', v); if (v === 'cron' && !f.cron()) form.setField('cron', '0 * * * *'); }} /></SettingsRow>
         {textRow(t('sessions.scheduledTasks.editor.timezone.label'), f.timezone, disabled, v => form.setField('timezone', v), { testID: 'features-timezone', separated: true, raw: true })}
         <If when={f.kind() === "cron"}>
           {textRow(t('sessions.scheduledTasks.editor.cronExpression.label'), f.cron, disabled, v => form.setField('cron', v), { testID: 'features-cron', separated: true, raw: true, placeholder: t('sessions.scheduledTasks.editor.cronExpression.placeholder'), footer: <If when={cronValidation() !== null && !cronValidation()?.valid}><Text class="text-sm text-destructive">{t('sessions.scheduledTasks.editor.validation.cronInvalid')}</Text></If> })}
@@ -556,7 +561,7 @@ export function TaskEditor(props: TaskEditorProps) {
         <SettingsGroup label={t('sessions.scheduledTasks.script.editor.code.label')}>
           <ScheduleCode source={f.source()} label={t('sessions.scheduledTasks.script.editor.code.label')} onChange={v => form.setField('source', v)} active={props.active !== false && !historyOpen()} disabled={disabled()} />
         </SettingsGroup>
-        <ScheduleDryRun source={f.source()} name={f.name()} disabled={disabled()} request={state.request} current={state.current} active={props.active !== false && !historyOpen()} />
+        <ScheduleDryRun extraBody={modelOptions} source={f.source()} name={f.name()} disabled={disabled()} request={state.request} current={state.current} active={props.active !== false && !historyOpen()} />
       </View>
       <SettingsGroup>
         <SettingsToggleRow label={t('sessions.scheduledTasks.editor.enabled.label')} checked={f.enabled()} disabled={disabled()} onChange={v => form.setField('enabled', v)} />

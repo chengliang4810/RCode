@@ -126,7 +126,7 @@ Windows 构建在独立的 NSH 副本中将窗口按钮的宽度设为 34pt，�
 | `desktop-views.tsx` | 桌面助理目录随桌面入口加载，只有打开助理标签页才挂载。联系人正文与普通对话复用同一个按需加载的聊天组件。 |
 | `desktop/src/store.rs` | 持久化本机连接的身份与选择。每次启动由托管服务就绪后重新注册本机连接并发放租约，窗口恢复可以在注册前保留本机工作区绑定。连接只从 `connections.json` 加载。无效记录不参与连接和租约分配，保存时原样保留在未启用记录中。 |
 | `desktop-window-manager.ts` | 桌面实例选择始终提供 Local，包括直接恢复远程工作区、本机服务尚未注册时。选择 Local 时按需启动托管本机服务，注册成功后才切换当前窗口。启动失败会保留当前工作区，可以重试。普通新建窗口默认连接 Local；从实例条目打开新窗口时连接所选实例。打开或恢复本机副窗口时，由该窗口启动并显示本机服务状态。恢复远程绑定时，启动页持续显示目标实例的连接进度，直至该实例就绪、超时或 SSH 连接明确失败。 |
-| `schedules*.ts*` | 定时任务目录、详情、opaque 游标历史和隔离写入。`projectId === ''` 为全局任务。脚本运行、跳过折叠、运行详情及插件依赖提示由移动端与桌面端共用。脚本编辑器按 Host 复用 `/api/gcode/scripts/api` 的 SWR 快照，原生补全按命名空间查询已编译目录。旧 Host 返回的会话形态仅显示详情。 |
+| `schedules*.ts*` | 定时任务目录、详情、opaque 游标历史和隔离写入。`projectId === ''` 为全局任务。移动端与桌面端共用脚本编辑器，按 Host 复用 `/api/gcode/scripts/api` 的 SWR 快照。模板通过 `gcode.models.match({"providerID":"provider","modelID":"model"})` 绑定连接和模型，仅传模型名时要求唯一匹配。编辑原任务保留固定间隔秒数、指定会话和模型参数。试运行使用新会话，正式运行按保存的会话策略执行。 |
 | `settings*.ts*` | 设置目录及各自拥有的表单/集合；导航由 application 装配 |
 | `settings-basics.tsx` 已保存连接 | 列表沿用移动 WebView 的实例图标和连接状态，地址在编辑页查看。新增区直接提供扫码和连接链接，沿用 Welcome 的扫码和链接浮层。原生选择提交后返回，失败且选择未变时在目标行提示。 |
 | `settings-controls.tsx` / `native-density.ts` | [原生设置页面、分组、行与控件合同](./SETTINGS-DESIGN.md)；迁移保留原搜索锚点、业务作用域及保存 owner。`SettingsCodeEditor` 在移动端和桌面端共用原生 `Editor`，仅在宿主缺少该组件时回退到多行输入框。 |

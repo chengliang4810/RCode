@@ -63,6 +63,10 @@ export function scheduleSummary(task: Row, timezone = false, strict = false) {
   const times = strict ? raw.filter((v): v is string => typeof v === 'string').join(', ')
     : unique(raw.filter((v): v is string => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v))).sort().join(', ') || '--:--';
   const key = (k: string) => `sessions.scheduledTasks.dialog.schedule.${k}${suf}` as Parameters<typeof t>[0];
+  if (kind === 'interval') {
+    const label = t('sessions.scheduledTasks.script.interval', { seconds: String(s.seconds) });
+    return zone ? `${label} (${zone})` : label;
+  }
   if (kind === 'daily') return t(key('daily'), { time: times, timezone: zone || '' });
   if (kind === 'weekly') {
     const days = (Array.isArray(s.weekdays) ? s.weekdays : []).filter((d): d is number => !strict || (typeof d === 'number' && d >= 0 && d < 7 && Number.isInteger(d)))

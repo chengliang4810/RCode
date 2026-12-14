@@ -623,16 +623,17 @@ export function traceMarks(trace: readonly ScriptTraceEntry[] | undefined): Reco
 
 const escapeTemplate = (s: string) => s.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
 const inlineComment = (value: string) => value.replace(/[\r\n]+/g, ' ').trim();
-/** Starting point for a new task. Keeps scripts human-readable: omit model for default, or fuzzy-match via gcode.models.match(). */
-export function newScriptTemplate(projectId: string, prompt = '', preferredModel = '', projectName = ''): string {
-  const query = preferredModel.trim();
+/** Starting point for a new task. Keeps scripts human-readable: omit model for default, or select a specific connection and model. */
+export function newScriptTemplate(projectId: string, prompt = '', preferredModel: string | { providerID: string; modelID: string } = '', projectName = ''): string {
+  const query = typeof preferredModel === 'string' ? preferredModel.trim() : { providerID: preferredModel.providerID, modelID: preferredModel.modelID };
+  const modelHelp = `// ${t('sessions.scheduledTasks.script.template.modelMatchComment')} const model = await gcode.models.match({"providerID":"provider","modelID":"model"})`;
   const modelLines = query ? [`const model = await gcode.models.match(${JSON.stringify(query)})`] : [];
   const modelProp = query ? ['  model,'] : [];
   const promptText = escapeTemplate(prompt || t('sessions.scheduledTasks.script.template.prompt'));
   if (!projectId) {
     return [
       `// ${t('sessions.scheduledTasks.script.template.globalHint')}`,
-      `// ${t('sessions.scheduledTasks.script.template.modelMatchComment')}`,
+      modelHelp,
       ...modelLines,
       'const { projects } = await gcode.projects.list()',
       `if (!projects.length) return run.skip(${JSON.stringify(t('sessions.scheduledTasks.script.template.noProjects'))})`,
@@ -647,7 +648,7 @@ export function newScriptTemplate(projectId: string, prompt = '', preferredModel
   }
   const projectLabel = inlineComment(projectName);
   return [
-    `// ${t('sessions.scheduledTasks.script.template.modelMatchComment')}`,
+    modelHelp,
     ...modelLines,
     'await gcode.sessions.create({',
     `  project: ${JSON.stringify(projectId)},${projectLabel ? ` // ${projectLabel}` : ''}`,

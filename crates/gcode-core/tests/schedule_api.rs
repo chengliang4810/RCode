@@ -362,3 +362,75 @@ async fn saved_global_task_stays_bound_across_reorder_and_rejects_replacement() 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn scheduled_script_distinguishes_connections_and_preserves_the_continued_session(
+) -> Result<()> {
+    let (project, app, listener) = Project::open()?;
+    app.settings(
+        "PATCH",
+        &json!({"projects":[{"id":"p","path":project.0,"defaultModel":"connection/vendor/model"}]}),
+    )?;
+    {
+        let mut models = app.models()?;
+        let mut duplicate = models.connections().next().unwrap().clone();
+        duplicate.id = "secondary".into();
+        models
+            .save(duplicate, gcode_ai::settings::Credential::Clear)
+            .map_err(std::io::Error::other)?;
+    }
+    let sid = app.sessions.create(&project.0)?.header().id.clone();
+    let source = |query: Value| {
+        format!("const model = await gcode.models.match({query})\nawait gcode.sessions.create({{\n project: \"p\",\n prompt: `preserved`,\n model,\n wait: true,\n}})")
+    };
+    let exact = source(json!({"providerID":"secondary","modelID":"vendor/model"}));
+    let path = "/api/projects/p/scheduled-tasks";
+    let mut body = json!({"task":{"id":"continued","name":"first","enabled":true,
+        "execution":{"kind":"script","sessionId":sid,"source":exact},
+        "schedule":{"kind":"interval","seconds":300,"timezone":"UTC"}}});
+    app.schedule_route("PUT", path, &body).unwrap()?;
+    body["task"]["name"] = json!("edited");
+    app.schedule_route("PATCH", path, &body).unwrap()?;
+    for bad in [
+        json!("vendor/model"),
+        json!({"providerID":"missing","modelID":"vendor/model"}),
+        json!(""),
+        Value::Null,
+    ] {
+        let script = source(bad);
+        body["task"]["execution"]["source"] = json!(script);
+        assert_eq!(
+            app.schedule_route("PATCH", path, &body)
+                .unwrap()
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(app
+            .schedule_route("POST", "/api/gcode/scripts/run", &json!({"source":script}))
+            .unwrap()
+            .is_err());
+    }
+    app.schedule_route("POST", &format!("{path}/continued/run"), &Value::Null)
+        .unwrap()?;
+    let job = timeout(Duration::from_secs(2), app.next_dispatch()).await??;
+    assert_eq!(job.task.model, "secondary/vendor/model");
+    assert_eq!(job.task.name, "edited");
+    assert_eq!(job.task.schedule, gcode_automation::Schedule::Interval(300));
+    assert_eq!(
+        job.task.session,
+        gcode_automation::SessionPolicy::Continue(sid.clone())
+    );
+    let server = std::thread::spawn(move || -> Result<()> {
+        let (stream, request) = receive(&listener)?;
+        assert!(request.to_string().contains("preserved"));
+        respond(stream, json!({"content":"continued reply"}))
+    });
+    app.dispatch(job, |_| {}).await?;
+    server.join().unwrap()?;
+    let history = gcode_sessions::history::history(&app.sessions.resume(&sid)?)?;
+    assert!(
+        matches!(history.last(), Some(gcode_ai::Message::Assistant(reply)) if reply.text == "continued reply")
+    );
+    Ok(())
+}

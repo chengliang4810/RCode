@@ -53,7 +53,7 @@ fn parse_schedule(s: &Value) -> Result<Schedule> {
     })
 }
 
-fn template(source: &str, scope: &str) -> Result<(String, String)> {
+fn template(source: &str, scope: &str) -> Result<(String, Option<Value>)> {
     let bad = || {
         Error::new(
             ErrorKind::InvalidInput,
@@ -64,11 +64,13 @@ fn template(source: &str, scope: &str) -> Result<(String, String)> {
     while s.starts_with("//") {
         s = s.split_once('\n').ok_or_else(bad)?.1.trim_start();
     }
-    let mut query = String::new();
+    let mut query = None;
     if let Some(rest) = s.strip_prefix("const model = await gcode.models.match(") {
         let (head, tail) = rest.split_once('\n').ok_or_else(bad)?;
-        query = serde_json::from_str(head.trim_end().strip_suffix(')').ok_or_else(bad)?)
-            .map_err(|_| bad())?;
+        query = Some(
+            serde_json::from_str(head.trim_end().strip_suffix(')').ok_or_else(bad)?)
+                .map_err(|_| bad())?,
+        );
         s = tail.trim_start();
     }
     if scope.is_empty() {
@@ -134,7 +136,7 @@ fn template(source: &str, scope: &str) -> Result<(String, String)> {
         .strip_prefix(',')
         .ok_or_else(bad)?
         .trim_start();
-    if !query.is_empty() {
+    if query.is_some() {
         end = end.strip_prefix("model,").ok_or_else(bad)?.trim_start();
     }
     let end = end
@@ -306,7 +308,7 @@ impl Application {
         if (method, parts) == ("GET", &["api"][..]) {
             return Ok(json!({"methods":[
                 {"name":"gcode.sessions.create","signature":"create({ project, prompt, model, wait })","description":"在指定项目新建会话并执行提示词"},
-                {"name":"gcode.models.match","signature":"match(query)","description":"匹配已配置的模型"},
+                {"name":"gcode.models.match","signature":"match(query)","description":"传入唯一模型 ID 或包含 providerID 和 modelID 的 JSON 对象"},
                 {"name":"gcode.projects.list","signature":"list()","description":"获取本机项目列表"}
             ]}));
         }
@@ -345,7 +347,12 @@ impl Application {
                     "" => "临时运行",
                     name => name,
                 };
-                let row = json!({"name":name,"execution":{"kind":"script","source":source},"enabled":false,"schedule":{"kind":"interval","seconds":60,"timezone":"UTC"}});
+                let mut row = json!({"name":name,"execution":{"kind":"script","source":source},"enabled":false,"schedule":{"kind":"interval","seconds":60,"timezone":"UTC"}});
+                for field in ["providerID", "modelID", "variant"] {
+                    if let Some(value) = body.get(field) {
+                        row["execution"][field] = value.clone();
+                    }
+                }
                 let (task, project_id) =
                     self.scheduled_task(&scope, projects, &settings, &row, None)?;
                 self.schedule(|s| {
@@ -371,6 +378,83 @@ impl Application {
                 Ok(json!({"cancelled":true}))
             }),
             _ => Err(missing()),
+        }
+    }
+    fn scheduled_model(
+        &self,
+        project: &Value,
+        settings: &Value,
+        e: &Value,
+        query: Option<Value>,
+    ) -> Result<String> {
+        let normalize = |s: &str| {
+            s.to_lowercase()
+                .replace(['-', '_'], " ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+
+        let models = self
+            .models
+            .try_read()
+            .map_err(|_| Error::other("model settings busy"))?;
+        let available = || {
+            models
+                .connections()
+                .flat_map(|c| c.models.iter().map(move |m| (c.id.as_str(), m.id.as_str())))
+        };
+        let unavailable = || Error::new(ErrorKind::InvalidInput, "scheduled model unavailable");
+        let explicit = |v: &Value| -> Result<String> {
+            let provider = text(v, "providerID");
+            let model = text(v, "modelID");
+            if !available().any(|pair| pair == (provider, model)) {
+                return Err(unavailable());
+            }
+            Ok(format!("{provider}/{model}"))
+        };
+        let configured = !text(e, "providerID").is_empty() || !text(e, "modelID").is_empty();
+        match query {
+            Some(q) => {
+                let selected = match &q {
+                    Value::Object(fields) if fields.len() == 2 => explicit(&q)?,
+                    Value::String(id) if !id.trim().is_empty() => {
+                        let exact = available().any(|(_, m)| m == id);
+                        let search = normalize(id);
+                        let mut candidates = available().filter(|(_, m)| {
+                            if exact {
+                                *m == id
+                            } else {
+                                normalize(m) == search
+                            }
+                        });
+                        let (provider, model) = candidates.next().ok_or_else(unavailable)?;
+                        if candidates.next().is_some() {
+                            return Err(Error::new(
+                                ErrorKind::InvalidInput,
+                                "ambiguous scheduled model; specify providerID and modelID",
+                            ));
+                        }
+                        format!("{provider}/{model}")
+                    }
+                    _ => return Err(invalid()),
+                };
+                if configured && selected != explicit(e)? {
+                    return Err(invalid());
+                }
+                Ok(selected)
+            }
+            None if configured => explicit(e),
+            None => {
+                let preferred = [
+                    text(project, "defaultModel"),
+                    text(settings, "defaultModel"),
+                ];
+                available()
+                    .map(|(c, m)| format!("{c}/{m}"))
+                    .min_by_key(|id| preferred.iter().position(|p| *p == id).unwrap_or(2))
+                    .ok_or_else(unavailable)
+            }
         }
     }
     fn scheduled_task(
@@ -402,36 +486,10 @@ impl Application {
         }
         let (prompt, query) = match text(e, "kind") {
             "script" => template(text(e, "source"), scope)?,
-            "prompt" | "session" | "" => (text(e, "prompt").to_owned(), String::new()),
+            "prompt" | "session" | "" => (text(e, "prompt").to_owned(), None),
             _ => return Err(invalid()),
         };
-        let normalize = |s: &str| {
-            s.to_lowercase()
-                .replace(['-', '_'], " ")
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        let model = if !text(e, "providerID").is_empty() && !text(e, "modelID").is_empty() {
-            format!("{}/{}", text(e, "providerID"), text(e, "modelID"))
-        } else {
-            let models = self
-                .models
-                .try_read()
-                .map_err(|_| Error::other("model settings busy"))?;
-            let preferred = [
-                text(project, "defaultModel"),
-                text(settings, "defaultModel"),
-            ];
-            let search = normalize(&query);
-            models
-                .connections()
-                .flat_map(|c| c.models.iter().map(move |m| (&c.id, &m.id)))
-                .filter(|(_, m)| search.is_empty() || normalize(m) == search)
-                .map(|(c, m)| format!("{c}/{m}"))
-                .min_by_key(|id| preferred.iter().position(|p| *p == id).unwrap_or(2))
-                .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "scheduled model unavailable"))?
-        };
+        let model = self.scheduled_model(project, settings, e, query)?;
         let schedule = &row["schedule"];
         let directory = Path::new(text(project, "path"));
         let session = match text(e, "sessionId") {

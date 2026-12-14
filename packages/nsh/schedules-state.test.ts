@@ -315,6 +315,14 @@ describe('scheduled run history native paging', () => {
     expect(withModel).toContain('gcode.models.match("auto deepseek flash")');
     expect(withModel).toContain('  model,');
 
+    const selected = { providerID: 'second', modelID: 'vendor/model-v2_1', variant: 'high' };
+    for (const project of ['', 'prj_1']) {
+      const bound = newScriptTemplate(project, 'test', selected);
+      expect(bound.split('\n').filter(line => line.startsWith('const model ='))).toEqual([
+        'const model = await gcode.models.match({"providerID":"second","modelID":"vendor/model-v2_1"})',
+      ]);
+    }
+
     const globalTpl = newScriptTemplate('');
     expect(globalTpl).toContain('globalHint');
     expect(globalTpl).toContain('modelMatchComment');
