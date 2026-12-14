@@ -3,14 +3,8 @@ import type { I18nKey } from './shared/lib/i18n/messages/en';
 import { nativeMagicDefaults } from './settings-magic-defaults';
 import { createSettingsLaneOwner, createSettingsTransaction, settingsObject, type SettingsRequest, type SettingsRequestLane } from './settings-protocol';
 
-const groupSpecs = {
-  git: [['git.commit.generate', 'gitCommitGenerate'], ['git.pr.generate', 'gitPrGenerate'], ['git.conflict.resolve', 'gitConflictResolve'], ['git.integrate.cherrypick.resolve', 'gitCherrypickConflictResolve']],
-  github: [['github.pr.review', 'githubPrReview'], ['github.issue.review', 'githubIssueReview'], ['github.pr.checks.review', 'githubPrFailedChecksReview'], ['github.pr.comments.review', 'githubPrCommentsReview'], ['github.pr.comment.single', 'githubSinglePrCommentReview']],
-  multiRun: [['session.fusion', 'sessionFusion']],
-} as const;
+export type MagicPromptEntry = typeof commandPromptEntries[number];
 export const commandPromptEntries = magicCommands.map(({ name, prompt, label }) => ({ name, entity: '/' + name, id: prompt, label, section: label }));
-export const magicPromptGroups = (['git', 'github', 'multiRun'] as const).map(group => ({ group, entries: groupSpecs[group].map(([id, key]) => ({ id, label: key, section: key })) }));
-export type MagicPromptEntry = typeof commandPromptEntries[number] | { readonly id: typeof groupSpecs[keyof typeof groupSpecs][number][0]; readonly label: typeof groupSpecs[keyof typeof groupSpecs][number][1]; readonly section: typeof groupSpecs[keyof typeof groupSpecs][number][1] };
 
 export type MagicPromptsSnapshot = { ready: boolean; busy: string | null; overrides: Record<string, string>; drafts: Record<string, string>; error: I18nKey | null; detail: string; notice: I18nKey | null };
 export const emptyMagicPromptsSnapshot = (): MagicPromptsSnapshot => ({ ready: false, busy: null, overrides: {}, drafts: {}, error: null, detail: '', notice: null });
@@ -26,7 +20,7 @@ export function parseMagicOverrides(value: unknown): Record<string, string> {
 
 export function createMagicPromptsEditor(send: SettingsRequest, current: () => boolean, changed: (snapshot: MagicPromptsSnapshot) => void) {
   let snapshot = emptyMagicPromptsSnapshot(), recovered = false;
-  let pending: { id: string; expected: string | null; kind: 'save' | 'reset' | 'all'; edits: Map<string, number> } | null = null;
+  let pending: { id: string; expected: string | null; kind: 'save' | 'reset'; edits: Map<string, number> } | null = null;
   const transport = createSettingsLaneOwner(send, current), draftEdits = new Map<string, number>();
   const publish = (patch: Partial<MagicPromptsSnapshot>, lane = transport.capture()) => { if (lane?.current()) { snapshot = { ...snapshot, ...patch }; changed(snapshot); } };
   const baseline = (id: string) => owns(snapshot.overrides, id) ? snapshot.overrides[id] : nativeMagicDefaults[id];
@@ -44,15 +38,14 @@ export function createMagicPromptsEditor(send: SettingsRequest, current: () => b
     const overrides = parseMagicOverrides(await lane.request('/api/magic-prompts'));
     if (!lane.current()) return;
     let drafts = snapshot.drafts;
-    if (pending && (pending.id === 'all' ? !Object.keys(overrides).length : pending.expected === null ? !owns(overrides, pending.id) : overrides[pending.id] === pending.expected)) {
+    if (pending && (pending.expected === null ? !owns(overrides, pending.id) : overrides[pending.id] === pending.expected)) {
       const tx = pending;
       if (tx.kind === 'reset' && draftEdits.get(tx.id) === tx.edits.get(tx.id)) drafts = { ...drafts, [tx.id]: nativeMagicDefaults[tx.id] };
-      if (tx.kind === 'all') drafts = Object.fromEntries(Object.entries(drafts).filter(([id]) => draftEdits.get(id) !== tx.edits.get(id)));
       pending = null;
     }
     publish({ overrides, drafts, ready: true }, lane);
   }
-  async function mutate(id: string, kind: 'save' | 'reset' | 'all', expected: string | null, failed: I18nKey, notice: I18nKey, path: string, method: string, body?: unknown, draftsPatch?: () => Record<string, string>) {
+  async function mutate(id: string, kind: 'save' | 'reset', expected: string | null, failed: I18nKey, notice: I18nKey, path: string, method: string, body?: unknown, draftsPatch?: () => Record<string, string>) {
     await operation(id, failed, async lane => {
       if (pending && recovered) { await read(lane); return; }
       pending = { id, expected, kind, edits: new Map(draftEdits) };
@@ -76,6 +69,5 @@ export function createMagicPromptsEditor(send: SettingsRequest, current: () => b
       await mutate(id, 'save', reset ? null : text, 'settings.magicPrompts.page.toast.saveFailed', 'settings.magicPrompts.page.toast.saved', `/api/magic-prompts/${encodeURIComponent(id)}`, reset ? 'DELETE' : 'PUT', reset ? undefined : { text });
     },
     reset: (id: string) => snapshot.ready && known(id) ? mutate(id, 'reset', null, 'settings.magicPrompts.page.toast.resetFailed', 'settings.magicPrompts.page.toast.resetSuccess', `/api/magic-prompts/${encodeURIComponent(id)}`, 'DELETE', undefined, () => ({ ...snapshot.drafts, [id]: nativeMagicDefaults[id] })) : Promise.resolve(),
-    resetAll: () => snapshot.ready ? mutate('all', 'all', null, 'settings.magicPrompts.page.toast.resetAllFailed', 'settings.magicPrompts.page.toast.resetAllSuccess', '/api/magic-prompts', 'DELETE', undefined, () => ({})) : Promise.resolve(),
   };
 }

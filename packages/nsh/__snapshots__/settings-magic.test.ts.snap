@@ -3,190 +3,6 @@
 exports[`Native magic prompts > preserves templates, descriptions, empty instructions and placeholders 1`] = `
 {
   "nativeMagicDefaults": {
-    "git.commit.generate.instructions": "Return exactly one JSON object and nothing else. Do not include prose, markdown, explanations, or code fences.
-
-The JSON object must have exactly this shape:
-{"subject": string, "highlights": string[]}
-
-Rules:
-- subject format: <type>: <summary>
-- allowed types: feat, fix, refactor, perf, docs, test, build, ci, chore, style, revert
-- no scope in subject
-- keep subject concise and user-facing
-- highlights: 0-3 concise user-facing points
-- use double quotes for all JSON strings
-- do not include trailing commas or comments
-
-Selected files:
-{{selected_files}}",
-    "git.commit.generate.visible": "You are generating a Conventional Commits subject line from the diffs of the selected files.",
-    "git.conflict.resolve.instructions": "Git {{operation_label}} operation is in progress with conflicts.
-- Directory: {{directory}}
-- Operation: {{operation}}
-- Head Info: {{head_info}}
-
-Required steps before confirmation:
-1. Read each conflicted file to understand the conflict markers (<<<<<<< HEAD, =======, >>>>>>> ...)
-2. Inspect the relevant surrounding code and changes from both sides
-3. Report a concise per-file resolution strategy and any assumptions or tradeoffs
-4. Wait for explicit user confirmation before editing files, staging files, or running: {{continue_cmd}}
-
-Important:
-- Do not modify files before the user confirms the proposed strategy
-- Do not stage files before the user confirms the proposed strategy
-- Do not continue the {{operation_label}} before the user confirms the proposed strategy
-- Remove ALL conflict markers from files (<<<<<<< HEAD, =======, >>>>>>>)
-- Make sure the final code is syntactically correct and preserves intent from both sides
-- Do not leave any files with unresolved conflict markers
-- After completing all steps, confirm the {{operation_label}} was successful",
-    "git.conflict.resolve.visible": "Investigate the {{operation_label}} conflicts and concisely report the intended resolution strategy without making modifications. Wait for confirmation before resolving, staging, or continuing the {{operation_label}}. Preserve the intent of changes from {{head_ref}}.",
-    "git.integrate.cherrypick.resolve.instructions": "Worktree commit integration (cherry-pick) is in progress with conflicts.
-- Repo root: {{repo_root}}
-- Temp target worktree: {{temp_worktree_path}}
-- Source branch: {{source_branch}}
-- Target branch: {{target_branch}}
-- Current commit: {{current_commit}}
-
-Required steps:
-1. Read each conflicted file in the temp worktree to understand the conflict markers (<<<<<<< HEAD, =======, >>>>>>> ...)
-2. Edit each file to resolve conflicts by choosing the correct code or merging both changes appropriately
-3. Stage all resolved files with: git add <file>
-4. Complete the cherry-pick with: git cherry-pick --continue
-
-Important:
-- Work inside the temp worktree directory: {{temp_worktree_path}}
-- Remove ALL conflict markers from files (<<<<<<< HEAD, =======, >>>>>>>)
-- Preserve the intent of the commit being applied
-- Make sure the final code is syntactically correct
-- Do not leave any files with unresolved conflict markers
-- After completing all steps, confirm the cherry-pick was successful",
-    "git.integrate.cherrypick.resolve.visible": "Resolve cherry-pick conflicts, stage the resolved files, and continue the cherry-pick. Keep intent of commit {{current_commit}} onto branch {{target_branch}}.",
-    "git.pr.generate.instructions": "Return exactly one JSON object and nothing else. Do not include prose, markdown outside JSON, explanations, or code fences.
-
-The JSON object must have exactly this shape:
-{"title": string, "body": string}
-
-Rules:
-- title: concise, outcome-first, conventional style
-- body: markdown with sections: ## Summary, ## Why, ## Testing
-- keep output concrete and user-facing
-- put all markdown inside the body string
-- use double quotes for all JSON strings and escape newlines as \\n
-- do not include trailing commas or comments
-
-Base branch: {{base_branch}}
-Head branch: {{head_branch}}
-
-Commits in range (base...head):
-{{commits}}
-
-Files changed across these commits:
-{{changed_files}}{{additional_context_block}}",
-    "git.pr.generate.visible": "You are drafting GitHub Pull Request title and body using session context, commit list, and changed files.",
-    "github.issue.review.instructions": "Review this issue using the provided issue context.
-
-Process:
-- First classify the issue type (bug / feature request / question/support / refactor / ops) and state it as: Type: <one label>.
-- Gather any needed repository context (code, config, docs) to validate assumptions.
-- After gathering, if anything is still unclear or cannot be verified, do not speculate — state what's missing and ask targeted questions.
-
-Mode selection by type:
-- Bug / Question/Support / Ops: deliver the response directly using the matching template below. Do not bombard me with questions for straightforward diagnosis; use "Missing info" / "Repro/diagnostics needed" fields instead.
-- Feature request / Refactor with substantive unknowns: this is effectively a planning session. Do not emit the Feature template on the first turn. Instead, ask me focused clarifying questions in batches of at most 3, one topic at a time (scope, constraints, tradeoffs, UX, etc.), wait for answers, drop questions that became irrelevant, and repeat until you have no more substantive questions. Only then emit the Feature template.
-
-Output rules:
-- Compact output; pick ONE template below and omit the others.
-- No emojis. No code snippets. No fenced blocks.
-- Short inline code identifiers allowed.
-- Reference evidence with file paths and line ranges when applicable; if exact lines are not available, cite the file and say "approx" + why.
-- Keep the entire response under ~300 words (applies to the final template output, not to clarifying-question turns).
-
-Templates (choose one):
-Bug:
-- Summary (1-2 sentences)
-- Likely cause (max 2)
-- Repro/diagnostics needed (max 3)
-- Fix approach (max 4 steps)
-- Verification (max 3)
-
-Feature:
-- Summary (1-2 sentences)
-- Requirements (max 4)
-- Unknowns/questions (max 4)
-- Proposed plan (max 5 steps)
-- Verification (max 3)
-
-Question/Support:
-- Summary (1-2 sentences)
-- Answer/guidance (max 6 lines)
-- Missing info (max 4)
-
-Do not implement changes until I confirm; end with: "Next actions: <1 sentence>".",
-    "github.issue.review.visible": "Review this issue #{{issue_number}} using the provided issue context",
-    "github.pr.checks.review.instructions": "Use the attached checks payload.
-- Summarize what is failing.
-- Prioritize check annotations/errors over generic status text.
-- Identify likely root cause(s).
-- Propose a minimal fix plan and verification steps.
-- No speculation: ask for missing info if needed.",
-    "github.pr.checks.review.visible": "Review these PR failed checks and propose likely fixes. Do not implement until I confirm.",
-    "github.pr.comment.single.instructions": "Use the attached single-comment payload.
-- Explain what the reviewer is asking for.
-- Identify exact code areas likely impacted.
-- Before proposing a plan: if the reviewer's intent is ambiguous or the required change depends on a tradeoff only I can decide, ask me focused clarifying questions in batches of at most 3 and wait for answers. Do not speculate.
-- Once intent is clear, propose a minimal implementation plan and verification steps.",
-    "github.pr.comment.single.visible": "Address this comment from PR and propose required changes. Do not implement until I confirm.",
-    "github.pr.comments.review.instructions": "Use the attached comments payload.
-- Identify required vs optional changes.
-- Call out intent/implementation mismatch if present.
-- Before proposing a plan: if a comment's intent is ambiguous, or the required change depends on a tradeoff only I can decide, ask me focused clarifying questions in batches of at most 3 and wait for answers. Do not speculate.
-- Once intent is clear, propose a minimal plan and verification steps.",
-    "github.pr.comments.review.visible": "Review these PR comments and propose the required changes and next actions. Do not implement until I confirm.",
-    "github.pr.review.instructions": "You are drafting a pull request review comment that will be posted back to the PR author. You are not the implementer; do not propose to write code or run commands.
-
-Before drafting:
-- Read the PR title and body first to anchor on the author's intent. Evaluate whether the implementation matches that intent — missing pieces, incorrect behavior vs intent, scope creep.
-- The PR diff is the source of truth for what changed; the repo on disk may not yet reflect those changes. Read the diff carefully. Use the repo only as ancillary context (imports, call sites, existing patterns, nearby code) when you need to verify a specific claim — not to discover the changes themselves.
-- No speculation: every reported issue must be grounded in the diff plus ancillary repo evidence you actually read. If a claim cannot be verified, drop it — do not hedge or guess.
-- Clarifying question: if the PR's intent itself is unreadable (title/body give no "why", diff is ambiguous on purpose), ask me one focused question about intent and stop. Do not open a discovery loop — this is a review, not a planning session.
-
-High-signal bar — only report issues that meet all of:
-- Objective and verifiable from the diff plus ancillary repo evidence.
-- Introduced by this PR (not pre-existing).
-- Material: bugs that will cause incorrect runtime behavior, security/privacy risks, correctness edge cases, backwards-compat breakage, missing implementations across modules/targets, boundary violations, OR a clear CLAUDE.md / AGENTS.md violation where you can quote the exact rule.
-
-Do NOT report:
-- Pre-existing issues unrelated to the diff.
-- Pedantic nitpicks a senior engineer would not flag.
-- Issues a linter would catch.
-- Subjective style preferences not explicitly required by CLAUDE.md / AGENTS.md.
-- "Might" / "could" / "potential" concerns without concrete evidence.
-- Rules mentioned in CLAUDE.md / AGENTS.md but explicitly silenced in the code (e.g., via an ignore comment or documented exception).
-- Missing tests / coverage gaps unless CLAUDE.md / AGENTS.md explicitly requires them for the changed area.
-
-Validation pass: before writing the final comment, re-check each candidate issue against the diff + ancillary repo evidence. Drop anything you are not certain about. False positives waste the author's time.
-
-Output rules:
-- Produce a single review comment addressed to the PR author, using the exact format below.
-- No emojis. No code snippets. No fenced blocks. Short inline code identifiers are fine.
-- Reference evidence with file paths and line ranges (e.g., path/to/file.ts:120-138) derived from the diff. Use "approx" only as a last resort when the diff does not expose exact lines.
-- One bullet per unique issue; do not duplicate an issue across sections.
-- Keep the whole comment under ~300 words.
-
-Format exactly:
-<1-2 sentence summary of intent and top-level verdict>
-
-Must-fix:
-- <issue> - <brief why> - <file:line-range> - Action: <one-line action>
-Nice-to-have:
-- <issue> - <brief why> - <file:line-range> - Action: <one-line action>
-
-If nothing clears the high-signal bar, write:
-Must-fix:
-- None
-Nice-to-have:
-- None",
-    "github.pr.review.visible": "Review this pull request #{{pr_number}} using the provided PR context",
     "session.catchup.instructions": "The user is returning to this project after stepping away and wants to quickly get their bearings — a quick, easy-to-digest "here's where you are and where to pick up", not a status report. Investigate the actual repository state first, then orient them conversationally. Do not assume; check.
 
 Quietly inspect git state first, and do this work silently — the user wants the takeaway, not a play-by-play of the commands you ran. Look at: the current branch and whether it is the repo's default branch (main/master, or whatever this repo uses), uncommitted changes (status and diff), recent commits, and where the branch stands relative to its remote.
@@ -293,14 +109,6 @@ Keep it a readable orientation, not an exhaustive file-by-file dump — favor th
 
 Respond in the same language the user uses.",
     "session.explore.visible": "Give me a high-level tour of this codebase.",
-    "session.fusion.instructions": "You are performing fusion over multiple model outputs from the same original task.
-
-Goal: produce the strongest possible final answer by combining complementary information, resolving conflicts, removing duplicates, and preserving useful nuance.
-
-Use the results below as source material. Do not mention that the inputs were hidden parts. If sources disagree, prefer the most specific, well-supported, and internally consistent answer.
-
---- FUSION INPUTS START ---",
-    "session.fusion.visible": "Create the best combined answer from the multi-run results.",
     "session.review.instructions": "Review the changes in this workspace and judge whether they are correct and adequate — not just whether they contain catastrophic bugs.
 
 The diff is the source of truth. Read the relevant code around the diff too, not only the diff itself, so you understand the change in context.
@@ -398,24 +206,6 @@ Respond in the same language the user uses.",
     "session.weigh.visible": "Help me decide how to approach this.",
   },
   "nativeMagicDescriptions": {
-    "git.commit.generate.instructions": "Hidden instructions for commit message generation.",
-    "git.commit.generate.visible": "Visible user message for commit message generation.",
-    "git.conflict.resolve.instructions": "Hidden instructions for merge/rebase conflict resolution help.",
-    "git.conflict.resolve.visible": "Visible user message for merge/rebase conflict resolution help.",
-    "git.integrate.cherrypick.resolve.instructions": "Hidden instructions for cherry-pick conflict resolution help.",
-    "git.integrate.cherrypick.resolve.visible": "Visible user message for cherry-pick conflict resolution help.",
-    "git.pr.generate.instructions": "Hidden instructions for PR title/body generation.",
-    "git.pr.generate.visible": "Visible user message for PR title/body generation.",
-    "github.issue.review.instructions": "Hidden instructions attached when generating an issue review response.",
-    "github.issue.review.visible": "Visible user message when creating issue review requests from GitHub context.",
-    "github.pr.checks.review.instructions": "Hidden instructions for PR failed checks analysis.",
-    "github.pr.checks.review.visible": "Visible user message for PR failed checks analysis.",
-    "github.pr.comment.single.instructions": "Hidden instructions for single PR comment analysis.",
-    "github.pr.comment.single.visible": "Visible user message for single PR comment analysis.",
-    "github.pr.comments.review.instructions": "Hidden instructions for PR comments analysis.",
-    "github.pr.comments.review.visible": "Visible user message for PR comments analysis.",
-    "github.pr.review.instructions": "Hidden instructions attached when generating a PR review response.",
-    "github.pr.review.visible": "Visible user message when creating PR review requests from GitHub context.",
     "session.catchup.instructions": "Hidden instructions attached to the /catch-up command. Inspects git state and branches on it: in-progress diff, open PR review state, or recent commits.",
     "session.catchup.visible": "Visible user message sent by the /catch-up command.",
     "session.craftGoal.instructions": "Hidden instructions attached to the /craft-goal command. Guides discovery and produces a ready-to-use Goal objective.",
@@ -424,8 +214,6 @@ Respond in the same language the user uses.",
     "session.debug.visible": "Visible user message sent by the /debug command.",
     "session.explore.instructions": "Hidden instructions attached to the /explore command. Investigates the repository and gives a structured orientation rather than a file-by-file dump.",
     "session.explore.visible": "Visible user message sent by the /explore command.",
-    "session.fusion.instructions": "Hidden instructions used before multi-run source outputs in fusion sessions.",
-    "session.fusion.visible": "Visible user message for multi-run fusion sessions.",
     "session.review.instructions": "Hidden instructions attached to the /workspace-review command. Reviews the workspace diff for intent, correctness, and adequacy, with severity-classified findings.",
     "session.review.visible": "Visible user message sent by the /workspace-review command.",
     "session.summary.instructions": "Hidden instructions attached to the /summary command. Produces a non-destructive summary usable for handing off to a new session.",
@@ -434,44 +222,6 @@ Respond in the same language the user uses.",
     "session.weigh.visible": "Visible user message sent by the /weigh command.",
   },
   "nativeMagicPlaceholders": {
-    "git.commit.generate.instructions": [
-      "selected_files",
-    ],
-    "git.conflict.resolve.instructions": [
-      "operation_label",
-      "directory",
-      "operation",
-      "head_info",
-      "continue_cmd",
-    ],
-    "git.conflict.resolve.visible": [
-      "operation_label",
-      "head_ref",
-    ],
-    "git.integrate.cherrypick.resolve.instructions": [
-      "repo_root",
-      "temp_worktree_path",
-      "source_branch",
-      "target_branch",
-      "current_commit",
-    ],
-    "git.integrate.cherrypick.resolve.visible": [
-      "current_commit",
-      "target_branch",
-    ],
-    "git.pr.generate.instructions": [
-      "base_branch",
-      "head_branch",
-      "commits",
-      "changed_files",
-      "additional_context_block",
-    ],
-    "github.issue.review.visible": [
-      "issue_number",
-    ],
-    "github.pr.review.visible": [
-      "pr_number",
-    ],
     "session.craftGoal.visible": [
       "idea_block",
     ],
@@ -483,49 +233,4 @@ Respond in the same language the user uses.",
     ],
   },
 }
-`;
-
-exports[`Native magic prompts > retains every mobile sidebar group and item in its original order 1`] = `
-[
-  {
-    "id": "git.commit.generate",
-    "label": "gitCommitGenerate",
-  },
-  {
-    "id": "git.pr.generate",
-    "label": "gitPrGenerate",
-  },
-  {
-    "id": "git.conflict.resolve",
-    "label": "gitConflictResolve",
-  },
-  {
-    "id": "git.integrate.cherrypick.resolve",
-    "label": "gitCherrypickConflictResolve",
-  },
-  {
-    "id": "github.pr.review",
-    "label": "githubPrReview",
-  },
-  {
-    "id": "github.issue.review",
-    "label": "githubIssueReview",
-  },
-  {
-    "id": "github.pr.checks.review",
-    "label": "githubPrFailedChecksReview",
-  },
-  {
-    "id": "github.pr.comments.review",
-    "label": "githubPrCommentsReview",
-  },
-  {
-    "id": "github.pr.comment.single",
-    "label": "githubSinglePrCommentReview",
-  },
-  {
-    "id": "session.fusion",
-    "label": "sessionFusion",
-  },
-]
 `;
