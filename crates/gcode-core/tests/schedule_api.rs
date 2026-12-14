@@ -375,6 +375,7 @@ async fn scheduled_script_distinguishes_connections_and_preserves_the_continued_
         let mut models = app.models()?;
         let mut duplicate = models.connections().next().unwrap().clone();
         duplicate.id = "secondary".into();
+        duplicate.models[0].metadata.reasoning_levels = vec!["high".into()];
         models
             .save(duplicate, gcode_ai::settings::Credential::Clear)
             .map_err(std::io::Error::other)?;
@@ -386,11 +387,30 @@ async fn scheduled_script_distinguishes_connections_and_preserves_the_continued_
     let exact = source(json!({"providerID":"secondary","modelID":"vendor/model"}));
     let path = "/api/projects/p/scheduled-tasks";
     let mut body = json!({"task":{"id":"continued","name":"first","enabled":true,
-        "execution":{"kind":"script","sessionId":sid,"source":exact},
+        "execution":{"kind":"script","sessionId":sid,"source":exact,"variant":"high"},
         "schedule":{"kind":"interval","seconds":300,"timezone":"UTC"}}});
     app.schedule_route("PUT", path, &body).unwrap()?;
     body["task"]["name"] = json!("edited");
     app.schedule_route("PATCH", path, &body).unwrap()?;
+    for variant in [json!("removed"), json!("low"), json!(12)] {
+        let mut rejected = body.clone();
+        rejected["task"]["execution"]["variant"] = variant.clone();
+        assert_eq!(
+            app.schedule_route("PATCH", path, &rejected)
+                .unwrap()
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(app
+            .schedule_route(
+                "POST",
+                "/api/gcode/scripts/run",
+                &json!({"source":exact,"variant":variant})
+            )
+            .unwrap()
+            .is_err());
+    }
     for bad in [
         json!("vendor/model"),
         json!({"providerID":"missing","modelID":"vendor/model"}),
@@ -424,6 +444,7 @@ async fn scheduled_script_distinguishes_connections_and_preserves_the_continued_
     let server = std::thread::spawn(move || -> Result<()> {
         let (stream, request) = receive(&listener)?;
         assert!(request.to_string().contains("preserved"));
+        assert_eq!(request["reasoning_effort"], "high");
         respond(stream, json!({"content":"continued reply"}))
     });
     app.dispatch(job, |_| {}).await?;
@@ -431,6 +452,25 @@ async fn scheduled_script_distinguishes_connections_and_preserves_the_continued_
     let history = gcode_sessions::history::history(&app.sessions.resume(&sid)?)?;
     assert!(
         matches!(history.last(), Some(gcode_ai::Message::Assistant(reply)) if reply.text == "continued reply")
+    );
+    app.schedule_route("POST", &format!("{path}/continued/run"), &Value::Null)
+        .unwrap()?;
+    let queued = timeout(Duration::from_secs(2), app.next_dispatch()).await??;
+    {
+        let mut models = app.models()?;
+        let mut duplicate = models
+            .connections()
+            .find(|c| c.id == "secondary")
+            .unwrap()
+            .clone();
+        duplicate.models[0].metadata.reasoning_levels.clear();
+        models
+            .save(duplicate, gcode_ai::settings::Credential::Clear)
+            .map_err(std::io::Error::other)?;
+    }
+    assert_eq!(
+        app.dispatch(queued, |_| {}).await.unwrap_err().kind(),
+        std::io::ErrorKind::InvalidInput
     );
     Ok(())
 }

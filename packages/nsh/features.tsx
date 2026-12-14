@@ -340,10 +340,14 @@ export function TaskEditor(props: TaskEditorProps) {
   const projectNameFor = (pid: string) => app.projects().find(p => p.id === pid)?.name ?? '';
   const selected = props.creationContext?.selection;
   const preferredModel = selected?.modelID && selected.providerID ? selected : selected?.modelID ?? '';
-  const modelOptions = () => ({
-    ...(execution.providerID && execution.modelID ? { providerID: execution.providerID, modelID: execution.modelID } : {}),
-    ...(execution.variant ? { variant: execution.variant } : {}),
-  });
+  const modelOptions = () => {
+    const providerID = text(execution.providerID), modelID = text(execution.modelID);
+    const variant = text(props.item ? execution.variant : selected?.variant);
+    return {
+      ...(providerID && modelID ? { providerID, modelID } : {}),
+      ...(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(variant) ? { variant } : {}),
+    };
+  };
   let starter = props.item ? '' : newScriptTemplate(projectId, '', preferredModel, projectNameFor(projectId));
   const [cal, setCal] = createStore({ weekPreference: null as EditorWeekPreference | null, error: '', nextPreview: null as CronPreview | null, previewLoading: false });
   const appearance = () => { const v = nativeAppearance.current(); return v?.sourceHost && v.sourceHost.hostID !== capturedHost ? null : v; };
@@ -461,7 +465,8 @@ export function TaskEditor(props: TaskEditorProps) {
       state.setCompletion(props.onDone);
       requireTrue(f.name().trim(), "sessions.scheduledTasks.editor.validation.taskNameRequired");
       requireTrue(f.source().trim(), 'sessions.scheduledTasks.script.editor.validation.sourceRequired');
-      const value = { id: taskID() || creationID, name: f.name().trim(), enabled: f.enabled(), schedule: buildSchedule(), execution: { ...execution, kind: 'script', source: f.source() } };
+      const sessionId = text(execution.sessionId);
+      const value = { id: taskID() || creationID, name: f.name().trim(), enabled: f.enabled(), schedule: buildSchedule(), execution: { kind: 'script', source: f.source(), ...modelOptions(), ...(sessionId ? { sessionId } : {}) } };
       const op: FeatureOperation = { action: 'save', method: taskID() ? 'PATCH' : f.projectID() ? 'PUT' : 'POST', path: taskID() ? patchPath() : paths().collection, resourceID: value.id, body: { ...(f.projectID() ? {} : { projectId: '' }), task: value } };
       await saved(await state.commitWrite(op, draft(), recoverOperation, op.body));
     });

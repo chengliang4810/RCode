@@ -274,6 +274,9 @@ impl Application {
         let (client, model) = settings
             .resolve(&s.connection, &s.model)
             .map_err(Error::other)?;
+        if dispatch.is_some() {
+            schedule_api::validate_effort(&model, s.effort.as_deref())?;
+        }
         let client =
             client.with_image_input(model.metadata.input_types.iter().any(|t| t == "image"));
         gcode_coding_agent::validate_images(&s.input, client.supports_images())?;

@@ -7,6 +7,23 @@ use std::{
     path::Path,
 };
 
+pub(super) fn validate_effort(
+    model: &gcode_ai::settings::Model,
+    effort: Option<&str>,
+) -> Result<()> {
+    if effort.is_some_and(|level| {
+        !level.is_empty()
+            && level != "off"
+            && !model.metadata.reasoning_levels.iter().any(|v| v == level)
+    }) {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "unsupported scheduled reasoning effort",
+        ));
+    }
+    Ok(())
+}
+
 fn invalid() -> Error {
     Error::new(ErrorKind::InvalidInput, "invalid scheduled task")
 }
@@ -490,6 +507,21 @@ impl Application {
             _ => return Err(invalid()),
         };
         let model = self.scheduled_model(project, settings, e, query)?;
+        let effort = match &e["variant"] {
+            Value::Null => None,
+            Value::String(level) if level.is_empty() || level == "off" => None,
+            Value::String(level) => {
+                let (connection, id) = model.split_once('/').ok_or_else(invalid)?;
+                let models = self
+                    .models
+                    .try_read()
+                    .map_err(|_| Error::other("model settings busy"))?;
+                let (_, config) = models.resolve(connection, id).map_err(Error::other)?;
+                validate_effort(&config, Some(level))?;
+                Some(level.clone())
+            }
+            _ => return Err(invalid()),
+        };
         let schedule = &row["schedule"];
         let directory = Path::new(text(project, "path"));
         let session = match text(e, "sessionId") {
@@ -510,10 +542,7 @@ impl Application {
                 enabled: row["enabled"].as_bool().ok_or_else(invalid)?,
                 prompt,
                 model,
-                effort: e["variant"]
-                    .as_str()
-                    .filter(|v| !v.is_empty())
-                    .map(String::from),
+                effort,
                 timezone: text(schedule, "timezone").into(),
                 schedule: parse_schedule(schedule)?,
                 session,

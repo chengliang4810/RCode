@@ -31,7 +31,7 @@ describe('Scheduled Task captured defaults', () => {
     (f.find(root, node => node.props.testID === 'features-task-name').props.onChange as (value: string) => void)('New task');
     (f.find(root, node => node.type === 'ScheduleCode').props.onChange as (value: string) => void)('return "src/main.ts";');
     (f.header(root, 'features-task-save').props.onPress as () => void)(); await settle();
-    expect(f.calls.find(call => call.method === 'PUT')?.body).toMatchObject({ task: { name: 'New task', execution: { kind: 'script', source: 'return "src/main.ts";' } } });
+    expect(f.calls.find(call => call.method === 'PUT')?.body).toMatchObject({ task: { name: 'New task', execution: { kind: 'script', source: 'return "src/main.ts";', variant: 'high' } } });
   });
   it('keeps the original interval and continuation when renaming a script', async () => {
     const schedule = { kind: 'interval', seconds: 137, timezone: 'Asia/Shanghai' };
