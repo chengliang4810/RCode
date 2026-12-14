@@ -1,6 +1,6 @@
 # Question card UIKit 检查
 
-该 fixture 会在一个小的 UIKit host 中挂载生产环境的 `QuestionCard`，并注册与应用相同的原生玻璃控件。它会截图并检查分段步骤、胶囊触摸目标、next/submit 状态、提交进度，以及自动回答倒计时会一直显示，直到选择某个选项；选择 Other 输入答案时，倒计时只在该卡片上停止。由于未连接任何 Host，暂停请求会失败，卡片会显示其重试条；隐藏该重试条的已暂停路径由 `question-delegate-model.test.ts` 覆盖。
+该 fixture 在 UIKit host 中挂载生产环境的 `QuestionCard`，检查分段步骤、触摸目标、自定义答案、提交进度与防重复提交。
 
 在已启动的 iOS 26 模拟器上运行：
 

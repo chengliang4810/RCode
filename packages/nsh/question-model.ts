@@ -72,8 +72,6 @@ export const answerDisplay = (draft: QuestionDraft, index: number): string =>
 export const isRecommended = (label: string) => /\(recommended\)/i.test(label);
 /** The card shows a localized badge for the marker; the submitted answer keeps the original label. */
 export const optionTitle = (label: string) => label.replace(/\s*\(recommended\)/i, '').trim() || label;
-/** Matches Web `isQuestionSubmissionClaimedError`: the Host's automatic answer already owns this submission. */
-export const isQuestionSubmissionClaimed = (error: unknown): boolean => { const f = record(error); return f.status === 409 && f.code === 'question_submission_claimed'; };
 /** Matches Web `isQuestionRequestNotFoundError`. */
 export const isQuestionRequestNotFound = (error: unknown): boolean =>
   record(error).status === 404 || /Question(?:\.)?NotFoundError|Question request not found/i.test(error instanceof Error ? error.message : typeof error === 'string' ? error : '');

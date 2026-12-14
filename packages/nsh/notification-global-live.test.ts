@@ -3,7 +3,7 @@ import { runtimeEventFrom, type RuntimeEvent, type Row } from './model';
 import { notificationGlobalAuthority } from './notification-global-live';
 
 const parsed = (type: string, data: Row, id?: string) => runtimeEventFrom({ key: 'global', data: JSON.stringify({ payload: { type, data, ...(id ? { id } : {}), location: { directory: '/project' } } }) })!;
-const goal = { id: 'goal-a', objective: 'private objective', status: 'complete', reason: 'private reason', rounds: 1, maxRounds: 50, boot: 'boot-a', updatedAt: 10 };
+const goal = { id: 'goal-a', objective: 'private objective', status: 'complete', reason: 'private reason', rounds: 1, activeMs: 0, boot: 'boot-a', updatedAt: 10 };
 
 it('uses actual parsed legacy/v2 question and ignores obsolete permission requests, without requiring an SSE ID', () => {
   const legacy = notificationGlobalAuthority(parsed('question.asked', { sessionID: 'session-a', id: 'request-a', questions: [{ header: 'Private', question: 'Private' }] }));

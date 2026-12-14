@@ -35,8 +35,6 @@ import NativeShell
         let card = find("question-card-frm_several")
         let inCard = { (identifier: String) in card.map { self.descendants($0).contains { $0.accessibilityIdentifier == identifier } } ?? false }
         audit.append([
-            "countdown": inCard("question-delegate-countdown"), "delegateRetry": inCard("question-delegate-retry"),
-            "singleCountdown": find("question-card-frm_single").map { descendants($0).contains { $0.accessibilityIdentifier == "question-delegate-countdown" } } ?? false,
             "step": step,
             "submit": submit?.configuration?.title ?? "", "enabled": submit?.isEnabled ?? false, "busy": submit?.configuration?.showsActivityIndicator ?? false,
             "submitHeight": submit?.bounds.height ?? 0, "submitTouchHeight": submit?.superview?.bounds.height ?? 0,

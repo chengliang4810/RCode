@@ -19,8 +19,7 @@ import { t } from './i18n';
 import { createActive, createStore, createTimeout } from './kit';
 import type { Row } from './model';
 import { GlassButton, GlassSteps } from './native-glass-controls';
-import { createQuestionDelegation, QuestionDelegateStatus } from './question-delegate';
-import { EMPTY_QUESTION_DRAFT, SUMMARY_TAB, activeQuestionIndex, answerDisplay, buildAnswers, isQuestionRequestNotFound, isQuestionSubmissionClaimed, isRecommended, nextUnansweredIndex, optionTitle, questionAction, questionFromForm, questionScope, questionTabs, selectCustom, setCustomText, toggleOption, unansweredIndexes, type QuestionDraft } from './question-model';
+import { EMPTY_QUESTION_DRAFT, SUMMARY_TAB, activeQuestionIndex, answerDisplay, buildAnswers, isQuestionRequestNotFound, isRecommended, nextUnansweredIndex, optionTitle, questionAction, questionFromForm, questionScope, questionTabs, selectCustom, setCustomText, toggleOption, unansweredIndexes, type QuestionDraft } from './question-model';
 import type { createChat } from './state';
 import type { QuestionRequest } from './shared/types/question';
 import { serializeQuestionAsJson, serializeQuestionAsMarkdown } from './shared/components/chat/questionSerializers';
@@ -30,7 +29,6 @@ export type QuestionScope = {
   disabled: () => boolean;
   perform: (work: () => Promise<void>, failure: (message: string) => void) => Promise<void>;
   /** Host automatic answering; Web enables it for local chats only. */
-  delegation?: boolean;
   /** The custom answer owns the keyboard; the page composer must stay unfocused and docked. */
   onAnswerFocusChange?: (focused: boolean) => void;
 };
@@ -45,7 +43,7 @@ const Mark = (p: { selected: boolean; multiple: boolean }) => (
   <View class="shrink-0 items-center justify-center" style={{ width: 20, height: 20, borderRadius: p.multiple ? 6 : 10,
     backgroundColor: p.selected ? token('primary') : 'transparent', borderWidth: p.selected ? 0 : 1,
     borderColor: `color-mix(in srgb, ${token('muted-foreground')} 40%, transparent)` }}>
-    <If when={p.selected}><Icon name="check" size={12} strokeWidth={3} color={String(token('primary-foreground'))} /></If>
+    <If when={p.selected}><Icon name="check" size={12} color={String(token('primary-foreground'))} /></If>
   </View>
 );
 
@@ -62,10 +60,9 @@ function QuestionBody(props: { request: () => QuestionRequest; scope: QuestionSc
   const options = () => (active()?.options ?? []).map((o, i) => ({ ...o, id: `${i}:${o.label}` }));
   const summaryRows = () => questions().map((q, i) => ({ position: i, title: q.header || t('chat.questionCard.questionFallback', { index: i + 1 }), answer: answerDisplay(draft(), i) }));
   const [ui, setUi] = createStore({ failure: '', notice: '', submitting: false });
-  const alive = createActive(undefined, false), noticeTimer = createTimeout(), delegation = props.scope.delegation ? createQuestionDelegation(req) : null;
-  effect(() => { if (delegation?.request()?.state === 'settled') untracked(() => discardDraft(scope())); });
-  const interact = () => delegation?.interaction(), disabled = () => props.scope.disabled() || !!delegation?.locked();
-  const setTab = (tab: string) => { interact(); patchDraft(scope(), cur => ({ ...cur, activeTab: tab })); };
+  const alive = createActive(undefined, false), noticeTimer = createTimeout();
+  const disabled = props.scope.disabled;
+  const setTab = (tab: string) => { patchDraft(scope(), cur => ({ ...cur, activeTab: tab })); };
   let answerFocused = false;
   const reportAnswerFocus = (focused: boolean) => { if (answerFocused !== focused) { answerFocused = focused; props.scope.onAnswerFocusChange?.(focused); } };
   cleanup(() => reportAnswerFocus(false));
@@ -84,17 +81,16 @@ function QuestionBody(props: { request: () => QuestionRequest; scope: QuestionSc
     const submitted = scope();
     setUi({ failure: '', notice: '', ...(trackSubmitting ? { submitting: true } : {}) });
     await props.scope.perform(async () => {
-      try { await work(); discardDraft(submitted); delegation?.settled(); } catch (error) {
+      try { await work(); discardDraft(submitted); } catch (error) {
         // The request is already gone (answered elsewhere or cancelled): state dropped it, so just release the draft.
         if (isQuestionRequestNotFound(error)) { discardDraft(submitted); return; }
-        if (isQuestionSubmissionClaimed(error)) { delegation?.submissionClaimed(); return; }
         throw new Error(t(`chat.questionCard.${failKey}`));
       }
     }, message => setUi('failure', message));
     if (trackSubmitting && alive()) setUi('submitting', false);
   }
   const onPrimary = () => {
-    chatPressFeedback(); interact();
+    chatPressFeedback();
     if (action() === 'next') { const target = nextUnansweredIndex(questions().length, unanswered(), draft()); if (target !== null) setTab(String(target)); return; }
     if (action() === 'submit' && !disabled()) void runQuestion(() => props.scope.chat.replyQuestion(req().id, buildAnswers(questions(), draft())), 'submitFailed', true);
   };
@@ -108,10 +104,10 @@ function QuestionBody(props: { request: () => QuestionRequest; scope: QuestionSc
         trailing={<>
           <If when={steps().length > 1}><GlassSteps testID="question-tab" label={t('chat.questionCard.inputNeeded')} steps={steps()} selected={summary() ? SUMMARY_TAB : String(index())} onChange={setTab} /></If>
           <If when={desktop} else={
-            <MenuButton testID="question-copy" class="size-9 items-center justify-center rounded-full" accessibilityLabel={t('chat.generatedResult.actions.copy')} items={[{ id: 'markdown', label: t('chat.questionCard.copyMarkdown'), icon: 'doc.text' }, { id: 'json', label: t('chat.questionCard.copyJson'), icon: 'curlybraces' }]} onSelect={({ id }) => { interact(); void (id === 'json' ? copy(serializeQuestionAsJson, 'copiedJson') : copy(serializeQuestionAsMarkdown, 'copiedMarkdown')); }}><Icon name="file-copy" size={14} color={String(token('muted-foreground'))} /></MenuButton>
+            <MenuButton testID="question-copy" class="size-9 items-center justify-center rounded-full" accessibilityLabel={t('chat.generatedResult.actions.copy')} items={[{ id: 'markdown', label: t('chat.questionCard.copyMarkdown'), icon: 'doc.text' }, { id: 'json', label: t('chat.questionCard.copyJson'), icon: 'curlybraces' }]} onSelect={({ id }) => { void (id === 'json' ? copy(serializeQuestionAsJson, 'copiedJson') : copy(serializeQuestionAsMarkdown, 'copiedMarkdown')); }}><Icon name="file-copy" size={14} color={String(token('muted-foreground'))} /></MenuButton>
           }>
-            <Button testID="question-copy-markdown" class={copyButtonClass} hoverStyle={blockingCardRowHighlight()} activeStyle={blockingCardRowHighlight()} hitSlop={2} accessibilityLabel={t('chat.questionCard.copyMarkdown')} onPress={() => { interact(); void copy(serializeQuestionAsMarkdown, 'copiedMarkdown'); }}><Icon name="file-text" size={14} color={String(token('muted-foreground'))} /></Button>
-            <Button testID="question-copy-json" class={copyButtonClass} hoverStyle={blockingCardRowHighlight()} activeStyle={blockingCardRowHighlight()} hitSlop={2} accessibilityLabel={t('chat.questionCard.copyJson')} onPress={() => { interact(); void copy(serializeQuestionAsJson, 'copiedJson'); }}><Icon name="code-box" size={14} color={String(token('muted-foreground'))} /></Button>
+            <Button testID="question-copy-markdown" class={copyButtonClass} hoverStyle={blockingCardRowHighlight()} activeStyle={blockingCardRowHighlight()} hitSlop={2} accessibilityLabel={t('chat.questionCard.copyMarkdown')} onPress={() => { void copy(serializeQuestionAsMarkdown, 'copiedMarkdown'); }}><Icon name="file-text" size={14} color={String(token('muted-foreground'))} /></Button>
+            <Button testID="question-copy-json" class={copyButtonClass} hoverStyle={blockingCardRowHighlight()} activeStyle={blockingCardRowHighlight()} hitSlop={2} accessibilityLabel={t('chat.questionCard.copyJson')} onPress={() => { void copy(serializeQuestionAsJson, 'copiedJson'); }}><Icon name="code-box" size={14} color={String(token('muted-foreground'))} /></Button>
           </If>
         </>}
       />
@@ -123,7 +119,7 @@ function QuestionBody(props: { request: () => QuestionRequest; scope: QuestionSc
         <If when={!!active()}>
           <Each of={options()} key={o => o.id}>{(o, pos) => {
             const selected = () => (draft().selectedOptions[index()] ?? []).includes(o().label);
-            return <Button testID={`question-option-${o().id}`} role={multiple() ? 'checkbox' : 'radio'} class={`${row} disabled:opacity-60`} hoverStyle={desktop ? blockingCardRowHighlight() : undefined} activeStyle={blockingCardRowHighlight()} selected={selected()} disabled={disabled()} onPress={() => { chatPressFeedback(); interact(); patchDraft(scope(), cur => toggleOption(cur, index(), o().label, multiple())); }}>
+            return <Button testID={`question-option-${o().id}`} role={multiple() ? 'checkbox' : 'radio'} class={`${row} disabled:opacity-60`} hoverStyle={desktop ? blockingCardRowHighlight() : undefined} activeStyle={blockingCardRowHighlight()} selected={selected()} disabled={disabled()} onPress={() => { chatPressFeedback(); patchDraft(scope(), cur => toggleOption(cur, index(), o().label, multiple())); }}>
               <If when={pos() > 0}><BlockingCardSeparator inset={42} /></If>
               <Mark selected={selected()} multiple={multiple()} />
               <View class="flex-1 min-w-0 gap-0.5">
@@ -142,19 +138,18 @@ function QuestionBody(props: { request: () => QuestionRequest; scope: QuestionSc
             placeholder={t('chat.questionCard.yourAnswer')}
             value={draft().customText[index()] ?? ''}
             disabled={disabled()}
-            onOpen={() => { chatPressFeedback(); interact(); patchDraft(scope(), cur => selectCustom(cur, index())); }}
-            onFocus={() => { reportAnswerFocus(true); interact(); }}
+            onOpen={() => { chatPressFeedback(); patchDraft(scope(), cur => selectCustom(cur, index())); }}
+            onFocus={() => { reportAnswerFocus(true); }}
             onBlur={() => reportAnswerFocus(false)}
-            onCompositionChange={composing => { if (composing) interact(); }}
-            onChange={value => { interact(); patchDraft(scope(), cur => setCustomText(cur, index(), value)); }}
+            onChange={value => { patchDraft(scope(), cur => setCustomText(cur, index(), value)); }}
           />
         </If>
       </BlockingCardSurface>
       <BlockingCardFailure testID="question-failure" message={ui.failure() ? `${ui.failure()} · ${t('chat.questionCard.tryAgain')}` : ''} />
       <BlockingCardFooter
-        leading={<If when={!!delegation && !ui.notice()} else={<Text testID="question-notice" class="flex-1 min-w-0 text-xs" style={{ color: token('muted-foreground'), numberOfLines: 2 }}>{ui.notice()}</Text>}><View testID="question-delegate" class="flex-1 min-w-0"><QuestionDelegateStatus delegation={delegation!} /></View></If>}
+        leading={<Text testID="question-notice" class="flex-1 min-w-0 text-xs" style={{ color: token('muted-foreground'), numberOfLines: 2 }}>{ui.notice()}</Text>}
       >
-        <GlassButton testID="question-dismiss" label={t('chat.questionCard.dismiss')} disabled={disabled()} onPress={() => { interact(); if (!disabled()) void runQuestion(() => props.scope.chat.dismissQuestion(req().id), 'dismissFailed'); }} />
+        <GlassButton testID="question-dismiss" label={t('chat.questionCard.dismiss')} disabled={disabled()} onPress={() => { if (!disabled()) void runQuestion(() => props.scope.chat.dismissQuestion(req().id), 'dismissFailed'); }} />
         <GlassButton testID="question-submit" prominent={action() !== 'next'} busy={ui.submitting()} disabled={disabled() || action() === 'blocked'} label={t(action() === 'next' ? 'chat.questionCard.next' : 'chat.questionCard.submit')} icon={action() === 'next' ? 'arrow-right-s' : 'check'} symbol={action() === 'next' ? 'chevron.forward' : 'checkmark'} onPress={onPrimary} />
       </BlockingCardFooter>
   </BlockingCardFrame>;
