@@ -43,6 +43,164 @@ fn respond(socket: &mut std::net::TcpStream, choice: Value) {
 }
 
 #[tokio::test]
+async fn steering_during_context_preparation_precedes_inference() -> std::io::Result<()> {
+    use gcode_coding_agent::{Event, Pending};
+    use std::time::Duration;
+    for (plan, stop) in [(false, false), (true, false), (false, true)] {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let directory =
+            std::env::temp_dir().join(format!("gcode-steer-{}", gcode_sessions::new_run_id()?));
+        fs::create_dir_all(directory.join(".gcode"))?;
+        let script = if cfg!(windows) {
+            "Set-Content -LiteralPath hook-started -Value started; while (-not (Test-Path -LiteralPath hook-release)) { Start-Sleep -Milliseconds 20 }; Write-Output CONTEXT_READY"
+        } else {
+            ": >hook-started; while [ ! -e hook-release ]; do sleep 0.02; done; echo CONTEXT_READY"
+        };
+        fs::write(directory.join(".gcode/hooks.json"),json!({"hooks":[{"name":"gate","events":["context"],"command":script,"timeout":"15s"}]}).to_string())?;
+        let context = gcode_context::Catalog::load(&directory, &directory, true)?;
+        let client = Client::new(Protocol::Chat, &format!("http://{addr}"), "").unwrap();
+        let mut session = Session::create(&directory.join("history"), &directory)?;
+        let path = session.path().to_owned();
+        let profile = Profile {
+            model: "local".into(),
+            mode: if plan { Mode::Plan } else { Mode::Execute },
+            effort: None,
+            directory: directory.clone(),
+        };
+        let mut progress = Progress::default();
+        if plan {
+            progress.begin_plan()
+        }
+        let mut control = Control::new(Inbox::new(Delivery::Steer));
+        control.initial_id = Some("msg_first".into());
+        let run = Run {
+            snapshot_root: &directory.join("snapshots"),
+            mcp: &mut [],
+            context: &context,
+            pricing: None,
+            client: &client,
+            session: &mut session,
+            profile: &profile,
+            system: "test".into(),
+            max_output: 200,
+            context_window: 200_000,
+            control: &control,
+            progress: &mut progress,
+        };
+        let user = |id: &str| Message::User {
+            text: id.into(),
+            images: vec![],
+        };
+        let mut events = Vec::new();
+        let send = run.send(user("msg_first"), |event| match event {
+            Event::Delivered(id) => events.push(id),
+            Event::Inference(_) => events.push("model".to_owned()),
+            Event::HookError(err) if !stop || !err.contains("cancelled") => panic!("{err}"),
+            _ => {}
+        });
+        let gate = async {
+            while !directory.join("hook-started").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            {
+                let mut queue = control.inbox.lock().unwrap();
+                assert!(queue.accepting);
+                for (id, delivery) in [
+                    ("msg_queued", Delivery::FollowUp),
+                    ("msg_steer", Delivery::Steer),
+                ] {
+                    queue.pending.enqueue(
+                        Pending {
+                            id: id.into(),
+                            input: Some(user(id)),
+                            goal: None,
+                            payload: Value::Null,
+                            source: None,
+                        },
+                        Some(delivery),
+                    );
+                }
+            }
+            if stop {
+                control.stop();
+            }
+            fs::write(directory.join("hook-release"), "go").unwrap();
+        };
+        let worker = (!stop).then(move || {
+            std::thread::spawn(move || {
+                let mut requests = Vec::new();
+                loop {
+                    let (mut socket, body) = request(&listener);
+                    respond(
+                        &mut socket,
+                        json!({"index":0,"delta":{"content":"finished"},"finish_reason":"stop"}),
+                    );
+                    let last = body["messages"].to_string().contains("msg_queued");
+                    requests.push(body);
+                    if last {
+                        return requests;
+                    }
+                }
+            })
+        });
+        let (result, ()) =
+            tokio::time::timeout(Duration::from_secs(25), async { tokio::join!(send, gate) })
+                .await
+                .unwrap();
+        if let Some(worker) = worker {
+            assert_eq!(result?, "finished");
+            let requests = worker.join().unwrap();
+            assert_eq!(requests.len(), 2);
+            let first = requests[0]["messages"].to_string();
+            assert!(first.contains("CONTEXT_READY"));
+            assert_eq!(first.matches("msg_first").count(), 1);
+            assert_eq!(first.matches("msg_steer").count(), 1);
+            assert!(!first.contains("msg_queued"));
+            assert_eq!(
+                events,
+                ["msg_first", "msg_steer", "model", "msg_queued", "model"]
+            );
+            if plan {
+                for body in requests {
+                    assert!(!body["tools"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|t| matches!(t["function"]["name"].as_str(), Some("write" | "edit"))));
+                }
+            }
+        } else {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
+            assert_eq!(events, ["msg_first"]);
+            assert_eq!(control.inbox.lock().unwrap().pending.pending().count(), 2);
+        }
+        drop(session);
+        let reopened = Session::open(&path)?;
+        for id in ["msg_first", "msg_steer", "msg_queued"] {
+            let entries = reopened
+                .entries()
+                .iter()
+                .filter(|e| e.id == id)
+                .collect::<Vec<_>>();
+            assert_eq!(entries.len(), usize::from(!stop || id == "msg_first"));
+            if let Some(entry) = entries.first() {
+                let gcode_sessions::Body::Message { message } = &entry.body else {
+                    panic!()
+                };
+                assert_eq!(
+                    message["gcodeTurnId"],
+                    if id == "msg_queued" { id } else { "msg_first" }
+                );
+            }
+        }
+        drop(reopened);
+        fs::remove_dir_all(directory)?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn interrupted_and_cancelled_streams_record_one_charge_after_restart() -> std::io::Result<()>
 {
     use gcode_coding_agent::Event;

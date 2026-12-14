@@ -1,5 +1,5 @@
 use super::*;
-use gcode_agent::Checkpoint;
+use gcode_agent::{Checkpoint, Delivery};
 use gcode_ai::Request;
 use gcode_context::{HookEvent, HookInput};
 
@@ -8,6 +8,70 @@ use gcode_sessions::{
     Body,
 };
 use std::io::{Error, Result};
+
+impl Queue {
+    fn take_delivery(
+        &mut self,
+        session: &mut Session,
+        turn: &str,
+        checkpoint: Checkpoint,
+    ) -> Result<Option<(Pending, Option<String>)>> {
+        let supports_images = if checkpoint == Checkpoint::LoopFinished {
+            self.follow_up_images
+        } else {
+            self.current_images
+        };
+        let next = self.pending.try_take_next(checkpoint, |item| {
+            item.input
+                .as_ref()
+                .map(|input| {
+                    validate_images(input, supports_images)?;
+                    let owner = match checkpoint {
+                        Checkpoint::BeforeInference => turn,
+                        Checkpoint::LoopFinished => &item.id,
+                    };
+                    gcode_sessions::history::record_delivery(
+                        session,
+                        input,
+                        &item.id,
+                        item.payload.get("contactParts"),
+                        owner,
+                        item.source.as_ref(),
+                    )
+                })
+                .transpose()
+        })?;
+        if let Some((item, _)) = &next {
+            if item.input.is_none() {
+                self.compacting = true;
+            } else {
+                self.current_images = supports_images;
+                self.current = Some(item.id.clone());
+            }
+        }
+        Ok(next)
+    }
+}
+
+impl Pending {
+    fn deliver(
+        self,
+        session: &mut Session,
+        objective: &mut Option<goal::Goal>,
+        emit: &mut impl FnMut(Event),
+    ) -> Result<Message> {
+        let message = self
+            .input
+            .ok_or_else(|| Error::other("missing pending input"))?;
+        if let Some(mut replacement) = self.goal {
+            replacement.begin_run();
+            *objective = Some(replacement);
+            goal::save(session, objective.as_ref(), emit)?;
+        }
+        emit(Event::Delivered(self.id));
+        Ok(message)
+    }
+}
 
 pub fn restore(session: &Session) -> Result<Progress> {
     for entry in session.branch().iter().rev() {
@@ -60,7 +124,9 @@ impl<'a> Run<'a> {
             && self.profile.mode == gcode_agent::delegation::Mode::Execute
         {
             for tool in self.mcp.iter().flat_map(|client| client.tools()) {
-                if matches!(tool.name.as_str(), "goal" | "question") || available.iter().any(|t| t.name == tool.name) {
+                if matches!(tool.name.as_str(), "goal" | "question")
+                    || available.iter().any(|t| t.name == tool.name)
+                {
                     return Err(Error::other("duplicate MCP tool name"));
                 }
                 available.push(tool.clone());
@@ -203,6 +269,31 @@ impl<'a> Run<'a> {
             None
         };
         let mut remaining = self.control.step_limit;
+        let take_steering = |session: &mut Session, turn: &str| -> Result<Option<Pending>> {
+            let mut queue = self
+                .control
+                .inbox
+                .lock()
+                .map_err(|_| Error::other("queue unavailable"))?;
+            check()?;
+            let has_input = queue
+                .pending
+                .pending()
+                .find(|(delivery, _)| *delivery == Delivery::Steer)
+                .is_some_and(|(_, item)| item.input.is_some());
+            if !has_input {
+                return Ok(None);
+            }
+            Ok(queue
+                .take_delivery(session, turn, Checkpoint::BeforeInference)?
+                .map(|(item, _)| item))
+        };
+        let initial = take_steering(self.session, &turn)?;
+        let mut received_input = initial.is_some();
+        if let Some(item) = initial {
+            req.messages
+                .push(item.deliver(self.session, objective, &mut emit)?);
+        }
         loop {
             check()?;
             let final_step = remaining == Some(1);
@@ -301,6 +392,30 @@ impl<'a> Run<'a> {
                 emit(Event::HookError(error));
             }
             check()?;
+            // Preparation can outlast a user correction. Keep one delivery per inference.
+            let late = if received_input {
+                None
+            } else {
+                take_steering(self.session, &turn)?
+            };
+            if let Some(item) = late {
+                let changed_goal = item.goal.is_some();
+                req.messages
+                    .push(item.deliver(self.session, objective, &mut emit)?);
+                check()?;
+                if changed_goal {
+                    if let Some(tools) = saved_tools {
+                        req.tools = tools;
+                    }
+                    events.push(HookEvent::Submitted);
+                    refresh_memory = true;
+                    received_input = true;
+                    continue;
+                }
+            }
+            let active = objective
+                .as_ref()
+                .filter(|g| g.status == goal::Status::Active);
             if let Some(prompt) = self
                 .progress
                 .prompt_for_tools(!req.tools.is_empty(), &self.control.plan_instructions)
@@ -631,39 +746,7 @@ impl<'a> Run<'a> {
                         .lock()
                         .map_err(|_| Error::other("queue unavailable"))?;
                     check()?;
-                    let supports_images = if checkpoint == Checkpoint::LoopFinished {
-                        queue.follow_up_images
-                    } else {
-                        queue.current_images
-                    };
-                    let next = queue.pending.try_take_next(checkpoint, |item| {
-                        item.input
-                            .as_ref()
-                            .map(|input| {
-                                validate_images(input, supports_images)?;
-                                let owner = match checkpoint {
-                                    Checkpoint::BeforeInference => &turn,
-                                    Checkpoint::LoopFinished => &item.id,
-                                };
-                                gcode_sessions::history::record_delivery(
-                                    self.session,
-                                    input,
-                                    &item.id,
-                                    item.payload.get("contactParts"),
-                                    owner,
-                                    item.source.as_ref(),
-                                )
-                            })
-                            .transpose()
-                    })?;
-                    if let Some((item, _)) = &next {
-                        if item.input.is_none() {
-                            queue.compacting = true;
-                        } else {
-                            queue.current_images = supports_images;
-                            queue.current = Some(item.id.clone());
-                        }
-                    }
+                    let next = queue.take_delivery(self.session, &turn, checkpoint)?;
                     if finished && next.is_none() && !continuing {
                         queue.accepting = false;
                     }
@@ -698,24 +781,11 @@ impl<'a> Run<'a> {
                     item => break item,
                 }
             };
-            if let Some((
-                Pending {
-                    id,
-                    input: Some(message),
-                    goal: replacement,
-                    ..
-                },
-                Some(entry),
-            )) = next
-            {
+            received_input = next.is_some();
+            if let Some((item, Some(entry))) = next {
                 events.push(HookEvent::Submitted);
                 refresh_memory = true;
-                if let Some(mut next_goal) = replacement {
-                    next_goal.begin_run();
-                    *objective = Some(next_goal);
-                    goal::save(self.session, objective.as_ref(), &mut emit)?;
-                }
-                emit(Event::Delivered(id));
+                let message = item.deliver(self.session, objective, &mut emit)?;
                 if checkpoint == Checkpoint::LoopFinished {
                     remaining = self.control.step_limit;
                     if let Some(next) = follow_up.take() {
