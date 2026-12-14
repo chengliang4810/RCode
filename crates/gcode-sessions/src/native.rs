@@ -112,6 +112,11 @@ impl Session {
         {
             return Err(invalid("invalid parent session"));
         }
+        let _guard = self
+            .storage
+            .as_ref()
+            .map(|s| s.retention_change())
+            .transpose()?;
         self.append(Body::Custom {
             custom_type: "gcode.parent".into(),
             data: json!({"parent":parent,"child":self.header.id,"agent":agent}),
@@ -300,6 +305,7 @@ impl Repository {
         };
         let m = &body["model"];
         if let Some(parent) = body["parentID"].as_str() {
+            s.storage = Some(self.storage.clone());
             s.set_parent(parent, "")?;
         }
         if !body["metadata"].is_null() {

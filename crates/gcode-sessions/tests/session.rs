@@ -2469,3 +2469,85 @@ fn storage_rejects_unusable_subdirectories_before_publishing_a_switch() -> Resul
     assert_eq!(Repository::open(&base)?.data_dir(), active);
     Ok(())
 }
+
+#[test]
+fn interrupted_segmented_retention_recovers_on_both_sides_of_commit() -> Result<()> {
+    for committed in [false, true] {
+        let scratch = Scratch::create()?;
+        let repo = Repository::open(&scratch.0)?;
+        let mut session = repo.create(&scratch.0)?;
+        let id = session.header().id.clone();
+        session.append_message(json!({"role":"user","content":"before"}))?;
+        let head = session.path().to_owned();
+        repo.set_data_dir(&scratch.0.join("second"))?;
+        session.append_message(json!({"role":"assistant","content":"after"}))?;
+        let tail = session.path().to_owned();
+        drop(session);
+        let original = [fs::read(&head)?, fs::read(&tail)?];
+        let survivor = repo.create(&scratch.0)?.header().id.clone();
+        drop(repo);
+        let op = "b".repeat(64);
+        let journal = scratch.0.join("session-retention");
+        fs::create_dir_all(&journal)?;
+        fs::write(
+            journal.join(format!("{op}.json")),
+            serde_json::to_vec(&json!({
+                "id":id,"directory":scratch.0,"action":"delete","status":"uncertain"
+            }))?,
+        )?;
+        let pending = journal.join("removal.json");
+        fs::write(
+            &pending,
+            serde_json::to_vec(&json!({"op":op,"paths":[head,tail]}))?,
+        )?;
+        let staged = |p: &std::path::Path| p.with_extension(format!("{op}.retiring"));
+        fs::rename(&tail, staged(&tail))?;
+        if committed {
+            fs::rename(&head, staged(&head))?;
+        }
+        for _ in 0..2 {
+            let repo = Repository::open(&scratch.0)?;
+            repo.resume(&survivor)?;
+            assert!(!pending.exists() && !staged(&head).exists() && !staged(&tail).exists());
+            let receipt = repo.retention_receipt(&op)?.unwrap().value();
+            if committed {
+                assert_eq!(receipt["status"], "completed");
+                assert!(
+                    !head.exists() && !tail.exists() && !head.with_extension("segments").exists()
+                );
+                assert!(repo.resolve(&id).is_err());
+            } else {
+                assert_eq!(receipt["status"], "failed");
+                assert_eq!([fs::read(&head)?, fs::read(&tail)?], original);
+                assert_eq!(repo.resume(&id)?.entries().len(), 2);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn damaged_removal_journal_blocks_retention_only() -> Result<()> {
+    use gcode_sessions::retention::{Action, Policy};
+    let scratch = Scratch::create()?;
+    let repo = Repository::open(&scratch.0)?;
+    let id = repo.create(&scratch.0)?.header().id.clone();
+    drop(repo);
+    let journal = scratch.0.join("session-retention");
+    fs::create_dir_all(&journal)?;
+    fs::write(journal.join("removal.json"), "{")?;
+    let repo = Repository::open(&scratch.0)?;
+    repo.resume(&id)?.rename("still writable")?;
+    assert!(repo
+        .retention_plan(
+            Policy {
+                action: Action::Archive,
+                days: 30
+            },
+            2_000_000_000_000,
+            &Default::default()
+        )
+        .is_err());
+    assert_eq!(fs::read_to_string(journal.join("removal.json"))?, "{");
+    Ok(())
+}

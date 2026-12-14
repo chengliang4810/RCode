@@ -25,6 +25,10 @@ pub(super) struct Drafts {
 }
 
 impl Drafts {
+    pub(super) fn pending(&self) -> bool {
+        self.batches.iter().any(|batch| !batch.items.is_empty())
+    }
+
     pub(super) fn retain(
         &mut self,
         sid: &str,

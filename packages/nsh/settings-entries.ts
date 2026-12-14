@@ -14,7 +14,6 @@ export type SettingsPageID =
   // Retained route IDs for deep links, secondary triggers, and MCP item editing:
   | 'notifications'
   | 'voice'
-  | 'retention'
   | 'mcp'
   | 'archived-sessions'
   | 'assistants'

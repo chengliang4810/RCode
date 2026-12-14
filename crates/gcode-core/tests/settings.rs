@@ -81,6 +81,52 @@ fn delivery_and_partial_settings_survive_reopen() -> io::Result<()> {
 }
 
 #[test]
+fn retention_requires_complete_preferences_and_rejects_old_previews() -> io::Result<()> {
+    let home = Home::create()?;
+    let app = Application::open(&home.0)?;
+    let path = home.0.join(".gcode/settings.json");
+    let legacy =
+        json!({"autoDeleteEnabled":true,"autoDeleteAfterDays":1,"sessionRetentionAction":"delete"});
+    fs::write(&path, serde_json::to_vec(&legacy)?)?;
+    let defaults = app.settings("GET", &Value::Null)?;
+    assert_eq!(defaults["autoDeleteEnabled"], false);
+    assert_eq!(defaults["autoDeleteAfterDays"], 30);
+    assert_eq!(defaults["sessionRetentionAction"], "archive");
+    assert!(app.check_retention(|_, _| {})?.is_none());
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path)?)?, legacy);
+    let incomplete =
+        json!({"sessionRetention":{"autoDeleteEnabled":true,"sessionRetentionAction":"delete"}});
+    fs::write(&path, serde_json::to_vec(&incomplete)?)?;
+    assert!(app.check_retention(|_, _| {}).is_err());
+    assert!(!home.0.join(".gcode/retention-state.json").exists());
+
+    let mut prefs = json!({"autoDeleteEnabled":false,"autoDeleteAfterDays":30,"sessionRetentionAction":"archive"});
+    fs::write(&path, b"{}")?;
+    for days in [1, 365] {
+        let next = app.settings(
+            "PATCH",
+            &json!({"expectedRetention":prefs,"autoDeleteAfterDays":days}),
+        )?;
+        assert_eq!(next["autoDeleteAfterDays"], days);
+        assert_eq!(next["autoDeleteEnabled"], false);
+        assert!(next.get("expectedRetention").is_none());
+        let stale = app.retention_request(
+            "POST",
+            "/api/session/retention/preview",
+            &json!({"expectedRetention":prefs,"protectedIDs":[]}),
+            |_, _| {},
+        );
+        assert_eq!(stale.unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        prefs["autoDeleteAfterDays"] = json!(days);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(&path)?)?,
+            json!({"sessionRetention":prefs})
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn preserves_unrelated_fields_and_rejects_damaged_files() -> io::Result<()> {
     let home = Home::create()?;
     let app = Application::open(&home.0)?;

@@ -1,12 +1,8 @@
-/** Framework-neutral policy extracted from useSessionAutoCleanup/globalSessions; no runtime or SDK imports. */
 export const RETENTION_MIN_DAYS = 1;
 export const RETENTION_MAX_DAYS = 365;
 export const RETENTION_DEFAULT_DAYS = 30;
-export const RETENTION_KEEP_RECENT = 5;
-export const RETENTION_DAY_MS = 24 * 60 * 60 * 1000;
 
 type VisibilitySession = { title?: string | null; parentID?: string | null; metadata?: Record<string, unknown> | null };
-type PolicySession = VisibilitySession & { id: string; share?: unknown; time?: { updated?: number; created?: number } };
 
 const HIDDEN_SESSION_TITLES = new Set(['smartfetch-secondary']);
 const BACKGROUND_SESSION_TITLE = /^\[(?:Scheduled|Assistant|gcode-llm)\]/;
@@ -47,25 +43,4 @@ export const isVisibleGlobalSession = (session: VisibilitySession, options: { in
   // scheduled-task subagents used to leak into the project list.
   if (!options.includeChildren && typeof session.parentID === 'string' && session.parentID.trim()) return false;
   return !isSystemOwnedSession(session);
-};
-
-const lastActivity = (session: PolicySession): number => session.time?.updated ?? session.time?.created ?? 0;
-
-/** Identical Web selection: recency (not identity), global recent five, current/shared protection, strict cutoff. */
-export const buildAutoDeleteCandidates = ({ sessions, currentSessionId, cutoffDays, keepRecent = RETENTION_KEEP_RECENT, now = Date.now() }: {
-  sessions: readonly PolicySession[];
-  currentSessionId: string | null;
-  cutoffDays: number;
-  keepRecent?: number;
-  now?: number;
-}): string[] => {
-  if (!Array.isArray(sessions) || cutoffDays <= 0) return [];
-  const cutoffTime = now - cutoffDays * RETENTION_DAY_MS;
-  const sorted = [...sessions].sort((a, b) => lastActivity(b) - lastActivity(a));
-  const protectedIds = new Set(sorted.slice(0, keepRecent).map(session => session.id));
-  return sorted.filter(session => {
-    if (!session?.id || protectedIds.has(session.id) || session.id === currentSessionId || session.share) return false;
-    const activity = lastActivity(session);
-    return !!activity && activity < cutoffTime;
-  }).map(session => session.id);
 };

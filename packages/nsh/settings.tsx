@@ -53,7 +53,6 @@ const settingsTitles = new Map<SettingsPageID, I18nKey>([
   ['mcp', 'settings.page.mcp.title'],
   ['notifications', 'settings.page.notifications.title'],
   ['voice', 'settings.page.voice.title'],
-  ['retention', 'settings.gcode.sessionRetention.title'],
 ]);
 const pageTitle = (page: SettingsPageID) => t(settingsTitles.get(page) ?? 'settings.view.home.title');
 

@@ -22,7 +22,6 @@ import { SettingsAbout } from './settings-about';
 import { SettingsNotifications } from './notification-settings';
 import { SettingsVoiceModels } from './settings-voice-models';
 import { speechDefaults } from './settings-voice-schema';
-import { SettingsSessionRetentionSection } from './settings-retention';
 import type { RetentionController } from './settings-retention-controller';
 import { SettingsVoiceTests } from './settings-voice-test';
 import { createSettingsVoiceConfirmation } from './settings-voice-confirm';
@@ -126,7 +125,7 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
   const reveal = (node: ViewRef) => { void navigation.reveal(node); };
   const fieldsDisabled = () => state.busy() || s.behaviorReadback() !== null;
   const pageFields = settingsBasicFields(props.page);
-  const supported = ['instances', 'assistants', 'behavior', 'retention'].includes(props.page) || !!pageFields.length;
+  const supported = ['instances', 'assistants', 'behavior'].includes(props.page) || !!pageFields.length;
   const voiceCurrent = () => props.page === 'voice' && props.active === true && lifecycle() === 'active' && state.current();
   const initialOp = state.operation();
   let savedLocalEnabled = false;
@@ -174,7 +173,7 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
   const load = (captured = state.operation()) => state.perform(async op => {
     if (voice) { await voice.load(); return; }
     if (props.page === 'instances') await loadConnections();
-    else if (props.page === 'assistants' || props.page === 'retention') { /* These pages own their loading or navigation. */ }
+    else if (props.page === 'assistants') { /* These pages own their loading or navigation. */ }
     else if (props.page === 'behavior') {
       const { content, revision } = await readBehaviorPrompt(op);
       if (!op.current()) return;
@@ -311,7 +310,6 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
       <SettingsConfirmButton inNavigationBar={!!props.registerHeader} testID={s.behaviorReadback() !== null ? 'settings-behavior-retry' : 'settings-basics-save'} icon={s.behaviorReadback() !== null ? 'refresh' : 'check'} disabled={state.busy() || (isDesktop() && !basicsDirty())} onPress={() => { void save(); }} label={t(s.behaviorReadback() !== null ? 'settings.voice.volcengine.retry' : 'sidebarFilesTree.menu.save')} />
     </SettingsPageActions></If>
     <If when={!!state.error() || !!state.notice()}><SettingsFeedback state={state} /></If>
-    <If when={props.page === 'retention' && !!props.retention}><SettingsSessionRetentionSection controller={props.retention!} active={props.active === true} target={props.target} onReveal={reveal} /></If>
     <If when={props.page === 'instances'}><SettingsConnections {...props} state={state} active={pageActive} onReveal={reveal} /></If>
     <If when={props.page === 'assistants'}><SettingsField layout="stacked"><SettingsActionButton label={t('mobile.tabs.assistant')} onPress={() => props.onAssistants?.()} /></SettingsField></If>
     <If when={props.page === 'behavior' && state.ready()}>

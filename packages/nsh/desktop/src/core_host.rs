@@ -43,6 +43,8 @@ fn publish(
 struct Background {
     stop: oneshot::Sender<()>,
     scheduler: tokio::task::JoinHandle<()>,
+    stop_retention: oneshot::Sender<()>,
+    retention: tokio::task::JoinHandle<()>,
     refresh: tokio::task::JoinHandle<()>,
 }
 
@@ -166,9 +168,34 @@ impl CoreHost {
                         log::error!("Scheduler stopped: {:?}", error.kind());
                     }
                 });
+                let (stop_retention, mut stopped) = oneshot::channel();
+                let retention_app = desktop.app.clone();
+                let updates = self.events.clone();
+                let retention = tokio::spawn(async move {
+                    loop {
+                        tokio::select! {
+                            biased;
+                            _ = &mut stopped => break,
+                            _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+                        }
+                        let app = retention_app.clone();
+                        let events = updates.clone();
+                        let result = tokio::task::spawn_blocking(move || {
+                            app.check_retention(|dir, event| publish(&events, dir, event))
+                        })
+                        .await;
+                        match result {
+                            Ok(Ok(_)) => {}
+                            Ok(Err(error)) => log::warn!("Session retention: {:?}", error.kind()),
+                            Err(_) => log::error!("Session retention worker failed"),
+                        }
+                    }
+                });
                 *self.background.lock().unwrap_or_else(|e| e.into_inner()) = Some(Background {
                     stop: tx,
                     scheduler,
+                    stop_retention,
+                    retention,
                     refresh,
                 });
                 Ok(desktop)
@@ -198,7 +225,11 @@ impl CoreHost {
             .take();
         if let Some(tasks) = background {
             tasks.refresh.abort();
+            let _ = tasks.stop_retention.send(());
             let _ = tasks.stop.send(());
+            if let Err(e) = tasks.retention.await {
+                log::warn!("Retention join failed: {e}");
+            }
             if let Err(e) = tasks.scheduler.await {
                 log::warn!("Scheduler join failed: {e}");
             }
@@ -439,6 +470,14 @@ impl CoreHost {
                     }
                     if settings {
                         return Some(core.app.settings(&method, &body));
+                    }
+                    if path.starts_with("/api/session/retention/") {
+                        return Some(core.app.retention_request(
+                            &method,
+                            &path,
+                            &body,
+                            |dir, event| publish(&history_events, dir, event),
+                        ));
                     }
                     if session && !path.split('?').next()?.ends_with("/changes/undo") {
                         return core.app.sessions.route_with_events(

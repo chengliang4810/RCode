@@ -10,7 +10,7 @@ import { settingsDict as pl } from './shared/lib/i18n/messages/pl.settings';
 import { settingsDict as ptBR } from './shared/lib/i18n/messages/pt-BR.settings';
 import { settingsDict as uk } from './shared/lib/i18n/messages/uk.settings';
 
-const additions = ['state.unknown', 'actions.scan', 'error.load', 'error.catalog', 'error.save', 'error.hostPreferences', 'error.journal', 'error.admission', 'confirm.archive', 'confirm.delete', 'result.uncertain', 'result.ack', 'result.completed', 'result.failed', 'result.skipped', 'actions.verify', 'error.invalidDays', 'description.safety', 'state.unsynced'];
+const additions = ['state.unknown', 'actions.scan', 'error.load', 'error.catalog', 'error.save', 'error.admission', 'confirm.archive', 'confirm.delete', 'result.uncertain', 'result.completed', 'result.failed', 'result.skipped', 'actions.verify', 'error.invalidDays', 'description.safety'];
 test.each(Object.entries({ en, 'zh-CN': zhCN, 'zh-TW': zhTW, ja, ko, fr, es, pl, 'pt-BR': ptBR, uk }))('%s has all formal retention translations, with matching value placeholders', (locale, dictionary) => {
   const entries: Record<string, string> = dictionary, source: Record<string, string> = en;
   for (const suffix of additions) {

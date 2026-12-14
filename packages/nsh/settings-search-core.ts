@@ -1,3 +1,4 @@
+import { retentionSearchItems } from './settings-retention-search';
 import { magicCommands, systemCommands } from './prompt-commands';
 import type { I18nKey } from './shared/lib/i18n/messages/en';
 
@@ -55,6 +56,7 @@ export function prepareCollectionSearchTarget(page: string, target?: string): { 
 
 export const settingsSearchItems: readonly SettingsSearchItem[] = [
   ...collectionSearchItems,
+  ...retentionSearchItems,
   ...systemCommands.map(({ name, title }): SettingsSearchItem => ({
     page: 'commands', id: '/' + name, title, keywords: `/${name} system command 系统命令 提示词`,
   })),

@@ -72,7 +72,6 @@ impl SseParser {
 
 fn is_urgent_sse_payload(data: &str) -> bool {
     data.contains("\"session.error\"")
-        || data.contains("\"question.")
         || data.contains("\"form.")
 }
 
@@ -858,7 +857,6 @@ mod tests {
         assert!(!is_urgent_sse_payload(r#"{"type":"session.status"}"#));
         assert!(!is_urgent_sse_payload(r#"{"type":"session.idle"}"#));
         assert!(is_urgent_sse_payload(r#"{"type":"session.error"}"#));
-        assert!(is_urgent_sse_payload(r#"{"type":"question.asked"}"#));
         for kind in ["form.created", "form.replied", "form.cancelled"] {
             assert!(is_urgent_sse_payload(&json!({"type":kind}).to_string()));
         }
