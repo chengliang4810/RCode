@@ -5,7 +5,7 @@ import type { SettingsRoute } from './settings';
 import { type ModelRef, type PickerModel } from './chat-models-helpers';
 import { ModelPicker } from './model-picker';
 import { rankSettingsAgentSelectItems, settingsCatalogModels, settingsSummaryModelPatch, settingsSummaryDefaults, settingsSummaryPrompts, settingsVisibleAgents } from './settings-defaults-core';
-import { createStore, SettingsActionButton, SettingsCodeEditor, SettingsConfirmButton, SettingsFeedback, SettingsGroup, SettingsRow, SettingsSelect, settingsPageLifetime, settingsPalette, settingsType, type SettingsOperation } from './settings-controls';
+import { createStore, SettingsActionButton, SettingsCodeEditor, SettingsFeedback, SettingsGroup, SettingsRow, SettingsSelect, settingsPageLifetime, settingsPalette, settingsType, type SettingsOperation } from './settings-controls';
 import { readSettingsCollection, settingsObject } from './settings-protocol';
 import { SettingsTarget } from './settings-target';
 
@@ -57,6 +57,14 @@ export function SettingsDefaults(props: SettingsRoute & { directory?: string; on
     await lane.transaction('/api/config/settings', 'PUT', patch);
     if (lane.current()) { setS('settings', { ...s.settings(), ...patch }); state.notice.set(t('filesView.editor.saved')); }
   }, op);
+  function savePrompt(key: keyof typeof settingsSummaryDefaults) {
+    const value = s.prompts()[key];
+    if (busy() || value === s.savedPrompts()[key]) return;
+    void state.perform(async op => {
+      await op.transaction('/api/config/settings', 'PUT', { [key]: value });
+      if (op.current()) setS('savedPrompts', { ...s.savedPrompts(), [key]: value });
+    });
+  }
   const busy = () => state.busy() || !state.ready();
   const renderSummaryModelPicker = () => (
     <ModelPicker
@@ -93,14 +101,14 @@ export function SettingsDefaults(props: SettingsRoute & { directory?: string; on
         {renderSummaryModelPicker()}
         <SettingsTarget id="summary-ai.test-connection" target={props.target} onReveal={props.onReveal}><SettingsActionButton compact disabled={busy()} label={t(state.busy() ? 'settings.gcode.defaults.summary.testingConnection' : 'settings.gcode.defaults.summary.testConnection')} onPress={testConnection} /></SettingsTarget>
       </View></SettingsRow></SettingsTarget></SettingsGroup>
-      <SettingsGroup label={t('settings.gcode.defaults.summary.promptTitle')} actions={<SettingsConfirmButton testID="settings-summary-save-prompts" label={t('settings.gcode.defaults.summary.save')} disabled={busy() || !promptsDirty()} onPress={() => { void state.perform(async op => { const patch = { ...s.prompts() }; await op.transaction('/api/config/settings', 'PUT', patch); if (op.current()) { setS('savedPrompts', patch); state.notice.set(t('filesView.editor.saved')); } }); }} />}>
+      <SettingsGroup label={t('settings.gcode.defaults.summary.promptTitle')}>
         <Each of={PROMPT_FIELDS}>{(f, i) => <SettingsTarget id={f().id} target={props.target} onReveal={props.onReveal}><SettingsRow separated={i() > 0} layout="stacked">
           <View class="flex-col w-full" style={{ gap: 10, paddingVertical: 4 }}>
             <View class="flex-row items-center justify-between gap-3 w-full">
               <Text style={{ ...settingsType('label'), color: settingsPalette().label }}>{t(f().label)}</Text>
-              <SettingsActionButton compact disabled={busy()} label={t('settings.common.actions.reset')} onPress={() => setS('prompts', { ...s.prompts(), [f().key]: settingsSummaryDefaults[f().key] })} />
+              <SettingsActionButton compact disabled={busy()} label={t('settings.common.actions.reset')} onPress={() => { setS('prompts', { ...s.prompts(), [f().key]: settingsSummaryDefaults[f().key] }); savePrompt(f().key); }} />
             </View>
-            <SettingsCodeEditor testID={`settings-basics-${f().key}`} accessibilityLabel={t(f().label)} language="markdown" variant="inset" minRows={4} maxRows={10} maxHeight={220} disabled={busy()} value={s.prompts()[f().key]} onChange={v => setS('prompts', { ...s.prompts(), [f().key]: v })} />
+            <SettingsCodeEditor testID={`settings-basics-${f().key}`} accessibilityLabel={t(f().label)} language="markdown" variant="inset" minRows={4} maxRows={10} maxHeight={220} disabled={busy()} value={s.prompts()[f().key]} onBlur={() => savePrompt(f().key)} onChange={v => setS('prompts', { ...s.prompts(), [f().key]: v })} />
           </View>
         </SettingsRow></SettingsTarget>}</Each>
       </SettingsGroup>

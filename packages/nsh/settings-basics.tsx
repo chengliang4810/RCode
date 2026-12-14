@@ -171,10 +171,12 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
     recognitionCleanup = recognitionCleanup.catch(() => {}).then(async () => { for (const a of [...retiredRecognition]) { await a.dispose(); retiredRecognition.delete(a); } });
     return recognitionCleanup;
   };
-  const update = (key: string, value: unknown) => {
+  const update = (key: string, value: unknown, defer = false) => {
     if (!state.operation()?.current() || s.behaviorReadback()) return;
     if (voice) { voice.update(key, value); return; }
+    if (fieldsDisabled() || s.data()[key] === value) return;
     setS({ data: { ...s.data(), [key]: value }, changes: { ...s.changes(), [key]: value } });
+    if (!defer) void save();
   };
   let promptRevision: string | undefined;
   const behaviorPath = '/api/behavior/agents-md';
@@ -325,19 +327,20 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
           />
         </If>
         <If when={!f().local && f().kind !== 'model' && !!f().options}><SettingsSelect testID={`settings-basics-${f().key}`} label={fieldAX()} value={text(s.data()[f().key])} disabled={fieldsDisabled()} searchable items={(f().options ?? []).map(v => ({ value: v, title: optionTitle(f().key, v) }))} onChange={next => update(f().key, next)} /></If>
-        <If when={!f().local && f().kind !== 'model' && !f().options && !(stacked() && props.page === 'behavior')}><SettingsTextInput testID={`settings-basics-${f().key}`} accessibilityLabel={fieldAX()} value={s.data()[f().key] === undefined ? '' : String(s.data()[f().key])} multiline={stacked()} keyboardType={f().kind === 'number' ? 'decimal-pad' : undefined} masked={f().kind === 'secret'} accessibilityDescription={desc()} autoCapitalize="none" autoCorrect={false} disabled={fieldsDisabled()} onChange={next => update(f().key, next)} /></If>
-        <If when={!f().local && f().kind !== 'model' && !f().options && stacked() && props.page === 'behavior'}><View class="w-full" style={{ paddingTop: 4 }}><SettingsCodeEditor testID={`settings-basics-${f().key}`} accessibilityLabel={fieldAX()} placeholder={isCustomResponse() ? t('settings.behavior.page.responseStyle.customPlaceholder') : undefined} value={s.data()[f().key] === undefined ? '' : String(s.data()[f().key])} language="markdown" variant="inset" minRows={4} maxRows={9} maxHeight={200} disabled={fieldsDisabled()} onChange={next => update(f().key, next)} /></View></If>
+        <If when={!f().local && f().kind !== 'model' && !f().options && !(stacked() && props.page === 'behavior')}><SettingsTextInput testID={`settings-basics-${f().key}`} accessibilityLabel={fieldAX()} value={s.data()[f().key] === undefined ? '' : String(s.data()[f().key])} multiline={stacked()} keyboardType={f().kind === 'number' ? 'decimal-pad' : undefined} masked={f().kind === 'secret'} accessibilityDescription={desc()} autoCapitalize="none" autoCorrect={false} disabled={fieldsDisabled()} onBlur={saveOnBlur} onChange={next => update(f().key, next, true)} /></If>
+        <If when={!f().local && f().kind !== 'model' && !f().options && stacked() && props.page === 'behavior'}><View class="w-full" style={{ paddingTop: 4 }}><SettingsCodeEditor testID={`settings-basics-${f().key}`} accessibilityLabel={fieldAX()} placeholder={isCustomResponse() ? t('settings.behavior.page.responseStyle.customPlaceholder') : undefined} value={s.data()[f().key] === undefined ? '' : String(s.data()[f().key])} language="markdown" variant="inset" minRows={4} maxRows={9} maxHeight={200} disabled={fieldsDisabled()} onBlur={saveOnBlur} onChange={next => update(f().key, next, true)} /></View></If>
       </SettingsRow></If>
     </SettingsTarget>;
   }}</Each>;
 
   const isDesktop = () => platform?.desktop === true;
+  const saveOnBlur = () => { if (!voice && !fieldsDisabled() && basicsDirty()) void save(); };
   const basicsDirty = () =>
     Object.keys(s.changes()).length > 0 ||
     (props.page === 'behavior' && s.prompt() !== s.initialPrompt()) ||
     s.behaviorReadback() !== null;
   return <View class="flex-1"><Scroll testID="settings-basics-scroll" ref={scroll} onScroll={navigation.onScroll} class="flex-1" contentStyle={settingsPageContent()}>
-    <If when={state.ready() && pageFields.length > 0 && (!isDesktop() || basicsDirty())}><SettingsPageActions register={props.registerHeader}>
+    <If when={state.ready() && pageFields.length > 0 && (voice ? !isDesktop() || basicsDirty() : !!s.behaviorReadback() || (!!state.error() && basicsDirty()))}><SettingsPageActions register={props.registerHeader}>
       <SettingsConfirmButton inNavigationBar={!!props.registerHeader} testID={s.behaviorReadback() ? 'settings-behavior-retry' : 'settings-basics-save'} icon={s.behaviorReadback() ? 'refresh' : 'check'} disabled={state.busy() || (isDesktop() && !basicsDirty())} onPress={() => { void save(); }} label={t(s.behaviorReadback() ? 'settings.voice.volcengine.retry' : 'sidebarFilesTree.menu.save')} />
     </SettingsPageActions></If>
     <If when={!!state.error() || !!state.notice()}><SettingsFeedback state={state} /></If>
@@ -348,7 +351,7 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
     <If when={props.page === 'assistants'}><SettingsField layout="stacked"><SettingsActionButton label={t('mobile.tabs.assistant')} onPress={() => props.onAssistants?.()} /></SettingsField></If>
     <If when={props.page === 'behavior' && state.ready()}>
       <SettingsTarget id="behavior.system-prompt" target={props.target} onReveal={reveal}><SettingsGroup label={t('settings.behavior.page.section.systemPrompt')}>
-        <SettingsRow separated layout="flush"><SettingsCodeEditor testID="settings-behavior-prompt" accessibilityLabel={t('settings.behavior.page.section.systemPrompt')} placeholder={t('settings.behavior.page.field.systemPromptPlaceholder')} language="markdown" variant="flush" minRows={8} maxRows={16} maxHeight={340} value={s.prompt()} disabled={fieldsDisabled()} onChange={next => { if (!fieldsDisabled()) setS('prompt', next); }} /></SettingsRow>
+        <SettingsRow separated layout="flush"><SettingsCodeEditor testID="settings-behavior-prompt" accessibilityLabel={t('settings.behavior.page.section.systemPrompt')} placeholder={t('settings.behavior.page.field.systemPromptPlaceholder')} language="markdown" variant="flush" minRows={8} maxRows={16} maxHeight={340} value={s.prompt()} disabled={fieldsDisabled()} onBlur={saveOnBlur} onChange={next => { if (!fieldsDisabled()) setS('prompt', next); }} /></SettingsRow>
       </SettingsGroup></SettingsTarget>
       <SettingsGroup label={t('settings.behavior.page.section.responseStyle')}>{fields(pageFields)}</SettingsGroup>
       <SettingsTarget id="behavior.builtin-prompts" target={props.target} onReveal={reveal}><SettingsGroup>

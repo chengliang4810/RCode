@@ -17,7 +17,7 @@ import { id as randomId, nameOf, projectsFrom, record, text, type Row } from './
 import { invalidateProjectIcon, NativeProjectIcon } from './projects-icon';
 import { app } from './state';
 import type { SettingsCallbacks, SettingsRoute } from './settings';
-import { confirmDiscardChanges, createSettingsHeader, createStore, createTimeout, SettingsActionButton, SettingsConfirmButton, SettingsErrorToast, SettingsInputRow, SettingsPageActions, SettingsFeedback, SettingsGroup, SettingsRow, SettingsSheetLoading, SettingsTextInput, SettingsToggleRow, settingsCanvasStyle, settingsPageContent, settingsPageLifetime, settingsPullToRefresh, useSettingsInvalidation, type SettingsOperation } from './settings-controls';
+import { confirmDiscardChanges, createSettingsHeader, createStore, SettingsActionButton, SettingsConfirmButton, SettingsErrorToast, SettingsInputRow, SettingsPageActions, SettingsFeedback, SettingsGroup, SettingsRow, SettingsSheetLoading, SettingsTextInput, SettingsToggleRow, settingsCanvasStyle, settingsPageContent, settingsPageLifetime, settingsPullToRefresh, useSettingsInvalidation, type SettingsOperation } from './settings-controls';
 import { settingsObject, settingsRows } from './settings-protocol';
 import { projectIconLimit, projectIconMime, projectIconResult, resolveProjectAccentColor, settingsProjectColors, settingsProjectIcons, settingsProjectPatch } from './settings-projects-core';
 import { createProjectSettingsEditor, emptyProjectSettings, projectSettingsActionIcons, projectSettingsActionsValid, projectSettingsErrorKey, projectSettingsIdentityMatches, projectSettingsSetupEditable, type ProjectSettingsAction, type ProjectSettingsSection } from './project-settings';
@@ -169,14 +169,17 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
     try { if (await confirmDiscardChanges({ current: op.current })) leave(); } finally { if (op.current()) setS('confirming', false); }
   }
   effect(() => { props.onNavigation?.({ blocked: busy() || dirty() || !!s.workspace(), back: () => { void back(); } }); });
+  // Setup remains editable during a write. Only a blur or a discrete change
+  // requests the next write, and a new edit cancels an outstanding request.
+  const requested = { actions: signal(false), setup: signal(false) };
   for (const section of ['actions', 'setup'] as const) {
-    const autoSave = createTimeout();
     effect(() => {
-      autoSave.clear();
-      const op = state.operation(), snap = auxiliary();
-      if (!editor || !snap.ready[section] || snap.busy || snap.pending || snap.errors[section] || state.busy() || confirming() || s.git() !== true && section === 'setup') return;
-      if (!op?.current() || !editor.autoSaveAllowed(section) || !editor.dirty(section) || section === 'actions' && !projectSettingsActionsValid(snap.actions)) return;
-      autoSave.schedule(() => { if (op.current()) void editor?.save(section); }, 450);
+      if (!requested[section]() || busy()) return;
+      requested[section].set(false);
+      const snap = auxiliary();
+      if (!state.current() || !editor?.autoSaveAllowed(section) || !editor.dirty(section) || snap.pending || snap.errors[section]) return;
+      if (section === 'setup' ? s.git() !== true : !projectSettingsActionsValid(snap.actions)) return;
+      void editor.save(section);
     });
   }
 
@@ -337,7 +340,10 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
     }, op);
   }
 
-  const actionUpdate = (id: string, patch: Partial<ProjectSettingsAction>) => editor?.edit('actions', { actions: auxiliary().actions.map(a => a.id === id ? { ...a, ...patch } : a) });
+  const actionUpdate = (id: string, patch: Partial<ProjectSettingsAction>) => {
+    requested.actions.set(false);
+    editor?.edit('actions', { actions: auxiliary().actions.map(a => a.id === id ? { ...a, ...patch } : a) });
+  };
   const addAction = () => {
     if (auxiliaryDisabled('actions')) return;
     const id = `nsh-action-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -359,7 +365,7 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
     if (s.gitError() && !busy()) void loadRepository();
     if (!auxiliary().busy) for (const sec of ['actions', 'setup'] as const) if (auxiliary().errors[sec]) void reloadSection(sec);
   };
-  const sectionSave = (sec: ProjectSettingsSection) => <If when={auxiliary().ready[sec] && (editor?.dirty(sec) || auxiliary().pending === sec)}>
+  const sectionSave = (sec: ProjectSettingsSection) => <If when={auxiliary().ready[sec] && ((editor?.dirty(sec) && (!!auxiliary().errors[sec] || !editor.autoSaveAllowed(sec))) || auxiliary().pending === sec)}>
     <SettingsConfirmButton testID={`project-${sec}-save`} icon={auxiliary().pending === sec ? 'refresh' : 'check'} disabled={busy() || !!auxiliary().pending && auxiliary().pending !== sec || sec === 'actions' && !projectSettingsActionsValid(auxiliary().actions)} onPress={() => { void editor?.save(sec); }} label={t(auxiliary().pending === sec ? 'settings.voice.volcengine.retry' : sec === 'actions' ? 'settings.projects.actions.actions.save' : 'settings.common.actions.saveChanges')} />
   </If>;
   const selectedPresetIcon = () => (hasImageIcon() ? undefined : value('icon') || null);
@@ -608,13 +614,13 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
         <If when={auxiliary().ready.actions && !auxiliary().actions.length}><SettingsRow label={t('settings.projects.actions.state.empty')} /></If>
         <Each of={auxiliary().actions} key={a => a.id}>{(a, i) => <>
           <SettingsRow layout="stacked" separated={i() > 0}><View class="flex-row items-center gap-2"><Button testID={`project-action-expand-${a().id}`} class={isDesktop() ? 'h-8 px-1.5 rounded-md hover:bg-accent flex-1 flex-row gap-2 items-center' : 'min-h-9 flex-1 flex-row gap-2 items-center'} onPress={() => setS('expanded', { ...s.expanded(), [a().id]: !s.expanded()[a().id] })}><Icon name={s.expanded()[a().id] ? 'arrow-down-s' : 'arrow-right-s'} size={isDesktop() ? 15 : 20} /><Icon name={projectSettingsActionIcons.find(ic => ic.key === a().icon)?.Icon || 'play'} size={isDesktop() ? 15 : 20} /><Text class="flex-1 text-foreground">{a().name.trim() || t('settings.projects.actions.state.untitled')}</Text></Button>
-            <Button testID={`project-action-delete-${a().id}`} class={isDesktop() ? 'size-7 rounded-md hover:bg-accent items-center justify-center' : 'min-h-11 min-w-11 items-center justify-center'} disabled={auxiliaryDisabled('actions')} accessibilityLabel={t('settings.common.actions.delete')} onPress={() => editor?.edit('actions', { actions: auxiliary().actions.filter(item => item.id !== a().id) })}><Icon name="delete-bin" size={isDesktop() ? 15 : 20} /></Button></View></SettingsRow>
+            <Button testID={`project-action-delete-${a().id}`} class={isDesktop() ? 'size-7 rounded-md hover:bg-accent items-center justify-center' : 'min-h-11 min-w-11 items-center justify-center'} disabled={auxiliaryDisabled('actions')} accessibilityLabel={t('settings.common.actions.delete')} onPress={() => { editor?.edit('actions', { actions: auxiliary().actions.filter(item => item.id !== a().id) }); requested.actions.set(true); }}><Icon name="delete-bin" size={isDesktop() ? 15 : 20} /></Button></View></SettingsRow>
           <If when={!!s.expanded()[a().id]}>
-            <SettingsInputRow testID={`project-action-name-${a().id}`} label={t('settings.projects.actions.field.actionNamePlaceholder')} separated value={a().name} disabled={auxiliaryDisabled('actions')} onChange={name => actionUpdate(a().id, { name })} />
+            <SettingsInputRow testID={`project-action-name-${a().id}`} label={t('settings.projects.actions.field.actionNamePlaceholder')} separated value={a().name} disabled={auxiliaryDisabled('actions')} onBlur={() => requested.actions.set(true)} onChange={name => actionUpdate(a().id, { name })} />
             <SettingsRow label={t('settings.projects.actions.field.selectIconAria')} separated><Button testID={`project-action-icon-picker-${a().id}`} class={isDesktop() ? 'size-7 rounded-md hover:bg-accent items-center justify-center' : 'size-9 items-center justify-center'} accessibilityLabel={t('settings.projects.actions.field.selectIconAria')} disabled={auxiliaryDisabled('actions')} onPress={() => setS('iconPicker', a().id)}><Icon name={projectSettingsActionIcons.find(ic => ic.key === a().icon)?.Icon || 'play'} size={isDesktop() ? 15 : 20} /></Button></SettingsRow>
-            <SettingsInputRow testID={`project-action-command-${a().id}`} label={t('settings.projects.actions.field.command')} separated layout="stacked" multiline value={a().command} disabled={auxiliaryDisabled('actions')} onChange={command => actionUpdate(a().id, { command })} />
-            <SettingsToggleRow testID={`project-action-url-toggle-${a().id}`} label={t('settings.projects.actions.field.autoOpenUrl')} description={t('settings.projects.actions.field.autoOpenUrlDescription')} checked={a().autoOpenUrl === true} separated disabled={auxiliaryDisabled('actions')} onChange={autoOpenUrl => actionUpdate(a().id, { autoOpenUrl })} />
-            <If when={a().autoOpenUrl === true}><SettingsInputRow testID={`project-action-url-${a().id}`} label={t('settings.projects.actions.field.overrideUrlPlaceholder')} description={t('settings.projects.actions.field.overrideUrlTooltip')} separated value={a().openUrl || ''} disabled={auxiliaryDisabled('actions')} onChange={openUrl => actionUpdate(a().id, { openUrl })} /></If>
+            <SettingsInputRow testID={`project-action-command-${a().id}`} label={t('settings.projects.actions.field.command')} separated layout="stacked" multiline value={a().command} disabled={auxiliaryDisabled('actions')} onBlur={() => requested.actions.set(true)} onChange={command => actionUpdate(a().id, { command })} />
+            <SettingsToggleRow testID={`project-action-url-toggle-${a().id}`} label={t('settings.projects.actions.field.autoOpenUrl')} description={t('settings.projects.actions.field.autoOpenUrlDescription')} checked={a().autoOpenUrl === true} separated disabled={auxiliaryDisabled('actions')} onChange={autoOpenUrl => { actionUpdate(a().id, { autoOpenUrl }); requested.actions.set(true); }} />
+            <If when={a().autoOpenUrl === true}><SettingsInputRow testID={`project-action-url-${a().id}`} label={t('settings.projects.actions.field.overrideUrlPlaceholder')} description={t('settings.projects.actions.field.overrideUrlTooltip')} separated value={a().openUrl || ''} disabled={auxiliaryDisabled('actions')} onBlur={() => requested.actions.set(true)} onChange={openUrl => actionUpdate(a().id, { openUrl })} /></If>
           </If>
         </>}</Each>
         <If when={!projectSettingsActionsValid(auxiliary().actions)}><SettingsRow description={t('settings.projects.actions.validation.fillNameAndCommand')} separated /></If>
@@ -624,16 +630,16 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
         <If when={s.git() === false}><SettingsRow label={t('settings.gcode.worktrees.state.gitOnly')} /></If>
         <If when={s.git() === true}>
           <Each of={auxiliary().commandIDs} key={id => id}>{(commandID, index) => <SettingsRow label={t('settings.gcode.worktrees.setup.title')} separated={index() > 0}>
-            <SettingsTextInput testID={`project-setup-command-${index()}`} accessibilityLabel={t('settings.gcode.worktrees.setup.title')} autoCapitalize="none" autoCorrect={false} value={auxiliary().commands[index()]} disabled={setupInputDisabled()} onChange={next => editor?.updateCommand(commandID(), next)} />
-            <Button testID={`project-setup-delete-${index()}`} class={isDesktop() ? 'size-7 rounded-md hover:bg-accent items-center justify-center' : 'size-9 items-center justify-center'} disabled={auxiliaryDisabled('setup')} accessibilityLabel={t('settings.gcode.worktrees.setup.removeCommandAria')} onPress={() => editor?.removeCommand(commandID())}><Icon name="close" size={isDesktop() ? 15 : 20} /></Button>
+            <SettingsTextInput testID={`project-setup-command-${index()}`} accessibilityLabel={t('settings.gcode.worktrees.setup.title')} autoCapitalize="none" autoCorrect={false} value={auxiliary().commands[index()]} disabled={setupInputDisabled()} onBlur={() => requested.setup.set(true)} onChange={next => { requested.setup.set(false); editor?.updateCommand(commandID(), next); }} />
+            <Button testID={`project-setup-delete-${index()}`} class={isDesktop() ? 'size-7 rounded-md hover:bg-accent items-center justify-center' : 'size-9 items-center justify-center'} disabled={auxiliaryDisabled('setup')} accessibilityLabel={t('settings.gcode.worktrees.setup.removeCommandAria')} onPress={() => { editor?.removeCommand(commandID()); requested.setup.set(true); }}><Icon name="close" size={isDesktop() ? 15 : 20} /></Button>
           </SettingsRow>}</Each>
           <SettingsRow layout="stacked" separated={!!auxiliary().commandIDs.length}><SettingsActionButton testID="project-setup-add" disabled={auxiliaryDisabled('setup')} label={t('settings.gcode.worktrees.setup.addCommand')} onPress={() => editor?.appendCommand()} /></SettingsRow>
-          <SettingsToggleRow testID="project-setup-wait" label={t('settings.gcode.worktrees.setup.waitForCommands')} checked={auxiliary().wait} separated disabled={auxiliaryDisabled('setup')} onChange={wait => { editor?.edit('setup', { wait }); void editor?.save('setup'); }} />
+          <SettingsToggleRow testID="project-setup-wait" label={t('settings.gcode.worktrees.setup.waitForCommands')} checked={auxiliary().wait} separated disabled={auxiliaryDisabled('setup')} onChange={wait => { editor?.edit('setup', { wait }); requested.setup.set(true); }} />
           <If when={auxiliary().saved === 'setup'}>{sectionFeedback('setup')}</If>
         </If>
       </SettingsGroup>
       <Sheet open={!!s.iconPicker()} onOpenChange={e => { if (!e.open) setS('iconPicker', null); }} popupClass={isDesktop() ? 'rounded-xl p-4 gap-3' : 'rounded-t-3xl p-5 gap-3'} popupStyle={settingsCanvasStyle()}>
-        <If when={!!s.iconPicker()}><Text class="text-base text-foreground">{t('settings.projects.actions.field.selectIconAria')}</Text><View class="flex-row flex-wrap gap-2"><Each of={projectSettingsActionIcons}>{ic => <Button testID={`project-action-icon-${ic().key}`} class={(isDesktop() ? 'size-8 items-center justify-center rounded-md hover:bg-accent ' : 'min-h-11 min-w-11 items-center justify-center rounded-xl ') + ((auxiliary().actions.find(a => a.id === s.iconPicker())?.icon || 'play') === ic().key ? 'bg-accent' : 'bg-secondary')} disabled={auxiliaryDisabled('actions')} accessibilityLabel={t('settings.projects.actions.field.iconAria', { icon: ic().key })} onPress={() => { const id = s.iconPicker(); if (id) actionUpdate(id, { icon: ic().key }); setS('iconPicker', null); }}><Icon name={ic().Icon} size={isDesktop() ? 15 : 20} /></Button>}</Each></View><SettingsActionButton label={t('settings.common.actions.cancel')} onPress={() => setS('iconPicker', null)} /></If>
+        <If when={!!s.iconPicker()}><Text class="text-base text-foreground">{t('settings.projects.actions.field.selectIconAria')}</Text><View class="flex-row flex-wrap gap-2"><Each of={projectSettingsActionIcons}>{ic => <Button testID={`project-action-icon-${ic().key}`} class={(isDesktop() ? 'size-8 items-center justify-center rounded-md hover:bg-accent ' : 'min-h-11 min-w-11 items-center justify-center rounded-xl ') + ((auxiliary().actions.find(a => a.id === s.iconPicker())?.icon || 'play') === ic().key ? 'bg-accent' : 'bg-secondary')} disabled={auxiliaryDisabled('actions')} accessibilityLabel={t('settings.projects.actions.field.iconAria', { icon: ic().key })} onPress={() => { const id = s.iconPicker(); if (id) { actionUpdate(id, { icon: ic().key }); requested.actions.set(true); } setS('iconPicker', null); }}><Icon name={ic().Icon} size={isDesktop() ? 15 : 20} /></Button>}</Each></View><SettingsActionButton label={t('settings.common.actions.cancel')} onPress={() => setS('iconPicker', null)} /></If>
       </Sheet>
     </If>
   </Scroll><If when={state.busy() && (!editing || !state.ready() || !!s.workspace())}><SettingsSheetLoading /></If>

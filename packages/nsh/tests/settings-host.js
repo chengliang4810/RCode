@@ -28,7 +28,7 @@ export function createHost() {
     if (input.path === '/api/config/settings' && input.method === 'GET') return { status: 200, body: { favoriteModels: [], recentModels: [], hiddenModels: [], ...preferences } };
     if (input.path === '/api/config/themes' && input.method === 'GET') return { status: 200, body: { themes: [] } };
     if (input.path === '/api/config/settings' && input.method === 'PUT') {
-      const expected = { chatRenderMode: 'live', messageStreamTransport: 'ws', diffLayoutPreference: 'side-by-side' };
+      const expected = { showReasoningTraces: preferenceWrites === 0, chatRenderMode: 'live', messageStreamTransport: 'ws', diffLayoutPreference: 'side-by-side' };
       const fields = Object.keys(input.body ?? {});
       if (fields.length !== 1 || expected[fields[0]] !== input.body[fields[0]] || !Object.hasOwn(expected, fields[0])) throw new Error('Unexpected preferences patch');
       preferenceWrites++; preferences = { ...preferences, ...input.body };

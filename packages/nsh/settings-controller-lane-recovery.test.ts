@@ -64,7 +64,7 @@ describe('retained Settings controller lanes', () => {
       if (path === '/api/fs/home') return { home: '/synthetic-home' };
       if (method === 'POST') { file = JSON.parse((body as { content: string }).content); written = true; failRead = true; return { success: true }; }
       if (failRead) throw new Error('Synthetic failed readback');
-      return JSON.stringify(file);
+      return { content: JSON.stringify(file), revision: (written ? '1' : '0').repeat(64) };
     });
     const initial = wire.capture(), owner = createProjectSettingsEditor(initial.request, initial.current, { id: 'project', path: '/actual/project' }, () => {});
     await owner.load(); const ids = owner.snapshot().commandIDs;

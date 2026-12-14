@@ -570,9 +570,9 @@ export function SettingsNumberInput(props: Omit<InputProps, 'class' | 'style' | 
   return <SettingsTextInput {...props} keyboardType="decimal-pad" />;
 }
 
-export function SettingsInputRow(props: { label?: string; description?: string; separated?: boolean; layout?: 'inline' | 'stacked'; testID?: string; accessibilityLabel?: string; accessibilityDescription?: string; value: string; placeholder?: string; disabled?: boolean; multiline?: boolean; masked?: boolean; fullWidth?: boolean; bordered?: boolean; keyboardType?: InputProps['keyboardType']; inputStyle?: TextStyle; suffix?: string; onChange: (value: string) => void; children?: JSX.Element; footer?: JSX.Element }) {
+export function SettingsInputRow(props: { label?: string; description?: string; separated?: boolean; layout?: 'inline' | 'stacked'; testID?: string; accessibilityLabel?: string; accessibilityDescription?: string; value: string; placeholder?: string; disabled?: boolean; multiline?: boolean; masked?: boolean; fullWidth?: boolean; bordered?: boolean; keyboardType?: InputProps['keyboardType']; inputStyle?: TextStyle; suffix?: string; onBlur?: () => void; onChange: (value: string) => void; children?: JSX.Element; footer?: JSX.Element }) {
   return <SettingsRow label={props.label} description={props.description} separated={props.separated} layout={props.layout ?? (props.multiline ? 'stacked' : 'inline')} footer={props.footer}>
-    <SettingsTextInput testID={props.testID} accessibilityLabel={props.accessibilityLabel ?? props.label} accessibilityDescription={props.accessibilityDescription} value={props.value} placeholder={props.placeholder} disabled={props.disabled} multiline={props.multiline} masked={props.masked} fullWidth={props.fullWidth} bordered={props.bordered} keyboardType={props.keyboardType} inputStyle={props.inputStyle} suffix={props.suffix} autoCapitalize="none" autoCorrect={false} onChange={props.onChange} />
+    <SettingsTextInput testID={props.testID} accessibilityLabel={props.accessibilityLabel ?? props.label} accessibilityDescription={props.accessibilityDescription} value={props.value} placeholder={props.placeholder} disabled={props.disabled} multiline={props.multiline} masked={props.masked} fullWidth={props.fullWidth} bordered={props.bordered} keyboardType={props.keyboardType} inputStyle={props.inputStyle} suffix={props.suffix} onBlur={props.onBlur} autoCapitalize="none" autoCorrect={false} onChange={props.onChange} />
     {props.children}
   </SettingsRow>;
 }
@@ -593,6 +593,7 @@ export function SettingsCodeEditor(props: {
   fontFamily?: string;
   fontSize?: number;
   lineHeight?: number;
+  onBlur?: () => void;
   onChange: (value: string) => void;
 }) {
   const codeStyle = () => nativeChatTextStyle('code');
@@ -634,6 +635,7 @@ export function SettingsCodeEditor(props: {
           inputStyle={{ fontFamily: fontFamily(), ...(props.fontSize !== undefined ? { fontSize: props.fontSize } : {}), ...(props.lineHeight !== undefined ? { lineHeight: props.lineHeight } : {}) }}
           autoCapitalize="none"
           autoCorrect={false}
+          onBlur={props.onBlur}
           onChange={props.onChange}
         />
       )}
@@ -645,6 +647,7 @@ export function SettingsCodeEditor(props: {
           value={props.value}
           placeholder={props.placeholder}
           language={props.language ?? 'markdown'}
+          onBlur={props.onBlur}
           readOnly={props.disabled}
           softWrap
           lineNumbers={props.lineNumbers ?? true}

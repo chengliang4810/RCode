@@ -142,10 +142,9 @@ it('Git preferences retain Host values and write independently of the default id
   const view = f.nodes(group).find(node => node.type === 'SettingsSelect')!;
   expect(view.props.value).toBe('tree');
   view.props.onChange('flat');
-  expect(f.calls.filter(call => call.method === 'PUT')).toHaveLength(0);
-  group.props.actions.props.onPress(); await flush();
+  expect(group.props.actions).toBeUndefined(); await flush();
   expect(f.calls.filter(call => call.method === 'PUT')).toEqual([{
-    path: '/api/config/settings', method: 'PUT', body: { gitChangesViewMode: 'flat', gitmojiEnabled: true, filesViewShowGitignored: true },
+    path: '/api/config/settings', method: 'PUT', body: { gitChangesViewMode: 'flat' },
   }]);
   const rows = f.nodes(page);
   expect(rows.filter(node => node.type === 'SettingsSelect')).toHaveLength(1);
@@ -247,11 +246,11 @@ it('acknowledged model edit waits for matching catalog, preserves the submission
 it.each(['git', 'providers'] as const)('%s old production callbacks cannot dispatch after Host A → B → A', async kind => {
   const f = fixture(kind), page = f.open({ create: true }); await flush();
   const callback = kind === 'git'
-    ? f.nodes(page).find(node => node.props.label === 'settings.gcode.git.title')!.props.actions.props.onPress
+    ? f.nodes(page).find(node => node.type === 'SettingsSelect')!.props.onChange
     : f.find(page, 'settings-provider-save').props.onPress;
   f.connection.set({ id: 'other', url: 'https://other.invalid', authorizationID: 'other' }); await flush();
   f.connection.set({ id: 'synthetic', url: 'https://synthetic.invalid', authorizationID: 'synthetic' }); f.generation.set(2); await flush();
-  const count = f.calls.length; callback(); await flush(); expect(f.calls).toHaveLength(count); expect(f.backs).toHaveLength(0);
+  const count = f.calls.length; callback('tree'); await flush(); expect(f.calls).toHaveLength(count); expect(f.backs).toHaveLength(0);
 });
 
 it('fifty model filter updates perform no network or model writes', async () => {

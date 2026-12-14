@@ -160,7 +160,7 @@ export function createHost({ nativePicker = false } = {}) {
         content = body.content;
       }
       if (method === 'GET') documentOnlyReadback = false;
-      if (method === 'GET' && behaviorAttempts === 2 && !behaviorDocumentReadbackMissed) {
+      if (method === 'GET' && content.includes('Native fixture rules') && !behaviorDocumentReadbackMissed) {
         behaviorDocumentReadbackMissed = true;
         return { status: 200, body: { content: 'Stale behavior rules\n', revision: String(documentWrites) } };
       }

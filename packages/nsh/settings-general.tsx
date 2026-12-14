@@ -16,10 +16,8 @@ import { androidNavigationHeaderTopInset } from './navigation-inset';
 import type { SettingsCallbacks, SettingsRoute } from './settings';
 import {
   createStore,
-  SettingsConfirmButton,
   SettingsGroup,
   SettingsHeaderIconButton,
-  SettingsPageActions,
   SettingsRow,
   SettingsSelect,
   SettingsSheetLoading,
@@ -398,15 +396,6 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
           void load();
         })}
       >
-        <SettingsPageActions register={props.registerHeader}>
-          <SettingsConfirmButton
-            inNavigationBar={!!props.registerHeader}
-            testID="settings-general-save"
-            label={t('settings.common.actions.saveChanges')}
-            disabled={saveDisabled()}
-            onPress={() => { void saveChanges(); }}
-          />
-        </SettingsPageActions>
 
         {/* 1. Appearance & Language */}
         <SettingsGroup
@@ -521,6 +510,7 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
                   autoCorrect={false}
                   value={s.typo().fontSize}
                   disabled={busy()}
+                  onBlur={() => { void saveChanges(); }}
                   onChange={next => setTypoField('fontSize', next)}
                 />
                 <If when={!isDesktop()}><Text class="text-xs text-muted-foreground">%</Text></If>
@@ -529,7 +519,7 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
                   accessibilityLabel={t('settings.gcode.visual.actions.resetFontSizeAria')}
                   class={resetBtnClass()}
                   disabled={busy()}
-                  onPress={() => setTypoField('fontSize', String(TYPOGRAPHY_DEFAULTS.fontSize))}
+                  onPress={() => { setTypoField('fontSize', String(TYPOGRAPHY_DEFAULTS.fontSize)); void saveChanges(); }}
                 >
                   <Icon name="restart" size={isDesktop() ? 13 : 14} />
                 </Button>
@@ -551,6 +541,7 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
                   autoCorrect={false}
                   value={s.typo().codeFontSize}
                   disabled={busy()}
+                  onBlur={() => { void saveChanges(); }}
                   onChange={next => setTypoField('codeFontSize', next)}
                 />
                 <If when={!isDesktop()}><Text class="text-xs text-muted-foreground">%</Text></If>
@@ -559,7 +550,7 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
                   accessibilityLabel={t('settings.gcode.visual.actions.resetCodeFontSizeAria')}
                   class={resetBtnClass()}
                   disabled={busy()}
-                  onPress={() => setTypoField('codeFontSize', String(TYPOGRAPHY_DEFAULTS.codeFontSize))}
+                  onPress={() => { setTypoField('codeFontSize', String(TYPOGRAPHY_DEFAULTS.codeFontSize)); void saveChanges(); }}
                 >
                   <Icon name="restart" size={isDesktop() ? 13 : 14} />
                 </Button>
@@ -580,6 +571,7 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
                   autoCorrect={false}
                   value={s.typo().editorFontSize}
                   disabled={busy()}
+                  onBlur={() => { void saveChanges(); }}
                   onChange={next => setTypoField('editorFontSize', next)}
                 />
                 <Button
@@ -587,7 +579,7 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
                   accessibilityLabel={t('settings.gcode.visual.actions.resetEditorFontSizeAria')}
                   class={resetBtnClass()}
                   disabled={busy()}
-                  onPress={() => setTypoField('editorFontSize', String(TYPOGRAPHY_DEFAULTS.editorFontSize))}
+                  onPress={() => { setTypoField('editorFontSize', String(TYPOGRAPHY_DEFAULTS.editorFontSize)); void saveChanges(); }}
                 >
                   <Icon name="restart" size={isDesktop() ? 13 : 14} />
                 </Button>
@@ -609,6 +601,7 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
                   autoCorrect={false}
                   value={s.typo().padding}
                   disabled={busy()}
+                  onBlur={() => { void saveChanges(); }}
                   onChange={next => setTypoField('padding', next)}
                 />
                 <If when={!isDesktop()}><Text class="text-xs text-muted-foreground">%</Text></If>
@@ -617,7 +610,7 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
                   accessibilityLabel={t('settings.gcode.visual.actions.resetSpacingAria')}
                   class={resetBtnClass()}
                   disabled={busy()}
-                  onPress={() => setTypoField('padding', String(TYPOGRAPHY_DEFAULTS.padding))}
+                  onPress={() => { setTypoField('padding', String(TYPOGRAPHY_DEFAULTS.padding)); void saveChanges(); }}
                 >
                   <Icon name="restart" size={isDesktop() ? 13 : 14} />
                 </Button>

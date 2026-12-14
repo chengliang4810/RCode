@@ -4,7 +4,7 @@ import { t } from './i18n';
 import { Icon } from './Icon';
 import { text, type Row } from './model';
 import type { SettingsCallbacks, SettingsRoute } from './settings';
-import { createStore, SettingsConfirmButton, SettingsFeedback, SettingsGroup, SettingsRow, SettingsSelectRow, SettingsToggleRow, settingsPageContent, settingsPageLifetime, type SettingsOperation } from './settings-controls';
+import { createStore, SettingsFeedback, SettingsGroup, SettingsRow, SettingsSelectRow, SettingsToggleRow, settingsPageContent, settingsPageLifetime, type SettingsOperation } from './settings-controls';
 import { settingsObject, settingsRows } from './settings-protocol';
 import { gitIdentityColor } from './settings-git-fields';
 
@@ -41,6 +41,14 @@ export function SettingsGit(_props: SettingsCallbacks & SettingsRoute & { active
       state.ready.set(true);
     }, op);
   };
+
+  function changePreference(key: string, value: string | boolean) {
+    if (state.busy() || !state.ready() || s.preferences()[key] === value) return;
+    void state.perform(async op => {
+      await op.transaction('/api/config/settings', 'PUT', { [key]: value });
+      if (op.current()) setS('preferences', { ...s.preferences(), [key]: value });
+    });
+  }
   loadProfiles(identities.operation());
   identities.observeOperation(loadProfiles);
   load(state.operation());
@@ -61,10 +69,10 @@ export function SettingsGit(_props: SettingsCallbacks & SettingsRoute & { active
       </SettingsGroup>
     </If>
     <If when={state.ready()}>
-      <SettingsGroup label={t('settings.gcode.git.title')} actions={<SettingsConfirmButton testID="settings-git-preferences-save" label={t('sidebarFilesTree.menu.save')} disabled={state.busy()} onPress={() => { void state.perform(async op => { await op.transaction('/api/config/settings', 'PUT', s.preferences()); state.notice.set(t('settings.behavior.page.toast.saved')); }); }} />}>
-        <SettingsSelectRow label={t('settings.gcode.git.changesViewTitle')} selectLabel={t('settings.gcode.git.changesViewAria')} value={text(s.preferences().gitChangesViewMode)} disabled={state.busy()} items={[{ value: 'flat', title: t('settings.gcode.git.option.flatList') }, { value: 'tree', title: t('settings.gcode.git.option.treeView') }]} onChange={next => setS('preferences', { ...s.preferences(), gitChangesViewMode: next })} />
-        <SettingsToggleRow separated label={t('settings.gcode.git.enableGitmoji')} accessibilityLabel={t('settings.gcode.git.enableGitmojiAria')} checked={s.preferences().gitmojiEnabled === true} disabled={state.busy()} onChange={next => setS('preferences', { ...s.preferences(), gitmojiEnabled: next })} />
-        <SettingsToggleRow separated label={t('settings.gcode.git.showGitignored')} accessibilityLabel={t('settings.gcode.git.showGitignoredAria')} checked={s.preferences().filesViewShowGitignored === true} disabled={state.busy()} onChange={next => setS('preferences', { ...s.preferences(), filesViewShowGitignored: next })} />
+      <SettingsGroup label={t('settings.gcode.git.title')}>
+        <SettingsSelectRow label={t('settings.gcode.git.changesViewTitle')} selectLabel={t('settings.gcode.git.changesViewAria')} value={text(s.preferences().gitChangesViewMode)} disabled={state.busy()} items={[{ value: 'flat', title: t('settings.gcode.git.option.flatList') }, { value: 'tree', title: t('settings.gcode.git.option.treeView') }]} onChange={next => changePreference('gitChangesViewMode', next)} />
+        <SettingsToggleRow testID="settings-git-gitmoji" separated label={t('settings.gcode.git.enableGitmoji')} accessibilityLabel={t('settings.gcode.git.enableGitmojiAria')} checked={s.preferences().gitmojiEnabled === true} disabled={state.busy()} onChange={next => changePreference('gitmojiEnabled', next)} />
+        <SettingsToggleRow separated label={t('settings.gcode.git.showGitignored')} accessibilityLabel={t('settings.gcode.git.showGitignoredAria')} checked={s.preferences().filesViewShowGitignored === true} disabled={state.busy()} onChange={next => changePreference('filesViewShowGitignored', next)} />
       </SettingsGroup>
     </If>
   </Scroll>;

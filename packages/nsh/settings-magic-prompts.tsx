@@ -6,7 +6,7 @@ import { Icon } from './Icon';
 import { t } from './i18n';
 import { nativeEditorTextStyle } from './native-editor-style';
 import type { SettingsCallbacks, SettingsRoute } from './settings';
-import { confirmSettingsAction, SettingsConfirmButton, SettingsGroup, SettingsHeaderIconButton, SettingsPageActions, SettingsRow, SettingsSheetLoading, SettingsTextInput, settingsAction, settingsPageContent, settingsPageLifetime, settingsPullToRefresh, type SettingsHeaderRegistration } from './settings-controls';
+import { confirmSettingsAction, SettingsGroup, SettingsHeaderIconButton, SettingsPageActions, SettingsRow, SettingsSheetLoading, SettingsTextInput, settingsAction, settingsPageContent, settingsPageLifetime, settingsPullToRefresh, type SettingsHeaderRegistration } from './settings-controls';
 import { nativeMagicDescriptions, nativeMagicPlaceholders } from './settings-magic-defaults';
 import { commandPromptEntries, createMagicPromptsEditor, emptyMagicPromptsSnapshot, magicPromptGroups, type MagicPromptEntry } from './settings-magic-state';
 import { androidNavigationHeaderTopInset } from './navigation-inset';
@@ -69,13 +69,12 @@ export function MagicPromptsEditor(props: { entry: MagicPromptEntry; target?: st
       return <SettingsTarget id={blockTargets[block()]} target={props.target} onReveal={navigation.reveal}>
         <SettingsGroup testID={`magic-block-${block()}`} label={label()} description={nativeMagicDescriptions[id()]} actions={<>
           <Button testID={`magic-reset-${block()}`} class={settingsAction} disabled={disabled() || !overridden()} onPress={() => { void editor.reset(id()); }}><Text class="text-sm font-medium text-foreground">{t('settings.magicPrompts.page.actions.resetToDefault')}</Text></Button>
-          <SettingsConfirmButton testID={`magic-save-${block()}`} label={t('settings.magicPrompts.page.actions.save')} disabled={disabled() || !dirty() || invalid()} onPress={() => { void editor.save(id()); }} />
         </>}>
           <SettingsRow layout="stacked" description={placeholders() ? `${t('settings.magicPrompts.page.placeholdersLabel')} ${placeholders()}` : undefined} footer={<>
             <If when={invalid()}><Text class="text-sm text-destructive">{t('settings.magicPrompts.page.validation.visiblePromptRequired')}</Text></If>
             <SettingsRow layout="flush" description={t(dirty() ? 'settings.magicPrompts.page.status.unsavedChanges' : overridden() ? 'settings.magicPrompts.page.status.usingSavedOverride' : 'settings.magicPrompts.page.status.usingBuiltinDefault')} />
           </>}>
-            <SettingsTextInput testID={`magic-draft-${block()}`} accessibilityLabel={label()} value={draft()} multiline inputStyle={nativeEditorTextStyle()} autoCapitalize="none" autoCorrect={false} disabled={disabled()} onChange={next => editor.setDraft(id(), next)} />
+            <SettingsTextInput testID={`magic-draft-${block()}`} accessibilityLabel={label()} value={draft()} multiline inputStyle={nativeEditorTextStyle()} autoCapitalize="none" autoCorrect={false} disabled={disabled()} onBlur={() => { if (!disabled() && dirty() && !invalid()) void editor.save(id()); }} onChange={next => editor.setDraft(id(), next)} />
           </SettingsRow>
         </SettingsGroup>
       </SettingsTarget>;

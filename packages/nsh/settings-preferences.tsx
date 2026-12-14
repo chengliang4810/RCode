@@ -77,14 +77,14 @@ export function SettingsPreferences(props: SettingsCallbacks & SettingsRoute & {
     settings: {} as Row, changes: {} as Row, pending: null as PreferenceReceipt | null, pendingUnsent: false,
     confirming: false, cacheBusy: false, cacheConfirming: false, immediateFlight: null as { operation: SettingsOperation; queued: Set<string> } | null,
     codeReadBusy: false, codeSaveBusy: false, preferenceSaveBusy: false, operationSaving: null as SettingsOperation | null,
-    feedback: null as ToastMessage | null, saved: false, customThemes: [] as Theme[], themeBusy: false, previewVisible: false,
+    scheduled: null as SettingsOperation | null, editing: false, feedback: null as ToastMessage | null, saved: false, customThemes: [] as Theme[], themeBusy: false, previewVisible: false,
   });
   const edits: Record<string, number> = {};
   let editRevision = 0, savingOperation: { operation: SettingsOperation } | null = null, pageAlive = true, scroll!: ScrollRef;
   const savedTimeout = createTimeout();
   const pageActive = () => pageAlive && props.active !== false && lifecycle() === 'active';
   const clearSaved = () => { savedTimeout.clear(); setS('saved', false); };
-  const showSaved = () => { if (!pageActive()) return; setS('saved', true); savedTimeout.schedule(() => setS('saved', false), 1200); };
+  const showSaved = () => { if (!pageActive() || Object.keys(s.changes()).length) return; setS('saved', true); savedTimeout.schedule(() => setS('saved', false), 1200); };
   const notifyError = (title: string, retry?: () => void) => { if (pageActive()) setS('feedback', { kind: 'error', title, action: retry && { label: t('settings.voice.volcengine.retry'), onPress: retry } }); };
   const saving = () => s.preferenceSaveBusy() || s.operationSaving()?.current() === true || s.cacheBusy();
   effect(() => { if (!pageActive()) untracked(() => { clearSaved(); setS('feedback', null); }); });
@@ -191,7 +191,17 @@ export function SettingsPreferences(props: SettingsCallbacks & SettingsRoute & {
     } catch { notifyError(t('settings.gcode.visual.transcriptCache.toast.failed'), () => { void requestCacheClear(); }); }
     finally { if (pageAlive) setS({ cacheBusy: false, cacheConfirming: false }); }
   }
-  function update(key: string, next: unknown) {
+  function scheduleSave() {
+    const op = state.operation();
+    if (!op?.current() || s.scheduled() === op || (s.pending() && !hasIndependentDraft())) return;
+    setS('scheduled', op);
+    void Promise.resolve().then(() => {
+      if (s.scheduled() !== op) return;
+      setS('scheduled', null);
+      if (op.current() && pageActive() && !saveDisabled()) return save(op);
+    });
+  }
+  function update(key: string, next: unknown, defer = false) {
     if (fieldDisabled(key)) return;
     const immediate = immediateChatPreferences.has(key) ? state.operation() : null;
     if (immediate && next === value(key)) return;
@@ -202,6 +212,8 @@ export function SettingsPreferences(props: SettingsCallbacks & SettingsRoute & {
     if (next === initial(key) && !(key in (s.pending()?.patch ?? {}))) delete retained[key]; else retained[key] = next;
     setS('changes', retained);
     if (immediate) void submitImmediatePreference(immediate, key);
+    else if (defer) setS('editing', true);
+    else if (key in retained) scheduleSave();
   }
   async function back(op: SettingsOperation | null = state.operation()) {
     if (!op?.current() || state.busy() || s.confirming() || s.cacheBusy() || s.cacheConfirming() || s.codeSaveBusy() || s.preferenceSaveBusy()) return;
@@ -232,7 +244,7 @@ export function SettingsPreferences(props: SettingsCallbacks & SettingsRoute & {
     try { await captured.cancelUnsent(receipt); } catch { throw new Error(t('settings.voice.volcengine.saveFailed')); }
     if (!pageAlive || journal !== captured || !captured.current() || s.pending() !== receipt) return;
     // Durable cleanup succeeded for this owner-proven unsent attempt. Keep all
-    // submitted/newer edits; the next explicit Save may create a new operation.
+    // submitted/newer edits; the next retry may create a new operation.
     setS({ pending: null, pendingUnsent: false }); state.error.set(''); state.notice.set('');
   }
   async function refreshCommitted(op: SettingsOperation, snapshot?: Row, notify = true) {
@@ -351,7 +363,7 @@ export function SettingsPreferences(props: SettingsCallbacks & SettingsRoute & {
     if (props.page === 'appearance' && state.ready()) await loadThemes(op);
   }
   effect(() => { const op = state.operation(), active = props.active !== false && lifecycle() === 'active'; untracked(() => { if (active && op?.current()) void load(op); }); });
-  state.observeOperation(() => { setS({ immediateFlight: null, themeBusy: false, confirming: false, feedback: null }); clearSaved(); });
+  state.observeOperation(() => { setS({ scheduled: null, editing: false, immediateFlight: null, themeBusy: false, confirming: false, feedback: null }); clearSaved(); });
   effect(() => { if (deviceAppearanceError() === 'device-appearance-read-failed') untracked(() => { if (props.page === 'appearance' && state.current() && !s.codeReadBusy()) notifyError(t('chat.chatInput.toast.reloadFailed'), () => { void reloadDeviceCodeFontSize(); }); }); });
   effect(() => { if (nativeAppearance.error()) untracked(() => { if (props.page === 'appearance' && state.current() && !state.busy()) notifyError(t('chat.chatInput.toast.reloadFailed'), () => { void retryAppearance(); }); }); });
 
@@ -483,12 +495,6 @@ export function SettingsPreferences(props: SettingsCallbacks & SettingsRoute & {
   const saveDisabled = () => recovering() ? !state.current() || disabled() : !Object.keys(s.changes()).length || disabled() && (deviceDisabled() || !hasIndependentDraft());
 
   return <View class="flex-1"><Scroll ref={scroll} onLayout={previewVisibility.onViewportLayout} onScroll={e => { navigation.onScroll(e); previewVisibility.onScroll(e); }} class="flex-1" contentStyle={settingsPageContent()} onScrollDragEnd={settingsPullToRefresh(refreshFromPull)}>
-    <If when={!isDesktop() || !saveDisabled() || saving() || s.saved()}>
-      <SettingsPageActions register={props.registerHeader}><SettingsConfirmButton inNavigationBar={!!props.registerHeader} testID="settings-preferences-save"
-        label={t(recovering() ? 'settings.voice.volcengine.retry' : 'sidebarFilesTree.menu.save')} icon={recovering() ? 'refresh' : 'check'} status={saving() ? 'saving' : s.saved() ? 'saved' : undefined}
-        disabled={saveDisabled()}
-        onPress={() => { if (recovering()) void retryRefresh(); else void save(); }} /></SettingsPageActions>
-    </If>
     {/* The preview anchor measures its position in Scroll content coordinates. */}
     <Each of={state.ready() ? fields.filter(f => f.id === 'chat.render-mode') : []}>{field =>
       <SettingsTarget id={field().id} target={props.target} onReveal={node => { void navigation.reveal(node); }} onLayout={previewVisibility.onFieldLayout}>
@@ -557,7 +563,7 @@ export function SettingsPreferences(props: SettingsCallbacks & SettingsRoute & {
                   </If>
                   <If when={field().kind !== 'boolean' && !field().options && field().key !== 'monoFont'}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                      <SettingsTextInput testID={`settings-basics-${field().key}`} accessibilityLabel={t(field().title)} accessibilityDescription={field().kind === 'number' ? `${field().min}–${field().max}` : undefined} keyboardType={field().kind === 'number' ? 'decimal-pad' : undefined} suffix={isDesktop() && (field().key === 'codeFontSize' || field().key === 'fontSize') ? '%' : undefined} inputStyle={isDesktop() && field().kind === 'number' ? { width: field().key === 'codeFontSize' || field().key === 'fontSize' ? 76 : 68 } : undefined} autoCapitalize="none" autoCorrect={false} value={value(field().key) === undefined ? '' : String(value(field().key))} placeholder={isDeviceFontSize(field().key) && !deviceAppearance() && !s.codeReadBusy() ? '—' : undefined} disabled={fieldUnavailable(field().key)} onChange={next => update(field().key, next)} />
+                      <SettingsTextInput testID={`settings-basics-${field().key}`} accessibilityLabel={t(field().title)} accessibilityDescription={field().kind === 'number' ? `${field().min}–${field().max}` : undefined} keyboardType={field().kind === 'number' ? 'decimal-pad' : undefined} suffix={isDesktop() && (field().key === 'codeFontSize' || field().key === 'fontSize') ? '%' : undefined} inputStyle={isDesktop() && field().kind === 'number' ? { width: field().key === 'codeFontSize' || field().key === 'fontSize' ? 76 : 68 } : undefined} autoCapitalize="none" autoCorrect={false} value={value(field().key) === undefined ? '' : String(value(field().key))} placeholder={isDeviceFontSize(field().key) && !deviceAppearance() && !s.codeReadBusy() ? '—' : undefined} disabled={fieldUnavailable(field().key)} onBlur={() => { setS('editing', false); if (field().key in s.changes()) scheduleSave(); }} onChange={next => update(field().key, next, true)} />
                       <If when={!isDesktop() && (field().key === 'codeFontSize' || field().key === 'fontSize')}>
                         <Text class="text-xs" style={{ color: token('muted-foreground') }}>%</Text>
                       </If>
@@ -580,6 +586,14 @@ export function SettingsPreferences(props: SettingsCallbacks & SettingsRoute & {
       </SettingsGroup>
     </If>}</Each>
   </Scroll><If when={state.busy() && !state.ready() && !saving()}><SettingsSheetLoading active={pageActive()} /></If>
+    <View class="absolute top-0 right-0">
+      <If when={saving() || s.saved() || recovering() || (!s.scheduled() && !s.editing() && !saveDisabled())}>
+        <SettingsPageActions register={props.registerHeader}><SettingsConfirmButton inNavigationBar={!!props.registerHeader} testID="settings-preferences-save"
+          label={t('settings.voice.volcengine.retry')} icon="refresh" status={saving() ? 'saving' : s.saved() ? 'saved' : undefined}
+          disabled={saving() || s.saved() || saveDisabled()}
+          onPress={() => { if (recovering()) void retryRefresh(); else void save(); }} /></SettingsPageActions>
+      </If>
+    </View>
     <NativeToast testID="settings-preferences-feedback" message={s.feedback()} active={pageActive()} topInset={androidNavigationHeaderTopInset()} />
   </View>;
 }

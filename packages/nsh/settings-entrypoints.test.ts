@@ -100,7 +100,7 @@ describe('Actual Settings outer fixture catalog wire (pure injected transport)',
     const wrongLease = runtime.bindRequest({ ...snapshot.runtimeScope!, lease: 'wrong-synthetic-lease' });
     const wrongHost = runtime.bindRequest({ ...snapshot.runtimeScope!, hostID: 'other-synthetic-host' });
     await expect(wrongLease('/api/config/settings')).rejects.toThrow('Stale synthetic scope forwarding');
-    await expect(wrongHost('/api/config/settings', 'PUT', { defaultAgent: 'visible-subagent' })).rejects.toThrow('Stale synthetic scope forwarding');
+    await expect(wrongHost('/api/config/settings', 'PUT', { defaultAgent: 'build' })).rejects.toThrow('Stale synthetic scope forwarding');
     expect(host.call('settings.fixture.scopeAudit', {})).toMatchObject({ lists: 1, admitted: 0, rejected: 2, runtimeScope: snapshot.runtimeScope });
   });
 });

@@ -40,11 +40,13 @@ function productionSetupInput(editor: ReturnType<typeof createProjectSettingsEdi
   };
   visit(syntax);
   if (!input || !disabled) throw new Error('Production setup input bindings not found');
-  return vm.runInNewContext(`(() => { const setupInputDisabled = ${disabled.getText(syntax)}; return { disabled: () => ${jsxExpression(input, 'disabled')}, value: () => ${jsxExpression(input, 'value')}, onChange: ${jsxExpression(input, 'onChange')} }; })()`, {
+  let requested = false;
+  return vm.runInNewContext(`(() => { const setupInputDisabled = ${disabled.getText(syntax)}; return { disabled: () => ${jsxExpression(input, 'disabled')}, value: () => ${jsxExpression(input, 'value')}, onChange: ${jsxExpression(input, 'onChange')}, onBlur: ${jsxExpression(input, 'onBlur')}, pending: () => requested.setup.get() }; })()`, {
+    requested: { setup: { set: (value: boolean) => { requested = value; }, get: () => requested } },
     auxiliary: editor.snapshot, editor, confirming: () => confirming, projectSettingsSetupEditable,
     commandID: () => id, index: () => editor.snapshot().commandIDs.indexOf(id),
     auxiliaryDisabled: () => !!editor.snapshot().busy || !!editor.snapshot().pending || !editor.snapshot().ready.setup,
-  }) as { disabled: () => boolean; value: () => string; onChange: (value: string) => void };
+  }) as { disabled: () => boolean; value: () => string; onChange: (value: string) => void; onBlur: () => void; pending: () => boolean };
 }
 
 function fixture(options: { readbackFailures?: number } = {}) {
@@ -66,6 +68,18 @@ function fixture(options: { readbackFailures?: number } = {}) {
 }
 
 describe('production setup input ownership (pure, no native engine)', () => {
+  it('requests a setup write only on blur and cancels a queued request when typing resumes', async () => {
+    const { editor, host } = fixture(); await editor.load();
+    const input = productionSetupInput(editor, editor.snapshot().commandIDs[0]);
+    input.onChange('one'); input.onChange('two');
+    expect(input.pending()).toBe(false);
+    input.onBlur();
+    expect(input.pending()).toBe(true);
+    input.onChange('three');
+    expect(input.pending()).toBe(false);
+    expect(host.inspect().writes).toBe(0);
+  });
+
   it('keeps the actual production row key through multi-character, composition-like and deletion values', async () => {
     const { editor, host } = fixture(); await editor.load();
     const initial = productionSetupKeys(editor.snapshot());
