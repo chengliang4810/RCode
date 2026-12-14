@@ -65,6 +65,7 @@ import {
   DesktopKbd,
   DesktopShortcutComboList,
   DesktopShortcutKbd,
+  emitDesktopShortcutCommand,
 } from './desktop-shortcuts';
 import {
   desktopShortcutDisplayCombos,
@@ -449,7 +450,7 @@ function DesktopCommandPaletteBody(props: { onOpenDraftMiniChat?: () => void }) 
     desktopOpenShortcutsHelp,
     desktopResetZoom,
     desktopState,
-    desktopToggleBottomTerminal,
+    owner,
     desktopToggleContextPanel,
     desktopToggleSidebar,
     desktopZoomIn,
@@ -838,7 +839,7 @@ function DesktopCommandPaletteBody(props: { onOpenDraftMiniChat?: () => void }) 
         keywords: 'terminal shell bash zsh console pty 终端 命令行 控制台',
         shortcut: shortcutLabelFor('toggle_terminal'),
         icon: 'terminal-box',
-        run: () => desktopToggleBottomTerminal(),
+        run: () => emitDesktopShortcutCommand('toggle-terminal', owner.windowId),
       },
       {
         id: 'cmd:open-assistants',

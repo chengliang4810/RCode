@@ -6,7 +6,7 @@ import { settingsObject } from './settings-protocol';
 import { app, epoch, captureHostRequest, resolveActiveHostRuntime } from './state';
 
 const visual = new Set(['themeId', 'themeVariant', 'useSystemTheme', 'lightThemeId', 'darkThemeId',
-  'uiFont', 'monoFont', 'fontSize', 'padding', 'terminalFontSize', 'codeFontSize', 'editorFontSize',
+  'uiFont', 'monoFont', 'fontSize', 'padding', 'terminalFontSize', 'terminalPlacement', 'codeFontSize', 'editorFontSize',
   'timeFormatPreference', 'weekStartPreference', 'inputBarOffset', 'language']);
 
 // Keep only the behavior fields consumed by appearanceFromSettings between refreshes.
@@ -16,6 +16,7 @@ const behavior = ['followUpBehavior', 'queueModeEnabled', 'collapsibleUserMessag
 
 function validateLocal(row: Row) {
   if (Object.keys(row).some(key => !visual.has(key))) throw new Error('Invalid desktop appearance');
+  if (row.terminalPlacement !== undefined && row.terminalPlacement !== 'sidebar' && row.terminalPlacement !== 'bottom') throw new Error('Invalid terminal placement');
   if (row.language !== undefined && typeof row.language !== 'string') throw new Error('Invalid language');
   for (const [key, min, max] of [['codeFontSize', 50, 200], ['editorFontSize', 9, 32]] as const) {
     const n = row[key];

@@ -118,7 +118,7 @@ export function SettingsHome(props: SettingsCallbacks & { showTitle?: boolean; t
   const hasQuery = computed(() => s.search().trim().length > 0);
   const groups = computed(() =>
     groupSettingsSearchResults(
-      searchSettingsFields(s.search(), t, pageTitle),
+      searchSettingsFields(s.search(), t, pageTitle).filter(item => item.id !== 'appearance.terminal-placement'),
     ),
   );
   const results = computed(() => groups().flatMap(g => g.rows));

@@ -1,4 +1,5 @@
 import { lastUsedModel } from './last-used-model';
+import { DesktopInstancePicker } from './desktop-titlebar';
 import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
 import { shake } from 'radashi';
 import { batch, cleanup, computed, createMotion, effect, keymap, reduceMotion, Scroll, signal, Text, untracked, View, windowSize, type InputRef, type PasteEvent, type ViewRef } from 'nsh';
@@ -624,6 +625,7 @@ function createMiniChatDraftState(initialDirectory?: string, initialProjectId?: 
 }
 
 export type DesktopNewSessionWelcomeProps = {
+  onRefresh?: () => void;
   animateEntrance?: boolean;
   /** Hosted in a MiniChat window: draft target and input ownership stay local to this surface. */
   miniChat?: boolean;
@@ -639,6 +641,7 @@ export function DesktopNewSessionWelcome(props?: DesktopNewSessionWelcomeProps) 
     <Each of={[desktopConnectionScopeKey()]} key={k => k}>
       {() => (
         <DesktopNewSessionWelcomeBody
+          onRefresh={props?.onRefresh}
           animateEntrance={props?.animateEntrance}
           miniChat={props?.miniChat}
           windowId={props?.windowId}
@@ -675,7 +678,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     if (!miniChat) desktopSetLastDraftTarget(target);
   };
   const mainWindowBlocksInput = () =>
-    !miniChat && (desktopHasOpenModal() || desktopState.setupTourOpen() || desktopState.sessionSwitcherOpen());
+    !miniChat && (desktopHasOpenModal() || desktopState.setupTourOpen());
   const entranceMotion = createDesktopSessionEntranceMotion({
     animate: props?.animateEntrance === true,
   });
@@ -1656,7 +1659,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
       draft.submitting() ||
       desktopHasOpenModal() ||
       desktopState.setupTourOpen() ||
-      desktopState.sessionSwitcherOpen() ||
       !isMainChatPaneVisible()
     ) {
       lastConsumedDraftFocusNonce = pending.nonce;
@@ -3074,7 +3076,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
       hasDesktopEscapeBlocker(effectiveWinId) ||
       (!miniChat &&
         (desktopHasOpenModal() ||
-          desktopState.sessionSwitcherOpen() ||
           desktopState.servicesMenuOpen() ||
           desktopState.workStatusOverlayOpen() ||
           desktopState.promptNavigatorPanelOpen() ||
@@ -3264,7 +3265,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
               {headingText()}
             </Text>
 
-            {/* Top-left context row above composer: Project + Git Branch (1:1 with Electron) */}
+            {/* Draft context: instance, project and Git branch */}
             <View
               ref={r => {
                 draftChipRowRef = r;
@@ -3277,6 +3278,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
             marginBottom: 6,
           }}
         >
+          {!miniChat && <DesktopInstancePicker onRefresh={props?.onRefresh} />}
           <If
             when={hasDraftTarget()}
             else={() => (

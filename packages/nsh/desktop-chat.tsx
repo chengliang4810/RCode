@@ -1716,8 +1716,7 @@ export function DesktopChat(props: DesktopChatProps) {
       readOnlyPrompt() ||
       ui.pickerOpen() !== null ||
       ui.goalPanelOpen() ||
-      desktopHasOpenModal() ||
-      desktopState.sessionSwitcherOpen()
+      desktopHasOpenModal()
     ) {
       untracked(statusPopovers.close);
     }
@@ -2621,7 +2620,7 @@ export function DesktopChat(props: DesktopChatProps) {
     if (!mounted() || assistantSurface() || !chat.active() || !viewActive() || readOnlyPrompt()) return;
     if (!props.miniChat) {
       if (desktopState.activeMainTab() !== 'chat' || !isMainChatPaneVisible()) return;
-      if (desktopHasOpenModal() || desktopState.setupTourOpen() || desktopState.sessionSwitcherOpen()) return;
+      if (desktopHasOpenModal() || desktopState.setupTourOpen()) return;
     }
     if (untracked(ui.pickerOpen) !== null || untracked(ui.goalPanelOpen)) return;
     composerInputRef?.focus();
@@ -2636,7 +2635,7 @@ export function DesktopChat(props: DesktopChatProps) {
       } else {
         if (desktopState.activeMainTab() !== 'chat' || !isMainChatPaneVisible()) return;
       }
-      if (desktopHasOpenModal() || desktopState.setupTourOpen() || desktopState.sessionSwitcherOpen()) return;
+      if (desktopHasOpenModal() || desktopState.setupTourOpen()) return;
     }
     if (untracked(ui.pickerOpen) !== null || untracked(ui.goalPanelOpen)) return;
     const input = composerInputRef;
@@ -2675,7 +2674,6 @@ export function DesktopChat(props: DesktopChatProps) {
       readOnly ||
       desktopHasOpenModal() ||
       desktopState.setupTourOpen() ||
-      desktopState.sessionSwitcherOpen() ||
       (!isAssistant && !isMainChatPaneVisible())
     ) {
       lastConsumedComposerFocusNonce = pending.nonce;
@@ -2942,7 +2940,6 @@ export function DesktopChat(props: DesktopChatProps) {
     if (!props.miniChat) {
       if (
         desktopHasOpenModal() ||
-        desktopState.sessionSwitcherOpen() ||
         desktopState.servicesMenuOpen() ||
         desktopState.workStatusOverlayOpen() ||
         desktopState.promptNavigatorPanelOpen() ||

@@ -67,6 +67,7 @@ export const settingsSearchItems: readonly SettingsSearchItem[] = [
     ['general', 'appearance.light-theme', 'settings.gcode.visual.field.lightTheme', 'light theme color palette 浅色 主题 配色'],
     ['general', 'appearance.dark-theme', 'settings.gcode.visual.field.darkTheme', 'dark theme color palette 深色 主题 配色'],
     ['general', 'appearance.language', 'settings.appearance.language.label', 'locale language 语言 語言', 'settings.appearance.language.description'],
+    ['general', 'appearance.terminal-placement', 'settings.terminal.placement', 'terminal sidebar bottom 终端 侧边栏 底部'],
     ['general', 'appearance.code-font', 'settings.gcode.visual.field.codeFont', 'mono code font family 代码 字体'],
     ['general', 'appearance.font-size', 'settings.gcode.visual.field.interfaceFontSize', 'font size scale 界面 字号 字体 大小'],
     ['general', 'appearance.code-font-size', 'settings.gcode.visual.field.codeFontSize', 'code font size 代码 字号 字体'],

@@ -474,7 +474,7 @@ describe('DesktopStartupSplash (Electron-aligned startup loading)', () => {
             ` : ''}
             ${scenario === 'remote-ready' || scenario === 'local-new-window' ? `
               await app.waitFor("Remote Workspace Repo");
-              await app.press("id:desktop-header-host-button");
+              await app.press("id:desktop-draft-instance-chip");
               await app.waitFor("id:desktop-services-open-window-remote-box");
               await app.waitFor("id:desktop-services-open-window-local");
             ` : ''}
@@ -482,11 +482,12 @@ describe('DesktopStartupSplash (Electron-aligned startup loading)', () => {
               await app.press("id:desktop-services-popover >> label:Settings");
               await app.waitFor("id:desktop-settings-open-window-local");
               await app.press("id:desktop-settings-close");
-              await app.press("id:desktop-header-host-button");
+              await app.waitFor("id:desktop-settings-window", { state: "gone" });
+              await app.press("id:desktop-draft-instance-chip");
               await app.press("id:desktop-services-switch-local");
               await app.waitFor('text:Instance "Local" is unreachable');
               await app.waitFor("Remote Workspace Repo");
-              await app.press("id:desktop-header-host-button");
+              await app.press("id:desktop-draft-instance-chip");
               await app.press("id:desktop-services-switch-local");
             ` : ''}
             ${scenario === 'local-new-window' ? `
@@ -512,7 +513,7 @@ describe('DesktopStartupSplash (Electron-aligned startup loading)', () => {
               await app.waitFor("Local Workspace Repo");
             ` : ''}
             ${scenario === 'remote-ready' ? `
-              await app.press("id:desktop-header-host-button");
+              await app.press("id:desktop-draft-instance-chip");
               await app.waitFor("id:desktop-services-open-window-local");
               expect(app.count("id:desktop-services-open-window-local")).toBe(1);
             ` : ''}

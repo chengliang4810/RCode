@@ -26,6 +26,7 @@ import {
   matchesDiffFilePath,
   relativeDiffPath,
 } from './desktop-diff-core';
+import { DesktopTerminalDock } from './desktop-terminal-dock';
 import { DesktopFilesTreePane } from './desktop-files-tree';
 import { nativeAgentPaletteTokens, nativeAppearance, nativeChatTextStyle } from './appearance';
 import { nativeDiffLayout } from './chat-changes-layout';
@@ -84,6 +85,7 @@ import {
   parseLoopbackHttpUrl,
 } from './desktop-browser-url';
 import {
+  desktopChatSessionScopeKey,
   registerDesktopLifecycleHooks,
   useDesktopWindowState,
   type DesktopBrowserContextTab,
@@ -125,7 +127,7 @@ import {
   desktopPalette,
 } from './desktop-theme';
 import { DesktopFilePreviewError, DesktopGitCleanEmpty } from './desktop-illustrations';
-import { desktopLeftControlsClearance } from './desktop-titlebar';
+import { desktopLeftControlsClearance, titleBarRightInset } from './desktop-titlebar';
 import {
   DesktopBtwTabContent,
   desktopCanOpenBtw,
@@ -3212,11 +3214,14 @@ const TAB_KIND_ICON = {
   diff: 'arrow-left-right',
   context: 'file-list-2',
   browser: 'global',
+  terminal: 'terminal-box',
   btw: 'chat-thread',
   chat: 'chat-3',
 } as const;
 
-export function DesktopWorkbench() {
+export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
+  const newTabMenu = signal(false);
+  const toolbarWidth = signal(0);
   const {
     desktopCloseContextTab,
     desktopCurrentDirectory,
@@ -3228,7 +3233,8 @@ export function DesktopWorkbench() {
   } = useDesktopWindowActions();
   const windows = platform.os === 'windows';
   const p = () => desktopPalette();
-  const ownerWindowId = useDesktopWindowState().windowId;
+  const owner = useDesktopWindowState();
+  const ownerWindowId = owner.windowId;
   const connKey = computed(desktopConnKey);
   const directory = computed(() => desktopCurrentDirectory(app.projects()));
   const tabs = () => desktopState.contextTabs();
@@ -3273,7 +3279,21 @@ export function DesktopWorkbench() {
       ),
     ),
   );
-  const retainedTabEntries = computed(() => retainedTabsPool().rendered);
+  // Keep live PTYs mounted while their owning session is in the window's workspace snapshots.
+  const retainedTabEntries = computed(() => {
+    const rendered = retainedTabsPool().rendered;
+    const activeKey = desktopChatSessionScopeKey(desktopState.activeChat());
+    // The pool settles in an effect. Include the incoming tabs immediately so a
+    // snapshot handoff never drops a keyed terminal for one render.
+    const terminals: DesktopContextTab[] = tabs().filter(tab => tab.kind === 'terminal' && !rendered.some(item => item.id === tab.id));
+    for (const [key, snapshot] of owner.sessionWorkspaceSnapshots) {
+      if (key === activeKey) continue;
+      for (const tab of snapshot.contextTabs) {
+        if (tab.kind === 'terminal' && !rendered.some(item => item.id === tab.id)) terminals.push(tab);
+      }
+    }
+    return terminals.length ? [...rendered, ...terminals] : rendered;
+  });
   let lastPoolConnKey = untracked(connKey);
   let lastPoolActiveId: string | null = untracked(() => activeTab()?.id ?? null);
   effect(() => {
@@ -3314,43 +3334,48 @@ export function DesktopWorkbench() {
   return (
     <View
       testID="desktop-workbench"
-      onFocusIn={() => setDesktopTerminalFocused(false, ownerWindowId)}
-      onPressDown={() => setDesktopTerminalFocused(false, ownerWindowId)}
+      onFocusIn={() => setDesktopTerminalFocused(false, ownerWindowId, 'bottom')}
+      onPressDown={() => setDesktopTerminalFocused(false, ownerWindowId, 'bottom')}
       style={{
         flex: 1,
         height: '100%',
-        paddingTop: windows ? DESKTOP_GEOMETRY.headerHeight + 6 : 6,
-        paddingBottom: 8,
-        paddingLeft: 4,
-        paddingRight: 8,
+        ...(!windows ? { paddingTop: 6, paddingBottom: 8, paddingLeft: 4, paddingRight: 8 } : {}),
         backgroundColor: p().background,
       }}
     >
       <View
         style={{
           flex: 1,
-          ...desktopElevatedPaneStyle(14),
+          ...(windows
+            ? {
+                backgroundColor: p().dark ? p().card : p().workspaceSurface,
+                borderLeftWidth: 1,
+                borderLeftColor: desktopGlassDividerColor(),
+              }
+            : desktopElevatedPaneStyle(14)),
           overflow: 'hidden',
           flexDirection: 'column',
         }}
       >
         <View
-          desktop={{ windowDrag: !windows }}
+          testID="desktop-workbench-toolbar"
+          onLayout={e => toolbarWidth.set(e.bounds.size.width)}
+          desktop={{ windowDrag: true }}
           style={{
-            height: 36,
+            height: windows ? DESKTOP_GEOMETRY.headerHeight : 36,
             flexShrink: 0,
             paddingLeft:
-              !windows && desktopState.contextPanelExpanded() && !desktopState.sidebarOpen()
+              desktopState.contextPanelExpanded() && !desktopState.sidebarOpen()
                 ? desktopLeftControlsClearance()
                 : 8,
-            paddingRight: 8,
+            paddingRight: windows ? 42 + titleBarRightInset() : 8,
             flexDirection: 'row',
             alignItems: 'center',
-            gap: 8,
+            gap: 4,
           }}
         >
-          <Scroll horizontal style={{ flex: 1, height: 30 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <Scroll horizontal style={{ flexShrink: 1, minWidth: 0, height: 30 }}>
+            <View style={{ height: 30, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Each of={tabs()} key={tab => tab.id}>
                 {tabAccessor => {
                   const tab = () => tabAccessor();
@@ -3373,6 +3398,7 @@ export function DesktopWorkbench() {
                     >
                       <Button
                         style={{ flexDirection: 'row', alignItems: 'center', gap: 5, ...DESKTOP_BTN_TRANSITION }}
+                        testID={`desktop-workbench-tab-${tab().id}`}
                         onPress={() => desktopSelectContextTab(tab().id)}
                       >
                         <If
@@ -3417,9 +3443,63 @@ export function DesktopWorkbench() {
             </View>
           </Scroll>
 
+          <View desktop={{ windowDrag: false }} style={{ flexShrink: 0 }}>
+            <Popover
+              open={newTabMenu()}
+              placement="bottom"
+              align="start"
+              offset={4}
+              margin={8}
+              closeOnEscape
+              closeOnPressOutside
+              onOpenChange={e => newTabMenu.set(e.open)}
+              popupStyle={{ ...desktopGlassPopoverStyle(10), width: 156, padding: 4, gap: 2 }}
+              trigger={
+                <View
+                  testID="desktop-workbench-new-tab"
+                  role="button"
+                  accessibilityLabel={t('terminalView.tabs.newTabTitle')}
+                  style={{ width: 26, height: 26, borderRadius: 6, alignItems: 'center', justifyContent: 'center' }}
+                  hoverStyle={{ backgroundColor: p().hover }}
+                >
+                  <Icon name="add" size={15} color={p().mutedForeground} />
+                </View>
+              }
+            >
+              {([
+                ['browser', 'global', t('contextPanel.mode.browser')],
+                ['terminal', 'terminal-box', t('layout.mainTab.terminal')],
+                ['files', 'folder-3', t('layout.rightSidebar.files')],
+                ['git', 'git-branch', t('layout.rightSidebar.git')],
+              ] as const).map(([kind, icon, label]) => (
+                <Button
+                  testID={`desktop-workbench-new-${kind}`}
+                  style={{ height: 30, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 6 }}
+                  hoverStyle={{ backgroundColor: p().hover }}
+                  onPress={() => {
+                    newTabMenu.set(false);
+                    if (kind === 'browser') {
+                      desktopOpenContextTab({ id: `browser:${generateId()}`, kind, title: label, directory: directory() });
+                    } else if (kind === 'terminal') {
+                      props.onNewTerminal();
+                    } else {
+                      desktopOpenRightSidebar(kind);
+                    }
+                  }}
+                >
+                  <Icon name={icon} size={14} color={p().mutedForeground} />
+                  <Text style={{ fontSize: 13, color: p().foreground }}>{label}</Text>
+                </Button>
+              ))}
+            </Popover>
+          </View>
+          <View style={{ flex: 1 }} />
+
           <View desktop={{ windowDrag: false }} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
             <View
               style={{
+                // Files and Git remain available in the new-tab menu on narrow panels.
+                display: windows && toolbarWidth() - titleBarRightInset() < 240 ? 'none' : 'flex',
                 height: 26,
                 borderRadius: 8,
                 padding: 2,
@@ -3482,30 +3562,32 @@ export function DesktopWorkbench() {
               />
             </WorkbenchIconButton>
 
-            <Button
-              testID="desktop-workbench-close"
-              accessibilityLabel={t('contextPanel.actions.closePanel')}
-              style={{
-                width: 26,
-                height: 26,
-                borderRadius: 7,
-                alignItems: 'center',
-                justifyContent: 'center',
-                ...desktopSpringTransition(),
-              }}
-              hoverStyle={windows ? { backgroundColor: p().hover } : desktopCloseButtonHoverStyle(false)}
-              activeStyle={windows ? DESKTOP_SOLID_ACTIVE_STYLE : DESKTOP_CLOSE_ACTIVE_STYLE}
-              onPress={() => {
-                dismissDesktopSelection();
-                batch(() => {
-                  desktopState.contextPanelOpen.set(false);
-                  desktopState.contextPanelExpanded.set(false);
-                });
-                schedulePersistDesktopLayout();
-              }}
-            >
-              <Icon name={windows ? 'layout-right' : 'close'} size={14} color={p().mutedForeground} />
-            </Button>
+            {!windows && (
+              <Button
+                testID="desktop-workbench-close"
+                accessibilityLabel={t('contextPanel.actions.closePanel')}
+                style={{
+                  width: 26,
+                  height: 26,
+                  borderRadius: 7,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  ...desktopSpringTransition(),
+                }}
+                hoverStyle={desktopCloseButtonHoverStyle(false)}
+                activeStyle={DESKTOP_CLOSE_ACTIVE_STYLE}
+                onPress={() => {
+                  dismissDesktopSelection();
+                  batch(() => {
+                    desktopState.contextPanelOpen.set(false);
+                    desktopState.contextPanelExpanded.set(false);
+                  });
+                  schedulePersistDesktopLayout();
+                }}
+              >
+                <Icon name="close" size={14} color={p().mutedForeground} />
+              </Button>
+            )}
           </View>
         </View>
 
@@ -3575,6 +3657,13 @@ export function DesktopWorkbench() {
                             tab={tab() as Extract<DesktopContextTab, { kind: 'context' }>}
                             active={selected}
                           />
+                        </If>
+                        <If when={tab().kind === 'terminal'}>
+                          <DesktopTerminalDock sidebar={{
+                            id: tab().id,
+                            directory: (tab() as Extract<DesktopContextTab, { kind: 'terminal' }>).directory,
+                            selected,
+                          }} />
                         </If>
                         <If when={tab().kind === 'browser'}>
                           <DesktopBrowserTabContent tab={tab() as Extract<DesktopContextTab, { kind: 'browser' }>} />

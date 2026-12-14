@@ -56,7 +56,10 @@ function pathBasename(value: string): string {
  * Electron-aligned Bottom Terminal Dock powered by NSH 0.8.0's native Rust `Terminal` (vte):
  * - Interactive PTY tabs use the desktop host locally and authenticated WS v2 on paired hosts.
  */
-export function DesktopTerminalDock() {
+export function DesktopTerminalDock(props?: { sidebar?: { id: string; directory: string; selected: () => boolean } }) {
+  const sidebar = props?.sidebar;
+  const focusOwner = sidebar?.id ?? 'bottom';
+  const isOpen = () => sidebar ? sidebar.selected() : desktopState.bottomTerminalOpen();
   const {
     desktopCurrentDirectory,
     desktopShowToast,
@@ -98,7 +101,7 @@ export function DesktopTerminalDock() {
       if (!reclaimingFocus) return;
       const lost = focusLostWhileReclaiming;
       endFocusReclaim();
-      if (lost) setDesktopTerminalFocused(false, ownerWindowId);
+      if (lost) setDesktopTerminalFocused(false, ownerWindowId, focusOwner);
     }, FOCUS_RECLAIM_TIMEOUT_MS);
   }
 
@@ -181,9 +184,9 @@ export function DesktopTerminalDock() {
     }
   }
 
-  const directory = computed(() => desktopCurrentDirectory(app.projects()));
+  const directory = computed(() => sidebar?.directory ?? desktopCurrentDirectory(app.projects()));
   const scopeKey = computed(() =>
-    desktopTerminalScopeKey(desktopState.activeChat(), desktopState.draftDirectory()),
+    sidebar?.id ?? desktopTerminalScopeKey(desktopState.activeChat(), desktopState.draftDirectory()),
   );
   const currentTabs = computed(() => {
     const scope = scopeKey();
@@ -252,7 +255,7 @@ export function DesktopTerminalDock() {
         }
         if (
           untracked(activeTab)?.id === target.id &&
-          desktopState.bottomTerminalOpen() &&
+          isOpen() &&
           desktopState.activeMainTab() === 'chat' &&
           suppressAutoFocusScope !== untracked(scopeKey)
         ) {
@@ -337,7 +340,7 @@ export function DesktopTerminalDock() {
       }
       if (
         untracked(activeTab)?.id === localId &&
-        desktopState.bottomTerminalOpen() &&
+        isOpen() &&
         desktopState.activeMainTab() === 'chat' &&
         suppressAutoFocusScope !== untracked(scopeKey)
       ) {
@@ -363,7 +366,7 @@ export function DesktopTerminalDock() {
     focusTimer.schedule(() => {
       if (
         !alive() ||
-        !desktopState.bottomTerminalOpen() ||
+        !isOpen() ||
         desktopState.activeMainTab() !== 'chat' ||
         untracked(scopeKey) !== targetScope ||
         suppressAutoFocusScope === targetScope ||
@@ -385,7 +388,7 @@ export function DesktopTerminalDock() {
       suppressAutoFocusScope !== targetScope;
     if (shouldFocus) {
       beginFocusReclaim();
-      setDesktopTerminalFocused(true, ownerWindowId);
+      setDesktopTerminalFocused(true, ownerWindowId, focusOwner);
     }
     const nextTab: DesktopTerminalTab = {
       id: localId,
@@ -432,7 +435,7 @@ export function DesktopTerminalDock() {
   function closeTerminalDock() {
     endFocusReclaim();
     focusTimer.clear();
-    setDesktopTerminalFocused(false, ownerWindowId);
+    setDesktopTerminalFocused(false, ownerWindowId, focusOwner);
     batch(() => {
       desktopState.bottomTerminalOpen.set(false);
       desktopState.bottomTerminalExpanded.set(false);
@@ -526,9 +529,9 @@ export function DesktopTerminalDock() {
   let prevTerminalOpen = false;
   let prevTerminalScope = untracked(scopeKey);
   effect(() => {
-    const open = desktopState.bottomTerminalOpen();
+    const open = isOpen();
     const visible = desktopState.activeMainTab() === 'chat';
-    const expanded = desktopState.bottomTerminalExpanded();
+    const expanded = !sidebar && desktopState.bottomTerminalExpanded();
     const scope = scopeKey();
     const curId = activeId();
     const scopeChanged = scope !== prevTerminalScope;
@@ -540,7 +543,7 @@ export function DesktopTerminalDock() {
       untracked(() => {
         suppressAutoFocusScope = null;
         endFocusReclaim();
-        setDesktopTerminalFocused(false, ownerWindowId);
+        setDesktopTerminalFocused(false, ownerWindowId, focusOwner);
         if (curId) refs.get(curId)?.node?.blur();
       });
       return;
@@ -551,7 +554,7 @@ export function DesktopTerminalDock() {
       // Restoring a session's open terminal must not steal focus from the newly active session's composer.
       suppressAutoFocusScope = scope;
       endFocusReclaim();
-      setDesktopTerminalFocused(false, ownerWindowId);
+      setDesktopTerminalFocused(false, ownerWindowId, focusOwner);
     } else if (justOpened) {
       suppressAutoFocusScope = null;
     }
@@ -564,7 +567,7 @@ export function DesktopTerminalDock() {
     });
   });
 
-  cleanup(
+  if (!sidebar) cleanup(
     subscribeDesktopShortcutCommand((cmd, targetWindowId) => {
       if (!alive()) return;
       if (targetWindowId && targetWindowId !== ownerWindowId) return;
@@ -572,7 +575,7 @@ export function DesktopTerminalDock() {
         suppressAutoFocusScope = null;
         const targetScope = untracked(scopeKey);
         void spawnTab(targetScope);
-        if (!desktopState.bottomTerminalOpen()) {
+        if (!isOpen()) {
           batch(() => {
             desktopState.bottomTerminalOpen.set(true);
             desktopState.activeMainTab.set('chat');
@@ -581,7 +584,7 @@ export function DesktopTerminalDock() {
         }
         return;
       }
-      if (!desktopState.bottomTerminalOpen()) return;
+      if (!isOpen()) return;
       if (cmd === 'close-terminal-tab') {
         const current = untracked(activeTab);
         if (current) {
@@ -606,7 +609,7 @@ export function DesktopTerminalDock() {
         const nextTab = list[((idx >= 0 ? idx : 0) + delta + list.length) % list.length];
         if (nextTab) {
           beginFocusReclaim();
-          setDesktopTerminalFocused(true, ownerWindowId);
+          setDesktopTerminalFocused(true, ownerWindowId, focusOwner);
           setActiveIdForScope(scope, nextTab.id);
           refs.get(nextTab.id)?.focus();
           scheduleFocusTab(nextTab.id, scope, 16);
@@ -617,9 +620,17 @@ export function DesktopTerminalDock() {
 
   cleanup(() => {
     endFocusReclaim();
-    setDesktopTerminalFocused(false, ownerWindowId);
+    setDesktopTerminalFocused(false, ownerWindowId, focusOwner);
     clearScheduledWork();
-    detachAllTabs();
+    if (sidebar) {
+      for (const tab of untracked(dock.tabs)) {
+        if (tab.sessionId && host.available()) {
+          void host.call('terminal.close', { expectedHost: app.runtimeScope(), sessionId: tab.sessionId }).catch(() => {});
+        }
+      }
+    } else {
+      detachAllTabs();
+    }
     scopeTabSeq.clear();
     hoveredTabs.clear();
     refs.clear();
@@ -628,45 +639,43 @@ export function DesktopTerminalDock() {
 
   return (
     <View
-      testID="desktop-terminal-dock"
+      testID={sidebar ? 'desktop-sidebar-terminal' : 'desktop-terminal-dock'}
       onPressDown={() => {
         suppressAutoFocusScope = null;
         endFocusReclaim();
-        setDesktopTerminalFocused(true, ownerWindowId);
+        setDesktopTerminalFocused(true, ownerWindowId, focusOwner);
       }}
       onFocusIn={() => {
         suppressAutoFocusScope = null;
         endFocusReclaim();
-        setDesktopTerminalFocused(true, ownerWindowId);
+        setDesktopTerminalFocused(true, ownerWindowId, focusOwner);
       }}
       onFocusOut={() => {
         if (reclaimingFocus) {
           focusLostWhileReclaiming = true;
           return;
         }
-        setDesktopTerminalFocused(false, ownerWindowId);
+        setDesktopTerminalFocused(false, ownerWindowId, focusOwner);
         desktopRevalidateGitStatus(ownerWindowId);
       }}
       style={{
         flex: 1,
         backgroundColor: p().background,
-        paddingHorizontal: 8,
-        paddingBottom: 8,
-        paddingTop: 4,
+        ...(!sidebar ? { paddingHorizontal: 8, paddingBottom: 8, paddingTop: 4 } : {}),
         flexDirection: 'column',
       }}
     >
       <View
         style={{
           flex: 1,
-          ...(typeof desktopElevatedPaneStyle === 'function'
+          ...(sidebar ? {} : typeof desktopElevatedPaneStyle === 'function'
             ? desktopElevatedPaneStyle(14)
             : { borderRadius: 14, backgroundColor: p().card }),
           overflow: 'hidden',
           flexDirection: 'column',
         }}
       >
-      {/* Terminal Dock Header Bar */}
+      <If when={!sidebar}>
       <View
         style={{
           height: 36,
@@ -732,7 +741,7 @@ export function DesktopTerminalDock() {
                         onPress={() => {
                           suppressAutoFocusScope = null;
                           beginFocusReclaim();
-                          setDesktopTerminalFocused(true, ownerWindowId);
+                          setDesktopTerminalFocused(true, ownerWindowId, focusOwner);
                           const current = tab();
                           setActiveIdForScope(current.scopeKey, current.id);
                           refs.get(current.id)?.focus();
@@ -861,13 +870,14 @@ export function DesktopTerminalDock() {
           </Button>
         </View>
       </View>
+      </If>
 
       {/* Active Terminal Viewport */}
       <View
         testID="desktop-terminal-viewport"
         onPressDown={() => {
           endFocusReclaim();
-          setDesktopTerminalFocused(true, ownerWindowId);
+          setDesktopTerminalFocused(true, ownerWindowId, focusOwner);
         }}
         style={{
           flex: 1,
@@ -989,7 +999,7 @@ export function DesktopTerminalDock() {
                       }
                       if (
                         isSelected() &&
-                        desktopState.bottomTerminalOpen() &&
+                        isOpen() &&
                         desktopState.activeMainTab() === 'chat' &&
                         suppressAutoFocusScope !== untracked(scopeKey)
                       ) {

@@ -92,6 +92,7 @@ export type DesktopContextTab =
   | DesktopDiffContextTab
   | { id: string; kind: 'context'; title: string; sessionId: string; directory: string }
   | DesktopBrowserContextTab
+  | { id: string; kind: 'terminal'; title: string; directory: string }
   | { id: string; kind: 'btw'; title: string; sessionId: string; directory: string }
   | { id: string; kind: 'chat'; title: string; target: ChatTarget };
 
@@ -336,6 +337,7 @@ function serializeSessionWorkspaceSnapshots(
   const result: Record<string, PersistedDesktopSessionWorkspace> = {};
   let count = 0;
   for (const [scopeKey, snap] of sorted) {
+    if (scopeKey.startsWith('draft:')) continue;
     if (count >= PERSISTED_SESSION_WORKSPACES_MAX) break;
     const tabs = sanitizePersistedContextTabs(snap.contextTabs);
     const activeTabId = resolvePersistedActiveContextTabId(tabs, snap.activeContextTabId);
@@ -557,7 +559,6 @@ function createDefaultDesktopStateFields(inherited?: PersistedDesktopLayout) {
     addDeviceDialogOpen: false,
     setupTourOpen: false,
     firstRunTourActive: false,
-    sessionSwitcherOpen: false,
 
     // Session actions feedback
     renamingSessionId: null as string | null,
@@ -636,6 +637,7 @@ function buildSessionWorkspaceSwitchPatch(
   win: DesktopWindowState,
   previousChat: ChatTarget | null | undefined,
   nextChat: ChatTarget | null | undefined,
+  draftDirectory?: string,
 ): Partial<DesktopStateFields> {
   const prevKey = desktopChatSessionScopeKey(previousChat);
   const nextKey = desktopChatSessionScopeKey(nextChat);
@@ -644,10 +646,15 @@ function buildSessionWorkspaceSwitchPatch(
   const s = win.setState.peek();
   if (prevKey) {
     win.sessionWorkspaceSnapshots.set(prevKey, captureSessionWorkspaceSnapshot(s));
-    clampSessionWorkspaceSnapshots(win.sessionWorkspaceSnapshots);
+  } else if (s.contextTabs.some(tab => tab.kind === 'terminal')) {
+    // A draft has no session ID. Keep its live shells until the draft is resumed.
+    win.sessionWorkspaceSnapshots.set(desktopTerminalScopeKey(null, s.draftDirectory), captureSessionWorkspaceSnapshot(s));
   }
+  clampSessionWorkspaceSnapshots(win.sessionWorkspaceSnapshots);
 
-  const nextSnapshot = nextKey ? win.sessionWorkspaceSnapshots.get(nextKey) : undefined;
+  const destination = nextKey ?? desktopTerminalScopeKey(null, draftDirectory ?? s.draftDirectory);
+  const nextSnapshot = win.sessionWorkspaceSnapshots.get(destination);
+  if (!nextKey) win.sessionWorkspaceSnapshots.delete(destination);
   // Preserve persisted startup layout on the very first session selection before any snapshot exists.
   if (!prevKey && !nextSnapshot && win.sessionWorkspaceSnapshots.size === 0 && s.contextTabs.length === 0) {
     return {};
@@ -1700,7 +1707,8 @@ export function desktopOpenSession(
   const prevChat = untracked(win.state.activeChat);
   const target: ChatTarget = 'kind' in session ? session : { ...session, kind: 'session' };
   const focusID = options?.messageID?.trim();
-  const workspacePatch = buildSessionWorkspaceSwitchPatch(win, prevChat, target);
+  const keepDraftTerminals = options?.firstSend && !prevChat && untracked(win.state.contextTabs).some(tab => tab.kind === 'terminal');
+  const workspacePatch = keepDraftTerminals ? {} : buildSessionWorkspaceSwitchPatch(win, prevChat, target);
   if (options?.firstSend) {
     pendingFirstSendHandoffs.set(desktopFirstSendKey(win.windowId, target), options.firstSend);
   }
@@ -1730,7 +1738,6 @@ export function desktopOpenSession(
           },
         }
       : {}),
-    sessionSwitcherOpen: false,
     commandPaletteOpen: false,
   });
   if (Object.keys(workspacePatch).length > 0) win.schedulePersistLayout();
@@ -1750,7 +1757,7 @@ export function desktopOpenNewSession(
 ) {
   const win = resolveDesktopWindowState();
   const prevChat = untracked(win.state.activeChat);
-  const workspacePatch = buildSessionWorkspaceSwitchPatch(win, prevChat, null);
+  const workspacePatch = buildSessionWorkspaceSwitchPatch(win, prevChat, null, directory);
   const patch: Partial<DesktopStateFields> = {
     ...workspacePatch,
     activeMainTab: 'chat',
@@ -1761,7 +1768,6 @@ export function desktopOpenNewSession(
       targetKey: 'draft',
       nonce: ++composerFocusSeq,
     },
-    sessionSwitcherOpen: false,
     commandPaletteOpen: false,
     sidebarFocusProjectId: null,
     ...(initialPrompt !== undefined ? { draftInitialPrompt: initialPrompt } : {}),
@@ -1814,7 +1820,6 @@ export function desktopOpenMainTab(tab: DesktopMainTab) {
     activeMainTab: tab,
     navPreviewChat: null,
     commandPaletteOpen: false,
-    sessionSwitcherOpen: false,
   });
 }
 
@@ -1976,7 +1981,7 @@ export function desktopOpenContextTab(tab: DesktopContextTab) {
   const index = existing.findIndex(item => item.id === tab.id);
   const drafts = resolveDesktopWindowState().fileDrafts;
   const evict = index < 0 && existing.length >= 12
-    ? existing.find(item => item.kind !== 'file' || !drafts.read(drafts.key(item)))
+    ? existing.find(item => item.kind !== 'terminal' && (item.kind !== 'file' || !drafts.read(drafts.key(item))))
     : undefined;
   const contextTabs =
     index >= 0
@@ -1987,6 +1992,7 @@ export function desktopOpenContextTab(tab: DesktopContextTab) {
   const suppressRightSidebar =
     !prev.contextPanelOpen ||
     tab.kind === 'context' ||
+    tab.kind === 'terminal' ||
     tab.kind === 'browser' ||
     tab.kind === 'btw' ||
     tab.kind === 'chat';
@@ -2301,7 +2307,6 @@ const CLOSED_MODALS: Partial<DesktopStateFields> = {
   addProjectDialogOpen: false,
   addConnectionDialogOpen: false,
   addDeviceDialogOpen: false,
-  sessionSwitcherOpen: false,
   servicesMenuOpen: false,
 };
 
@@ -2401,7 +2406,6 @@ export function desktopResetForHostSwitch() {
     creatingScheduleTask: false,
     editingBot: null,
     creatingBot: false,
-    sessionSwitcherOpen: false,
     servicesMenuOpen: false,
     workStatusOverlayOpen: false,
     promptNavigatorPanelOpen: false,

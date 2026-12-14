@@ -97,6 +97,7 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
           ],
         };
       };
+      let terminalCount = 0;
       return {
         call(name, input) {
           if (name === 'runtime.stagePastedAttachments') return { staged: [{ uri: 'local-attachment:11111111-1111-4111-8111-111111111111', name: 'shot.png', mime: 'image/png' }], fallbackPaths: [] };
@@ -144,7 +145,7 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
               unsupportedFonts: [],
             };
           }
-          if (name === 'terminal.create') return { sessionId: 'pty_1' };
+          if (name === 'terminal.create') return { sessionId: 'pty_' + ++terminalCount };
           if (name === 'terminal.attach' || name === 'terminal.input' || name === 'terminal.resize' || name === 'terminal.close' || name === 'terminal.detach') return true;
           if (name === 'desktop.saveFile') {
             savedDownloads.push({ filename: input?.filename, content: input?.content });
@@ -877,9 +878,9 @@ describe('GCode NSH Desktop PC client', () => {
         await app.waitUntil(() => app.viewStyle('id:desktop-app-root')?.backgroundColor === (mode === 'light' ? '#ffffffff' : '#1a1a1aff'));
         await app.press('id:desktop-settings-close');
         await app.waitFor('id:desktop-settings-window', { state: 'gone' });
-        await app.press('id:desktop-header-host-button');
+        await app.press('id:desktop-draft-instance-chip');
         await app.waitFor('id:desktop-services-row-local');
-        for (const id of ['desktop-header-host-button', 'desktop-services-tab-instance', 'desktop-services-row-local']) {
+        for (const id of ['desktop-draft-instance-chip', 'desktop-services-tab-instance', 'desktop-services-row-local']) {
           expect(app.viewStyle('id:' + id)?.backgroundColor).toBe(mode === 'light' ? '#00000013' : '#ffffff1c');
         }
         await app.keyboard.press('escape');
@@ -915,7 +916,7 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'macos', localConnection: true, auditGitStatus: true });
   }, 30000);
 
-  test('isolates the second window palette and typography while retaining both default wordmarks', () => {
+  test('isolates the second window palette and typography while retaining both sidebar toggles', () => {
     runDesktopSmoke(`
       const first = 'id:desktop-app-root >> nth=0';
       const second = 'id:desktop-app-root >> nth=1';
@@ -939,11 +940,9 @@ describe('GCode NSH Desktop PC client', () => {
       expect(app.viewStyle(first)?.backgroundColor).toBe(original);
       await app.clear(target + 'settings-general-fontSize');
       await app.type(target + 'settings-general-fontSize', '125');
-      await app.press(target + 'settings-general-save');
-      await app.waitFor(target + 'desktop-sidebar-brand-mark');
-      await app.waitFor(target + 'desktop-sidebar-brand-wordmark');
-      await app.waitFor(first + ' >> id:desktop-sidebar-brand-wordmark');
-      await app.waitFor(first + ' >> id:desktop-sidebar-brand-mark');
+      await app.type(target + 'settings-general-codeFontSize', "");
+      await app.waitFor(target + 'desktop-sidebar-toggle-button');
+      await app.waitFor(first + ' >> id:desktop-sidebar-toggle-button');
       await app.press(target + 'desktop-settings-close');
       await app.waitFor(target + 'desktop-settings-window', { state: 'gone' });
       await app.press(target + 'desktop-footer-settings');
@@ -1222,12 +1221,12 @@ describe('GCode NSH Desktop PC client', () => {
       await app.waitFor("id:desktop-model-picker-modal");
       await app.keyboard.press("escape");
 
-      // Toggle Bottom Terminal Dock via Command Palette (matching Electron: no standalone header button)
+      // The palette follows the default sidebar placement.
       await app.press("id:desktop-global-search-button");
       await app.waitFor("id:desktop-command-palette");
       await app.press("id:desktop-palette-item-cmd:toggle-terminal");
-      await app.waitFor("id:desktop-terminal-dock");
-      await app.press("id:desktop-terminal-close");
+      await app.waitFor("id:desktop-sidebar-terminal");
+      await app.press("id:desktop-header-right-panel-button");
 
       // Switch Sidebar Tasks <-> Projects view and verify running elapsed timer + git branch footer + settled shelf
       await app.press("id:desktop-sidebar-view-tasks");
@@ -1358,11 +1357,19 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'macos' });
   }, 60_000);
 
-  test('collapses and reopens sidebar and bottom terminal smoothly without layout conflict', () => {
+  test.each(['windows', 'macos'] as const)('collapses and reopens sidebar and bottom terminal smoothly without layout conflict (%s)', platform => {
     runDesktopSmoke(`
       await app.setViewport(1280, 800);
       await app.waitFor("id:desktop-sidebar");
       await app.waitFor("Desktop smoke session");
+      await app.press("id:desktop-footer-settings");
+      await app.waitFor("id:settings-general-fontSize");
+      await app.waitFor("id:settings-general-terminal-placement-bottom");
+      await app.press("id:settings-general-terminal-placement-bottom");
+      await app.waitUntil(() => Object.entries(app.storage()).some(([key, value]) => key.startsWith('desktop-appearance-v1.') && JSON.parse(String(value)).terminalPlacement === 'bottom'));
+      await app.press("id:desktop-settings-close");
+      await app.waitFor("id:desktop-settings-window", { state: "gone" });
+
       await app.press("Desktop smoke session");
       await app.waitFor("Welcome to GCode Desktop NSH");
 
@@ -1422,7 +1429,7 @@ describe('GCode NSH Desktop PC client', () => {
       if (!restoredTerm || !(restoredTerm.height >= 180)) {
         throw new Error("Expected bottom terminal dock to restore full height: " + JSON.stringify(restoredTerm));
       }
-    `);
+    `, { platform });
   }, 60_000);
 
   test('keeps the desktop terminal open during Relay recovery and shows an actual exit', () => {
@@ -1555,54 +1562,83 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'macos' });
   }, 60_000);
 
-  test('shows the fixed GCode mark and wordmark without a brand editor or shortcut', () => {
+  test('keeps the fixed sidebar toggle aligned on Windows', () => {
     runDesktopSmoke(`
       await app.setViewport(1280, 800);
       await app.waitFor("id:desktop-sidebar");
-      await app.waitFor("id:desktop-sidebar-brand-mark");
-      await app.waitFor("id:desktop-sidebar-brand-wordmark");
+      await app.waitFor("id:desktop-sidebar-toggle-button");
+      const toggle = "id:desktop-sidebar-toggle-button";
+      await app.waitFor("id:desktop-new-session-input");
+      expect(app.shows("id:desktop-session-title")).toBe(false);
+      expect(app.shows("id:desktop-session-title-button")).toBe(false);
+      const instance = app.layout("id:desktop-draft-instance-chip");
+      expect(instance.x + instance.width).toBeLessThanOrEqual(app.layout("id:desktop-draft-project-chip").x);
+      expect(app.shows("id:desktop-header-more-button")).toBe(false);
+      const initial = app.layout(toggle);
+      expect(app.shows("id:desktop-sidebar-brand-mark")).toBe(false);
+      expect(app.shows("id:desktop-sidebar-brand-wordmark")).toBe(false);
+      for (const open of [false, true]) {
+        await app.press(toggle);
+        await app.waitUntil(() => app.shows("id:desktop-sidebar") === open);
+        const button = app.layout(toggle);
+        expect(button.x).toBe(initial.x);
+        expect(button.y).toBe(initial.y);
+        for (const id of ["desktop-global-search-button", "desktop-header-terminal-button", "desktop-header-right-panel-button", "desktop-header"]) {
+          const item = app.layout("id:" + id);
+          expect(Math.abs(item.y + item.height / 2 - button.y - button.height / 2)).toBeLessThanOrEqual(1);
+        }
+      }
       expect(app.shows("id:desktop-sidebar-brand-button")).toBe(false);
+      await app.press("id:desktop-header-terminal-button");
+      await app.waitFor("id:desktop-sidebar-terminal");
+      expect(app.shows("id:desktop-terminal-dock")).toBe(false);
+      await app.waitFor("id:desktop-terminal-surface-term-1");
+      await app.press("Desktop smoke session");
+      await app.waitFor("Welcome to GCode Desktop NSH");
+      await app.press("id:desktop-nav-new-session");
+      await app.waitFor("id:desktop-terminal-surface-term-1");
+      await app.press("id:desktop-header-terminal-button");
+      expect(app.shows("id:desktop-header-browser-button")).toBe(false);
       await app.press("id:desktop-footer-settings");
       await app.waitFor("id:settings-general-fontSize");
       expect(app.shows("id:settings-target-appearance.sidebar-brand")).toBe(false);
       expect(app.shows("id:settings-basics-sidebarBrandName")).toBe(false);
       expect(app.shows("id:settings-reset-sidebarBrandName")).toBe(false);
       await app.press("id:desktop-settings-close");
-      await app.waitFor("id:desktop-sidebar-brand-mark");
-      await app.waitFor("id:desktop-sidebar-brand-wordmark");
-    `, { platform: 'macos' });
+      await app.waitFor("id:desktop-sidebar-toggle-button");
+    `, { platform: 'windows' });
   }, 60_000);
 
-  test('aligns sidebar brand and collapsed titlebar controls flush left in macOS fullscreen and restores traffic-light clearance on exit', () => {
+  test('aligns the sidebar toggle flush left in macOS fullscreen and restores traffic-light clearance on exit', () => {
     runDesktopSmoke(`
-      await app.waitFor("id:desktop-sidebar-brand-mark");
+      await app.waitFor("id:desktop-sidebar-toggle-button");
       await app.waitFor("id:desktop-nav-new-session");
 
       const navWindowed = app.layout("id:desktop-nav-new-session");
-      const brandMarkWindowed = app.layout("id:desktop-sidebar-brand-mark");
+      const toggleWindowed = app.layout("id:desktop-sidebar-toggle-button");
       expect(navWindowed).not.toBeNull();
-      expect(brandMarkWindowed).not.toBeNull();
+      expect(toggleWindowed).not.toBeNull();
       // Windowed macOS keeps left clearance for traffic lights
-      expect(brandMarkWindowed.x).toBeGreaterThan(navWindowed.x + 40);
+      expect(toggleWindowed.x).toBeGreaterThan(navWindowed.x + 40);
 
-      // Enter macOS fullscreen: brand aligns flush left with nav row icons (x = nav.x + 8)
+      // Enter macOS fullscreen: keep the toggle near the left edge
       await app.press("id:test-enter-fullscreen");
       await app.waitUntil(() => app.window("main").state()?.mode === "fullScreen");
       await app.waitUntil(() => {
         const nav = app.layout("id:desktop-nav-new-session");
-        const mark = app.layout("id:desktop-sidebar-brand-mark");
-        return Boolean(nav && mark && Math.abs(mark.x - (nav.x + 8)) <= 1);
+        const mark = app.layout("id:desktop-sidebar-toggle-button");
+        return Boolean(nav && mark && mark.x <= 20);
       });
 
       // Collapsing sidebar in fullscreen keeps floating left controls flush left (no traffic-light gap)
       await app.press("id:desktop-sidebar-toggle-button");
-      await app.waitFor("id:desktop-sidebar-brand-mark", { state: "gone" });
+      await app.waitFor("id:desktop-sidebar", { state: "gone" });
       await app.waitUntil(() => {
         const controls = app.layout("id:desktop-titlebar-left-controls");
         return Boolean(controls && controls.x <= 20);
       });
 
-      // Exit fullscreen: collapsed controls and expanded brand restore traffic-light clearance
+      // Exit fullscreen: collapsed controls and expanded controls restore traffic-light clearance
       await app.press("id:test-exit-fullscreen");
       await app.waitUntil(() => app.window("main").state()?.mode === "normal");
       await app.waitUntil(() => {
@@ -1611,10 +1647,10 @@ describe('GCode NSH Desktop PC client', () => {
       });
 
       await app.press("id:desktop-sidebar-toggle-button");
-      await app.waitFor("id:desktop-sidebar-brand-mark");
+      await app.waitFor("id:desktop-sidebar-toggle-button");
       await app.waitUntil(() => {
         const nav = app.layout("id:desktop-nav-new-session");
-        const mark = app.layout("id:desktop-sidebar-brand-mark");
+        const mark = app.layout("id:desktop-sidebar-toggle-button");
         return Boolean(nav && mark && mark.x > nav.x + 40);
       });
     `, { platform: 'macos', windowModeControls: true });
@@ -1643,11 +1679,69 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'windows' });
   }, 60_000);
 
+  test('creates independent browser and terminal tabs from the workbench', () => {
+    runDesktopSmoke(`
+      await app.setViewport(1280, 800);
+      const toggle = "id:desktop-header-right-panel-button";
+      await app.waitFor(toggle);
+      await app.press(toggle);
+      const add = async kind => {
+        await app.waitFor("id:desktop-workbench-new-tab");
+        await app.press("id:desktop-workbench-new-tab");
+        await app.waitFor("id:desktop-workbench-new-" + kind);
+        await app.press("id:desktop-workbench-new-" + kind);
+      };
+      await add("browser");
+      await app.waitFor("id:desktop-browser-address-input");
+      await app.type("id:desktop-browser-address-input", "first.example");
+      await add("browser");
+      await app.waitFor("id:desktop-browser-address-input");
+      expect(app.value("id:desktop-browser-address-input")).toBe("");
+      await app.press("text:Browser >> nth=0");
+      expect(app.value("id:desktop-browser-address-input")).toBe("first.example");
+      await add("terminal");
+      await app.waitFor("text:Terminal 1");
+      await app.waitFor("id:desktop-terminal-surface-term-1");
+      await add("terminal");
+      await app.waitFor("text:Terminal 2");
+      await app.waitFor("id:desktop-terminal-surface-term-2");
+      await app.keyboard.press("ctrl+t");
+      await app.waitFor("text:Terminal 3");
+      await app.waitFor("id:desktop-terminal-surface-term-3");
+      await app.keyboard.press("ctrl+w");
+      await app.waitFor("text:Terminal 3", { state: "gone" });
+      await app.host.send("terminal.event", {
+        sessionId: "pty_2", hostID: "desktop-fixture",
+        expectedHost: { hostID: "desktop-fixture", lease: "desktop-lease" },
+        event: { type: "exit" },
+      });
+      await app.waitFor("Terminal session ended");
+      await app.press("text:Terminal 1");
+      await app.waitFor("Terminal session ended", { state: "gone" });
+      await app.waitFor("id:desktop-terminal-surface-term-1");
+      const originalWidth = app.layout("id:desktop-workbench").width;
+      await app.setViewport(920, 800);
+      await app.waitUntil(() => {
+        const panel = app.layout("id:desktop-workbench");
+        return panel.x + panel.width <= 920;
+      });
+      const plus = app.layout("id:desktop-workbench-new-tab");
+      expect(plus.x + plus.width).toBeLessThanOrEqual(app.layout(toggle).x);
+      await add("files");
+      await app.waitFor("index.ts");
+      await app.setViewport(1280, 800);
+      await app.waitUntil(() => app.layout("id:desktop-workbench").width === originalWidth);
+      await app.press(toggle);
+      await app.waitFor("id:desktop-workbench-toolbar", { state: "gone" });
+    `, { platform: 'windows' });
+  }, 60_000);
+
   test('leaves Windows caption buttons to the host across views and keeps Ctrl shortcuts', () => {
     runDesktopSmoke(`
       await app.setViewport(1280, 800);
       await app.waitFor("GCode Workspace");
-      await app.waitFor("id:desktop-app-menu-button");
+      await app.waitFor("id:desktop-global-search-button");
+      expect(app.shows("id:desktop-app-menu-button")).toBe(false);
       const checkCaption = (id) => {
         expect(app.layout("id:desktop-windows-window-controls")).toBeFalsy();
         const button = app.layout("id:" + id);
@@ -1663,30 +1757,42 @@ describe('GCode NSH Desktop PC client', () => {
       // Open session and verify Ctrl+P command palette (Windows Mod = Ctrl)
       await app.press("Desktop smoke session");
       await app.waitFor("Welcome to GCode Desktop NSH");
+      await app.waitFor("id:desktop-session-title");
+      expect(app.shows("id:desktop-session-title-button")).toBe(false);
       checkCaption("desktop-header-right-panel-button");
       await app.keyboard.press("ctrl+p");
       await app.waitFor("id:desktop-command-palette");
       await app.keyboard.press("escape");
       await app.waitFor("id:desktop-command-palette", { state: "gone" });
 
-      // The session header spans both panes. Panel actions stay below native caption buttons.
+      const toggle = "id:desktop-header-right-panel-button";
+      const initial = app.layout(toggle);
       const checkPanel = () => {
-        checkCaption("desktop-header-right-panel-button");
-        const header = app.layout("id:desktop-header");
-        expect(header.x + header.width).toBe(1280);
-        for (const id of ["desktop-workbench-close", "desktop-workbench-expand", "desktop-right-rail-files"]) {
-          expect(app.layout("id:" + id).y).toBeGreaterThanOrEqual(header.y + header.height);
+        const panel = app.layout("id:desktop-workbench");
+        const toolbar = app.layout("id:desktop-workbench-toolbar");
+        expect(toolbar.y).toBe(0);
+        expect(toolbar.x + toolbar.width).toBe(1280);
+        expect(app.layout(toggle).x).toBe(initial.x);
+        expect(app.layout(toggle).y).toBe(initial.y);
+        for (const id of ["desktop-header-right-panel-button", "desktop-workbench-expand", "desktop-right-rail-files"]) {
+          checkCaption(id);
+          const button = app.layout("id:" + id);
+          expect(button.x).toBeGreaterThanOrEqual(panel.x);
+          expect(Math.abs(button.y + button.height / 2 - toolbar.height / 2)).toBeLessThanOrEqual(1);
         }
       };
       await app.press("id:desktop-header-right-panel-button");
       await app.waitFor("index.ts");
       checkPanel();
+      const header = app.layout("id:desktop-header");
+      expect(header.x + header.width).toBeLessThanOrEqual(app.layout("id:desktop-workbench").x);
       const originalWidth = app.layout("id:desktop-workbench").width;
       await app.press("id:desktop-workbench-expand");
       await app.waitUntil(() => app.layout("id:desktop-workbench").width > originalWidth);
       checkPanel();
-      await app.press("id:desktop-workbench-close");
-      await app.waitFor("id:desktop-workbench-close", { state: "gone" });
+      await app.press(toggle);
+      await app.waitFor("id:desktop-workbench-toolbar", { state: "gone" });
+      expect(app.layout(toggle).x).toBe(initial.x);
       checkCaption("desktop-header-right-panel-button");
 
       // Exclusive views also leave the caption to the host.

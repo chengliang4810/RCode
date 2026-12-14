@@ -472,8 +472,25 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
 
         {/* 2. Typography & Spacing (dedicated section for font & size controls) */}
         <SettingsGroup label={t('settings.gcode.visual.section.spacingAndLayout')}>
+          <If when={!!desktop}>
+            <SettingsTarget id="appearance.terminal-placement" target={props.target} onReveal={navigation.reveal}>
+              <SettingsRow label={t('settings.terminal.placement')}>
+                <SettingsPreferenceSegments
+                  testID="settings-general-terminal-placement"
+                  label={t('settings.terminal.placement')}
+                  value={desktop?.preferences().terminalPlacement === 'bottom' ? 'bottom' : 'sidebar'}
+                  disabled={busy()}
+                  items={[
+                    { value: 'sidebar', title: t('settings.terminal.sidebar') },
+                    { value: 'bottom', title: t('settings.terminal.bottom') },
+                  ]}
+                  onChange={next => { void patchConfig({ terminalPlacement: next }, true); }}
+                />
+              </SettingsRow>
+            </SettingsTarget>
+          </If>
           <SettingsTarget id="appearance.code-font" target={props.target} onReveal={navigation.reveal}>
-            <SettingsRow label={t('settings.gcode.visual.field.codeFont')}>
+            <SettingsRow separated={!!desktop} label={t('settings.gcode.visual.field.codeFont')}>
               <View class="flex-row items-center gap-1">
                 <SettingsSelect
                   testID="settings-general-code-font"

@@ -33,6 +33,7 @@ export type DesktopShortcutCommand =
   | 'abort-active-run'
   | 'toggle-dictation'
   | 'toggle-prompt-navigator'
+  | 'toggle-terminal'
   | 'open-new-terminal'
   | 'new-terminal-tab'
   | 'close-terminal-tab'
@@ -129,35 +130,35 @@ export function readDesktopNavigableSessions(windowId: string): readonly Desktop
   return windowNavigableSessionReaders.get(windowId)?.() ?? [];
 }
 
-/** Tracks whether the bottom terminal dock currently owns keyboard focus (for terminal-scoped shortcuts). */
+/** Keep the focused terminal owner per window so a late blur cannot clear another tab. */
 export const desktopTerminalFocused = signal(false);
-// Each window keeps its own first responder, so focusing one window's terminal must not clear another's.
-const desktopTerminalFocusedWindowIds = signal<ReadonlySet<string>>(new Set());
+const terminalOwners = signal<ReadonlyMap<string, string>>(new Map());
 
-export function setDesktopTerminalFocused(focused: boolean, windowId?: string): void {
-  const prev = untracked(desktopTerminalFocusedWindowIds);
+export function setDesktopTerminalFocused(focused: boolean, windowId?: string, owner?: string): void {
+  const prev = untracked(terminalOwners);
   const key = windowId ?? '';
-  let next: Set<string>;
+  const next = new Map(prev);
   if (focused) {
-    if (prev.has(key)) return;
-    next = new Set(prev);
-    next.add(key);
+    if (prev.get(key) === (owner ?? 'bottom')) return;
+    next.set(key, owner ?? 'bottom');
   } else if (windowId) {
-    if (!prev.has(key)) return;
-    next = new Set(prev);
+    if (!prev.has(key) || (owner && prev.get(key) !== owner)) return;
     next.delete(key);
   } else {
-    if (prev.size === 0) return;
-    next = new Set();
+    if (!prev.size) return;
+    next.clear();
   }
-  desktopTerminalFocusedWindowIds.set(next);
+  terminalOwners.set(next);
   desktopTerminalFocused.set(next.size > 0);
 }
 
+export function focusedDesktopTerminal(windowId: string): string | undefined {
+  const owners = terminalOwners();
+  return owners.get(windowId) ?? owners.get('');
+}
+
 export function isDesktopTerminalFocused(windowId?: string): boolean {
-  const ids = desktopTerminalFocusedWindowIds();
-  if (!windowId) return ids.size > 0;
-  return ids.has(windowId) || ids.has('');
+  return windowId ? !!focusedDesktopTerminal(windowId) : terminalOwners().size > 0;
 }
 
 /** O(1) lookup of a session's 1..9 shortcut slot (null if outside top 9). */
