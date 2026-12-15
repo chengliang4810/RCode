@@ -1,3 +1,4 @@
+import { modelOrder, orderedByID, providerPreferencesValid } from './provider-order';
 import { list, record, text, type Row } from './model';
 import { getModelDisplayName } from './shared/lib/modelDisplay';
 import { orderModelVariants } from './shared/lib/modelVariantOrder';
@@ -12,7 +13,7 @@ export const pickerSheetHeight = (windowHeight: number, insets: { top: number; b
 export function pickerPreferences(value: unknown): Row | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const row = record(value);
-  return row.ok === false || row.success === false || ['favoriteModels', 'recentModels', 'hiddenModels', 'providerOrder'].some(k => row[k] !== undefined && !Array.isArray(row[k])) ? undefined : row;
+  return row.ok === false || row.success === false || !providerPreferencesValid(row) || ['favoriteModels', 'recentModels', 'hiddenModels'].some(k => row[k] !== undefined && !Array.isArray(row[k])) ? undefined : row;
 }
 export const modelRefs = (value: unknown): ModelRef[] => list(value).filter(r => text(r.providerID) && text(r.modelID)).map(r => ({ providerID: text(r.providerID), modelID: text(r.modelID), ...(text(r.variant) ? { variant: text(r.variant) } : {}) }));
 export const wireModelOf = (ref: ModelRef) => ({ providerID: ref.providerID, id: ref.modelID, ...(ref.variant ? { variant: ref.variant } : {}) });
@@ -59,7 +60,7 @@ export function rankedPickerGroups(entries: readonly PickerModel[], query: strin
   for (const entry of trimmed ? rankPickerSearchEntries(entries, query, preferences, selectedModel) : entries) {
     const g = grouped.get(entry.providerID); if (g) g.entries.push(entry); else grouped.set(entry.providerID, { providerID: entry.providerID, provider: entry.provider, entries: [entry] });
   }
-  return trimmed ? [...grouped.values()] : liftSelectedProvider([...grouped.values()], selectedModel?.providerID);
+  return trimmed || (Array.isArray(preferences.providerOrder) && preferences.providerOrder.length) ? [...grouped.values()] : liftSelectedProvider([...grouped.values()], selectedModel?.providerID);
 }
 
 export function modelReleased(model: Row): number | undefined {
@@ -105,15 +106,14 @@ function orderedModels(models: Row) {
 export function pickerModels(providers: Row[], preferences: Row, desktop = false): PickerModel[] {
   const hidden = modelRefs(preferences.hiddenModels), order = Array.isArray(preferences.providerOrder) ? preferences.providerOrder : [];
   const hiddenKeys = hidden.length ? new Set(hidden.map(r => fastModelKey(r.providerID, r.modelID))) : null;
-  const orderMap = order.length ? new Map<unknown, number>(order.map((id, i) => [id, i])) : null;
-  const fallbackRank = order.length;
-  const rank = (p: Row) => orderMap?.get(p.id) ?? fallbackRank;
-  const sortedProviders = providers.slice().sort((a, b) => rank(a) - rank(b));
+  const hiddenProviders = new Set(Array.isArray(preferences.hiddenProviders) ? preferences.hiddenProviders : []);
+  const sortedProviders = orderedByID(providers, order, provider => text(provider.id));
   const out: PickerModel[] = [];
   for (let i = 0; i < sortedProviders.length; i++) {
     const provider = sortedProviders[i]!, providerID = text(provider.id);
+    if (hiddenProviders.has(providerID)) continue;
     const models = record(provider.models);
-    for (const model of orderedModels(models)) {
+    for (const model of orderedByID(orderedModels(models), modelOrder(preferences, providerID), row => text(row.id))) {
       const modelID = text(model.id);
       if (!modelID || model.hidden === true) continue;
       if (hiddenKeys?.has(fastModelKey(providerID, modelID))) continue;
@@ -216,12 +216,6 @@ export function preferenceUpdate(preferences: Row, action: 'favorite' | 'recent'
   return idx < 0 || favorites[idx].variant === entry.variant ? { recentModels } : { recentModels, favoriteModels: favorites.map((r, i) => i === idx ? entry : r) };
 }
 
-const MULTIMODAL_TOOLTIP_ICONS: ReadonlyArray<readonly [string, 'file-image' | 'file-video' | 'file-music', 'modality.image' | 'modality.video' | 'modality.audio']> = [
-  ['image', 'file-image', 'modality.image'],
-  ['video', 'file-video', 'modality.video'],
-  ['audio', 'file-music', 'modality.audio'],
-];
-
 const ALL_MODALITY_ICONS: ReadonlyArray<readonly [string, 'text' | 'file-image' | 'file-video' | 'file-music' | 'file-pdf', 'modality.text' | 'modality.image' | 'modality.video' | 'modality.audio' | 'modality.pdf']> = [
   ['text', 'text', 'modality.text'],
   ['image', 'file-image', 'modality.image'],
@@ -265,17 +259,6 @@ export function modelCapabilities(model: Row): { icon: 'tools' | 'brain-ai-3' | 
   ];
 }
 
-/** Desktop detail card capabilities matching Electron ModelPickerList (omits baseline text/PDF). */
-export function modelTooltipCapabilities(model: Row): { icon: 'tools' | 'brain-ai-3' | 'file-image' | 'file-video' | 'file-music'; label: 'capability.toolCalling' | 'capability.reasoning' | 'modality.image' | 'modality.video' | 'modality.audio' }[] {
-  const c = record(model.capabilities), modalities = record(model.modalities);
-  const input = c.input ?? modalities.input, output = c.output ?? modalities.output;
-  return [
-    ...(modelHasToolCall(model) ? [{ icon: 'tools' as const, label: 'capability.toolCalling' as const }] : []),
-    ...(modelHasReasoning(model) ? [{ icon: 'brain-ai-3' as const, label: 'capability.reasoning' as const }] : []),
-    ...MULTIMODAL_TOOLTIP_ICONS.filter(([m]) => hasModelModality(input, m) || hasModelModality(output, m)).map(([, icon, label]) => ({ icon, label })),
-  ];
-}
-
 export type ModelCostInfo = { input?: number; output?: number };
 
 export function modelCost(model: Row): ModelCostInfo | undefined {
@@ -295,24 +278,21 @@ export function modelCost(model: Row): ModelCostInfo | undefined {
   return { ...(input !== undefined ? { input } : {}), ...(output !== undefined ? { output } : {}) };
 }
 
-export function formatModelCost(value: number | undefined, locale = 'en'): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
-  try {
-    return new Intl.NumberFormat(locale, {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 4,
-    }).format(value);
-  } catch {
-    return `$${value.toFixed(2)}`;
-  }
+export function desktopProviderModels(groups: ReturnType<typeof rankedPickerGroups>, active: string | null, selected: ModelRef, preferences: Row = {}) {
+  const group = groups.find(g => g.providerID === active) ?? groups.find(g => g.providerID === selected.providerID) ?? groups[0];
+  if (!group) return [];
+  const models = group.entries;
+  const order = modelOrder(preferences, group.providerID);
+  if (Array.isArray(order) && order.length) return models;
+  const index = models.findIndex(entry => sameModel(entry, selected));
+  if (index <= 0) return models;
+  return [models[index]!, ...models.slice(0, index), ...models.slice(index + 1)];
 }
 
-export function hasModelDetailMetadata(entry: PickerModel): boolean {
-  if (text(entry.provider.name) || entry.providerID) return true;
-  if (modelTooltipCapabilities(entry.model).length > 0) return true;
-  return modelCost(entry.model) !== undefined;
+export function desktopContextLabel(model: Row): string {
+  const ctx = record(model.limit).context;
+  if (typeof ctx !== 'number' || !Number.isFinite(ctx) || ctx <= 0) return '';
+  return ctx >= 1_000_000 ? '1M' : `${ctx / 1000}K`;
 }
 
 export function contextLabel(model: Row, language = 'en'): string {

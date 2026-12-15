@@ -22,13 +22,15 @@ test('picker helpers bundle only the native model adapter and import-free shared
   expect(Object.keys(modules).sort()).toEqual([
     'packages/nsh/chat-models-helpers.ts',
     'packages/nsh/model.ts',
+    'packages/nsh/provider-order.ts',
     'packages/nsh/shared/lib/modelDisplay.ts',
     'packages/nsh/shared/lib/modelVariantOrder.ts',
     'packages/nsh/shared/lib/search/modelSearch.ts',
   ]);
   for (const [file, module] of Object.entries(modules)) {
-    if (file !== 'packages/nsh/chat-models-helpers.ts') expect(module.imports).toEqual([]);
-    for (const dependency of module.imports) expect(dependency.original).toMatch(/^\./);
+    if (file === 'packages/nsh/provider-order.ts') expect(module.imports.map(dep => dep.original ?? dep.path)).toEqual(['./model']);
+    else if (file !== 'packages/nsh/chat-models-helpers.ts') expect(module.imports).toEqual([]);
+    for (const dependency of module.imports) expect(dependency.original ?? dependency.path).toMatch(/^\./);
   }
 });
 

@@ -1,3 +1,5 @@
+import { createEffortWriter, type EffortChoice } from './effort-write';
+import { effortLabel } from './effort-label';
 import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
 import { shake } from 'radashi';
 import {
@@ -60,6 +62,7 @@ import { createLazyComponent } from './lazy-component';
 const LazyAssistantAvatar = createLazyComponent<
   Parameters<typeof import('./assistants-avatar-live').AssistantAvatar>[0]
 >(() => import('./assistants-avatar-live').then(m => m.AssistantAvatar));
+import { DesktopThinkingPicker } from './desktop-thinking-picker';
 import { ChatModels } from './chat-models';
 import { AssistantContactCard, createContactCardBranches } from './assistants-contact-card';
 import {
@@ -103,7 +106,7 @@ import {
   NativeGoalRow,
 } from './chat-goal';
 import { NativeAgentAvatar, NativeModelLogo } from './chat-identity';
-import { compactVariantLabel, modelRefs, pickerPreferences, preferenceUpdate, wireModelOf, type ModelRef } from './chat-models-helpers';
+import { modelRefs, pickerPreferences, preferenceUpdate, wireModelOf, type ModelRef } from './chat-models-helpers';
 import { NativeChatQueue } from './chat-queue';
 import {
   cacheDesktopCatalog,
@@ -699,6 +702,7 @@ export function DesktopChat(props: DesktopChatProps) {
     messageStreamTransport: () => nativeAppearance.current()?.messageStreamTransport ?? 'auto',
     includeReasoning: nativeAppearance.showReasoningTraces,
     sessionSelection: () => desktopSessionSelectionRow(),
+    pendingModelWrite: () => ensureThinkingVariant(),
     followUpBehavior: () => nativeAppearance.current()?.followUpBehavior ?? null,
     onQuotesAdmitted: admitted => {
       desktopClearAdmittedConversationQuotes(quoteKey(), admitted, effectiveWindowId);
@@ -2141,7 +2145,6 @@ export function DesktopChat(props: DesktopChatProps) {
   // only when message count changes or streaming settles, never on 32ms token deltas.
   const rawMessageCount = computed(() => rawMessages().length);
   const composerUsage = signal<DesktopContextUsage | null>(null);
-  const contextHovered = signal(false);
   const contextSelected = computed(() => desktopState.contextPanelOpen() && desktopState.activeContextTabId() === `context:${props.target.id}`);
   const contextRingSrc = computed(() => {
     const usage = composerUsage();
@@ -2180,7 +2183,6 @@ export function DesktopChat(props: DesktopChatProps) {
   effect(() => {
     if (!session || assistantSurface()) return;
     if (!viewActive()) {
-      contextHovered.set(false);
       lastContextKey = '';
       return;
     }
@@ -2414,6 +2416,10 @@ export function DesktopChat(props: DesktopChatProps) {
     }));
   }
 
+  const thinkingOptions = computed(() => {
+    const info = meta.modelInfo();
+    return meta.catalogModels().find(row => row.providerID === info.providerId && row.id === info.modelId)?.variants ?? [];
+  });
   const desktopSessionSelectionRow = computed<Row>(() => {
     const info = meta.modelInfo();
     const base = meta.sessionRow();
@@ -2432,36 +2438,59 @@ export function DesktopChat(props: DesktopChatProps) {
     };
   });
 
-  let thinkingMutationSeq = 0;
-  const thinkingMutation = createMutation<{ providerId: string; modelId: string; next: string | undefined; seq: number }, unknown>({
+  const pendingEffort = signal<EffortChoice | null>(null);
+  const displayedEffort = computed(() => {
+    const info = meta.modelInfo(), pending = pendingEffort();
+    return pending && pending.providerId === info.providerId && pending.modelId === info.modelId
+      ? pending.next : info.variant;
+  });
+  function ensureThinkingVariant() {
+    if (!session || readOnlyPrompt() || effortWriter.pending()) return effortWriter.pending();
+    const options = thinkingOptions();
+    if (options[0] && !options.includes(meta.modelInfo().variant ?? '')) return chooseThinkingVariant(options[0]);
+  }
+
+  function chooseThinkingVariant(next: string) {
+    const { providerId, modelId } = meta.modelInfo();
+    const owner = untracked(lane.lane);
+    if (!providerId || !modelId || !owner || !session || readOnlyPrompt()) return;
+    return effortWriter.choose({ providerId, modelId, next }, () => {
+      const info = untracked(meta.modelInfo);
+      return owner.current() && info.providerId === providerId && info.modelId === modelId;
+    });
+  }
+
+  const thinkingMutation = createMutation<EffortChoice, boolean>({
     lane,
-    lockKey: ({ seq }) => `thinking:${seq}`,
-    onMutate: ({ providerId, modelId, next }) => {
-      applySavedSessionSelection({
-        model: { providerID: providerId, id: modelId, ...(next ? { variant: next } : {}) },
+    lockKey: ({ providerId, modelId }) => `thinking:${providerId}/${modelId}`,
+    mutationFn: async ({ providerId, modelId, next }, { request }) => {
+      await request(`${sessionPath(props.target.id, 'model')}?${query(props.target.directory)}`, 'POST', {
+        model: { providerID: providerId, id: modelId, variant: next },
       });
+      return true;
     },
-    mutationFn: ({ providerId, modelId, next }, { request }) =>
-      request(`${sessionPath(props.target.id, 'model')}?${query(props.target.directory)}`, 'POST', {
-        model: { providerID: providerId, id: modelId, ...(next ? { variant: next } : {}) },
-      }),
-    onSuccess: (_result, { seq }) => {
-      if (seq === thinkingMutationSeq) void refreshSessionMeta();
-    },
-    onError: (_cause, { seq }) => {
-      if (seq === thinkingMutationSeq) {
-        void refreshSessionMeta();
-        showActionToast(t('assistants.composer.selectionSaveFailed'), 'error');
+    onSuccess: (_result, { providerId, modelId, next }) => {
+      const info = untracked(meta.modelInfo);
+      if (info.providerId === providerId && info.modelId === modelId) {
+        applySavedSessionSelection({ model: { providerID: providerId, id: modelId, variant: next } });
       }
     },
   });
+  const effortWriter = createEffortWriter(
+    async choice => (await thinkingMutation.mutateAsync(choice)) === true,
+    choice => pendingEffort.set(choice),
+    () => {
+      void refreshSessionMeta();
+      showActionToast(t('assistants.composer.selectionSaveFailed'), 'error');
+    },
+  );
 
   async function cycleThinkingVariant() {
     if (!session || readOnlyPrompt()) return;
     let info = untracked(meta.modelInfo);
     if (!info.providerId || !info.modelId) return;
     let catalog = untracked(meta.catalogModels);
-    let next = nextThinkingVariant(info.providerId, info.modelId, info.variant, catalog);
+    let next = nextThinkingVariant(info.providerId, info.modelId, displayedEffort() || thinkingOptions()[0], catalog);
     if (next === null) {
       const activeLane = untracked(lane.lane);
       if (activeLane?.current()) {
@@ -2474,7 +2503,7 @@ export function DesktopChat(props: DesktopChatProps) {
             catalog = fresh;
             info = untracked(meta.modelInfo);
             if (!info.providerId || !info.modelId) return;
-            next = nextThinkingVariant(info.providerId, info.modelId, info.variant, catalog);
+            next = nextThinkingVariant(info.providerId, info.modelId, displayedEffort() || thinkingOptions()[0], catalog);
           }
         } catch {
           // Non-fatal: keep existing catalog state.
@@ -2484,8 +2513,7 @@ export function DesktopChat(props: DesktopChatProps) {
     const providerId = info.providerId;
     const modelId = info.modelId;
     if (next === null || !providerId || !modelId) return;
-    const seq = ++thinkingMutationSeq;
-    await thinkingMutation.mutateAsync({ providerId, modelId, next, seq });
+    if (next) await chooseThinkingVariant(next);
   }
 
   const favoriteModelMutation = createMutation<ModelRef, unknown>({
@@ -5228,8 +5256,7 @@ export function DesktopChat(props: DesktopChatProps) {
                         <Button
                           testID="desktop-composer-context-usage"
                           accessibilityLabel={contextLabel()}
-                          onMouseEnter={() => contextHovered.set(true)}
-                          onMouseLeave={() => contextHovered.set(false)}
+                          tooltip={contextLabel()}
                           style={{
                             height: 28, maxWidth: '100%', paddingHorizontal: 6, borderRadius: 8,
                             flexDirection: 'row', alignItems: 'center', gap: 5,
@@ -5244,14 +5271,6 @@ export function DesktopChat(props: DesktopChatProps) {
                           }}
                         >
                           <Image src={contextRingSrc()} fadeDuration={0} style={{ width: 16, height: 16, flexShrink: 0 }} />
-                          <If when={contextHovered() || contextSelected()}>
-                            <Text
-                              testID="desktop-composer-context-values"
-                              style={{ fontSize: 11.5, fontWeight: '500', color: p().mutedForeground, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: 'ellipsis' }}
-                            >
-                              {`${contextPercentText()}  ${contextUsedLimitText()}`}
-                            </Text>
-                          </If>
                         </Button>
                       </View>
                     </If>
@@ -5305,18 +5324,12 @@ export function DesktopChat(props: DesktopChatProps) {
                                 >
                                   {displayModelLabel() || t('chat.modelControls.model')}
                                 </Text>
-                                <If when={!!compactVariantLabel(meta.modelInfo().variant)}>
-                                  <Text
-                                    testID="desktop-composer-model-variant"
-                                    style={{ fontSize: 14, fontWeight: '400', color: p().mutedForeground, flexShrink: 0, maxWidth: '40%', numberOfLines: 1, textOverflow: 'ellipsis' }}
-                                  >
-                                    {compactVariantLabel(meta.modelInfo().variant)}
-                                  </Text>
-                                </If>
                               </View>
                             </View>
                           }
                         />
+                        <DesktopThinkingPicker testID="desktop-composer-model-variant" options={thinkingOptions()}
+                          value={displayedEffort()} onChange={chooseThinkingVariant} />
                       </If>
 
                       <If
@@ -5501,7 +5514,7 @@ export function DesktopChat(props: DesktopChatProps) {
                                 >
                                   {readOnlyModelLabel()}
                                 </Text>
-                                <If when={!!compactVariantLabel(readOnlyExecution().variant)}>
+                                <If when={!!effortLabel(readOnlyExecution().variant)}>
                                   <Text
                                     style={{
                                       fontSize: 13,
@@ -5510,7 +5523,7 @@ export function DesktopChat(props: DesktopChatProps) {
                                       flexShrink: 0,
                                     }}
                                   >
-                                    {compactVariantLabel(readOnlyExecution().variant)}
+                                    {effortLabel(readOnlyExecution().variant)}
                                   </Text>
                                 </If>
                               </View>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { compactVariantLabel, contextLabel, createPickerPreferenceIndex, formatModelCost, hasModelDetailMetadata, isFavoriteModel, liftSelectedProvider, modelCapabilities, modelCost, modelLabel, modelMatches, modelPickerVariantOptions, modelRefs, modelTooltipCapabilities, modelVariants, pickerLists, pickerModels, pickerPreferences, pickerSheetHeight, preferenceUpdate, rankPickerSearchEntries, rankedPickerGroups, resolvedVariant, variantLabel } from './chat-models-helpers';
+import { desktopContextLabel, desktopProviderModels, compactVariantLabel, contextLabel, createPickerPreferenceIndex, isFavoriteModel, liftSelectedProvider, modelCapabilities, modelCost, modelLabel, modelMatches, modelPickerVariantOptions, modelRefs, modelVariants, pickerLists, pickerModels, pickerPreferences, pickerSheetHeight, preferenceUpdate, rankPickerSearchEntries, rankedPickerGroups, resolvedVariant, variantLabel } from './chat-models-helpers';
 
 test('compact model controls omit default effort without hiding explicit levels', () => {
   for (const variant of [undefined, '', 'default', ' Default ']) expect(compactVariantLabel(variant)).toBe('');
@@ -222,7 +222,7 @@ describe('native model picker mirrors Web catalog/preferences contracts', () => 
     expect(modelPickerVariantOptions(entries[0]!)).toEqual(['', 'low', 'medium', 'high']);
     expect(modelVariants(entries[1]!)).toEqual(['low', 'max']);
   });
-  test('modelTooltipCapabilities, modelCost, and formatModelCost handle runtime v2 and v1 payloads', () => {
+  test('modelCapabilities and modelCost handle runtime v2 and v1 payloads', () => {
     const v2Model = {
       id: 'gpt-6.2-sol',
       name: 'GPT-6.2 Sol',
@@ -236,13 +236,33 @@ describe('native model picker mirrors Web catalog/preferences contracts', () => 
       cost: { input: 0.5, output: 1.5 },
     };
     expect(modelCapabilities(v2Model).map(c => c.icon)).toEqual(['tools', 'brain-ai-3', 'text', 'file-image', 'file-pdf']);
-    expect(modelTooltipCapabilities(v2Model).map(c => c.icon)).toEqual(['tools', 'brain-ai-3', 'file-image']);
-    expect(modelTooltipCapabilities(v1Model).map(c => c.icon)).toEqual(['tools', 'file-music']);
     expect(modelCost(v2Model)).toEqual({ input: 2, output: 10 });
     expect(modelCost(v1Model)).toEqual({ input: 0.5, output: 1.5 });
-    expect(formatModelCost(2, 'en-US')).toBe('$2.00');
-    expect(formatModelCost(10, 'zh-CN')).toMatch(/US\$10\.00|\$10\.00/);
-    expect(formatModelCost(undefined, 'zh-CN')).toBe('—');
-    expect(hasModelDetailMetadata({ providerID: 'p', modelID: 'gpt-6.2-sol', provider: { id: 'p', name: 'ChatGPT' }, model: v2Model })).toBe(true);
   });
+});
+
+test('desktop limits models to one provider and puts the selection first without changing catalog order', () => {
+  const entries = pickerModels([{ id: 'a', models: { x: { id: 'x' } } }, { id: 'b', models: { y: { id: 'y' }, z: { id: 'z' } } }], {});
+  const groups = rankedPickerGroups(entries, '', {});
+  const selected = { providerID: 'b', modelID: 'z' };
+  expect(desktopProviderModels(groups, null, selected).map(e => e.modelID)).toEqual(['z', 'y']);
+  expect(desktopProviderModels(groups, null, selected, { providerModelOrder: { b: ['y','z'] } }).map(e => e.modelID)).toEqual(['y','z']);
+  expect(desktopProviderModels(groups, 'a', selected)).toEqual([entries[0]]);
+  expect(desktopProviderModels(groups, null, { providerID: '', modelID: '' })).toEqual([entries[0]]);
+  expect(desktopProviderModels([], null, selected)).toEqual([]);
+  expect(entries.map(e => e.modelID)).toEqual(['x', 'y', 'z']);
+});
+
+test('desktop context uses decimal K and caps at 1M', () => {
+  expect([0, NaN, 200000, 500000, 1000000, 2097152].map(context => desktopContextLabel({ limit: { context } })))
+    .toEqual(['', '', '200K', '500K', '1M', '1M']);
+});
+
+test('picker follows manual orders, excluding disabled providers even from favorites and recents', () => {
+  const prefs = { providerOrder: ['q','p'], providerModelOrder: { p: ['b','a'] }, favoriteModels: [{ providerID:'p', modelID:'b' }], recentModels: [{ providerID:'p', modelID:'a' }] };
+  const enabled = pickerModels(providers, prefs);
+  expect(enabled.map(e => e.providerID + '/' + e.modelID)).toEqual(['q/a','p/b','p/a']);
+  const hidden = pickerModels(providers, { ...prefs, hiddenProviders: ['p'] });
+  expect(hidden.map(e => e.providerID)).toEqual(['q']);
+  expect(pickerLists(hidden, prefs, { providerID:'p', modelID:'a' })).toEqual({ favorites: [], recents: [] });
 });

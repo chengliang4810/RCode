@@ -203,12 +203,12 @@ describe('desktop-model-catalog', () => {
   describe('nextThinkingVariant', () => {
     const catalog = parseDesktopProviderCatalog(ARRAY_PROVIDERS_PAYLOAD);
 
-    it('cycles Default -> low -> medium -> high -> Default', () => {
+    it('cycles low -> medium -> high -> low', () => {
       expect(nextThinkingVariant('agy-tui', 'gemini-4-neon', undefined, catalog)).toBe('low');
       expect(nextThinkingVariant('agy-tui', 'gemini-4-neon', 'default', catalog)).toBe('low');
       expect(nextThinkingVariant('agy-tui', 'gemini-4-neon', 'low', catalog)).toBe('medium');
       expect(nextThinkingVariant('agy-tui', 'gemini-4-neon', 'medium', catalog)).toBe('high');
-      expect(nextThinkingVariant('agy-tui', 'gemini-4-neon', 'high', catalog)).toBeUndefined();
+      expect(nextThinkingVariant('agy-tui', 'gemini-4-neon', 'high', catalog)).toBe('low');
     });
 
     it('returns null when the model has no variants or is not in catalog', () => {

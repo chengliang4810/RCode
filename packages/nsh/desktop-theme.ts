@@ -110,7 +110,7 @@ export function desktopColorWithAlpha(color: string, alpha: number): string {
 }
 
 /** Mixes two colors by `weightA` (0..1) — mirrors Electron `.dark .gcode-session-sidebar` white lift. */
-function mixDesktopColor(colorA: string, colorB: string, weightA: number): string {
+export function mixDesktopColor(colorA: string, colorB: string, weightA: number): string {
   const a = parseColorRgba(colorA);
   const b = parseColorRgba(colorB);
   if (!a || !b) return colorA;

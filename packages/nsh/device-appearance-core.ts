@@ -1,4 +1,7 @@
-export type DeviceAppearance = { codeFontSize: number; editorFontSize: number; fileEditorKeymap: 'default' | 'vim' };
+export const effortThemes = ['accent', 'purple', 'terracotta', 'deepBlue', 'skyBlue', 'aurora', 'silver', 'gold'] as const;
+export type EffortTheme = typeof effortThemes[number];
+const validEffortTheme = (value: unknown): value is EffortTheme => effortThemes.some(id => id === value);
+export type DeviceAppearance = { effortTheme?: EffortTheme; codeFontSize: number; editorFontSize: number; fileEditorKeymap: 'default' | 'vim' };
 export const deviceAppearanceKey = 'device-appearance-v1';
 
 const invalid = (): never => { throw new Error('device-appearance-invalid'); };
@@ -15,7 +18,7 @@ export function createDeviceAppearance(input: { get: (key: string) => Promise<st
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) invalid();
     const r = parsed as Record<string, unknown>, ed = r.editorFontSize;
     if (ed !== undefined && (typeof ed !== 'number' || !Number.isInteger(ed) || ed < 9 || ed > 32)) invalid();
-    return { codeFontSize: deviceCodeFontSize(r.codeFontSize), editorFontSize: (ed as number | undefined) ?? 13, fileEditorKeymap: r.fileEditorKeymap === undefined ? 'default' : deviceFileEditorKeymap(r.fileEditorKeymap) };
+    return { ...(validEffortTheme(r.effortTheme) ? { effortTheme: r.effortTheme } : {}), codeFontSize: deviceCodeFontSize(r.codeFontSize), editorFontSize: (ed as number | undefined) ?? 13, fileEditorKeymap: r.fileEditorKeymap === undefined ? 'default' : deviceFileEditorKeymap(r.fileEditorKeymap) };
   };
   const serialize = <T>(work: () => Promise<T>): Promise<T> => (flight = flight.then(work, work)) as Promise<T>;
   const publish = (next: DeviceAppearance) => { value = next; input.changed(next); return next; };
@@ -28,6 +31,7 @@ export function createDeviceAppearance(input: { get: (key: string) => Promise<st
   return {
     snapshot: () => value,
     load: () => serialize(async () => publish(decode(await input.get(deviceAppearanceKey)))),
+    saveEffortTheme: (id: string) => save(() => ({ effortTheme: validEffortTheme(id) ? id : invalid() })),
     saveCodeFontSize: (size: number) => save(() => ({ codeFontSize: deviceCodeFontSize(size) })),
     saveEditorFontSize: (size: number) => save(() => ({ editorFontSize: deviceEditorFontSize(size) })),
     saveFileEditorKeymap: (keymap: DeviceAppearance['fileEditorKeymap']) => save(() => ({ fileEditorKeymap: deviceFileEditorKeymap(keymap) })),

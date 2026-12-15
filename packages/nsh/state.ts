@@ -2426,7 +2426,7 @@ export function createChat(target: ChatTarget, dependencies: {
     setPub({ sending: true, error: '' });
     let submission: Submission | null = null, dispatched = false, historyFailed = false, editCommitted = false, editMessageID: string | null = null;
     const goalArm = { ...(options.goalArm ?? goalCore.captureArm()) }, quotes = isSession ? options.quotes ?? [] : [];
-    const pendingModelWrite = dependencies.pendingModelWrite?.(), rejectSend = (msg: string) => { pub.error.set(msg); return false; };
+    const rejectSend = (msg: string) => { pub.error.set(msg); return false; };
     try {
       const capturedDraft = options.onDraftCaptured && durable.status() === 'ready' && !retryPending && !pendingSend()
         ? { revision: durable.draftRevision(), document: referenceSnapshot(), files: attachments().map(f => ({ ...f })) } : undefined;
@@ -2483,7 +2483,9 @@ export function createChat(target: ChatTarget, dependencies: {
         if (queuing) pub.pendingInboxAdmission.set({ id: captured.id, delivery: 'queue', payload: { text: messageWithComposerQuotes(captured.quotes ?? [], captured.text), files: captured.files }, quotes: captured.quotes });
       });
       // A model switch still in flight holds the send button in its loading state; the message leaves once the switch lands.
-      if (pendingModelWrite && newInput && !goalPanel && submission.delivery === 'steer' && submission.inputMode === 'normal') {
+      const pendingModelWrite = newInput && !goalPanel && submission.delivery === 'steer' && submission.inputMode === 'normal'
+        ? dependencies.pendingModelWrite?.() : undefined;
+      if (pendingModelWrite) {
         if (!await pendingModelWrite) throw new Error(t('common.unavailable'));
         if (!curr() || !fg()) return false;
       }

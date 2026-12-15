@@ -102,20 +102,16 @@ describe('shared ModelPicker & ChatModels controlled mode', () => {
     expect(pickerSource).toContain('<ChatModels');
     expect(pickerSource).toContain('<Popover');
     expect(pickerSource).toContain('<NativeSheet');
-    // Session and new-session composers render thinking intensity beside the model name aligned with Electron
+    // Session and new-session composers use independent thinking triggers.
     const desktopChatSource = readFileSync(path.join(directory, 'desktop-chat.tsx'), 'utf8');
     const desktopNewSessionSource = readFileSync(path.join(directory, 'desktop-new-session.tsx'), 'utf8');
     expect(desktopChatSource).toContain('testID="desktop-composer-model-variant"');
-    expect(desktopChatSource).toContain("fontSize: 14, fontWeight: '400'");
+    expect(desktopChatSource).toContain('<DesktopThinkingPicker testID="desktop-composer-model-variant"');
     expect(desktopNewSessionSource).toContain('testID="desktop-new-session-model-variant"');
-    expect(desktopNewSessionSource).toContain("fontSize: 14, fontWeight: '400'");
-    // Desktop model picker renders floating model detail overlay and side thinking submenu (no secondary page on desktop)
+    expect(desktopNewSessionSource).toContain('<DesktopThinkingPicker testID="desktop-new-session-model-variant"');
+    // Desktop thinking controls live beside the model trigger.
     const chatModelsSource = readFileSync(path.join(directory, 'chat-models.tsx'), 'utf8');
-    expect(chatModelsSource).toContain('testID="model-detail-tooltip"');
-    expect(chatModelsSource).toContain('testID="model-detail-card"');
-    expect(chatModelsSource).toContain('testID="model-detail-copy-id"');
-    expect(chatModelsSource).toContain('testID="model-variant-submenu"');
-    expect(chatModelsSource).toContain('testID="model-variant-submenu-card"');
-    expect(chatModelsSource).toContain('desktopVariantMenu.set(');
+    expect(chatModelsSource).not.toContain('model-variant-submenu');
+    expect(pickerSource).toContain('<DesktopThinkingPicker');
   });
 });

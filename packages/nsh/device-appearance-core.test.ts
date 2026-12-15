@@ -119,3 +119,12 @@ it('code scale is independent of Host/UI scale; canonical Host ignores a fabrica
   expect((await appearanceFromSettings({}, async () => ({}))).terminalFontSize).toBe(13);
   for (const size of [null, '13', 8, 53, NaN, Infinity]) await expect(appearanceFromSettings({ terminalFontSize: size }, async () => ({}))).rejects.toThrow('terminal');
 });
+
+it('persists the desktop effort theme alongside other device preferences', async () => {
+  let raw: string | null = null;
+  const store = createDeviceAppearance({ get: async () => raw, set: async (_, next) => { raw = next; }, changed: () => {} });
+  await Promise.all([store.saveEffortTheme('aurora'), store.saveCodeFontSize(120)]);
+  expect(await store.load()).toMatchObject({ effortTheme: 'aurora', codeFontSize: 120 });
+  await expect(store.saveEffortTheme('unknown')).rejects.toThrow();
+  expect(store.snapshot()?.effortTheme).toBe('aurora');
+});

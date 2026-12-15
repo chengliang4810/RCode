@@ -1,5 +1,6 @@
+import { effortLabel } from './effort-label';
 import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
-import { cleanup, Clipboard, computed, effect, keymap, List, Overlay, platform, safeArea, signal, Scroll, Text, untracked, View, type ListRef, type ScrollEvent, type ScrollRef, type ViewRef } from 'nsh';
+import { cleanup, computed, effect, keymap, List, platform, safeArea, signal, Scroll, Text, untracked, View, type InputRef, type ListRef, type ScrollEvent, type ScrollRef, type ViewRef } from 'nsh';
 import { colorScheme, token } from './appearance-colors';
 import { Button, Input } from 'nsh/base';
 import { NavPage } from './navigation-page';
@@ -12,28 +13,30 @@ import { effectiveLocale, t } from './i18n';
 import { app, captureHostOperation, captureHostRequest, epoch, resolveActiveHostRuntime } from './state';
 import { assistantPath, query, sessionPath } from './runtime';
 import { errMsg, list, record, text, unwrap, type ChatTarget, type Row } from './model';
+import { orderModelVariants } from './shared/lib/modelVariantOrder';
 import { Icon } from './Icon';
 import { NativeModelLogo } from './chat-identity';
 import { NativeProviderLogo } from './provider-logo';
 import { NativeModelPickerEmpty, NativeModelPickerHandle, NativeModelVariants, NativeModelVariantHeader, type ModelPickerSheet } from './model-picker-presentation';
 import { openModelVariantMemory, rememberedModelVariant } from './model-variant-memory';
-import { contextLabel, createPickerPreferenceIndex, formatModelCost, hasModelDetailMetadata, isFavoriteModel, modelCapabilities, modelCost, modelKey, modelLabel, modelPickerVariantOptions, modelRefs, modelTooltipCapabilities, modelVariants, pickerBrowseRows, pickerLists, pickerModelRows, pickerModels, rankPickerSearchEntries, rankedPickerGroups, resolvedVariant, sameModel, variantLabel as formatPickerVariantLabel, wireModelOf, type ModelRef, type PickerModel, type PickerRow } from './chat-models-helpers';
+import { desktopContextLabel, desktopProviderModels, contextLabel, createPickerPreferenceIndex, isFavoriteModel, modelCapabilities, hasModelModality, modelLabel, modelRefs, modelVariants, pickerBrowseRows, pickerLists, pickerModelRows, pickerModels, rankPickerSearchEntries, rankedPickerGroups, resolvedVariant, sameModel, wireModelOf, type ModelRef, type PickerModel, type PickerRow } from './chat-models-helpers';
 import { NativeNewSessionInputAX } from './new-session-native-owners';
 import type { NativeNewSessionOwner } from './new-session';
 import { useDesktopWindowActions } from './desktop-state';
-import { desktopGlassActiveFill, desktopGlassDividerColor, desktopGlassHoverFill, desktopGlassInsetFill, desktopGlassPopoverStyle } from './desktop-theme';
+import { desktopGlassActiveFill, desktopGlassDividerColor, desktopGlassHoverFill, desktopGlassInsetFill } from './desktop-theme';
 import { DesktopKbd } from './desktop-shortcuts';
 
 const desktopRowInstantStyle = { transitionDuration: '0ms' as const };
 const desktopModelButtonStyle = { minHeight: 28, paddingVertical: 0, transitionDuration: '0ms' as const };
-const desktopVariantButtonStyle = { height: 22, paddingHorizontal: 6, borderRadius: 6, borderWidth: 0, transitionDuration: '0ms' as const };
-const desktopFavoriteButtonStyle = { width: 24, height: 24, borderRadius: 6, borderWidth: 0, transitionDuration: '0ms' as const };
+
+
 
 function DesktopGlassSearch(props: {
   testID: string;
   value: string;
   readonly?: boolean;
   autoFocus?: boolean;
+  inputRef: (node: InputRef | null) => void;
   onChange: (event: { value: string }) => void;
   onSubmit?: () => void;
   placeholder: string;
@@ -59,6 +62,7 @@ function DesktopGlassSearch(props: {
       <Icon name="search" size={14} color={token('muted-foreground')} />
       <Input
         testID={props.testID}
+        ref={props.inputRef}
         autoFocus={props.autoFocus}
         multiline={useTextView}
         value={props.value}
@@ -101,313 +105,6 @@ function DesktopGlassSearch(props: {
         </Button>
       </If>
     </View>
-  );
-}
-
-const MODEL_DETAIL_DELAY_MS = 450;
-
-function DesktopModelDetailOverlay(props: {
-  active: () => boolean;
-  row: () => PickerRow | undefined;
-  anchorFor: (key: string) => ViewRef | null;
-  scrollVersion: () => number;
-}) {
-  const visibleKey = signal<string | null>(null);
-  const copiedID = signal<string | null>(null);
-  let showTimer: ReturnType<typeof setTimeout> | undefined;
-  let copyTimer: ReturnType<typeof setTimeout> | undefined;
-  const clearShowTimer = () => { if (showTimer !== undefined) { clearTimeout(showTimer); showTimer = undefined; } };
-  const clearCopyTimer = () => { if (copyTimer !== undefined) { clearTimeout(copyTimer); copyTimer = undefined; } };
-  cleanup(() => { clearShowTimer(); clearCopyTimer(); });
-
-  effect(() => {
-    const active = props.active();
-    const row = props.row();
-    const key = row?.entry ? row.key : null;
-    props.scrollVersion();
-    untracked(() => {
-      clearShowTimer();
-      visibleKey.set(null);
-      if (!active || !key || !row?.entry || !hasModelDetailMetadata(row.entry)) return;
-      showTimer = setTimeout(() => {
-        showTimer = undefined;
-        if (!untracked(props.active)) return;
-        const latest = untracked(props.row);
-        if (!latest?.entry || latest.key !== key || !props.anchorFor(key)) return;
-        visibleKey.set(key);
-      }, MODEL_DETAIL_DELAY_MS);
-    });
-  });
-
-  const visibleEntry = computed(() => {
-    const key = visibleKey();
-    if (!key || !props.active()) return null;
-    const row = props.row();
-    return row?.entry && row.key === key ? row.entry : null;
-  });
-  const visibleAnchor = computed(() => {
-    const key = visibleKey();
-    return key && visibleEntry() ? props.anchorFor(key) : null;
-  });
-  const providerName = computed(() => {
-    const entry = visibleEntry();
-    return entry ? text(entry.provider.name) || entry.providerID : '';
-  });
-  const capabilities = computed(() => {
-    const entry = visibleEntry();
-    return entry ? modelTooltipCapabilities(entry.model) : [];
-  });
-  const cost = computed(() => {
-    const entry = visibleEntry();
-    return entry ? modelCost(entry.model) : undefined;
-  });
-  const identifier = computed(() => {
-    const entry = visibleEntry();
-    return entry ? `${entry.providerID}/${entry.modelID}` : '';
-  });
-  const copyIdentifier = () => {
-    const id = untracked(identifier);
-    if (!id) return;
-    void Clipboard.writeText(id).then(() => {
-      copiedID.set(id);
-      clearCopyTimer();
-      copyTimer = setTimeout(() => {
-        copyTimer = undefined;
-        if (untracked(copiedID) === id) copiedID.set(null);
-      }, 1200);
-    }, () => {});
-  };
-
-  return (
-    <If when={!!visibleEntry() && !!visibleAnchor()}>
-      <Overlay
-        testID="model-detail-tooltip"
-        anchor={visibleAnchor()}
-        placement="right"
-        align="center"
-        offset={14}
-        margin={12}
-      >
-        <View
-          testID="model-detail-card"
-          style={{
-            ...desktopGlassPopoverStyle(12),
-            minWidth: 224,
-            maxWidth: 300,
-            paddingHorizontal: 14,
-            paddingVertical: 12,
-            gap: 8,
-          }}
-        >
-          <If when={!!providerName()}>
-            <View class="flex-row items-center justify-between gap-4">
-              <Text style={{ color: token('muted-foreground'), fontSize: 12.5, lineHeight: 16, fontWeight: '500', flexShrink: 0 }}>
-                {t('chat.modelControls.provider')}
-              </Text>
-              <Text style={{ color: token('foreground'), fontSize: 12.5, lineHeight: 16, flexShrink: 1, textAlign: 'right', numberOfLines: 1, textOverflow: 'ellipsis' }}>
-                {providerName()}
-              </Text>
-            </View>
-          </If>
-          <If when={capabilities().length > 0}>
-            <View class="flex-row items-center justify-between gap-4">
-              <Text style={{ color: token('muted-foreground'), fontSize: 12.5, lineHeight: 16, fontWeight: '500', flexShrink: 0 }}>
-                {t('chat.modelControls.capabilities')}
-              </Text>
-              <View class="flex-row items-center justify-end gap-1.5">
-                <Each of={capabilities()}>
-                  {cap => (
-                    <View
-                      class="items-center justify-center"
-                      style={{ width: 16, height: 16 }}
-                      accessibilityLabel={t(`chat.modelControls.${cap().label}`)}
-                    >
-                      <Icon name={cap().icon} size={14} color={token('muted-foreground')} />
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </View>
-          </If>
-          <If when={!!cost()}>
-            <View class="flex-row items-start justify-between gap-4">
-              <Text style={{ color: token('muted-foreground'), fontSize: 12.5, lineHeight: 16, fontWeight: '500', flexShrink: 0 }}>
-                {t('chat.modelControls.costPerMillion')}
-              </Text>
-              <View style={{ alignItems: 'flex-end', gap: 2, minWidth: 0 }}>
-                <View class="flex-row items-center justify-end gap-1.5">
-                  <Text style={{ color: token('muted-foreground'), fontSize: 12.5, lineHeight: 16 }}>
-                    {t('chat.modelControls.costInput')}
-                  </Text>
-                  <Text style={{ color: token('foreground'), fontSize: 12.5, lineHeight: 16, fontVariant: ['tabular-nums'] }}>
-                    {formatModelCost(cost()?.input, effectiveLocale())}
-                  </Text>
-                </View>
-                <View class="flex-row items-center justify-end gap-1.5">
-                  <Text style={{ color: token('muted-foreground'), fontSize: 12.5, lineHeight: 16 }}>
-                    {t('chat.modelControls.costOutput')}
-                  </Text>
-                  <Text style={{ color: token('foreground'), fontSize: 12.5, lineHeight: 16, fontVariant: ['tabular-nums'] }}>
-                    {formatModelCost(cost()?.output, effectiveLocale())}
-                  </Text>
-                </View>
-              </View>
-            </View>
-          </If>
-          <Button
-            testID="model-detail-copy-id"
-            accessibilityLabel={t('onboarding.common.copyToClipboard')}
-            style={{ borderWidth: 0, paddingHorizontal: 0, paddingVertical: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', width: '100%' }}
-            hoverStyle={{ opacity: 0.95 }}
-            onPress={copyIdentifier}
-          >
-            <Text style={{ color: token('muted-foreground'), fontSize: 11, lineHeight: 14, textAlign: 'right', opacity: 0.78, flexShrink: 1, numberOfLines: 1, textOverflow: 'ellipsis' }}>
-              {copiedID() === identifier() ? t('contextSidebar.actions.copied') : identifier()}
-            </Text>
-          </Button>
-        </View>
-      </Overlay>
-    </If>
-  );
-}
-
-type DesktopVariantMenuTarget = { rowKey: string; entry: PickerModel; selected?: string };
-
-function DesktopModelVariantOverlay(props: {
-  active: () => boolean;
-  target: () => DesktopVariantMenuTarget | null;
-  anchorFor: (key: string) => ViewRef | null;
-  disabled: () => boolean;
-  onSelect: (entry: PickerModel, variant: string) => void;
-  onClose: () => void;
-}) {
-  const options = computed(() => {
-    const target = props.target();
-    return target ? modelPickerVariantOptions(target.entry, true) : [];
-  });
-  const highlighted = signal(0);
-
-  effect(() => {
-    const target = props.target();
-    const opts = options();
-    untracked(() => {
-      if (!target || opts.length === 0) {
-        highlighted.set(0);
-        return;
-      }
-      const selected = target.selected || '';
-      const idx = opts.indexOf(selected);
-      highlighted.set(idx >= 0 ? idx : 0);
-    });
-  });
-
-  effect(() => {
-    if (!props.active() || !props.target()) return;
-    if (!desktopWindowAcceptsKeys()) return;
-    const step = (delta: -1 | 1) => {
-      const opts = untracked(options);
-      if (opts.length === 0) return;
-      const cur = untracked(highlighted);
-      highlighted.set((cur + delta + opts.length) % opts.length);
-    };
-    const confirm = () => {
-      if (untracked(props.disabled)) return;
-      const target = untracked(props.target);
-      const opts = untracked(options);
-      if (!target || opts.length === 0) return;
-      const picked = opts[untracked(highlighted)] ?? '';
-      props.onSelect(target.entry, picked);
-    };
-    cleanup(keymap.bind({ up: () => step(-1), down: () => step(1) }, { when: 'always', repeat: true, overFocused: true }));
-    cleanup(keymap.bind({ enter: confirm, escape: () => props.onClose(), left: () => props.onClose() }, { when: 'always', overFocused: true }));
-  });
-
-  const anchor = computed(() => {
-    const target = props.target();
-    return target && props.active() ? props.anchorFor(target.rowKey) : null;
-  });
-
-  return (
-    <If when={!!props.target() && !!anchor()}>
-      <Overlay
-        testID="model-variant-submenu"
-        anchor={anchor()}
-        placement="right"
-        align="start"
-        offset={10}
-        margin={12}
-        onPressOutside={() => props.onClose()}
-        onCancel={() => props.onClose()}
-      >
-        <View
-          testID="model-variant-submenu-card"
-          style={{
-            ...desktopGlassPopoverStyle(12),
-            minWidth: 152,
-            maxWidth: 220,
-            padding: 4,
-            gap: 1,
-          }}
-        >
-          <View
-            class="flex-row items-center gap-1.5"
-            style={{
-              paddingHorizontal: 8,
-              paddingTop: 4,
-              paddingBottom: 5,
-              marginBottom: 2,
-              borderBottomWidth: 0.5,
-              borderBottomColor: desktopGlassDividerColor(),
-            }}
-          >
-            <Icon name="brain-ai-3" size={12} color={token('muted-foreground')} opacity={0.8} />
-            <Text style={{ color: token('muted-foreground'), fontSize: 11, lineHeight: 14, fontWeight: '500' }}>
-              {t('chat.modelControls.thinking')}
-            </Text>
-          </View>
-          <Each of={options()}>
-            {(variant, index) => {
-              const selected = () => (props.target()?.selected || '') === variant();
-              const isHighlighted = () => highlighted() === index();
-              const label = () => formatPickerVariantLabel(variant() || undefined, t('chat.modelControls.default'));
-              return (
-                <Button
-                  testID={`model-variant-option-${variant() || 'default'}`}
-                  disabled={props.disabled()}
-                  class="flex-row items-center justify-between gap-2 disabled:opacity-40"
-                  style={{
-                    height: 28,
-                    paddingHorizontal: 8,
-                    borderRadius: 7,
-                    borderWidth: 0,
-                    backgroundColor: isHighlighted() ? desktopGlassActiveFill() : selected() ? desktopGlassHoverFill() : 'transparent',
-                    ...desktopRowInstantStyle,
-                  }}
-                  hoverStyle={{ backgroundColor: isHighlighted() ? desktopGlassActiveFill() : desktopGlassHoverFill() }}
-                  onMouseEnter={() => {
-                    const idx = index();
-                    if (untracked(highlighted) !== idx) highlighted.set(idx);
-                  }}
-                  onPress={() => {
-                    const target = untracked(props.target);
-                    if (target) props.onSelect(target.entry, variant());
-                  }}
-                >
-                  <Text
-                    style={{ color: !variant() && !selected() ? token('muted-foreground') : token('foreground'), fontSize: 12.5, lineHeight: 16, fontWeight: '500', flexShrink: 1, numberOfLines: 1, textOverflow: 'ellipsis' }}
-                  >
-                    {label()}
-                  </Text>
-                  <If when={selected()}>
-                    <Icon name="check" size={13} color={token('primary')} />
-                  </If>
-                </Button>
-              );
-            }}
-          </Each>
-        </View>
-      </Overlay>
-    </If>
   );
 }
 
@@ -462,7 +159,7 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
   const providersReady = hasExternalProviders ? (controlled!.providersReady ?? (() => true)) : catalog.providersReady;
   const partial = hasExternalProviders ? (controlled!.partial ?? (() => false)) : catalog.partial;
   const localSelection = signal<Row>({}), localSelectionReady = signal(false), search = signal(''), expandedModel = signal('');
-  const readingSelection = signal(false), pending = signal(false), error = signal(''), variantTarget = signal<PickerModel | null>(null), desktopVariantMenu = signal<DesktopVariantMenuTarget | null>(null), memory = signal<Row>({}), activeProvider = signal<string | null>(null);
+  const readingSelection = signal(false), pending = signal(false), error = signal(''), variantTarget = signal<PickerModel | null>(null), memory = signal<Row>({}), activeProvider = signal<string | null>(null);
   const selection = draft?.selection ?? sessionSelection?.value ?? localSelection, selectionReady = controlled ? () => true : draft ? () => draft.status() === 'ready' : sessionSelection?.ready ?? localSelectionReady;
   const loading = () => controlled ? Boolean(controlled.loading?.()) || (!hasExternalProviders && catalog.busy()) : (catalog.busy() || readingSelection() || (draft ? draft.status() === 'loading' : !!sessionSelection?.loading()));
   const loadError = () => error() || controlled?.error?.() || catalog.error() || (!loading() && !selectionReady() ? t('chat.modelControls.loadFailed') : '');
@@ -499,9 +196,16 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
 
   const hasModels = computed(() => providers().some(p => Object.keys(record(p.models)).length > 0));
   const entries = computed(() => (preferencesReady() || hasModels()) ? pickerModels(providers(), preferences(), desktop) : []);
-  const lists = computed(() => pickerLists(entries(), preferences(), selectedModel())), groups = computed(() => rankedPickerGroups(entries(), '', preferences(), selectedModel()));
-  const hasQuery = computed(() => search().trim().length > 0), results = computed(() => hasQuery() ? rankPickerSearchEntries(entries(), search().trim(), preferences(), selectedModel()) : []);
-  const rows = computed(() => hasQuery() ? pickerModelRows('search', results()) : pickerBrowseRows(lists(), groups(), { favorites: t('chat.modelControls.favorites'), recents: t('chat.modelControls.recent') }));
+  const lists = computed(() => pickerLists(entries(), preferences(), selectedModel())), groups = computed(() => rankedPickerGroups(entries(), '', preferences(), desktop ? undefined : selectedModel()));
+  const providerModels = computed(() => desktopProviderModels(groups(), activeProvider(), selectedModel(), preferences()));
+  const desktopProviderID = computed(() => providerModels()[0]?.providerID);
+  const hasQuery = computed(() => search().trim().length > 0);
+  const results = computed(() => hasQuery() ? rankPickerSearchEntries(desktop ? providerModels() : entries(), search().trim(), desktop ? {} : preferences(), selectedModel()) : []);
+  const rows = computed(() => {
+    if (hasQuery()) return pickerModelRows('search', results());
+    if (desktop) return pickerModelRows('provider', providerModels());
+    return pickerBrowseRows(lists(), groups(), { favorites: t('chat.modelControls.favorites'), recents: t('chat.modelControls.recent') });
+  });
   let topRow: PickerRow | undefined, scrollTop = 0, modelList: ListRef | null = null, modelScroll: ScrollRef | null = null, railPin: { offset?: number } | undefined;
   let visibleModelKeys = new Set<string>(), visibleModelMinIndex = Infinity, visibleModelMaxIndex = -1, previousModelRows: readonly PickerRow[] | undefined;
   const modelListViewabilityConfig = { itemVisibleThreshold: 0.99 } as const;
@@ -527,7 +231,13 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
   };
   const railRefs = new Map<string | null, ViewRef>();
   const setActiveProvider = (id: string | null) => { if (activeProvider() !== id) { activeProvider.set(id); railRefs.get(id)?.reveal({ vertical: 'nearest', animated: false }); } };
+  let searchInput: InputRef | null = null;
   const jumpToProvider = (id: string | null) => {
+    if (desktop) {
+      setActiveProvider(id);
+      searchInput?.focus();
+      return;
+    }
     const i = id === null ? 0 : rows().findIndex(r => r.section === 'provider' && r.providerID === id);
     if (hasQuery() || i < 0) return;
     railPin = {}; setActiveProvider(id); resetVisibleModels();
@@ -535,24 +245,18 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
   };
   const updateSearch = (value: string) => {
     if (value === search()) return;
-    search.set(value); expandedModel.set(''); desktopVariantMenu.set(null); railPin = undefined; setActiveProvider(null); resetVisibleModels(); modelScroll?.scrollTo({ y: 0, animated: false });
+    search.set(value); expandedModel.set(''); railPin = undefined; if (!desktop) setActiveProvider(null); resetVisibleModels(); modelScroll?.scrollTo({ y: 0, animated: false });
   };
-  const followTopRow = () => { if (!variantTarget() && !hasQuery() && !railPin) setActiveProvider(scrollTop > 1 && topRow?.section === 'provider' ? topRow.providerID ?? null : null); };
-  const detailScrollVersion = signal(0);
+  const followTopRow = () => { if (!desktop && !variantTarget() && !hasQuery() && !railPin) setActiveProvider(scrollTop > 1 && topRow?.section === 'provider' ? topRow.providerID ?? null : null); };
   const onModelScroll = ({ offset }: ScrollEvent) => {
-    const moved = Math.abs(offset.y - scrollTop) > 1;
     scrollTop = offset.y;
-    if (desktop && moved) {
-      detailScrollVersion.set(untracked(detailScrollVersion) + 1);
-      if (untracked(desktopVariantMenu)) desktopVariantMenu.set(null);
-    }
     if (variantTarget() || hasQuery()) return;
     if (railPin) { railPin.offset ??= offset.y; if (Math.abs(offset.y - railPin.offset) < 2) return; railPin = undefined; }
     followTopRow();
   };
   const preferenceIndex = computed(() => createPickerPreferenceIndex(preferences()));
   const favorite = (e: ModelRef) => isFavoriteModel(e, preferenceIndex());
-  const resolveVariant = (e: PickerModel, clickRemembered = false) => resolvedVariant(e, selectedModel(), preferences(), clickRemembered, draft ? undefined : rememberedModelVariant(memory(), e), preferenceIndex());
+  const resolveVariant = (e: PickerModel, clickRemembered = false) => resolvedVariant(e, selectedModel(), preferences(), !desktop && clickRemembered, draft ? undefined : rememberedModelVariant(memory(), e), desktop ? undefined : preferenceIndex());
   const displayVariant = (e: PickerModel, showProvider = false) => resolveVariant(e, showProvider && !sameModel(e, selectedModel()));
   const busyOrLocked = () => pending() || loading() || !selectionReady();
 
@@ -567,6 +271,7 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
   }
   // Recents are bookkeeping: they outlive the sheet, never hold it open and never surface an error.
   function rememberRecent(model: { providerID: string; id: string; variant?: string }) {
+    if (desktop && (draft || controlled)) return;
     const ref: ModelRef = { providerID: text(model.providerID), modelID: text(model.id), ...(text(model.variant) ? { variant: text(model.variant) } : {}) };
     let capturedOp: { current: () => boolean; request: typeof request } | undefined;
     if (controlled?.request) {
@@ -576,7 +281,10 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
     }
     if (!capturedOp || !capturedOp.current()) capturedOp = { current: () => readEpoch() === captured, request: baseRequest };
     const { current: valid, request: sendRecent } = capturedOp;
-    void (async () => { if (!draft && !controlled) memory.set(await variantMemory.save(ref, valid)); await persistPreference('recent', ref, valid, sendRecent); })().catch(() => {});
+    void (async () => {
+      if (!draft && !controlled) memory.set(await variantMemory.save(ref, valid));
+      if (!desktop) await persistPreference('recent', ref, valid, sendRecent);
+    })().catch(() => {});
   }
   async function save(body: { model: { providerID: string; id: string; variant?: string } }) {
     if (!current() || busyOrLocked()) return;
@@ -604,9 +312,12 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
   const selectModel = (entry: PickerModel, variant?: string) => {
     if (!current() || busyOrLocked() || !(preferencesReady() || hasModels())) return;
     chatPressFeedback();
-    const resolved = showVariants() ? variant : undefined;
+    const selected = selectedModel();
+    const resolved = !showVariants() ? undefined : !desktop ? variant
+      : sameModel(entry, selected) && selected.variant && modelVariants(entry).includes(selected.variant)
+        ? selected.variant : orderModelVariants(modelVariants(entry))[0];
     variantTarget.set(null);
-    desktopVariantMenu.set(null);
+
     if (controlled) {
       const ref: ModelRef = { providerID: entry.providerID, modelID: entry.modelID, ...(resolved ? { variant: resolved } : {}) };
       void controlled.onSelect(ref);
@@ -639,15 +350,15 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
   };
   if (draft || controlled || props.active) {
     let wasActive = false;
-    effect(() => { const a = current(); if (a !== wasActive) { wasActive = a; if (a) untracked(scheduleLoad); else { clearWarmRefresh(); variantTarget.set(null); desktopVariantMenu.set(null); } } });
+    effect(() => { const a = current(); if (a !== wasActive) { wasActive = a; if (a) untracked(scheduleLoad); else { clearWarmRefresh(); variantTarget.set(null); } } });
   } else scheduleLoad();
 
-  const variantLabel = (variant?: string) => formatPickerVariantLabel(variant, t('chat.modelControls.default'));
+  const variantLabel = (variant?: string) => effortLabel(variant, t('chat.modelControls.default'));
   const contextText = (entry: PickerModel) => contextLabel(entry.model, effectiveLocale());
   const searchPlaceholder = () => t(desktop ? 'chat.modelControls.searchModels' : 'chat.modelControls.searchProvidersOrModels');
 
   const highlightedIndex = signal(0);
-  const pendingVariants = signal<Record<string, string>>({});
+
   const selectableModelRows = computed(() => rows().filter(row => !!row.entry));
   const selectableModelIndex = computed(() => {
     const items = selectableModelRows();
@@ -663,24 +374,9 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
   });
   const highlightedModelRow = computed(() => selectableModelRows()[highlightedIndex()]);
   const highlightedModelKey = computed(() => highlightedModelRow()?.key);
-  const hoveredModelKey = signal<string | null>(null);
-  const hoveredModelRow = computed(() => {
-    const row = highlightedModelRow();
-    return row && row.key === hoveredModelKey() ? row : undefined;
-  });
-  const highlightedHasVariants = computed(() => {
-    if (!showVariants()) return false;
-    const entry = highlightedModelRow()?.entry;
-    return !!entry && modelVariants(entry).length > 0;
-  });
-  const hasPendingVariant = (entry: PickerModel) => Object.prototype.hasOwnProperty.call(pendingVariants(), modelKey(entry));
-  const effectiveDisplayVariant = (entry: PickerModel, showProvider = false) =>
-    hasPendingVariant(entry) ? (pendingVariants()[modelKey(entry)] || undefined) : displayVariant(entry, showProvider);
-  const effectiveResolveVariant = (entry: PickerModel, showProvider = false) =>
-    hasPendingVariant(entry) ? (pendingVariants()[modelKey(entry)] || undefined) : resolveVariant(entry, showProvider);
-
   effect(() => {
     search().trim();
+    if (desktop) desktopProviderID();
     untracked(() => {
       resetVisibleModels();
       modelScroll?.scrollTo?.({ y: 0, animated: false });
@@ -688,10 +384,18 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
   });
 
   let desktopSelectHighlighted: (() => void) | undefined;
-  const modelRowRefs = new Map<string, ViewRef>();
-  const variantButtonRefs = new Map<string, ViewRef>();
   if (desktop) {
-    effect(() => { search(); untracked(() => highlightedIndex.set(0)); });
+    effect(() => {
+      if (!isActive()) activeProvider.set(null);
+    });
+    effect(() => {
+      search();
+      const id = desktopProviderID();
+      untracked(() => {
+        highlightedIndex.set(0);
+        if (id) railRefs.get(id)?.reveal({ vertical: 'nearest', animated: false });
+      });
+    });
     effect(() => {
       const nextRows = rows();
       untracked(() => {
@@ -717,7 +421,6 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
       if (count === 0) return;
       const prev = highlightedIndex();
       const next = (prev + delta + count) % count;
-      hoveredModelKey.set(null);
       highlightedIndex.set(next);
       const targetRow = selectableModelRows()[next];
       if (!targetRow) return;
@@ -737,42 +440,20 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
       modelList?.scrollToIndex({ index: scrollIndex, animated: false, viewPosition });
       resetVisibleModels();
     };
-    const cycleHighlightedVariant = (delta: -1 | 1) => {
+    const selectHighlighted = () => {
       if (variantTarget()) return;
       const row = highlightedModelRow();
-      if (!row?.entry || modelVariants(row.entry).length === 0) return;
-      const entry = row.entry;
-      const options = modelPickerVariantOptions(entry, true);
-      const currentVal = effectiveDisplayVariant(entry, row.section !== 'provider') ?? '';
-      const currentIdx = options.indexOf(currentVal);
-      const nextIdx = ((currentIdx >= 0 ? currentIdx : 0) + delta + options.length) % options.length;
-      pendingVariants.set({ ...pendingVariants(), [modelKey(entry)]: options[nextIdx] ?? '' });
-    };
-    const selectHighlighted = () => {
-    if (variantTarget()) return;
-      const row = highlightedModelRow();
-        if (row?.entry) selectModel(row.entry, effectiveResolveVariant(row.entry, row.section !== 'provider'));
+      if (row?.entry) selectModel(row.entry);
     };
     desktopSelectHighlighted = selectHighlighted;
     effect(() => {
-      if (!current() || !isActive() || variantTarget() || desktopVariantMenu()) return;
+      if (!current() || !isActive() || variantTarget()) return;
       if (!desktopWindowAcceptsKeys()) return;
       cleanup(keymap.bind({ up: () => moveHighlight(-1), down: () => moveHighlight(1) }, { when: 'always', repeat: true, overFocused: true }));
       cleanup(keymap.bind({ enter: selectHighlighted }, { when: 'always', overFocused: true }));
       if (props.embedded) {
         cleanup(keymap.bind({ escape: () => props.onDone() }, { when: 'always', overFocused: true }));
       }
-    });
-    // Separate effect for variant left/right so up/down never unbind/rebind on highlight changes.
-    effect(() => {
-      if (!current() || !isActive() || variantTarget() || desktopVariantMenu() || !highlightedHasVariants()) return;
-      if (!desktopWindowAcceptsKeys()) return;
-      cleanup(keymap.bind({ left: () => cycleHighlightedVariant(-1), right: () => cycleHighlightedVariant(1) }, { when: 'always', repeat: true, overFocused: true }));
-    });
-    effect(() => {
-      if (!current() || !isActive() || !variantTarget() || !props.embedded) return;
-      if (!desktopWindowAcceptsKeys()) return;
-      cleanup(keymap.bind('escape', () => variantTarget.set(null), { when: 'always', overFocused: true }));
     });
   }
 
@@ -796,60 +477,31 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
   };
   const sectionID = (r: PickerRow) => r.section === 'favorite' ? 'model-favorites' : r.section === 'recent' ? 'model-recents' : r.section === 'provider' ? `model-provider-group-${r.providerID}` : undefined;
   const railButton = (id: string | null, label: string, logo?: () => string) => {
-    const sel = () => !hasQuery() && activeProvider() === id;
+    const sel = () => desktop ? desktopProviderID() === id : !hasQuery() && activeProvider() === id;
     return <Button testID={id === null ? 'model-rail-all' : `model-provider-${id}`} ref={n => { if (n) railRefs.set(id, n); else railRefs.delete(id); }}
       class={desktop ? undefined : `h-11 w-11 items-center justify-center rounded-xl ${sel() ? 'bg-secondary' : 'active:bg-accent'}`}
       style={desktop ? { width: 30, height: 30, borderRadius: 9, borderWidth: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: sel() ? desktopGlassActiveFill() : 'transparent', ...desktopRowInstantStyle } : undefined}
       hoverStyle={desktop ? { backgroundColor: sel() ? desktopGlassActiveFill() : desktopGlassHoverFill() } : undefined}
-      accessibilityLabel={label} selected={sel()} disabled={hasQuery()} onPress={() => jumpToProvider(id)}>
-      {id === null ? <Icon name="list-unordered" size={16} /> : <NativeProviderLogo providerID={logo?.() || (id.startsWith('custom-') ? label : id)} size={16} />}
+      accessibilityLabel={label} selected={sel()} disabled={!desktop && hasQuery()} onPress={() => jumpToProvider(id)}>
+      {id === null ? <Icon name="list-unordered" size={16} /> : <NativeProviderLogo providerID={id} logo={logo?.()} providerName={label} size={desktop ? 18 : 16} />}
     </Button>;
   };
   const renderModel = (row: () => PickerRow) => {
     const entry = () => row().entry!, showProvider = () => row().section !== 'provider', expanded = () => expandedModel() === row().key;
     const pressed = signal(false), fb = { onPressDown: () => pressed.set(true), onPressUp: () => pressed.set(false) }, ctx = () => contextText(entry());
     if (desktop) {
-      const providerName = () => text(entry().provider.name) || entry().providerID;
-      const compactCtx = () => ctx().replace(/\s*ctx$/i, '');
-      const subtitle = () => showProvider() && compactCtx() ? `${providerName()} · ${compactCtx()}` : showProvider() ? providerName() : compactCtx();
+      const vision = () => {
+        const model = entry().model;
+        return hasModelModality(record(model.capabilities).input ?? record(model.modalities).input, 'image');
+      };
+      const compactCtx = () => desktopContextLabel(entry().model);
       const isHighlighted = computed(() => highlightedModelKey() === row().key);
       const isSelected = computed(() => sameModel(entry(), selectedModel()));
-      const isFav = computed(() => favorite(entry()));
-      let rowNode: ViewRef | null = null;
-      let variantBtnNode: ViewRef | null = null;
-      let registeredKey = '';
-      effect(() => {
-        const k = row().key;
-        if (registeredKey && registeredKey !== k) {
-          if (modelRowRefs.get(registeredKey) === rowNode) modelRowRefs.delete(registeredKey);
-          if (variantButtonRefs.get(registeredKey) === variantBtnNode) variantButtonRefs.delete(registeredKey);
-        }
-        registeredKey = k;
-        if (rowNode) modelRowRefs.set(k, rowNode);
-        if (variantBtnNode) variantButtonRefs.set(k, variantBtnNode);
-      });
-      cleanup(() => {
-        if (registeredKey) {
-          if (modelRowRefs.get(registeredKey) === rowNode) modelRowRefs.delete(registeredKey);
-          if (variantButtonRefs.get(registeredKey) === variantBtnNode) variantButtonRefs.delete(registeredKey);
-        }
-      });
       return <View
-        ref={node => {
-          const prev = rowNode;
-          rowNode = node;
-          const k = untracked(() => row().key);
-          if (node) {
-            registeredKey = k;
-            modelRowRefs.set(k, node);
-          } else if (registeredKey && modelRowRefs.get(registeredKey) === prev) {
-            modelRowRefs.delete(registeredKey);
-          }
-        }}
         style={{
           marginHorizontal: 4,
           paddingHorizontal: 10,
-          paddingVertical: 7,
+          paddingVertical: 2,
           borderRadius: 10,
           borderWidth: 0,
           flexDirection: 'row',
@@ -862,63 +514,19 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
         onMouseEnter={() => {
           const idx = selectableModelIndex().get(row().key);
           if (idx !== undefined && untracked(highlightedIndex) !== idx) highlightedIndex.set(idx);
-          hoveredModelKey.set(row().key);
-        }}
-        onMouseLeave={() => {
-          if (untracked(hoveredModelKey) === row().key) hoveredModelKey.set(null);
         }}
       >
-        <Button testID={`model-${entry().providerID}-${entry().modelID}`} {...fb} class="flex-1 min-w-0 justify-center disabled:opacity-40" style={{ ...desktopModelButtonStyle, gap: 1 }} disabled={busyOrLocked()} onPress={() => selectModel(entry(), effectiveResolveVariant(entry(), showProvider()))}>
-          <View class="flex-row items-center gap-1.5">
+        <Button testID={`model-${entry().providerID}-${entry().modelID}`} {...fb} class="flex-1 min-w-0 justify-center disabled:opacity-40" style={{ ...desktopModelButtonStyle, gap: 1 }} disabled={busyOrLocked()} onPress={() => selectModel(entry())}>
+          <View class="w-full flex-row items-center gap-1.5">
             <NativeModelLogo modelID={entry().modelID} providerID={entry().providerID} size={14} />
             <Text style={{ color: token('foreground'), fontSize: 12.5, lineHeight: 17, fontWeight: '500', flexShrink: 1, numberOfLines: 1, textOverflow: 'ellipsis' }}>{modelLabel(entry())}</Text>
-            <If when={isSelected()}><Icon name="check" size={13} color={token('primary')} /></If>
+            <If when={!!compactCtx()}><Text style={{ color: token('muted-foreground'), fontSize: 11, lineHeight: 14, flexShrink: 0, numberOfLines: 1 }}>{compactCtx()}</Text></If>
+            <If when={vision()}><View testID={`model-vision-${entry().providerID}-${entry().modelID}`} accessibilityLabel={t('chat.modelControls.modality.image')}><Icon name="file-image" size={14} color={token('muted-foreground')} /></View></If>
+            <View class="flex-1" />
+            <View style={{ width: 16, flexShrink: 0, alignItems: 'center' }}>
+              <If when={isSelected()}><Icon name="check" size={13} color={token('primary')} /></If>
+            </View>
           </View>
-          <If when={!!subtitle()}>
-            <Text style={{ color: token('muted-foreground'), fontSize: 11, lineHeight: 14, paddingLeft: 20, numberOfLines: 1, textOverflow: 'ellipsis', opacity: 0.78 }}>{subtitle()}</Text>
-          </If>
-        </Button>
-        <If when={showVariants() && modelVariants(entry()).length > 0}>
-          <Button
-            ref={node => {
-              const prev = variantBtnNode;
-              variantBtnNode = node;
-              const k = untracked(() => row().key);
-              if (node) {
-                registeredKey = k;
-                variantButtonRefs.set(k, node);
-              } else if (registeredKey && variantButtonRefs.get(registeredKey) === prev) {
-                variantButtonRefs.delete(registeredKey);
-              }
-            }}
-            testID={`model-variant-${entry().providerID}-${entry().modelID}`}
-            {...fb}
-            class="flex-row items-center gap-1"
-            style={{
-              ...desktopVariantButtonStyle,
-              backgroundColor: desktopVariantMenu()?.rowKey === row().key ? desktopGlassInsetFill() : 'transparent',
-            }}
-            hoverStyle={{ backgroundColor: desktopGlassInsetFill() }}
-            accessibilityLabel={t('chat.modelControls.showThinkingModes')}
-            disabled={pending()}
-            onPress={() => {
-              const k = row().key;
-              const idx = selectableModelIndex().get(k);
-              if (idx !== undefined && untracked(highlightedIndex) !== idx) highlightedIndex.set(idx);
-              if (untracked(desktopVariantMenu)?.rowKey === k) {
-                desktopVariantMenu.set(null);
-              } else {
-                desktopVariantMenu.set({ rowKey: k, entry: entry(), selected: effectiveDisplayVariant(entry(), showProvider()) });
-              }
-            }}
-          >
-            <Icon name="brain-ai-3" size={12} color={token('muted-foreground')} />
-            <Text style={{ color: token('muted-foreground'), fontSize: 11, lineHeight: 14, fontWeight: '500' }}>{variantLabel(effectiveDisplayVariant(entry(), showProvider()))}</Text>
-            <Icon name="arrow-right-s" size={11} color={token('muted-foreground')} opacity={0.75} />
-          </Button>
-        </If>
-        <Button testID={`model-favorite-${entry().providerID}-${entry().modelID}`} {...fb} class="items-center justify-center" style={desktopFavoriteButtonStyle} hoverStyle={{ backgroundColor: desktopGlassInsetFill() }} accessibilityLabel={t(isFav() ? 'chat.modelControls.removeFromFavorites' : 'chat.modelControls.addToFavorites')} disabled={pending() || loading() || !preferencesReady()} onPress={() => { void toggleFavorite(entry()); }}>
-          <Icon name={isFav() ? 'star-fill' : 'star'} size={13} color={isFav() ? '#E5A04D' : token('muted-foreground')} opacity={isFav() ? undefined : 0.55} />
         </Button>
       </View>;
     }
@@ -946,20 +554,20 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
       <View class={`${inset} ${desktop ? '' : 'gap-2'}${usesGrabber && !variantTarget() ? ' pt-3' : ''}`} style={desktop ? { paddingHorizontal: 10, paddingTop: 10, paddingBottom: 8 } : undefined}>
         <If when={!variantTarget() && !blockingEmpty()}>
           {desktop
-            ? <DesktopGlassSearch testID={draft ? 'new-session-selection-search' : 'model-search'} autoFocus={isActive()} value={search()} readonly={!!draft && !current()} onChange={event => { if (current()) updateSearch(event.value); }} onSubmit={() => desktopSelectHighlighted?.()} placeholder={searchPlaceholder()} accessibilityLabel={searchPlaceholder()} onClear={() => { if (current()) updateSearch(''); }} />
+            ? <DesktopGlassSearch inputRef={node => { searchInput = node; }} testID={draft ? 'new-session-selection-search' : 'model-search'} autoFocus={isActive()} value={search()} readonly={!!draft && !current()} onChange={event => { if (current()) updateSearch(event.value); }} onSubmit={() => desktopSelectHighlighted?.()} placeholder={searchPlaceholder()} accessibilityLabel={searchPlaceholder()} onClear={() => { if (current()) updateSearch(''); }} />
             : <NativeSheetSearch compact testID={draft ? 'new-session-selection-search' : 'model-search'} value={search()} readonly={!!draft && !current()} onChange={event => { if (current()) updateSearch(event.value); }} placeholder={searchPlaceholder()} accessibilityLabel={searchPlaceholder()} registration={draft ? <NativeNewSessionInputAX field="selection" label={searchPlaceholder()} /> : undefined} clearTestID="model-search-clear" onClear={() => { if (current()) updateSearch(''); }} />}
         </If>
         <If when={partial()}><Text class={desktop ? 'px-1 pt-1.5 text-xs' : 'text-sm'} style={{ color: token('muted-foreground') }}>{t('chat.modelControls.partialCatalog')}</Text></If>
       </View>
     </If>
     <View class={`${'flex-1'} flex-row ${desktop ? '' : 'gap-1'} ${inset}`}>
-      <If when={showingModels() && groups().length > 0 && !searchEmpty()}>
-        <Scroll class={desktop ? 'w-10 shrink-0' : 'w-11 shrink-0'} contentClass={desktop ? 'items-center gap-1' : 'gap-1'} contentStyle={desktop ? { paddingVertical: 6, paddingHorizontal: 5, paddingBottom: bottomPad() } : { paddingBottom: bottomPad() }} scrollbar={false} accessibilityLabel={t('chat.modelControls.provider')} style={desktop ? { opacity: hasQuery() ? 0.4 : 1, borderRightWidth: 0.5, borderRightColor: desktopGlassDividerColor() } : { opacity: hasQuery() ? 0.4 : 1 }}>
-          {railButton(null, t('chat.modelControls.modeValue.all'))}
+      <If when={showingModels() && groups().length > 0 && (desktop || !searchEmpty())}>
+        <Scroll class={desktop ? 'w-10 shrink-0' : 'w-11 shrink-0'} contentClass={desktop ? 'items-center gap-1' : 'gap-1'} contentStyle={desktop ? { paddingVertical: 6, paddingHorizontal: 5, paddingBottom: bottomPad() } : { paddingBottom: bottomPad() }} scrollbar={false} accessibilityLabel={t('chat.modelControls.provider')} style={desktop ? { borderRightWidth: 0.5, borderRightColor: desktopGlassDividerColor() } : { opacity: hasQuery() ? 0.4 : 1 }}>
+          {!desktop && railButton(null, t('chat.modelControls.modeValue.all'))}
           <Each of={groups()}>{g => railButton(g().providerID, text(g().provider.name) || g().providerID, () => text(g().provider.logo))}</Each>
         </Scroll>
       </If>
-      <Scroll testID="model-results" ref={n => { modelScroll = n; }} class="flex-1" contentClass={blockingEmpty() || searchEmpty() || initialLoading() ? 'grow justify-center' : desktop ? 'p-1 gap-0.5' : 'gap-2'} contentStyle={{ paddingBottom: bottomPad() }} keyboardShouldPersistTaps="handled" onScroll={onModelScroll} onScrollDragStart={() => { railPin = undefined; }}>
+      <Scroll testID="model-results" ref={n => { modelScroll = n; }} class="flex-1" contentClass={blockingEmpty() || searchEmpty() || initialLoading() ? 'grow justify-center' : desktop ? 'p-1 gap-0.5' : 'gap-2'} contentStyle={{ paddingBottom: bottomPad() }} keyboardShouldPersistTaps="handled" onScroll={desktop ? undefined : onModelScroll} onScrollDragStart={() => { railPin = undefined; }}>
         <If when={variantTarget()}><NativeModelVariants entry={variantTarget()!} selected={sameModel(variantTarget()!, selectedModel()) ? resolveVariant(variantTarget()!) : variantTarget()!.variant} disabled={busyOrLocked()} id="model-variant-option" full onSelect={v => selectModel(variantTarget()!, v)} /></If>
         <Each of={emptySpec() ? [emptySpec()!] : []} key={spec => spec.kind}>
           {spec => <NativeModelPickerEmpty {...spec()} />}
@@ -985,7 +593,7 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
         </If>
         <If when={showingModels() && rows().length > 0}><View class={desktop ? '' : 'bg-card rounded-2xl overflow-hidden pb-1.5'}>
           {/* Keep List mounted across search edits to avoid tearing down all native rows on every keystroke. */}
-          <List viewport="parent" ref={n => { if (n) modelList = n; }} each={rows()} keyExtractor={r => r.key} estimatedItemSize={desktop ? 48 : rowLayout.estimatedHeight} viewabilityConfig={desktop ? modelListViewabilityConfig : undefined} onViewableItemsChange={({ viewableItems }) => { handleModelViewableChange(viewableItems); }}>{(row, index) => <View testID={sectionID(row())}><If when={row().entry} else={<View class={desktop ? 'px-2.5 pt-2 pb-1' : index() > 0 ? 'px-3 pt-4 pb-1' : 'px-3 pt-2.5 pb-1'}><Text class={desktop ? 'text-[11px] font-medium text-muted-foreground' : 'font-semibold text-muted-foreground'} style={desktop ? undefined : { fontSize: 12, lineHeight: 16 }}>{row().title}</Text></View>}>{() => renderModel(row)}</If></View>}</List>
+          <List viewport="parent" ref={n => { if (n) modelList = n; }} each={rows()} keyExtractor={r => r.key} estimatedItemSize={desktop ? 32 : rowLayout.estimatedHeight} viewabilityConfig={desktop ? modelListViewabilityConfig : undefined} onViewableItemsChange={({ viewableItems }) => { handleModelViewableChange(viewableItems); }}>{(row, index) => <View testID={sectionID(row())}><If when={row().entry} else={<View class={desktop ? 'px-2.5 pt-2 pb-1' : index() > 0 ? 'px-3 pt-4 pb-1' : 'px-3 pt-2.5 pb-1'}><Text class={desktop ? 'text-[11px] font-medium text-muted-foreground' : 'font-semibold text-muted-foreground'} style={desktop ? undefined : { fontSize: 12, lineHeight: 16 }}>{row().title}</Text></View>}>{() => renderModel(row)}</If></View>}</List>
         </View></If>
       </Scroll>
     </View>
@@ -1010,12 +618,6 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
             <DesktopKbd token="↑↓" variant="hint" />
             <Text style={{ color: token('muted-foreground'), fontSize: 11, lineHeight: 14, opacity: 0.78, numberOfLines: 1 }}>{t('chat.modelControls.keyboardHintNavigate').replace(/^↑↓\s*/, '')}</Text>
           </View>
-          <If when={highlightedHasVariants()}>
-            <View class="flex-row items-center gap-1">
-              <DesktopKbd token="←→" variant="hint" />
-              <Text style={{ color: token('muted-foreground'), fontSize: 11, lineHeight: 14, opacity: 0.78, numberOfLines: 1 }}>{t('chat.modelControls.keyboardHintThinking').replace(/^←→\s*/, '')}</Text>
-            </View>
-          </If>
         </View>
         <Button
           testID="model-picker-add-provider"
@@ -1032,25 +634,6 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
           <Icon name="add" size={14} color={token('muted-foreground')} />
         </Button>
       </View>
-    </If>
-    <If when={desktop}>
-      <DesktopModelDetailOverlay
-        active={() => desktop && isActive() && !variantTarget() && !desktopVariantMenu()}
-        row={hoveredModelRow}
-        anchorFor={key => modelRowRefs.get(key) ?? null}
-        scrollVersion={detailScrollVersion}
-      />
-      <DesktopModelVariantOverlay
-        active={() => desktop && isActive() && !variantTarget()}
-        target={desktopVariantMenu}
-        anchorFor={key => variantButtonRefs.get(key) ?? modelRowRefs.get(key) ?? null}
-        disabled={busyOrLocked}
-        onSelect={(entry, variant) => {
-          desktopVariantMenu.set(null);
-          selectModel(entry, variant);
-        }}
-        onClose={() => desktopVariantMenu.set(null)}
-      />
     </If>
   </View>;
   return props.embedded

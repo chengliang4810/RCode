@@ -21,7 +21,7 @@ beforeAll(() => {
       if (input.method !== 'GET' && (input.expectedHost?.hostID !== 'fixture-host' || input.expectedHost?.lease !== 'fixture-lease')) throw new Error('Missing synthetic write authority');
       const pathname = input.path.split('?')[0];
       if (pathname === '/api/config/catalog/providers') return { status: 200, body: { schemaVersion: 1, providers: [
-        { id: 'fixture', name: 'Fixture provider', models: { current: { id: 'current', name: 'Current native model', variants: { low: {}, high: {} }, capabilities: { reasoning: true, toolcall: true, input: { image: true, pdf: true } }, limit: { context: 400000 } }, hidden: { id: 'hidden', name: 'Hidden model' } } },
+        { id: 'fixture', name: 'Fixture provider', logo: 'deepseek', models: { current: { id: 'current', name: 'Current native model', variants: { low: {}, high: {} }, capabilities: { reasoning: true, toolcall: true, input: { image: true, pdf: true } }, limit: { context: 400000 } }, hidden: { id: 'hidden', name: 'Hidden model' } } },
         { id: 'other', name: 'Other provider', models: { second: { id: 'second', name: 'Second native model', variants: { low: {}, high: {} } } } },
         { id: 'openai', name: 'OpenAI', models: { overflow: { id: 'overflow', name: 'Overflow model', variants: { high: {}, one: {}, low: {}, medium: {}, xhigh: {}, two: {}, three: {}, four: {}, ultra: {} } } } }
       ] } };
@@ -99,6 +99,104 @@ test('native sheet navigates provider sections, disables the rail during flat se
     'expect(app.accessibility("id:model-rail-all").selected).toBe(true);',
   ]);
 }, 75_000);
+test('desktop provider selection filters compact rows without shortcuts', () => {
+  const script = path.join(temporary, 'desktop-provider.test.ts');
+  writeFileSync(script, `import { expect, open, test } from 'nsh/test';
+test('desktop provider selection', async () => {
+  const app = await open(${JSON.stringify(path.join(directory, 'chat-models-fixture.tsx'))}, { platform: 'windows' });
+  try {
+    await app.press('id:open-model');
+    await app.waitFor('id:model-fixture-current');
+    expect(app.accessibility('id:model-provider-fixture').selected).toBe(true);
+    expect(app.shows('id:model-rail-all')).toBe(false);
+    expect(app.shows('id:model-provider-fixture >> id:provider-logo-deepseek')).toBe(true);
+    expect(app.shows('id:model-favorite-fixture-current')).toBe(false);
+    expect(app.shows('id:model-other-second')).toBe(false);
+    expect(app.texts()).toContain('400K');
+    await app.hover('id:model-fixture-current');
+    await app.wait(550);
+    expect(app.shows('id:model-detail-tooltip')).toBe(false);
+    expect(app.shows('id:model-vision-fixture-current')).toBe(true);
+    expect(app.shows('id:model-variant-fixture-current')).toBe(false);
+    expect(app.layout('id:model-fixture-current')!.height).toBeLessThan(34);
+    await app.press('id:model-provider-other');
+    await app.waitFor('id:model-other-second');
+    expect(app.shows('id:model-fixture-current')).toBe(false);
+    expect(app.accessibility('id:model-provider-other').selected).toBe(true);
+  } finally { app.dispose(); }
+});`);
+  const result = spawnSync(process.env.NSH_BIN || 'nsh', ['test', script, '--web-host', fixture], { cwd: directory, encoding: 'utf8', timeout: 60_000 });
+  expect(result.error, result.stdout + result.stderr).toBeUndefined();
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+}, 75_000);
+test('desktop thinking picker uses real options and changes effort independently', () => {
+  const script = path.join(temporary, 'desktop-thinking.test.ts');
+  writeFileSync(script, `import { expect, open, test } from 'nsh/test';
+test('desktop thinking picker', async () => {
+  const app = await open(${JSON.stringify(path.join(directory, 'controlled-model-picker-fixture.tsx'))}, { platform: 'windows', clock: {} });
+  try {
+    await app.setViewport(320, 720);
+    await app.waitFor('id:regular-variant >> text:Low');
+    const effort = app.layout('id:narrow-variant')!;
+    const model = app.layout('id:narrow')!;
+    expect(model.x + model.width).toBeLessThanOrEqual(effort.x + 1);
+    expect(effort.x + effort.width).toBeLessThanOrEqual(217);
+    expect(app.shows('id:summary-variant')).toBe(false);
+    await app.press('id:regular-variant');
+    await app.waitFor('id:regular-variant-slider');
+    expect(app.layout('id:regular-variant-slider')!.width).toBeGreaterThan(170);
+    await app.waitFor('id:regular-variant-thumb');
+    app.clock.pause();
+    const left = app.layout('id:regular-variant-thumb')!.x;
+    const offset = () => app.layout('id:regular-variant-thumb')!.x - left;
+    await app.drag('id:regular-variant-thumb', { x: 70, y: 0 });
+    const released = offset();
+    expect(released).toBeGreaterThan(30);
+    await app.clock.runFor(80);
+    expect(offset()).toBeGreaterThan(0);
+    expect(offset()).toBeLessThan(released);
+    await app.clock.runFor(180);
+    expect(Math.abs(offset())).toBeLessThan(1);
+    expect(app.shows('text:Selection first/none')).toBe(true);
+    await app.drag('id:regular-variant-thumb', { x: 115, y: 0 });
+    await app.waitFor('text:Selection first/high');
+    await app.clock.runFor(260);
+    expect(offset()).toBeGreaterThan(150);
+    await app.keyboard.press('home');
+    await app.clock.runFor(80);
+    expect(offset()).toBeGreaterThan(0);
+    expect(offset()).toBeLessThan(150);
+    await app.clock.runFor(160);
+    app.clock.resume();
+    await app.waitFor('text:Selection first/low');
+    await app.keyboard.press('right');
+    await app.waitFor('text:Selection first/high');
+    await app.keyboard.press('left');
+    await app.waitFor('text:Selection first/low');
+    await app.keyboard.press('end');
+    await app.waitFor('text:Selection first/high');
+    await app.keyboard.press('escape');
+    await app.press('id:regular');
+    await app.waitFor('id:model-local-second');
+    await app.press('id:model-local-second');
+    await app.waitFor('text:Selection second/low');
+    await app.press('id:regular');
+    await app.waitFor('id:model-local-single');
+    await app.press('id:model-local-single');
+    await app.waitFor('text:Selection single/medium');
+    expect(app.shows('id:regular-variant')).toBe(true);
+    expect(app.accessibility('id:regular-variant').role).not.toBe('button');
+    await app.press('id:regular');
+    await app.waitFor('id:model-local-plain');
+    await app.press('id:model-local-plain');
+    await app.waitFor('text:Selection plain/none');
+    expect(app.shows('id:regular-variant')).toBe(false);
+  } finally { app.dispose(); }
+});`);
+  const result = spawnSync(process.env.NSH_BIN || 'nsh', ['test', script, '--web-host', fixture], { cwd: directory, encoding: 'utf8', timeout: 60_000 });
+  expect(result.error, result.stdout + result.stderr).toBeUndefined();
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+}, 75_000);
 test('Android model rows use smaller text and less vertical space than iOS', () => {
   const script = path.join(temporary, 'model-row-layout.test.ts');
   writeFileSync(script, `import { expect, open, test } from 'nsh/test';
@@ -167,6 +265,9 @@ test('Chinese context has no number-unit whitespace and uses the mobile metadata
     'await app.press("id:fixture-chinese");',
     'await app.press("id:open-model");',
     'await app.waitFor("text:40万 ctx");',
+    'await app.waitFor("id:model-variant-fixture-current >> text:低");',
+    'await app.press("id:model-provider-group-fixture >> id:model-variant-fixture-current");',
+    'await app.waitFor("id:model-effort-fixture-current-high >> text:高");',
     'expect(app.texts()).not.toContain("40 万 ctx");',
     'expect(app.spanStyle("id:model-provider-group-fixture >> text:40万 ctx").fontSize).toBe(12);',
   ]);

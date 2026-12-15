@@ -45,7 +45,7 @@ describe('catalog persistence and stable scope', () => {
 
     firstPersistence.persistCatalogProviders(scope, '/repo', [{
       id: 'openai',
-      name: 'OpenAI',
+      name: 'OpenAI', logo: 'openai',
       secretToken: 'never-persisted',
       models: {
         'gpt-5': {
@@ -89,7 +89,7 @@ describe('catalog persistence and stable scope', () => {
     expect(coldPersistence.catalogHydrationRevision()).toBe(beforeRev + 1);
     expect(coldSelection.peekNewSessionProviders('/repo', scope)).toEqual([{
       id: 'openai',
-      name: 'OpenAI',
+      name: 'OpenAI', logo: 'openai',
       models: {
         'gpt-5': {
           id: 'gpt-5',
