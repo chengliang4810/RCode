@@ -37,7 +37,7 @@ export type Connection = { id: string; label: string; url: string; lastUsedAt: n
 export type Project = { id: string; name: string; path: string; paths?: string[]; label?: string; icon?: string; color?: string; iconImage?: { updatedAt: number }; addedAt?: number; lastOpenedAt?: number };
 export type Session = { id: string; title: string; directory: string; updated: number; created?: number; settledAt?: number; archivedAt?: number; parentID?: string; projectID?: string; model?: { providerID: string; id: string; variant?: string }; metadata?: Row };
 export type ChatTarget = { id: string; title: string; directory: string } & ({ kind: 'session' } | { kind: 'assistant' });
-export type Message = { id: string; role: string; text: string; reasoning: string; tools: Row[]; cards: Row[]; files: Row[]; error: string; ordinal?: number; content?: Row[]; projectionInfo?: Row; modelID?: string; providerID?: string; modelName?: string; variant?: string; agent?: string; finish?: string; time?: { created?: number; streamed?: number; completed?: number }; tokens?: { output?: number; reasoning?: number }; contextRaw?: Row; contextOrigin?: 'projection' | 'stream'; contextLive?: boolean; contextContent?: readonly Row[] };
+export type Message = { id: string; role: string; text: string; reasoning: string; tools: Row[]; cards: Row[]; files: Row[]; error: string; ordinal?: number; content?: Row[]; projectionInfo?: Row; modelID?: string; providerID?: string; modelName?: string; variant?: string; agent?: string; finish?: string; time?: { created?: number; streamed?: number; completed?: number; requestMs?: number; firstTokenMs?: number }; tokens?: import('./shared/lib/session/projection').MessageTokens; contextRaw?: Row; contextOrigin?: 'projection' | 'stream'; contextLive?: boolean; contextContent?: readonly Row[] };
 export type MessagePage = { messages: Message[]; cursor: string | null; complete: boolean; generation?: number; revision?: number };
 export type FormAnswer = Record<string, string | number | boolean | string[]>;
 /** Missing kind is the persisted v1 session form. Never infer contact from URI. */
@@ -216,7 +216,8 @@ export function messageFrom(raw: Row): Message | null {
       modelName: firstText(identity.name, raw.modelName), variant: firstText(identity.variant, raw.variant, type === 'user' ? meta.variant : ''),
       agent: firstText(raw.agent, type === 'user' ? meta.agent : ''), finish: firstText(raw.finish, raw.rawFinish),
     }),
-    time: pickFinite(record(raw.time), ['created', 'streamed', 'completed']), tokens: pickFinite(record(raw.tokens), ['output', 'reasoning']),
+    time: pickFinite(record(raw.time), ['created', 'streamed', 'completed', 'requestMs', 'firstTokenMs']),
+    tokens: { ...pickFinite(record(raw.tokens), ['input', 'output', 'reasoning']), ...(record(raw.tokens).cache ? { cache: pickFinite(record(record(raw.tokens).cache), ['read', 'write']) } : {}) },
     ...(typeof raw.ordinal === 'number' ? { ordinal: raw.ordinal } : {}),
     error: text(record(raw.error).message) || (raw.status === 'error' ? texts.join('\n') : ''),
   };

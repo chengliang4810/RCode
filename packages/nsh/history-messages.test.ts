@@ -68,3 +68,13 @@ it('reconcileStreamOverlay backfills authoritative tool name, earlier parts, and
   })]);
   expect(reconcileStreamOverlay(incoming, merged)).toBe(merged);
 });
+
+it('reconciles saved measurements without losing partial live usage', () => {
+  const stored = messageFrom({ id: 'step', type: 'assistant', time: { requestMs: 1600, firstTokenMs: 120 },
+    tokens: { input: 80, cache: { read: 100, write: 20 } } })!;
+  const live = messageFrom({ id: 'step', type: 'assistant', tokens: { output: 30, cache: { read: 120 } } })!;
+  const merged = reconcileStreamOverlay(stored, live);
+  expect(merged.time).toMatchObject({ requestMs: 1600, firstTokenMs: 120 });
+  expect(merged.tokens).toEqual({ input: 80, output: 30, cache: { read: 120, write: 20 } });
+  expect(reconcileStreamOverlay(stored, merged)).toBe(merged);
+});

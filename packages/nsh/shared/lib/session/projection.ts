@@ -48,6 +48,8 @@ export type Message = {
   time: {
     created: number;
     streamed?: number;
+    requestMs?: number;
+    firstTokenMs?: number;
     completed?: number;
     start?: number;
     end?: number;

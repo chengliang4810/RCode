@@ -123,6 +123,8 @@ function messageTime(value: unknown): Message["time"] {
   return shake({
     created: typeof value.created === "number" ? value.created : 0,
     streamed: numberOrUndefined(value.streamed),
+    requestMs: numberOrUndefined(value.requestMs),
+    firstTokenMs: numberOrUndefined(value.firstTokenMs),
     completed: numberOrUndefined(value.completed),
     start: numberOrUndefined(value.start),
     end: numberOrUndefined(value.end),

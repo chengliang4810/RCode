@@ -54,7 +54,13 @@ export function reconcileStreamOverlay(incoming: Message, live: Message): Messag
   const pick = <K extends 'modelID' | 'providerID' | 'modelName' | 'variant' | 'agent'>(k: K) => (live[k] || incoming[k] ? { [k]: live[k] || incoming[k] } : {});
   const merged: Message = {
     ...incoming, ...live, ...pick('modelID'), ...pick('providerID'), ...pick('modelName'), ...pick('variant'), ...pick('agent'),
-    ...(incoming.time || live.time ? { time: { ...incoming.time, ...live.time } } : {}), ...(live.tokens || incoming.tokens ? { tokens: live.tokens ?? incoming.tokens } : {}),
+    ...(incoming.time || live.time ? { time: { ...incoming.time, ...live.time } } : {}),
+    ...(live.tokens || incoming.tokens ? {
+      tokens: {
+        ...incoming.tokens, ...live.tokens,
+        ...(incoming.tokens?.cache || live.tokens?.cache ? { cache: { ...incoming.tokens?.cache, ...live.tokens?.cache } } : {}),
+      },
+    } : {}),
     ...(incoming.projectionInfo || live.projectionInfo ? { projectionInfo: { ...incoming.projectionInfo, ...live.projectionInfo } } : {}),
     contextRaw: live.contextOrigin === 'stream' && incoming.contextRaw ? incoming.contextRaw : (live.contextRaw ?? incoming.contextRaw),
     ...projectContentFields(content), cards: live.cards.length ? live.cards : incoming.cards, files: live.files.length ? live.files : incoming.files,
