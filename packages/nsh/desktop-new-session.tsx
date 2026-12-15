@@ -118,6 +118,8 @@ import {
 } from './desktop-draft-target';
 import {
   cacheDesktopCatalog,
+  clearDesktopCatalogCache,
+  providersHaveNoModels,
   cachedCatalogFor,
   cachedCatalogProvidersFor,
   nextThinkingVariant,
@@ -1440,7 +1442,12 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     return t('chat.greeting.evening');
   });
 
+  const manageModels = computed(() => {
+    const catalog = activeSelectionCatalog();
+    return !!catalog?.providersReady() && !catalog.partial() && providersHaveNoModels(catalog.providers());
+  });
   const thinkingOptions = computed(() => {
+    if (manageModels()) return [];
     const m = draft.selection().model;
     return catalog.models().find(row => row.providerID === m?.providerID && row.id === m?.id)?.variants ?? [];
   });
@@ -1591,7 +1598,26 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     });
   });
 
+  let visitedProviders = false;
+  effect(() => {
+    if (desktopState.settingsOpen()) {
+      if (desktopState.settingsRoute().page === 'providers') visitedProviders = true;
+      return;
+    }
+    if (!visitedProviders) return;
+    visitedProviders = false;
+    untracked(() => {
+      const scope = hostScope();
+      if (scope) clearDesktopCatalogCache(scope);
+      void activeSelectionCatalog()?.load('model');
+    });
+  });
+
   function openPicker() {
+    if (manageModels()) {
+      desktopOpenSettings({ page: 'providers' });
+      return;
+    }
     restoreDraftFocusAfterPicker = false;
     setPickers('open', 'model');
   }
@@ -4180,7 +4206,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                   <View
                     testID="desktop-new-session-model-button"
                     role="button"
-                    accessibilityLabel={t('chat.modelControls.selectModel')}
+                    accessibilityLabel={t(manageModels() ? 'chat.modelControls.manageModels' : 'chat.modelControls.selectModel')}
                     disabled={draft.submitting()}
                     style={{
                       height: 28,
@@ -4198,7 +4224,8 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                     hoverStyle={{ backgroundColor: p().hover }}
                     activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
                   >
-                    <If when={!!draft.selection().model}>
+                    <If when={manageModels()}><Icon name="settings-3" size={16} color={p().foreground} /></If>
+                    <If when={!manageModels() && !!draft.selection().model}>
                       <NativeModelLogo
                         modelID={draft.selection().model?.id}
                         providerID={draft.selection().model?.providerID}
@@ -4210,7 +4237,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                         style={{
                           fontSize: 14,
                           fontWeight: '500',
-                          color: draft.selection().model ? p().foreground : p().mutedForeground,
+                          color: manageModels() || draft.selection().model ? p().foreground : p().mutedForeground,
                           maxWidth: miniChat ? 130 : 220,
                           flexShrink: 1,
                           minWidth: 0,
@@ -4218,7 +4245,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                           textOverflow: 'ellipsis',
                         }}
                       >
-                        {selectedModelLabel()}
+                        {manageModels() ? t('chat.modelControls.manageModels') : selectedModelLabel()}
                       </Text>
                     </View>
                   </View>

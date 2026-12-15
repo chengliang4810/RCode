@@ -2545,6 +2545,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.effort.xhigh': '非常に高い',
   'chat.effort.max': '最大',
   'chat.effort.ultra': '超高',
+  'chat.modelControls.manageProviders': 'プロバイダーを管理',
+  'chat.modelControls.manageModels': 'モデルを管理',
   'chat.effort.theme': '思考強度のテーマ',
   'chat.effort.accent': 'テーマに合わせる',
   'chat.effort.purple': '紫',

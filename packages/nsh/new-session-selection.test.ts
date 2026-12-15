@@ -11,6 +11,19 @@ describe('new-session local picker catalog', () => {
     await catalog.load('model'); expect(catalog.resolved()).toBe(true); expect(send.mock.calls.map(([path]) => path)).toEqual(['/api/config/catalog/providers?directory=%2Fwork%20tree', '/api/config/settings']);
     expect(send.mock.calls.every(call => call.length === 1)).toBe(true);
   });
+  it('refreshes a changed or cleared provider logo even when all models stay identical', async () => {
+    const { createNewSessionCatalog } = await import('./new-session-selection');
+    let logo = 'deepseek';
+    const send = async (path: string) => path.includes('/providers?')
+      ? { schemaVersion: 1, providers: [{ id: 'p', name: 'Provider', logo, models: { a: { id: 'a' } } }] }
+      : {};
+    const catalog = createNewSessionCatalog('/repo', () => true, send, 'host:logo');
+    for (logo of ['deepseek', 'google', '']) {
+      await catalog.load('model');
+      expect(catalog.providers()[0]?.logo).toBe(logo);
+    }
+    catalog.dispose();
+  });
   it('a complete catalog read elsewhere seeds the picker cache; partial, invalid or unscoped bodies do not', async () => {
     const { peekNewSessionProviders, rememberNewSessionProviders } = await import('./new-session-selection');
     const providers = [{ id: 'p', models: { m: { id: 'm', name: 'CC Model' } } }];

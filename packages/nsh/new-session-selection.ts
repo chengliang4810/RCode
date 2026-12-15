@@ -72,7 +72,7 @@ function sameProviderCatalog(a: readonly Row[], b: readonly Row[]): boolean {
   for (let i = 0; i < a.length; i++) {
     const pA = a[i]!, pB = b[i]!;
     if (pA === pB) continue;
-    if (pA.id !== pB.id || pA.name !== pB.name) return false;
+    if (pA.id !== pB.id || pA.name !== pB.name || pA.logo !== pB.logo) return false;
     const mA = pA.models as Record<string, unknown> | undefined, mB = pB.models as Record<string, unknown> | undefined;
     if (mA === mB) continue;
     if (!mA || !mB || typeof mA !== 'object' || typeof mB !== 'object') return false;

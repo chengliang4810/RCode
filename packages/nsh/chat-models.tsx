@@ -472,7 +472,7 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
       };
     }
     if (blockingError()) return { kind: 'unavailable' as const, alert: true, testID: 'model-picker-error', message: t('chat.modelControls.loadFailed'), actionLabel: t('common.actionRetry'), actionIcon: 'refresh' as const, actionTestID: 'model-picker-retry', actionDisabled: loading() || pending(), onAction: () => { void retry(); } };
-    if (blockingCatalogEmpty()) { const add = (!!props.onOpenProviders || desktop); return { kind: 'empty' as const, testID: 'model-picker-empty', message: t('chat.modelControls.emptyCatalog'), actionLabel: t(add ? 'chat.modelControls.addNewProvider' : 'common.actionRetry'), actionIcon: (add ? 'add' : 'refresh') as 'add' | 'refresh', actionTestID: add ? 'model-picker-open-providers' : 'model-picker-retry', actionDisabled: loading() || pending(), onAction: () => { if (add) { if (props.onOpenProviders) props.onOpenProviders(); else { props.onDone(); openProviders(); } } else void retry(); } }; }
+    if (blockingCatalogEmpty()) { const add = (!!props.onOpenProviders || desktop); return { kind: 'empty' as const, testID: 'model-picker-empty', message: t('chat.modelControls.emptyCatalog'), actionLabel: t(desktop ? 'chat.modelControls.manageModels' : add ? 'chat.modelControls.addNewProvider' : 'common.actionRetry'), actionIcon: (add ? 'add' : 'refresh') as 'add' | 'refresh', actionTestID: add ? 'model-picker-open-providers' : 'model-picker-retry', actionDisabled: loading() || pending(), onAction: () => { if (add) { if (props.onOpenProviders) props.onOpenProviders(); else { props.onDone(); openProviders(); } } else void retry(); } }; }
     return searchEmpty() ? { kind: 'search' as const, testID: 'model-picker-search-empty', message: t('chat.modelControls.noProvidersOrModelsFound'), actionLabel: t('chat.modelControls.clearSearch'), actionIcon: 'close' as const, actionTestID: 'model-picker-clear-search', onAction: () => { if (current()) updateSearch(''); } } : null;
   };
   const sectionID = (r: PickerRow) => r.section === 'favorite' ? 'model-favorites' : r.section === 'recent' ? 'model-recents' : r.section === 'provider' ? `model-provider-group-${r.providerID}` : undefined;
@@ -597,7 +597,7 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
         </View></If>
       </Scroll>
     </View>
-    <If when={desktop && !variantTarget()}>
+    <If when={desktop && !variantTarget() && !blockingCatalogEmpty()}>
       <View
         testID="model-picker-footer"
         style={{
@@ -621,17 +621,18 @@ export function ChatModels(props: ModelPickerSource & { onDone: () => void; onOp
         </View>
         <Button
           testID="model-picker-add-provider"
-          class="items-center justify-center"
-          style={{ width: 22, height: 22, borderRadius: 6, borderWidth: 0, flexShrink: 0 }}
-          hoverStyle={{ backgroundColor: desktopGlassHoverFill() }}
-          accessibilityLabel={t('chat.modelControls.addNewProvider')}
+          class="flex-row items-center justify-center"
+          style={{ height: 22, paddingHorizontal: 7, gap: 4, borderRadius: 6, borderWidth: 0, flexShrink: 0, backgroundColor: desktopGlassInsetFill() }}
+          hoverStyle={{ backgroundColor: desktopGlassActiveFill() }}
+          accessibilityLabel={t('chat.modelControls.manageProviders')}
           onPress={() => {
             props.onDone();
             if (props.onOpenProviders) props.onOpenProviders();
             else openProviders();
           }}
         >
-          <Icon name="add" size={14} color={token('muted-foreground')} />
+          <Icon name="settings-3" size={14} color={token('foreground')} />
+          <Text style={{ fontSize: 12, fontWeight: '500', color: token('foreground'), numberOfLines: 1 }}>{t('chat.modelControls.manageProviders')}</Text>
         </Button>
       </View>
     </If>

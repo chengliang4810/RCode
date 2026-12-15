@@ -63,6 +63,20 @@ function extractVariants(raw: unknown): string[] {
 }
 
 /** Extract provider rows from `{ providers }`, `{ data: { providers } }`, `{ data: [...] }`, or `[...]`. */
+export function providersHaveNoModels(providers: unknown[]): boolean {
+  return providers.every(provider => {
+    const { id, models } = record(provider);
+    return !!text(id).trim() && !!models && typeof models === 'object' && Object.keys(models).length === 0;
+  });
+}
+
+export function isEmptyDesktopCatalog(raw: unknown): boolean {
+  const body = record(raw);
+  return body.schemaVersion === 1 && body.ok !== false && body.failed !== true &&
+    body.partial !== true && body.complete !== false && Array.isArray(body.providers) &&
+    providersHaveNoModels(body.providers);
+}
+
 export function extractProviderRows(raw: unknown): Row[] {
   if (Array.isArray(raw)) return list(raw);
   const body = record(raw);

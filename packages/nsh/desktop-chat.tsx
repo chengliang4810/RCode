@@ -110,6 +110,8 @@ import { modelRefs, pickerPreferences, preferenceUpdate, wireModelOf, type Model
 import { NativeChatQueue } from './chat-queue';
 import {
   cacheDesktopCatalog,
+  clearDesktopCatalogCache,
+  isEmptyDesktopCatalog,
   cachedCatalogFor,
   cachedCatalogProvidersFor,
   nextThinkingVariant,
@@ -521,7 +523,6 @@ function DesktopContactCard(props: {
           if (!valid()) return;
           if (!bot) throw new Error(t('common.unavailable'));
           desktopState.creatingBot.set(false);
-          desktopState.editingBot.set(null);
           desktopState.selectedAssistantId.set(text(bot.id));
           desktopOpenMainTab('assistant');
         } else if (card.cardType === 'schedule') {
@@ -2236,6 +2237,7 @@ export function DesktopChat(props: DesktopChatProps) {
     }
   });
 
+  const manageModels = signal(false);
   let forceSessionMetaRead = false;
   const sessionMetaQuery = createQuery<DesktopSessionMetaSnapshot>({
     active: () => mounted() && viewActive(),
@@ -2282,9 +2284,12 @@ export function DesktopChat(props: DesktopChatProps) {
 
       let models = cachedCatalog && cachedCatalog.length > 0 ? cachedCatalog : untracked(meta.catalogModels);
       let parsedCatalog: DesktopCatalogModel[] | undefined;
+      if (cachedCatalog?.length && queryCurrent()) manageModels.set(false);
       if (catalogRes.status === 'fulfilled' && catalogRes.value !== null) {
         const nextCatalog = cacheDesktopCatalog(scopeKey, dir, catalogRes.value);
-        if (nextCatalog.length > 0) {
+        const empty = isEmptyDesktopCatalog(catalogRes.value);
+        if (queryCurrent() && (empty || nextCatalog.length > 0)) manageModels.set(empty);
+        if (empty || nextCatalog.length > 0) {
           models = nextCatalog;
           parsedCatalog = nextCatalog;
         }
@@ -2356,7 +2361,7 @@ export function DesktopChat(props: DesktopChatProps) {
         setMeta({
           sessionRow: snap.session,
           modelInfo: snap.modelInfo,
-          ...(snap.catalogModels && snap.catalogModels.length > 0 ? { catalogModels: snap.catalogModels } : {}),
+          ...(snap.catalogModels ? { catalogModels: snap.catalogModels } : {}),
         });
       }
       if (active && snap.contextUsage) emitContextUsage(snap.contextUsage);
@@ -2427,6 +2432,7 @@ export function DesktopChat(props: DesktopChatProps) {
   }
 
   const thinkingOptions = computed(() => {
+    if (manageModels()) return [];
     const info = meta.modelInfo();
     return meta.catalogModels().find(row => row.providerID === info.providerId && row.id === info.modelId)?.variants ?? [];
   });
@@ -2658,7 +2664,26 @@ export function DesktopChat(props: DesktopChatProps) {
     });
   });
 
+  let visitedProviders = false;
+  effect(() => {
+    if (desktopState.settingsOpen()) {
+      if (desktopState.settingsRoute().page === 'providers') visitedProviders = true;
+      return;
+    }
+    if (!visitedProviders || !session || assistantSurface() || !viewActive()) return;
+    visitedProviders = false;
+    untracked(() => {
+      const scope = hostScope();
+      if (scope) clearDesktopCatalogCache(scope);
+      void refreshSessionMeta();
+    });
+  });
+
   function openPicker() {
+    if (manageModels()) {
+      desktopOpenSettings({ page: 'providers' });
+      return;
+    }
     restoreComposerFocusAfterPicker = false;
     setUi('pickerOpen', 'model');
     if (
@@ -5282,7 +5307,7 @@ export function DesktopChat(props: DesktopChatProps) {
                             <View
                               testID="desktop-composer-model-button"
                               role="button"
-                              accessibilityLabel={t('chat.modelControls.selectModel')}
+                              accessibilityLabel={t(manageModels() ? 'chat.modelControls.manageModels' : 'chat.modelControls.selectModel')}
                               style={{
                                 height: 28,
                                 paddingHorizontal: 10,
@@ -5299,7 +5324,8 @@ export function DesktopChat(props: DesktopChatProps) {
                               hoverStyle={{ backgroundColor: p().hover }}
                               activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
                             >
-                              <If when={!!meta.modelInfo().modelId}>
+                              <If when={manageModels()}><Icon name="settings-3" size={16} color={p().foreground} /></If>
+                              <If when={!manageModels() && !!meta.modelInfo().modelId}>
                                 <NativeModelLogo
                                   modelID={meta.modelInfo().modelId}
                                   providerID={meta.modelInfo().providerId}
@@ -5319,7 +5345,7 @@ export function DesktopChat(props: DesktopChatProps) {
                                     textOverflow: 'ellipsis',
                                   }}
                                 >
-                                  {displayModelLabel() || t('chat.modelControls.model')}
+                                  {manageModels() ? t('chat.modelControls.manageModels') : displayModelLabel() || t('chat.modelControls.model')}
                                 </Text>
                               </View>
                             </View>

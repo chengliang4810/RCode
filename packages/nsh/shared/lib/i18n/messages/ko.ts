@@ -2546,6 +2546,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.effort.xhigh': '매우 높음',
   'chat.effort.max': '최대',
   'chat.effort.ultra': '초고강도',
+  'chat.modelControls.manageProviders': '공급자 관리',
+  'chat.modelControls.manageModels': '모델 관리',
   'chat.effort.theme': '사고 강도 테마',
   'chat.effort.accent': '테마 따르기',
   'chat.effort.purple': '보라색',

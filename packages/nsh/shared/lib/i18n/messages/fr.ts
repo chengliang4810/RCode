@@ -2246,6 +2246,8 @@ export const dict = {
   'chat.effort.xhigh': 'Très élevé',
   'chat.effort.max': 'Maximal',
   'chat.effort.ultra': 'Extrême',
+  'chat.modelControls.manageProviders': 'Gérer les fournisseurs',
+  'chat.modelControls.manageModels': 'Gérer les modèles',
   'chat.effort.theme': 'Thème du raisonnement',
   'chat.effort.accent': 'Suivre le thème',
   'chat.effort.purple': 'Violet',

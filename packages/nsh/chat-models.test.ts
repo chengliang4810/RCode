@@ -14,14 +14,14 @@ beforeAll(() => {
   // NSH's headless host is one self-contained entry, without URL or module-loader APIs.
   writeFileSync(fixture, `export function createHost() {
     let selection = { providerID: 'fixture', id: 'current', variant: 'low' };
-    let recentFailed = false, modelWrites = 0;
+    let recentFailed = false, modelWrites = 0, catalogReads = 0;
     let settings = { unrelated: 'preserve', hiddenModels: [{ providerID: 'fixture', modelID: 'hidden' }], favoriteModels: [], recentModels: [{ providerID: 'other', modelID: 'second', variant: 'high' }] };
     return { call(name, input) {
       if (name !== 'runtime.request') throw new Error('Unexpected bridge call');
       if (input.method !== 'GET' && (input.expectedHost?.hostID !== 'fixture-host' || input.expectedHost?.lease !== 'fixture-lease')) throw new Error('Missing synthetic write authority');
       const pathname = input.path.split('?')[0];
       if (pathname === '/api/config/catalog/providers') return { status: 200, body: { schemaVersion: 1, providers: [
-        { id: 'fixture', name: 'Fixture provider', logo: 'deepseek', models: { current: { id: 'current', name: 'Current native model', variants: { low: {}, high: {} }, capabilities: { reasoning: true, toolcall: true, input: { image: true, pdf: true } }, limit: { context: 400000 } }, hidden: { id: 'hidden', name: 'Hidden model' } } },
+        { id: 'fixture', name: 'Fixture provider', logo: ++catalogReads === 1 ? 'deepseek' : 'google', models: { current: { id: 'current', name: 'Current native model', variants: { low: {}, high: {} }, capabilities: { reasoning: true, toolcall: true, input: { image: true, pdf: true } }, limit: { context: 400000 } }, hidden: { id: 'hidden', name: 'Hidden model' } } },
         { id: 'other', name: 'Other provider', models: { second: { id: 'second', name: 'Second native model', variants: { low: {}, high: {} } } } },
         { id: 'openai', name: 'OpenAI', models: { overflow: { id: 'overflow', name: 'Overflow model', variants: { high: {}, one: {}, low: {}, medium: {}, xhigh: {}, two: {}, three: {}, four: {}, ultra: {} } } } }
       ] } };
@@ -123,6 +123,14 @@ test('desktop provider selection', async () => {
     await app.waitFor('id:model-other-second');
     expect(app.shows('id:model-fixture-current')).toBe(false);
     expect(app.accessibility('id:model-provider-other').selected).toBe(true);
+    expect(app.texts()).toContain('Manage providers');
+    expect(app.layout('id:model-picker-footer')!.height).toBe(34);
+    expect(app.layout('id:model-picker-add-provider')!.height).toBe(22);
+    await app.press('id:model-picker-add-provider');
+    await app.waitFor('id:fixture-providers-opened');
+    await app.press('id:open-model');
+    await app.waitFor('id:model-provider-fixture >> id:provider-logo-google');
+    expect(app.shows('id:model-provider-fixture >> id:provider-logo-deepseek')).toBe(false);
   } finally { app.dispose(); }
 });`);
   const result = spawnSync(process.env.NSH_BIN || 'nsh', ['test', script, '--web-host', fixture], { cwd: directory, encoding: 'utf8', timeout: 60_000 });

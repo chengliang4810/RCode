@@ -2512,6 +2512,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.effort.xhigh': '极高',
   'chat.effort.max': '最高',
   'chat.effort.ultra': '超高',
+  'chat.modelControls.manageProviders': '管理供应商',
+  'chat.modelControls.manageModels': '管理模型',
   'chat.effort.theme': '思考强度主题',
   'chat.effort.accent': '跟随主题',
   'chat.effort.purple': '紫色',

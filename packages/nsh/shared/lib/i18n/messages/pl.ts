@@ -1648,6 +1648,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.effort.xhigh': 'Bardzo wysoki',
   'chat.effort.max': 'Maksymalny',
   'chat.effort.ultra': 'Ekstremalny',
+  'chat.modelControls.manageProviders': 'Zarządzaj dostawcami',
+  'chat.modelControls.manageModels': 'Zarządzaj modelami',
   'chat.effort.theme': 'Motyw rozumowania',
   'chat.effort.accent': 'Zgodnie z motywem',
   'chat.effort.purple': 'Fioletowy',

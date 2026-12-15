@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Row } from './model';
 import {
   cacheDesktopCatalog,
+  isEmptyDesktopCatalog,
   cachedCatalogFor,
   cachedCatalogProvidersFor,
   clearDesktopCatalogCache,
@@ -70,6 +71,16 @@ const RECORD_PROVIDERS_PAYLOAD = [
     },
   },
 ];
+
+it('offers model management only for complete empty catalogs', () => {
+  const empty = { schemaVersion: 1, providers: [] };
+  expect(isEmptyDesktopCatalog(empty)).toBe(true);
+  expect(isEmptyDesktopCatalog({ ...empty, providers: [{ id: 'a', models: {} }, { id: 'b', models: [] }] })).toBe(true);
+  for (const patch of [
+    { partial: true }, { complete: false }, { failed: true }, { ok: false },
+    { providers: null }, { providers: [{ id: 'a' }] }, { providers: [{ id: 'a', models: { one: {} } }] },
+  ]) expect(isEmptyDesktopCatalog({ ...empty, ...patch })).toBe(false);
+});
 
 describe('desktop-model-catalog', () => {
   beforeEach(() => {
