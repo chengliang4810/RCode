@@ -19,7 +19,7 @@
   - 用户点击返回键或侧滑退出时，`NativeBtwPage` 的 `onDismiss`/`cleanup` 与 `createBtwRoutePresentation.sync` 只向捕获的 `owner.closePresentation(closeTicket)` 提交关闭，绝不按最新 owner 调用通用 close；本地取消在途请求并清空 side turns/draft/quotes。
   - 普通编辑、移除引用、完成响应、cancel/retry 不推进 `presentationGeneration`，所以当前页面在普通操作后仍可正常返回关闭，且不会触发重复 push 或替换。
   - 程序化 `owner.close()`、只读子 Agent 切换、Host/lease 替换、断连或主会话卸载时，如栈中仍残留所属 `btw` 路由则立即 pop/移除，绝不残留失效的空 BTW 页面。
-  - 返回主会话后再次触发 `/btw`、`/btw <question>` 或选区「问一嘴」会推入新的干净 `btw` 路由。
+  - 返回主会话后再次触发 `/btw`、`/btw <question>` 或选区「侧边聊天」会推入新的干净 `btw` 路由。
 
 ## 回归测试与边界
 
