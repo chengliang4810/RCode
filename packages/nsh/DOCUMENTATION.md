@@ -53,7 +53,7 @@ Windows x64 桌面包从仓库已有的 `bun-pty` 复制运行文件和 Windows 
 
 Windows 设置、命令面板等居中弹窗由 `DesktopModalOverlay` 和 `DesktopDialogSheet` 复用 `desktopModalBackdropStyle()`，在动画卡片下方的遮罩上模糊工作区。卡片负责底色、边框和阴影，避免重复采样。
 
-桌面端 HTTPS 下载默认跟随系统手动代理。macOS 的整包和 OTA 更新使用 NSH 的系统 URLSession。Windows 在启动时按当前用户的代理配置初始化 NSH 共享网络池，修改代理后需重启。两端的 OpenCode 安装进程每次启动时读取系统代理，随包 Bun 使用 HTTPS_PROXY。显式代理环境变量优先，系统例外与 NO_PROXY 合并并排除回环地址。`desktop/src/system_proxy.rs` 不解析 PAC、自动发现或 SOCKS 专用配置，也不向常驻 Gateway 和终端注入系统代理。
+桌面端启动时读取系统代理，手动代理按协议优先于环境变量，修改后需重启。模型、模型目录、更新、Relay 和实时听写使用同一套代理选择规则，回环和局域网地址直连。Relay 与听写 WebSocket 仅向代理解析器提供目标源地址。HTTP CONNECT 请求只携带目标主机、端口及代理自身的认证信息，听写票据和设备凭据仅在建立隧道后发送给目标。
 
 移动端 Projects 的本地、远程、置顶会话和任务行在 350ms 长按后进入待拖排状态，随后相对长按时的位置纵向移动至少 4pt 才接管滚动、测量行和显示浮层。静止松手保留点击，任务卡仍支持长按菜单。项目卡收起时正文用 160ms 缓出动画，标题按压反馈和箭头旋转独立回弹，重新展开会取消待执行的卸载。
 

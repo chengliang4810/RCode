@@ -12,7 +12,10 @@ use tokio::{
     task::spawn_blocking,
     time::timeout,
 };
-use tokio_tungstenite::{client_async_tls_with_config, tungstenite::protocol::WebSocketConfig};
+use tokio_tungstenite::{
+    client_async_tls_with_config,
+    tungstenite::{client::IntoClientRequest, protocol::WebSocketConfig},
+};
 use url::Url;
 
 type Resolver = fn(&Url) -> Option<String>;
@@ -23,7 +26,7 @@ pub fn set_proxy_resolver(resolver: Resolver) {
 }
 
 fn invalid() -> Error {
-    Error::new(ErrorKind::InvalidInput, "invalid relay or proxy endpoint")
+    Error::new(ErrorKind::InvalidInput, "invalid WebSocket or proxy endpoint")
 }
 
 fn decode(value: &str) -> io::Result<String> {
@@ -97,7 +100,7 @@ async fn connect_http(stream: &mut TcpStream, proxy: &Url, target: &Url) -> io::
     {
         return Err(Error::new(
             ErrorKind::ConnectionRefused,
-            "relay CONNECT rejected",
+            "WebSocket CONNECT rejected",
         ));
     }
     Ok(())
@@ -119,7 +122,7 @@ async fn proxy_for(target: &Url) -> io::Result<Option<Url>> {
         .map_err(|_| invalid())?;
     let raw = spawn_blocking(move || resolve(&origin))
         .await
-        .map_err(|_| Error::other("relay proxy resolution failed"))?;
+        .map_err(|_| Error::other("WebSocket proxy resolution failed"))?;
     raw.map(|value| Url::parse(&value).map_err(|_| invalid()))
         .transpose()
 }
@@ -137,8 +140,12 @@ async fn tcp(endpoint: &Url, port: u16) -> io::Result<TcpStream> {
     Ok(stream)
 }
 
-async fn dial(url: &str, config: Option<WebSocketConfig>) -> io::Result<Socket> {
-    let target = Url::parse(url).map_err(|_| invalid())?;
+pub async fn connect_websocket(
+    request: impl IntoClientRequest,
+    config: Option<WebSocketConfig>,
+) -> io::Result<Socket> {
+    let request = request.into_client_request().map_err(|_| invalid())?;
+    let target = Url::parse(&request.uri().to_string()).map_err(|_| invalid())?;
     if !matches!(target.scheme(), "ws" | "wss")
         || !target.username().is_empty()
         || target.password().is_some()
@@ -169,12 +176,16 @@ async fn dial(url: &str, config: Option<WebSocketConfig>) -> io::Result<Socket> 
     } else {
         tcp(&target, target.port_or_known_default().ok_or_else(invalid)?).await?
     };
-    client_async_tls_with_config(target.as_str(), stream, config, None)
+    client_async_tls_with_config(request, stream, config, None)
         .await
         .map(|(socket, _)| socket)
-        .map_err(|_| Error::other("relay WebSocket handshake failed"))
+        .map_err(|_| Error::other("WebSocket handshake failed"))
 }
 
 pub async fn connect_relay(url: &str, config: Option<WebSocketConfig>) -> io::Result<Socket> {
-    timeout(DIAL, dial(url, config)).await?
+    let endpoint = Url::parse(url).map_err(|_| invalid())?;
+    if endpoint.fragment().is_some() {
+        return Err(invalid());
+    }
+    timeout(DIAL, connect_websocket(endpoint.as_str(), config)).await?
 }

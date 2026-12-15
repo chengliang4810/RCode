@@ -3,7 +3,7 @@ mod identity;
 mod proxy;
 pub mod relay_crypto;
 pub mod tunnel_codec;
-pub use dial::{connect_relay, set_proxy_resolver};
+pub use dial::{connect_relay, connect_websocket, set_proxy_resolver};
 use futures_util::{SinkExt, StreamExt};
 use identity::Identity;
 use proxy::{Input, Local, Stream};

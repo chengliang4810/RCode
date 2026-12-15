@@ -78,6 +78,7 @@ async fn connect_head(proxy: &TcpListener, dest: SocketAddr) -> Result<TcpStream
             && !head.contains("sig=")
             && !head.contains("serverId=")
             && !head.contains("private-probe")
+            && !head.contains("Origin:")
     );
     let routes = ROUTES.lock().unwrap();
     let selected = &routes[&dest.port()].1;
@@ -137,6 +138,49 @@ async fn refusal_never_dials_direct_or_exposes_query() -> Result<()> {
             .await
             .is_err()
     );
+    assert_eq!(route.calls(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn dictation_headers_reach_only_the_target_after_connect() -> Result<()> {
+    use tokio_tungstenite::{
+        accept_hdr_async,
+        tungstenite::{client::IntoClientRequest, handshake::server::Request},
+    };
+    let host = TcpListener::bind("127.0.0.1:0").await?;
+    let dest = host.local_addr()?;
+    let proxy = TcpListener::bind("127.0.0.1:0").await?;
+    let route = Route::register(dest, Some(proxy.local_addr()?), "http");
+    let check = async {
+        let mut request =
+            format!("ws://{dest}/api/dictation/ws?sig=private-probe").into_client_request()?;
+        request
+            .headers_mut()
+            .insert("Origin", format!("http://{dest}").parse()?);
+        request
+            .headers_mut()
+            .insert("Authorization", "private-probe".parse()?);
+        let mut ws = gcode_relay_host::connect_websocket(request, None).await?;
+        assert_eq!(ws.next().await.unwrap()?.into_text()?, "ready");
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    let target = async {
+        let mut ws = accept_hdr_async(host.accept().await?.0, |r: &Request, response| {
+            assert_eq!(r.uri().query(), Some("sig=private-probe"));
+            assert_eq!(r.headers()["origin"], format!("http://{dest}"));
+            assert_eq!(r.headers()["authorization"], "private-probe");
+            assert!(!r.headers().contains_key("proxy-authorization"));
+            Ok(response)
+        })
+        .await?;
+        ws.send(Message::text("ready")).await?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    timeout(Duration::from_secs(5), async {
+        tokio::try_join!(check, target, tunnel(&proxy, dest))
+    })
+    .await??;
     assert_eq!(route.calls(), 1);
     Ok(())
 }

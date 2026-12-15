@@ -72,12 +72,12 @@ mod asr {
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
     use futures_util::{SinkExt, StreamExt};
+    use gcode_relay_host::connect_websocket;
     use nsh_engine::{HostCall, HostChannel};
     use serde_json::{Value, json};
     use tokio::runtime::Handle;
     use tokio::sync::{mpsc, oneshot};
     use tokio::task::JoinHandle;
-    use tokio_tungstenite::connect_async;
     use tokio_tungstenite::tungstenite::Message;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
@@ -115,6 +115,9 @@ mod asr {
     pub(super) fn compute_pcm16_rms_level_for_test(pcm: &[u8]) -> f64 {
         compute_pcm16_rms_level(pcm)
     }
+
+    #[cfg(test)]
+    mod proxy_tests;
 
     enum DictationWsOutbound {
         Text(String),
@@ -211,7 +214,7 @@ mod asr {
                 req.headers_mut().insert("Authorization", hv);
             }
 
-            let (ws, _) = tokio::time::timeout(Duration::from_secs(15), connect_async(req))
+            let ws = tokio::time::timeout(Duration::from_secs(15), connect_websocket(req, None))
                 .await
                 .map_err(|_| "dictation_ws_connect_timeout".to_owned())?
                 .map_err(|e| format!("dictation_ws_connect: {e}"))?;
@@ -274,7 +277,7 @@ mod asr {
 
     impl VolcengineBinaryWs {
         async fn connect(url: &str) -> Result<Self, String> {
-            let (ws, _) = tokio::time::timeout(Duration::from_secs(20), connect_async(url))
+            let ws = tokio::time::timeout(Duration::from_secs(20), connect_websocket(url, None))
                 .await
                 .map_err(|_| "volcengine_asr_connect_timeout".to_owned())?
                 .map_err(|e| format!("volcengine_asr_connect: {e}"))?;
