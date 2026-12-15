@@ -24,6 +24,11 @@ public final class SessionMessageStreamDirect {
     static SessionMessageStream.Socket open(String url, Map<String, String> headers, int connectTimeoutMs,
                                             Consumer<Runnable> register)
             throws Exception {
+        return open(url, headers, connectTimeoutMs, register, null);
+    }
+
+    static SessionMessageStream.Socket open(String url, Map<String, String> headers, int connectTimeoutMs,
+                                            Consumer<Runnable> register, String expectedHostId) throws Exception {
         final LinkedBlockingQueue<Object> queue = new LinkedBlockingQueue<>(2);
         final AtomicBoolean closed = new AtomicBoolean();
         RuntimeBridgeWebSocket client = RuntimeBridgeWebSocket.connect(url, headers, connectTimeoutMs, 1024 * 1024,
@@ -50,7 +55,7 @@ public final class SessionMessageStreamDirect {
                 queue.clear();
                 queue.offer(CLOSED);
                 try { socket.close(); } catch (java.io.IOException ignored) { /* closed */ }
-            }));
+            }), expectedHostId);
         return new SessionMessageStream.Socket() {
             @Override public String receive() throws Exception {
                 if (closed.get()) throw new RelayTunnelFailure(RelayTunnelFailure.Kind.CLOSED);

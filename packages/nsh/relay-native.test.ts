@@ -134,7 +134,7 @@ describe.skipIf(Boolean(unavailable))(`native Relay ↔ repository JS Host${unav
   const javac = spawnSync('javac', ['--version'], { encoding: 'utf8', timeout: 5_000 });
   test.skipIf(javac.error || javac.status !== 0)('Android Relay decodes gzip, keeps SSE uncompressed and preserves media ranges', async () => {
     const classes = path.join(directory, 'android/src/com/jimuqu/gcode/nsh');
-    const names = ['RelayTunnel', 'RelayTunnelFrame', 'RelayTunnelCrypto', 'RelayTunnelFailure', 'RuntimeBridgeWebSocket', 'RuntimeHostUri', 'RuntimeHostText', 'RuntimeBridgeJson', 'RuntimeBridgeFailure', 'ConnectionEditorRelay', 'ConnectionEditorFailure', 'SessionMessageStream'];
+    const names = ['RelayTunnel', 'RelayTunnelFrame', 'RelayTunnelCrypto', 'RelayTunnelFailure', 'RuntimeBridgeWebSocket', 'PairedHostProbe', 'RuntimeHostUri', 'RuntimeHostText', 'RuntimeBridgeJson', 'RuntimeBridgeFailure', 'ConnectionEditorRelay', 'ConnectionEditorFailure', 'SessionMessageStream'];
     await run('javac', ['--release', '17', '-d', temporary!, ...names.map(name => path.join(classes, `${name}.java`)), path.join(fixtures, 'AndroidRunner.java')], 10_000);
     const output = await run('java', ['-cp', temporary!, 'com.jimuqu.gcode.nsh.AndroidRunner', configURL], 10_000);
     expect(output.trim()).toBe('PASS gzip and media');

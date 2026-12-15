@@ -166,10 +166,14 @@ impl Pairing {
         })
     }
 
+    pub fn host_id(&self) -> &str {
+        &self.id
+    }
+
     pub fn server_id<'a>(&'a self, relay: Option<&'a Value>) -> &'a str {
         relay
             .and_then(|v| v["serverId"].as_str())
-            .unwrap_or(&self.id)
+            .unwrap_or_else(|| self.host_id())
     }
 
     pub fn device_candidates(
@@ -473,7 +477,7 @@ impl Pairing {
         let session = state.pending.remove(index);
         (
             200,
-            json!({"clientToken":token,"client":public,"server":{"label":self.label,"fingerprint":session.public["fingerprint"]}}),
+            json!({"clientToken":token,"client":public,"server":{"hostId":self.host_id(),"label":self.label,"fingerprint":session.public["fingerprint"]}}),
         )
     }
 }
@@ -591,6 +595,7 @@ mod tests {
         });
         responses.sort_by_key(|r| r.0);
         assert_eq!(responses.each_ref().map(|r| r.0), [200, 410]);
+        assert_eq!(responses[0].1["server"]["hostId"], id);
         let token = text(&responses[0].1, "clientToken");
         assert!(store.verify(token));
         assert!(!store.verify_transport(token, true));
@@ -605,6 +610,7 @@ mod tests {
         drop(store);
         let store = Pairing::open(&root).unwrap();
         assert_eq!(store.server_id(None), id);
+        assert_eq!(store.host_id(), id);
         assert!(store.verify(token));
         let route =
             |method: &str, path: &str| store.route(method, path, &Value::Null, &origins).unwrap();
@@ -646,7 +652,29 @@ mod tests {
         assert_eq!(created["server"]["serverId"], candidate["serverId"]);
         let redeemed=store.redeem_relay(&json!({"pairingId":created["pairing"]["id"],"clientKind":"mobile","secret":created["pairing"]["secret"]}));
         assert_eq!(redeemed.0, 200);
+        assert_eq!(redeemed.1["server"]["hostId"], id);
+        assert_ne!(redeemed.1["server"]["hostId"], candidate["serverId"]);
         assert!(store.verify_transport(text(&redeemed.1, "clientToken"), true));
+        drop(store);
+        let restarted = Pairing::open(&root).unwrap();
+        assert_eq!(restarted.host_id(), id);
+        assert_eq!(restarted.server_id(None), id);
+        assert!(restarted.verify(text(&redeemed.1, "clientToken")));
+        let moved = ["http://127.0.0.1:9988".to_owned()];
+        let (status, created) = restarted
+            .route("POST", sessions, &json!({"includeRelay":false}), &moved)
+            .unwrap();
+        assert_eq!(status, 201);
+        assert_eq!(created["server"]["candidates"][0]["url"], moved[0]);
+        assert_eq!(created["server"]["serverId"], id);
+        let request = json!({
+            "pairingId":created["pairing"]["id"],
+            "clientKind":"mobile",
+            "secret":created["pairing"]["secret"]
+        });
+        let (status, paired) = restarted.route("POST", redeem, &request, &moved).unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(paired["server"]["hostId"], id);
         fs::remove_dir_all(root).unwrap();
     }
 }

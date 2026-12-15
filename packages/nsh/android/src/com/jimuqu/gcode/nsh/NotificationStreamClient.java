@@ -2,9 +2,7 @@ package com.jimuqu.gcode.nsh;
 
 import java.io.Closeable;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.Socket;
-import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -12,13 +10,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Pure-Java notification-only SSE stream client for `/api/notifications/native-stream`.
- * Reuses `RuntimeBridgeHttp` (direct LAN with `/health` serverId pinning) and `RelayTunnel`
+ * Reuses `RuntimeBridgeHttp` (direct LAN with `/health` hostId pinning on the same socket) and `RelayTunnel`
  * (P-256 E2EE relay-v1), keeping all credentials in memory with zero external dependencies.
  */
 public final class NotificationStreamClient implements Closeable {
     public static final String PATH = "/api/notifications/native-stream";
     private static final int CONNECT_TIMEOUT_MS = 10_000;
-    private static final int HEALTH_TIMEOUT_MS = 8_000;
     private static final int READ_TIMEOUT_MS = 90_000;
     private static final long RELAY_STREAM_TIMEOUT_SEC = 24L * 60L * 60L;
 
@@ -89,7 +86,8 @@ public final class NotificationStreamClient implements Closeable {
                     fail(FailureKind.INITIALIZATION);
                     return;
                 }
-                if (config.relay != null && !verifyDirectIdentity(config.baseUrl, config.relay.serverId)) {
+                if (config.relay != null && config.hostId == null) {
+                    fail(FailureKind.IDENTITY);
                     return;
                 }
                 openDirect(headers, parser);
@@ -108,44 +106,6 @@ public final class NotificationStreamClient implements Closeable {
         return headers;
     }
 
-    private boolean verifyDirectIdentity(String baseUrl, String expectedServerId) {
-        if (closed.get()) return false;
-        String healthUrl = joinOriginPath(baseUrl, "/health");
-        if (healthUrl == null) {
-            fail(FailureKind.INITIALIZATION);
-            return false;
-        }
-        Map<String, String> headers = new LinkedHashMap<>();
-        headers.put("Accept", "application/json");
-        try (RuntimeBridgeHttp.Stream response = RuntimeBridgeHttp.open(
-                healthUrl, "GET", headers, null, CONNECT_TIMEOUT_MS, HEALTH_TIMEOUT_MS, this::attachSocket)) {
-            if (closed.get()) return false;
-            if (response.status != 200) {
-                fail(httpFailure(response.status, false));
-                return false;
-            }
-            byte[] data = readBounded(response.body, 8192);
-            if (data == null) {
-                fail(FailureKind.RESPONSE);
-                return false;
-            }
-            Map<String, Object> parsed = RuntimeBridgeJson.object(
-                    RuntimeBridgeJson.parse(new String(data, StandardCharsets.UTF_8)));
-            Object serverId = parsed == null ? null : parsed.get("serverId");
-            if (!expectedServerId.equals(serverId)) {
-                fail(FailureKind.IDENTITY);
-                return false;
-            }
-            return true;
-        } catch (IOException error) {
-            fail(FailureKind.NETWORK);
-            return false;
-        } catch (Exception error) {
-            fail(FailureKind.RESPONSE);
-            return false;
-        }
-    }
-
     private void openDirect(Map<String, String> headers, NotificationSseParser parser) {
         if (closed.get()) return;
         String url = joinOriginPath(config.baseUrl, PATH);
@@ -154,7 +114,7 @@ public final class NotificationStreamClient implements Closeable {
             return;
         }
         try (RuntimeBridgeHttp.Stream stream = RuntimeBridgeHttp.open(
-                url, "GET", headers, null, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, this::attachSocket)) {
+                url, "GET", headers, null, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, this::attachSocket, config.hostId)) {
             if (closed.get()) return;
             if (!validSseResponse(stream.status, stream.header("content-type"))) return;
             lastReceivedNanos = System.nanoTime();
@@ -169,7 +129,7 @@ public final class NotificationStreamClient implements Closeable {
             }
             if (!closed.get()) fail(FailureKind.NETWORK);
         } catch (IOException error) {
-            if (!closed.get()) fail(FailureKind.NETWORK);
+            if (!closed.get()) fail("host_mismatch".equals(error.getMessage()) ? FailureKind.IDENTITY : FailureKind.NETWORK);
         } catch (Exception error) {
             if (!closed.get()) fail(FailureKind.RESPONSE);
         }
@@ -254,19 +214,6 @@ public final class NotificationStreamClient implements Closeable {
         if (origin.port != null) out.append(':').append(origin.port);
         out.append(path);
         return out.toString();
-    }
-
-    private static byte[] readBounded(InputStream input, int limit) throws IOException {
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        byte[] buffer = new byte[1024];
-        int total = 0;
-        int count;
-        while ((count = input.read(buffer)) >= 0) {
-            total += count;
-            if (total > limit) return null;
-            out.write(buffer, 0, count);
-        }
-        return out.toByteArray();
     }
 
     private void attachSocket(Socket socket) {

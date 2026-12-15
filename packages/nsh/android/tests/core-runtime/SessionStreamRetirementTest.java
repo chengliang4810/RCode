@@ -16,7 +16,9 @@ public final class SessionStreamRetirementTest {
         cancelledAttemptInterruptsAndClosesLateHook();
         oldCallbacksCannotAffectReplacementAttempt();
         cancelledDirectAttemptClosesIncompleteUpgrade();
-        System.out.println("SessionStreamRetirementTest: 3 passed");
+        directUpgradeRequiresMatchingHost(false);
+        directUpgradeRequiresMatchingHost(true);
+        System.out.println("SessionStreamRetirementTest: 5 passed");
     }
 
     private static void cancelledAttemptInterruptsAndClosesLateHook() throws Exception {
@@ -141,6 +143,55 @@ public final class SessionStreamRetirementTest {
                 controller.join(2000);
             }
             check(!controller.isAlive(), "incomplete upgrade retained its controller");
+        }
+    }
+
+    private static void directUpgradeRequiresMatchingHost(boolean matches) throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            server.setSoTimeout(3000);
+            String expected = java.util.UUID.randomUUID().toString();
+            String actual = matches ? expected : java.util.UUID.randomUUID().toString();
+            AtomicReference<Runnable> cancel = new AtomicReference<>();
+            var attempt = new java.util.concurrent.FutureTask<>(() -> {
+                try {
+                    SessionMessageStreamDirect.open("ws://127.0.0.1:" + server.getLocalPort() + "/session",
+                        Map.of("Authorization", "test-only"), 3000, cancel::set, expected).close();
+                    throw new AssertionError("unexpected upgrade");
+                } catch (java.io.IOException failure) {
+                    return failure.getMessage();
+                }
+            });
+            new Thread(attempt).start();
+            try (var peer = server.accept()) {
+                peer.setSoTimeout(3000);
+                var input = new java.io.BufferedReader(new java.io.InputStreamReader(peer.getInputStream(),
+                    java.nio.charset.StandardCharsets.US_ASCII));
+                check("GET /health HTTP/1.1".equals(input.readLine()), "missing health check");
+                check(!hasAuthorization(input), "health exposed session authorization");
+                String body = "{\"status\":\"ok\",\"hostId\":\"" + actual + "\"}";
+                String response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                    + body.length() + "\r\n\r\n" + body;
+                peer.getOutputStream().write(response.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                if (matches) {
+                    check("GET /session HTTP/1.1".equals(input.readLine()), "missing same-socket upgrade");
+                    check(hasAuthorization(input), "missing session authorization");
+                    cancel.get().run();
+                } else {
+                    check(input.read() == -1, "wrong host received session traffic");
+                }
+                String failure = attempt.get(4, TimeUnit.SECONDS);
+                check(matches != "host_mismatch".equals(failure), "unexpected identity decision");
+            }
+        }
+    }
+
+    private static boolean hasAuthorization(java.io.BufferedReader input) throws java.io.IOException {
+        boolean found = false;
+        for (;;) {
+            String header = input.readLine();
+            check(header != null, "incomplete request");
+            if (header.isEmpty()) return found;
+            if (header.regionMatches(true, 0, "Authorization:", 0, 14)) found = true;
         }
     }
 

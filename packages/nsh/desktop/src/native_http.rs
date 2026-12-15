@@ -183,7 +183,10 @@ async fn handle(
         let server_id = access
             .pairing
             .server_id(access.relay.as_ref().map(|r| r.candidate()));
-        return json_reply(200, json!({"status":"ok","serverId":server_id}));
+        return json_reply(
+            200,
+            json!({"status":"ok","serverId":server_id,"hostId":access.pairing.host_id()}),
+        );
     }
     let relay = if let Some(marker) = req.headers().get("x-gcode-relay-marker") {
         if !local || marker.as_bytes() != access.marker.as_bytes() {

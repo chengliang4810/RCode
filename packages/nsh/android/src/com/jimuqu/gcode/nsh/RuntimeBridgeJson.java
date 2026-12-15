@@ -19,8 +19,12 @@ public final class RuntimeBridgeJson {
     }
 
     static Object parse(String text, int maxDepth) throws RuntimeBridgeFailure {
+        return parse(text, maxDepth, false);
+    }
+
+    static Object parse(String text, int maxDepth, boolean uniqueKeys) throws RuntimeBridgeFailure {
         if (text == null) throw new RuntimeBridgeFailure("invalid_json");
-        Parser parser = new Parser(text);
+        Parser parser = new Parser(text, uniqueKeys);
         Object value = parser.value(maxDepth);
         parser.skipWhitespace();
         if (!parser.done()) throw new RuntimeBridgeFailure("invalid_json");
@@ -137,7 +141,9 @@ public final class RuntimeBridgeJson {
         private final String text;
         private int index;
 
-        Parser(String text) { this.text = text; }
+        private final boolean uniqueKeys;
+
+        Parser(String text, boolean uniqueKeys) { this.text = text; this.uniqueKeys = uniqueKeys; }
 
         boolean done() { return index >= text.length(); }
 
@@ -182,6 +188,7 @@ public final class RuntimeBridgeJson {
                 skipWhitespace();
                 if (done() || text.charAt(index) != ':') throw new RuntimeBridgeFailure("invalid_json");
                 index++;
+                if (uniqueKeys && value.containsKey(key)) throw new RuntimeBridgeFailure("invalid_json");
                 value.put(key, value(remainingDepth));
                 skipWhitespace();
                 if (done()) throw new RuntimeBridgeFailure("invalid_json");

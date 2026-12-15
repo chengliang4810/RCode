@@ -24,6 +24,7 @@ public final class NotificationStreamConfig {
 
     public final String connectionID;
     public final String authorizationID;
+    public final String hostId;
     public final String baseUrl;
     public final String token;
     public final ConnectionEditorRelay relay;
@@ -31,9 +32,10 @@ public final class NotificationStreamConfig {
     public final boolean preferRelay;
 
     public NotificationStreamConfig(String connectionID, String authorizationID, String baseUrl, String token,
-                                    ConnectionEditorRelay relay, String language, boolean preferRelay) {
+                                    ConnectionEditorRelay relay, String language, boolean preferRelay, String hostId) {
         this.connectionID = connectionID;
         this.authorizationID = authorizationID;
+        this.hostId = hostId;
         this.baseUrl = baseUrl == null ? "" : baseUrl;
         this.token = token == null ? "" : token;
         this.relay = relay;
@@ -47,9 +49,10 @@ public final class NotificationStreamConfig {
 
     public static NotificationStreamConfig switchRoute(NotificationStreamConfig previous, NotificationStreamConfig route) {
         if (previous == null || route == null || !previous.sameScope(route.connectionID, route.authorizationID)
+                || !Objects.equals(previous.hostId, route.hostId)
                 || !Objects.equals(previous.token, route.token)) return previous;
         NotificationStreamConfig next = new NotificationStreamConfig(previous.connectionID, previous.authorizationID,
-                route.baseUrl, previous.token, route.relay, previous.language, route.preferRelay);
+                route.baseUrl, previous.token, route.relay, previous.language, route.preferRelay, previous.hostId);
         return next.sameConfig(previous) ? previous : next;
     }
 
@@ -75,6 +78,7 @@ public final class NotificationStreamConfig {
         if (other == null) return false;
         return Objects.equals(connectionID, other.connectionID)
                 && Objects.equals(authorizationID, other.authorizationID)
+                && Objects.equals(hostId, other.hostId)
                 && Objects.equals(baseUrl, other.baseUrl)
                 && Objects.equals(token, other.token)
                 && Objects.equals(relay, other.relay)

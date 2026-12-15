@@ -25,7 +25,7 @@ import javax.net.ssl.SSLSocketFactory;
  * Strict HTTP/1.1 client over a plain socket. {@code HttpURLConnection} is avoided on
  * purpose: Android's implementation rejects PATCH, may follow redirects and hides the
  * cookie store, while Host requests must go to exactly the admitted origin with no
- * credential forwarding. Only one request per connection; no pools, no caching.
+ * credential forwarding. Paired business requests use a fresh socket with an anonymous identity check.
  */
 public final class RuntimeBridgeHttp {
     private RuntimeBridgeHttp() {}
@@ -90,12 +90,18 @@ public final class RuntimeBridgeHttp {
 
     static Stream open(String url, String method, Map<String, String> headers, byte[] body,
                                int connectTimeoutMs, int readTimeoutMs, java.util.function.Consumer<Socket> onSocket) throws IOException {
-        return open(url, method, headers, body, connectTimeoutMs, readTimeoutMs, onSocket, null);
+        return open(url, method, headers, body, connectTimeoutMs, readTimeoutMs, onSocket, null, null);
+    }
+
+    static Stream open(String url, String method, Map<String, String> headers, byte[] body,
+            int connectTimeoutMs, int readTimeoutMs, java.util.function.Consumer<Socket> onSocket,
+            String expectedHostId) throws IOException {
+        return open(url, method, headers, body, connectTimeoutMs, readTimeoutMs, onSocket, null, expectedHostId);
     }
 
     private static Stream open(String url, String method, Map<String, String> headers, byte[] body,
             int connectTimeoutMs, int readTimeoutMs, java.util.function.Consumer<Socket> onSocket,
-            java.util.function.BooleanSupplier begin) throws IOException {
+            java.util.function.BooleanSupplier begin, String expectedHostId) throws IOException {
         RuntimeHostUri.Parts parts = RuntimeHostUri.parse(url);
         if (parts == null || parts.scheme == null || parts.host == null || !parts.authority) {
             throw new IOException("invalid request url");
@@ -119,6 +125,8 @@ public final class RuntimeBridgeHttp {
                 tls.setSSLParameters(parameters);
                 tls.startHandshake();
             }
+            InputStream input = new BufferedInputStream(socket.getInputStream());
+            PairedHostProbe.verify(socket, input, parts.host, port, expectedHostId, connectTimeoutMs);
             if (readTimeoutMs == 0) socket.setSoTimeout(0);
             String target = (parts.path == null || parts.path.isEmpty() ? "/" : parts.path)
                 + (parts.query != null ? "?" + parts.query : "");
@@ -136,12 +144,11 @@ public final class RuntimeBridgeHttp {
             int length = body == null ? 0 : body.length;
             request.append("Content-Length: ").append(length).append("\r\n\r\n");
             OutputStream output = socket.getOutputStream();
-            if (begin != null && !begin.getAsBoolean()) throw new IOException("cancelled");
+            if (socket.isClosed() || (begin != null && !begin.getAsBoolean())) throw new IOException("cancelled");
             output.write(request.toString().getBytes(StandardCharsets.UTF_8));
             if (body != null) output.write(body);
             output.flush();
 
-            InputStream input = new BufferedInputStream(socket.getInputStream());
             String statusLine = readLine(input);
             if (statusLine == null) throw new EOFException("missing status");
             String[] statusParts = statusLine.split(" ", 3);
@@ -202,6 +209,12 @@ public final class RuntimeBridgeHttp {
     static Response read(String url, String method, Map<String, String> headers, byte[] body,
             int limit, int connectTimeoutMs, int readTimeoutMs, java.util.function.Consumer<Socket> onSocket,
             java.util.function.BooleanSupplier begin) throws IOException {
+        return read(url, method, headers, body, limit, connectTimeoutMs, readTimeoutMs, onSocket, begin, null);
+    }
+
+    static Response read(String url, String method, Map<String, String> headers, byte[] body,
+            int limit, int connectTimeoutMs, int readTimeoutMs, java.util.function.Consumer<Socket> onSocket,
+            java.util.function.BooleanSupplier begin, String expectedHostId) throws IOException {
         Map<String, String> wireHeaders = headers;
         if ("GET".equalsIgnoreCase(method)) {
             boolean hasAcceptEncoding = false;
@@ -215,7 +228,7 @@ public final class RuntimeBridgeHttp {
                 wireHeaders.put("Accept-Encoding", "gzip");
             }
         }
-        Stream stream = open(url, method, wireHeaders, body, connectTimeoutMs, readTimeoutMs, onSocket, begin);
+        Stream stream = open(url, method, wireHeaders, body, connectTimeoutMs, readTimeoutMs, onSocket, begin, expectedHostId);
         try {
             String encoding = stream.header("content-encoding");
             boolean gzip = encoding != null && "gzip".equalsIgnoreCase(encoding.trim())

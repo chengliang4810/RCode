@@ -66,6 +66,12 @@ public final class RuntimeBridgeWebSocket {
     static RuntimeBridgeWebSocket connect(String url, Map<String, String> headers, int connectTimeoutMs,
                                           int maxMessageBytes, Listener listener,
                                           java.util.function.Consumer<Socket> onSocket) throws IOException {
+        return connect(url, headers, connectTimeoutMs, maxMessageBytes, listener, onSocket, null);
+    }
+
+    static RuntimeBridgeWebSocket connect(String url, Map<String, String> headers, int connectTimeoutMs,
+                                          int maxMessageBytes, Listener listener,
+                                          java.util.function.Consumer<Socket> onSocket, String expectedHostId) throws IOException {
         RuntimeHostUri.Parts parts = RuntimeHostUri.parse(url);
         if (parts == null || parts.scheme == null || !parts.authority || parts.host == null) {
             throw new IOException("invalid websocket url");
@@ -94,6 +100,8 @@ public final class RuntimeBridgeWebSocket {
                 tls.startHandshake();
             }
 
+            InputStream input = new BufferedInputStream(socket.getInputStream());
+            PairedHostProbe.verify(socket, input, host, port, expectedHostId, connectTimeoutMs);
             String path = (parts.path == null || parts.path.isEmpty() ? "/" : parts.path)
                 + (parts.query != null ? "?" + parts.query : "");
             byte[] nonce = new byte[16];
@@ -122,7 +130,6 @@ public final class RuntimeBridgeWebSocket {
             output.write(request.toString().getBytes(StandardCharsets.UTF_8));
             output.flush();
 
-            InputStream input = new BufferedInputStream(socket.getInputStream());
             String statusLine = readLine(input);
             int status = statusLine == null ? 0 : parseStatus(statusLine);
             Map<String, String> response = new LinkedHashMap<>();

@@ -94,6 +94,18 @@ public final class Main {
 
     private static Map<String, Object> target(String kind, String id) { return map("kind", kind, "id", id); }
 
+    private static void health(java.net.Socket socket, BufferedReader reader, String hostId) throws Exception {
+        check(reader.readLine().startsWith("GET /health "), "anonymous host check first");
+        for (String line; !(line = reader.readLine()).isEmpty();) {
+            check(!line.regionMatches(true, 0, "Authorization:", 0, 14), "no credentials before host check");
+            check(!line.regionMatches(true, 0, "Last-Event-ID:", 0, 14), "no cursor before host check");
+        }
+        String body = "{\"status\":\"ok\",\"hostId\":\"" + hostId + "\"}";
+        String response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + body.length()
+                + "\r\nConnection: keep-alive\r\n\r\n" + body;
+        socket.getOutputStream().write(response.getBytes(StandardCharsets.US_ASCII));
+    }
+
     private static void resumeNotifications() throws Exception {
         NotificationStreamConfig.Cursor cursor = new NotificationStreamConfig.Cursor();
         NotificationStreamConfig selected = null;
@@ -104,25 +116,40 @@ public final class Main {
                 else if (cursor.admit(id)) events.add(id);
             }
             @Override public void onFailure(NotificationStreamClient.FailureKind failure) {
-                events.add("failed");
+                events.add(failure.name());
             }
         };
         try (var first = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
              var second = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            first.setSoTimeout(5000);
+            var wrong = new NotificationStreamConfig("host-a", "auth-a",
+                    "http://127.0.0.1:" + first.getLocalPort(), "fixture", null, "en", false, "paired-host");
+            try (var client = new NotificationStreamClient(wrong, false, "one", listener);
+                 var socket = first.accept()) {
+                socket.setSoTimeout(5000);
+                var reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+                health(socket, reader, "other-host");
+                check("IDENTITY".equals(events.poll(5, TimeUnit.SECONDS)), "identity mismatch");
+                check(reader.read() == -1, "mismatched peer receives no stream request");
+            }
             for (var server : List.of(first, second)) {
                 server.setSoTimeout(5000);
                 var candidate = new NotificationStreamConfig("host-a", "auth-a",
-                        "http://127.0.0.1:" + server.getLocalPort(), "", null, "en", false);
+                        "http://127.0.0.1:" + server.getLocalPort(), "fixture", null, "en", false, "paired-host");
                 selected = selected == null ? candidate : NotificationStreamConfig.switchRoute(selected, candidate);
                 var client = new NotificationStreamClient(selected, false, cursor.id(), listener);
                 try (var socket = server.accept()) {
                     socket.setSoTimeout(5000);
                     var reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+                    health(socket, reader, "paired-host");
                     check(reader.readLine().startsWith("GET /api/notifications/native-stream "), "native event endpoint");
+                    boolean authorized = false;
                     String last = null;
                     for (String line; !(line = reader.readLine()).isEmpty();) {
+                        if (line.equalsIgnoreCase("Authorization: Bearer fixture")) authorized = true;
                         if (line.regionMatches(true, 0, "Last-Event-ID:", 0, 14)) last = line.substring(14).trim();
                     }
+                    check(authorized, "authorization on verified socket");
                     check(server == first ? last == null : "one".equals(last), "resume at last delivered event");
                     String stream = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
                             + "data: {\"type\":\"ready\"}\n\n"
@@ -296,11 +323,11 @@ public final class Main {
 
         // Stream config & destination parsing + secret-free toString.
         NotificationStreamConfig streamCfg = new NotificationStreamConfig(
-                "host-a", "auth-1", "http://192.168.1.2:3456", "super-secret-token", null, "zh-CN", false);
+                "host-a", "auth-1", "http://192.168.1.2:3456", "super-secret-token", null, "zh-CN", false, "paired-host");
         check(!streamCfg.toString().contains("super-secret-token"), "toString hides token");
         ConnectionEditorRelay relay = new ConnectionEditorRelay("wss://relay.example/ws", "node", Map.of("x", "one"));
         NotificationStreamConfig viaRelay = new NotificationStreamConfig("host-a", "auth-1", "",
-                streamCfg.token, relay, "en", true);
+                streamCfg.token, relay, "en", true, "paired-host");
         check(NotificationStreamConfig.switchRoute(null, viaRelay) == null, "disabled notifications remain disabled");
         check(NotificationStreamConfig.switchRoute(streamCfg, null) == streamCfg, "ignore missing snapshot");
         NotificationStreamConfig switched = NotificationStreamConfig.switchRoute(streamCfg, viaRelay);
@@ -310,11 +337,14 @@ public final class Main {
         check(NotificationStreamConfig.switchRoute(switched, streamCfg).sameConfig(streamCfg), "back to original route");
         ConnectionEditorRelay rotated = new ConnectionEditorRelay(relay.relayUrl, relay.serverId, Map.of("x", "two"));
         check(!viaRelay.sameConfig(new NotificationStreamConfig("host-a", "auth-1", "", streamCfg.token,
-                rotated, "en", true)), "relay identity includes public key");
-        for (NotificationStreamConfig stale : List.of(
-                new NotificationStreamConfig("host-b", "auth-1", "", streamCfg.token, relay, "en", true),
-                new NotificationStreamConfig("host-a", "auth-2", "", streamCfg.token, relay, "en", true),
-                new NotificationStreamConfig("host-a", "auth-1", "", "", relay, "en", true))) {
+                rotated, "en", true, "paired-host")), "relay identity includes public key");
+        var changedHost = new NotificationStreamConfig("host-a", "auth-1", streamCfg.baseUrl, streamCfg.token,
+                null, streamCfg.language, false, "other-host");
+        check(!streamCfg.sameConfig(changedHost), "changed host restarts stream");
+        for (NotificationStreamConfig stale : List.of(changedHost,
+                new NotificationStreamConfig("host-b", "auth-1", "", streamCfg.token, relay, "en", true, "paired-host"),
+                new NotificationStreamConfig("host-a", "auth-2", "", streamCfg.token, relay, "en", true, "paired-host"),
+                new NotificationStreamConfig("host-a", "auth-1", "", "", relay, "en", true, "paired-host"))) {
             check(NotificationStreamConfig.switchRoute(streamCfg, stale) == streamCfg, "reject stale route");
         }
         NotificationStreamConfig.Cursor cursor = new NotificationStreamConfig.Cursor();

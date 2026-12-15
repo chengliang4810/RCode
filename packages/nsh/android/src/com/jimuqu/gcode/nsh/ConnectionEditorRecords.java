@@ -144,6 +144,7 @@ public final class ConnectionEditorRecords {
             next.connections.set(index, new ConnectionEditorConnection(id, candidate.label, candidate.url, candidate.token,
                 previous.lastUsedAt, candidate.relay, UUID.randomUUID().toString(),
                 UUID.randomUUID().toString().toLowerCase(Locale.ROOT), null)
+                .withHostId(candidate.hostId)
                 .withBackup(candidate.failoverRelay, candidate.clientID, candidate.pairingID));
         }
         return next;
@@ -166,6 +167,7 @@ public final class ConnectionEditorRecords {
             }
             if (replacement != null && previous.authorizationID.equals(replacement.authorizationID)) {
                 boolean same = replacement.token.equals(previous.token) && replacement.url.equals(previous.url)
+                    && java.util.Objects.equals(previous.hostId, replacement.hostId)
                     && (replacement.relay == null ? previous.relay == null : replacement.relay.equals(previous.relay));
                 if (!same || ((previous.failoverRelay != null || replacement.failoverRelay != null)
                         && !previous.sameBackupIdentity(replacement))) {

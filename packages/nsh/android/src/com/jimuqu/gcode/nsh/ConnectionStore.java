@@ -72,11 +72,11 @@ public final class ConnectionStore {
 
     public synchronized void save(String url, String token, String label, ConnectionEditorRelay relay)
             throws ConnectionEditorFailure {
-        save(url, token, label, relay, null, null, null);
+        save(url, token, label, relay, null, null, null, null);
     }
 
     public synchronized void save(String url, String token, String label, ConnectionEditorRelay relay,
-                                  ConnectionEditorRelay backup, String clientID, String pairingID)
+                                  ConnectionEditorRelay backup, String clientID, String pairingID, String hostId)
             throws ConnectionEditorFailure {
         ConnectionEditorTransport transport = ConnectionEditorTransport.from(url, relay);
         ConnectionEditorConnection existing = null;
@@ -95,7 +95,7 @@ public final class ConnectionStore {
         for (ConnectionEditorConnection connection : next.connections) if (!connection.id.equals(value.id)) kept.add(connection);
         next.connections.clear();
         next.connections.addAll(kept);
-        next.connections.add(value.withBackup(backup, clientID, pairingID));
+        next.connections.add(value.withHostId(hostId).withBackup(backup, clientID, pairingID));
         next.selected = value.id;
         commit(next, null);
     }
@@ -133,15 +133,16 @@ public final class ConnectionStore {
 
     public synchronized void replace(String id, String version, String url, String token, String label,
                                      ConnectionEditorRelay relay) throws ConnectionEditorFailure {
-        replace(id, version, url, token, label, relay, null, null, null);
+        replace(id, version, url, token, label, relay, null, null, null, null);
     }
 
     public synchronized void replace(String id, String version, String url, String token, String label,
                                      ConnectionEditorRelay relay, ConnectionEditorRelay backup,
-                                     String clientID, String pairingID) throws ConnectionEditorFailure {
+                                     String clientID, String pairingID, String hostId) throws ConnectionEditorFailure {
         ConnectionEditorConnection candidate = new ConnectionEditorConnection(id,
             label.isEmpty() ? fallbackLabel(relay, url) : label, url, token, 0, relay, null, null, null);
-        ConnectionEditorRecords next = state.replacing(id, version, candidate.withBackup(backup, clientID, pairingID));
+        ConnectionEditorRecords next = state.replacing(id, version,
+            candidate.withHostId(hostId).withBackup(backup, clientID, pairingID));
         commit(next, null);
     }
 

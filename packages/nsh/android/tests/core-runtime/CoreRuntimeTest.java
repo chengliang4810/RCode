@@ -55,6 +55,7 @@ public final class CoreRuntimeTest {
         origins();
         scope();
         records();
+        directHostIdentity();
         hybridPairing();
         com.jimuqu.gcode.nsh.PairedRelayRouteTest.verify(backupRelay(), backupRelay(), CoreRuntimeTest::check);
         sse();
@@ -162,6 +163,46 @@ public final class CoreRuntimeTest {
             "kty", "EC", "crv", "P-256", "x", (String) jwk.get("x"), "y", (String) jwk.get("y")));
     }
 
+    private static void directHostIdentity() throws Exception {
+        String first = java.util.UUID.randomUUID().toString(), second = java.util.UUID.randomUUID().toString();
+        ConnectionEditorConnection manual = new ConnectionEditorConnection("one", "Desktop", "http://localhost:1234",
+            java.util.UUID.randomUUID().toString(), 10, null, "v1", "auth1", null);
+        check("manual connection remains unpinned", !manual.encode().containsKey("hostId")
+            && ConnectionEditorConnection.decode(manual.encode()).hostId == null);
+        for (Object invalid : new Object[] {null, "", 1, "bad", " " + first, "AAAA1111-2222-3333-4444-555555555555"}) {
+            Map<String, Object> row = manual.encode();
+            row.put("hostId", invalid);
+            fails("reject invalid stored Host identity", () -> ConnectionEditorConnection.decode(row));
+        }
+        ConnectionEditorConnection pinned = manual.withHostId(first);
+        fails("cannot alter Host identity in place", () -> pinned.withHostId(second));
+        ConnectionEditorRecords draft = new ConnectionEditorRecords();
+        draft.connections.add(pinned);
+        draft.selected = "one";
+        byte[][] disk = new byte[1][];
+        new ConnectionEditorRecords().commit(draft, null, bytes -> disk[0] = bytes);
+        ConnectionEditorRecords loaded = ConnectionEditorRecords.decode(disk[0]);
+        ConnectionEditorConnection current = loaded.selectedConnection().copy();
+        check("direct identity survives restart", first.equals(current.hostId));
+        check("direct identity private", !current.publicValue().containsKey("hostId") && !current.editorValue().containsKey("hostId"));
+        for (String changed : new String[] {null, second}) {
+            Map<String, Object> row = current.encode();
+            if (changed == null) row.remove("hostId"); else row.put("hostId", changed);
+            ConnectionEditorRecords attempted = loaded.copy();
+            attempted.connections.set(0, ConnectionEditorConnection.decode(row));
+            fails("same authorization cannot change pinned identity", () -> loaded.commit(attempted, null, bytes -> disk[0] = bytes));
+        }
+        ConnectionEditorConnection next = new ConnectionEditorConnection("one", "New", current.url,
+            java.util.UUID.randomUUID().toString(), 0, null, null, null, null);
+        loaded.commit(loaded.replacing("one", "v1", next.withHostId(second)), null, bytes -> disk[0] = bytes);
+        ConnectionEditorRecords renewed = ConnectionEditorRecords.decode(disk[0]);
+        ConnectionEditorConnection updated = renewed.selectedConnection();
+        check("same URL re-pair pins new identity with new authorization", second.equals(updated.hostId)
+            && !current.authorizationID.equals(updated.authorizationID) && next.token.equals(updated.token));
+        renewed.commit(renewed.replacing("one", updated.editorVersion, manual), null, bytes -> disk[0] = bytes);
+        check("manual replacement never inherits pin", ConnectionEditorRecords.decode(disk[0]).selectedConnection().hostId == null);
+    }
+
     private static void hybridPairing() throws Exception {
         String client = java.util.UUID.randomUUID().toString();
         String pairing = "pair_" + java.util.UUID.randomUUID();
@@ -169,7 +210,8 @@ public final class CoreRuntimeTest {
         ConnectionEditorConnection direct = new ConnectionEditorConnection("one", "Desktop", "http://localhost:1234",
             java.util.UUID.randomUUID().toString(), 10, null, "v1", "auth1", null);
         ConnectionEditorRecords draft = new ConnectionEditorRecords();
-        draft.connections.add(direct.withBackup(relay, client, pairing));
+        String hostId = java.util.UUID.randomUUID().toString();
+        draft.connections.add(direct.withHostId(hostId).withBackup(relay, client, pairing));
         draft.selected = "one";
         byte[][] disk = new byte[1][];
         ConnectionEditorRecords saved = new ConnectionEditorRecords().commit(draft, null, bytes -> disk[0] = bytes);
@@ -185,7 +227,7 @@ public final class CoreRuntimeTest {
             row.remove(key);
             fails("reject incomplete pairing " + key, () -> ConnectionEditorConnection.decode(row));
         }
-        for (String key : List.of("url", "token", "clientID", "pairingID", "editorVersion", "transportID", "authorizationID", "failoverRelay")) {
+        for (String key : List.of("url", "token", "hostId", "clientID", "pairingID", "editorVersion", "transportID", "authorizationID", "failoverRelay")) {
             Map<String, Object> row = current.encode();
             String changed = java.util.UUID.randomUUID().toString();
             row.put(key, key.equals("url") ? "http://localhost:4321" : key.equals("pairingID") ? "pair_" + changed
@@ -193,12 +235,12 @@ public final class CoreRuntimeTest {
             check("mismatched backup rejected " + key, loaded.activateRelay(ConnectionEditorConnection.decode(row)) == null);
         }
         ConnectionEditorConnection routed = loaded.activateRelay(current);
-        check("handoff pins original authorization", routed != null && routed.relay.equals(relay) && routed.url.equals(current.url)
+        check("handoff pins original authorization", routed != null && hostId.equals(routed.hostId) && routed.relay.equals(relay) && routed.url.equals(current.url)
             && routed.token.equals(current.token) && routed.transportID.equals(current.transportID)
             && routed.authorizationID.equals(current.authorizationID) && routed.editorVersion.equals(current.editorVersion));
         check("handoff only once", loaded.activateRelay(current) == null && routed.relayCandidate() == null);
         String publicState = RuntimeBridgeJson.stringify(List.of(loaded.snapshot(), routed.editorValue()));
-        for (String hidden : List.of(client, pairing, relay.relayUrl, relay.serverId, relay.hostEncPubJwk.get("x"), current.token)) {
+        for (String hidden : List.of(client, pairing, hostId, relay.relayUrl, relay.serverId, relay.hostEncPubJwk.get("x"), current.token)) {
             check("native-only fallback", !publicState.contains(hidden));
         }
         check("handoff not persisted", RuntimeBridgeJson.stringify(saved.encode()).equals(RuntimeBridgeJson.stringify(loaded.encode())));
@@ -209,7 +251,7 @@ public final class CoreRuntimeTest {
             && relay.equals(renamed.relay) && renamed.label.equals("Renamed") && !renamed.editorVersion.equals(current.editorVersion));
         ConnectionEditorRecords reopened = ConnectionEditorRecords.decode(disk[0]);
         ConnectionEditorConnection fresh = reopened.selectedConnection();
-        check("rename retains backup across restart", fresh.relay == null && fresh.sameBackupIdentity(current));
+        check("rename retains backup across restart", fresh.relay == null && hostId.equals(fresh.hostId) && fresh.sameBackupIdentity(current));
         check("rename invalidates stale activation only", reopened.activateRelay(current) == null
             && reopened.activateRelay(fresh) != null);
         ConnectionEditorRecords altered = loaded.copy();

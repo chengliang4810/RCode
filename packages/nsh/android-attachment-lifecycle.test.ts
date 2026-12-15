@@ -250,7 +250,7 @@ test('Android cancels a waiting picker, queued selection and in-flight project u
     const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? (process.platform === 'win32' ? path.join(os.homedir(),'AppData/Local/Android/Sdk') : '/opt/homebrew/share/android-commandlinetools');
     const jar = ['android-35','android-36'].map(api => path.join(sdk,'platforms',api,'android.jar')).find(existsSync);
     if (!jar) throw new Error('Android SDK platform 35 or 36 required');
-    const production = ['AttachmentBridge', 'AttachmentRuntime', 'AttachmentReceiptJournal', 'AttachmentUploadPolicy', 'NativeHandlersJson', 'ForegroundHold', 'ProjectUpload', 'RuntimeBridgeHttp', 'RuntimeHostUri'];
+    const production = ['AttachmentBridge', 'AttachmentRuntime', 'AttachmentReceiptJournal', 'AttachmentUploadPolicy', 'NativeHandlersJson', 'ForegroundHold', 'ProjectUpload', 'RuntimeBridgeHttp', 'RuntimeHostUri', 'PairedHostProbe', 'RuntimeBridgeJson', 'RuntimeBridgeFailure'];
     sources.push(...production.map(name => path.join(directory, 'android/src/com/jimuqu/gcode/nsh', name + '.java')));
     const compiled = path.join(root, 'classes');
     const build = spawnSync('javac', ['--release', '17', '-cp', jar, '-d', compiled, ...sources], { encoding: 'utf8', timeout: 20000 });

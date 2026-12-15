@@ -17,6 +17,7 @@ public final class ConnectionEditorConnection {
     public final ConnectionEditorRelay failoverRelay;
     public final String clientID;
     public final String pairingID;
+    public final String hostId;
     public String editorVersion;
     public String authorizationID;
     public String transportID;
@@ -24,12 +25,13 @@ public final class ConnectionEditorConnection {
     public ConnectionEditorConnection(String id, String label, String url, String token, double lastUsedAt,
                                       ConnectionEditorRelay relay, String editorVersion, String authorizationID,
                                       String transportID) {
-        this(id, label, url, token, lastUsedAt, relay, editorVersion, authorizationID, transportID, null, null, null);
+        this(id, label, url, token, lastUsedAt, relay, editorVersion, authorizationID, transportID, null, null, null, null);
     }
 
     private ConnectionEditorConnection(String id, String label, String url, String token, double lastUsedAt,
                                        ConnectionEditorRelay relay, String editorVersion, String authorizationID,
-                                       String transportID, ConnectionEditorRelay failoverRelay, String clientID, String pairingID) {
+                                       String transportID, ConnectionEditorRelay failoverRelay, String clientID, String pairingID,
+                                       String hostId) {
         this.id = id;
         this.label = label;
         this.url = url;
@@ -39,6 +41,7 @@ public final class ConnectionEditorConnection {
         this.failoverRelay = failoverRelay;
         this.clientID = clientID;
         this.pairingID = pairingID;
+        this.hostId = hostId;
         this.editorVersion = editorVersion;
         this.authorizationID = authorizationID;
         this.transportID = transportID;
@@ -46,7 +49,17 @@ public final class ConnectionEditorConnection {
 
     public ConnectionEditorConnection copy() {
         return new ConnectionEditorConnection(id, label, url, token, lastUsedAt, relay, editorVersion, authorizationID,
-            transportID, failoverRelay, clientID, pairingID);
+            transportID, failoverRelay, clientID, pairingID, hostId);
+    }
+
+    public ConnectionEditorConnection withHostId(String value) throws ConnectionEditorFailure {
+        if (java.util.Objects.equals(hostId, value)) return this;
+        if (hostId != null || relay != null || token.isEmpty() || !RuntimeHostText.uuid(value)
+                || !value.equals(RuntimeHostText.lower(value))) {
+            throw new ConnectionEditorFailure(ConnectionEditorFailure.INVALID);
+        }
+        return new ConnectionEditorConnection(id, label, url, token, lastUsedAt, relay, editorVersion,
+            authorizationID, transportID, failoverRelay, clientID, pairingID, value);
     }
 
     public ConnectionEditorConnection withBackup(ConnectionEditorRelay backup, String client, String pairing)
@@ -57,13 +70,13 @@ public final class ConnectionEditorConnection {
             throw new ConnectionEditorFailure(ConnectionEditorFailure.INVALID);
         }
         return new ConnectionEditorConnection(id, label, url, token, lastUsedAt, null, editorVersion,
-            authorizationID, transportID, backup, client, pairing);
+            authorizationID, transportID, backup, client, pairing, hostId);
     }
 
     public ConnectionEditorConnection relayCandidate() {
         if (relay != null || failoverRelay == null) return null;
         return new ConnectionEditorConnection(id, label, url, token, lastUsedAt, failoverRelay, editorVersion,
-            authorizationID, transportID, failoverRelay, clientID, pairingID);
+            authorizationID, transportID, failoverRelay, clientID, pairingID, hostId);
     }
 
     boolean matchesBackup(ConnectionEditorConnection other) {
@@ -73,6 +86,7 @@ public final class ConnectionEditorConnection {
     public boolean sameBackupIdentity(ConnectionEditorConnection other) {
         return other != null && failoverRelay != null && failoverRelay.equals(other.failoverRelay)
             && clientID.equals(other.clientID) && pairingID.equals(other.pairingID)
+            && java.util.Objects.equals(hostId, other.hostId)
             && id.equals(other.id) && url.equals(other.url) && token.equals(other.token)
             && authorizationID != null && authorizationID.equals(other.authorizationID)
             && transportID != null && transportID.equals(other.transportID);
@@ -102,6 +116,7 @@ public final class ConnectionEditorConnection {
         value.put("label", label);
         value.put("url", url);
         value.put("token", token);
+        if (hostId != null) value.put("hostId", hostId);
         value.put("lastUsedAt", lastUsedAt);
         if (failoverRelay != null) {
             value.put("failoverRelay", failoverRelay.encode());
@@ -120,7 +135,7 @@ public final class ConnectionEditorConnection {
         for (String key : fields.keySet()) {
             boolean allowed = "id".equals(key) || "label".equals(key) || "url".equals(key) || "token".equals(key)
                 || "lastUsedAt".equals(key) || "relay".equals(key) || "editorVersion".equals(key)
-                || "authorizationID".equals(key) || "transportID".equals(key)
+                || "authorizationID".equals(key) || "transportID".equals(key) || "hostId".equals(key)
                 || "failoverRelay".equals(key) || "clientID".equals(key) || "pairingID".equals(key);
             if (!allowed) throw new ConnectionEditorFailure(ConnectionEditorFailure.INVALID);
         }
@@ -143,6 +158,10 @@ public final class ConnectionEditorConnection {
         ConnectionEditorTransport.from((String) url, relay);
         ConnectionEditorConnection connection = new ConnectionEditorConnection((String) id, (String) label, (String) url, (String) token, used, relay,
             editorVersion, authorizationID, transportID);
+        if (fields.containsKey("hostId")) {
+            if (!(fields.get("hostId") instanceof String)) throw new ConnectionEditorFailure(ConnectionEditorFailure.INVALID);
+            connection = connection.withHostId((String) fields.get("hostId"));
+        }
         if (!fields.containsKey("failoverRelay") && !fields.containsKey("clientID") && !fields.containsKey("pairingID")) return connection;
         return connection.withBackup(ConnectionEditorRelay.decode(fields.get("failoverRelay")),
             optionalString(fields, "clientID"), optionalString(fields, "pairingID"));

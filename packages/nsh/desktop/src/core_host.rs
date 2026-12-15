@@ -2302,10 +2302,12 @@ mod tests {
         let (status, health) = send(port, "GET", "/health", "", Value::Null).await?;
         assert_eq!(status, 200);
         assert_eq!(health["serverId"], candidate["serverId"]);
+        assert!(health["hostId"].as_str().is_some_and(|id| !id.is_empty()));
         assert_eq!(created["server"]["serverId"], health["serverId"]);
         let (status,paired) = send(port,"POST","/api/client-auth/pairing/redeem","",
             json!({"pairingId":created["pairing"]["id"],"secret":created["pairing"]["secret"],"clientKind":"desktop"})).await?;
         assert_eq!(status, 200);
+        assert_eq!(paired["server"]["hostId"], health["hostId"]);
         let token = paired["clientToken"].as_str().unwrap().to_owned();
         let candidates = "/api/client-auth/connection/candidates";
         let (status, local) = send(port, "GET", candidates, &owner, Value::Null).await?;
@@ -2344,6 +2346,7 @@ mod tests {
         )
         .await?;
         assert_eq!(status, 200);
+        assert_eq!(phone["server"]["hostId"], health["hostId"]);
         let spoof = format!(
             "{candidates}?clientId={}&usesRelay=true",
             paired["client"]["id"].as_str().unwrap()
@@ -2585,9 +2588,11 @@ mod tests {
         let (status, health) = send(port, "GET", "/health", "", Value::Null).await?;
         assert_eq!(status, 200);
         assert!(health["serverId"].is_string());
+        assert!(health["hostId"].as_str().is_some_and(|id| !id.is_empty()));
         assert_eq!(created["server"]["serverId"], health["serverId"]);
         let (status, paired) = send_to(address, "POST", redeem, "", req.clone()).await?;
         assert_eq!(status, 200);
+        assert_eq!(paired["server"]["hostId"], health["hostId"]);
         assert_eq!(send(port, "POST", redeem, "", req).await?.0, 410);
         let token = paired["clientToken"].as_str().unwrap();
         let (status, paired_models) = send_to(address, "GET", models, token, Value::Null).await?;
