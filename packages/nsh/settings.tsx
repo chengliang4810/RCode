@@ -28,7 +28,7 @@ import { createSettingsHeader, SETTINGS_ICON_TONES, settingsCanvasStyle, setting
 import { SETTINGS_ENTRIES, type SettingsPageID } from './settings-entries';
 export { SETTINGS_ENTRIES, type SettingsPageID } from './settings-entries';
 type IconName = Parameters<typeof Icon>[0]['name'];
-export type SettingsRoute = { page: SettingsPageID; entity?: string; create?: boolean; target?: string; directory?: string; collectionDraft?: SettingsCollectionDraft };
+export type SettingsRoute = { page: SettingsPageID; entity?: string; create?: boolean; target?: string; directory?: string; skillDirectory?: string; collectionDraft?: SettingsCollectionDraft };
 export type SettingsCallbacks = SettingsCollectionCallbacks & {
   onOpen: (route: SettingsRoute) => void; onBack: () => void; onConnect: () => void; onEditConnection?: (id: string) => void;
   registerHeader?: SettingsHeaderRegistration; onProjects?: () => void; onAssistants?: () => void;

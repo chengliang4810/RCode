@@ -26,7 +26,7 @@ import { createNotificationRootController } from './notification-root-core';
 import { createProjectsAttention, createProjectsAttentionSource } from './projects-attention';
 import { readProjectsBlocking } from './projects-attention-blocking';
 import { createAboutDiagnosticsRoot } from './settings-about-diagnostics';
-import { chatMcpScenario, enterActualChat, globalSettingsScenario, globalSkillsScenario, scopedSettingsScenario, typeSettingsURL, verifyActualFileSearch, verifyCommandPaletteToggle, verifySessionSwitcherBack, verifySettingsHomeContent, type SettingsNavigationAudit } from './tests/settings-navigation-production-scenarios';
+import { chatMcpScenario, enterActualChat, globalSettingsScenario, globalSkillsScenario, chatSkillScenario, scopedSettingsScenario, typeSettingsURL, verifyActualFileSearch, verifyCommandPaletteToggle, verifySessionSwitcherBack, verifySettingsHomeContent, type SettingsNavigationAudit } from './tests/settings-navigation-production-scenarios';
 import { settingsNavigationCapabilities, withSettingsNavigationProductionFixture } from './tests/settings-navigation-production-runner.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -797,16 +797,16 @@ it('compiles the actual production App/Settings/Chat and test driver graph with 
     expect(files.filter(file => /\/node_modules\/(?:\.bun\/)?(?:react(?:-dom)?(?:@|\/)|zustand(?:@|\/)|@tanstack\/react-query\/)/.test(file))).toEqual([]);
     expect(Object.values(graph.inputs).flatMap(file => file.imports.filter(item => item.original?.startsWith('@/') || item.path.startsWith('@/')))).toEqual([]);
     expect(Object.values(graph.outputs).flatMap(file => file.imports.filter(item => item.external && item.path !== 'nsh' && !item.path.startsWith('nsh/')))).toEqual([]);
-    for (const scenario of ['chat-mcp', 'root-global', 'global-skills', 'scoped-search', 'switcher-search'] as const) {
+    for (const scenario of ['chat-mcp', 'chat-skill', 'root-global', 'global-skills', 'scoped-search', 'switcher-search'] as const) {
       const parsed = ts.transpileModule(engineScript(scenario, ''), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2023 }, reportDiagnostics: true });
       expect(parsed.diagnostics ?? []).toEqual([]);
     }
   });
 });
 
-type Scenario = 'chat-mcp' | 'root-global' | 'global-skills' | 'scoped-search' | 'switcher-search';
+type Scenario = 'chat-mcp' | 'chat-skill' | 'root-global' | 'global-skills' | 'scoped-search' | 'switcher-search';
 function engineScript(scenario: Scenario, selector: string) {
-  const body = scenario === 'chat-mcp' ? 'await chatMcpScenario(app, audit, expect);' : scenario === 'global-skills' ? 'await globalSkillsScenario(app, audit, expect);' : scenario === 'root-global' ? 'await globalSettingsScenario(app, audit, expect);' : `await scopedSettingsScenario(app, audit, expect, ${JSON.stringify(selector)}, ${scenario === 'switcher-search'});`;
+  const body = scenario === 'chat-skill' ? 'await chatSkillScenario(app, audit, expect);' : scenario === 'chat-mcp' ? 'await chatMcpScenario(app, audit, expect);' : scenario === 'global-skills' ? 'await globalSkillsScenario(app, audit, expect);' : scenario === 'root-global' ? 'await globalSettingsScenario(app, audit, expect);' : `await scopedSettingsScenario(app, audit, expect, ${JSON.stringify(selector)}, ${scenario === 'switcher-search'});`;
   return `import { test, open, expect } from 'nsh/test';
 import { createHost } from './host.js';
 ${enterActualChat.toString()}
@@ -816,6 +816,7 @@ ${verifySessionSwitcherBack.toString()}
 ${typeSettingsURL.toString()}
 ${verifyActualFileSearch.toString()}
 ${chatMcpScenario.toString()}
+${chatSkillScenario.toString()}
 ${scopedSettingsScenario.toString()}
 ${globalSettingsScenario.toString()}
 ${globalSkillsScenario.toString()}
@@ -846,7 +847,7 @@ test('production settings navigation: ${scenario}', async () => {
 }
 
 const engine = process.env.NSH_SETTINGS_NAVIGATION_PRODUCTION_ENGINE === '1' ? it : it.skip;
-for (const scenario of ['chat-mcp', 'root-global', 'global-skills', 'scoped-search', 'switcher-search'] as const) engine(`${scenario === 'global-skills' ? 'production retained route' : 'production public navigation'}: ${scenario} (opt-in headless engine; not UIKit evidence)`, () => {
+for (const scenario of ['chat-mcp', 'chat-skill', 'root-global', 'global-skills', 'scoped-search', 'switcher-search'] as const) engine(`${scenario === 'global-skills' ? 'production retained route' : 'production public navigation'}: ${scenario} (opt-in headless engine; not UIKit evidence)`, () => {
   const selector = process.env.NSH_SETTINGS_NAVIGATION_CHAT_SEARCH_SELECTOR || '';
   withSettingsNavigationProductionFixture(root, (fixture: Fixture) => {
     const testEntry = 'navigation.test.ts';

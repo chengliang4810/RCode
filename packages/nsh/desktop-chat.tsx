@@ -4522,7 +4522,7 @@ export function DesktopChat(props: DesktopChatProps) {
                                                     desktopOpenSettings({
                                                       page: 'skills.installed',
                                                       entity: name,
-                                                      directory: props.target.directory,
+                                                      skillDirectory: props.target.directory,
                                                     })
                                             }
                                           />

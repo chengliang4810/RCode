@@ -49,6 +49,11 @@ export function createHost(initial = {}) {
   const globalAgent = { id: 'global-agent', name: 'global-agent', description: 'Unscoped user agent', scope: 'user', native: true };
   const scopedSkill = () => ({ name: 'scope-skill', description: 'Worktree skill', path: skillPath, scope: 'project', source: 'agents' });
   const globalSkill = { name: 'global-skill', description: 'Unscoped user skill', path: '/fixture/home/.agents/skills/global-skill/SKILL.md', scope: 'user', source: 'agents' };
+  const sharedSkill = project => ({
+    name: 'shared-skill', id: 'shared-skill', source: 'native', scope: project ? 'project' : 'user',
+    description: project ? 'Worktree skill details' : 'Global skill details',
+    path: (project ? actual : '/fixture/home') + '/.agents/skills/shared-skill/SKILL.md',
+  });
   const scopedMcp = () => ({ name: 'scope-mcp', type: 'remote', url: mcpURL, enabled: true, scope: 'user' });
   const globalMcp = { name: 'global-mcp', type: 'remote', url: 'https://mcp.example.invalid/global', enabled: true, scope: 'user' };
   const audit = () => clone({ requests, writes, rejected, nativeCounts, settingsReads, runtimeScope: runtimeScope(), notification: { configurations, osAuthorization: 'unknown', scheduled: 0 }, agentDescription, instructions, mcpURL });
@@ -202,7 +207,7 @@ export function createHost(initial = {}) {
         return ok({ data: params.get('query') === 'worktree-scope-proof' ? [{ path: 'notes/worktree-scope-proof.txt' }] : [] });
       }
       if (path === '/api/session/' + sessionID) { route.expect('GET', ['directory'], ['directory']); scoped(params, 'directory', true); return ok({ data: session }); }
-      if (path === '/api/session/' + sessionID + '/message') { route.expect('GET', ['directory', 'limit', 'order'], ['directory', 'limit', 'order']); scoped(params, 'directory', true); if (params.get('limit') !== '20') throw new Error('Unexpected message page'); return ok({ data: [{ id: 'msg_synthetic_skill', type: 'user', parts: [{ type: 'skill', name: 'global-skill' }] }], cursor: {} }); }
+      if (path === '/api/session/' + sessionID + '/message') { route.expect('GET', ['directory', 'limit', 'order'], ['directory', 'limit', 'order']); scoped(params, 'directory', true); if (params.get('limit') !== '20') throw new Error('Unexpected message page'); return ok({ data: [{ id: 'msg_synthetic_skill', type: 'user', parts: [{ type: 'skill', name: 'global-skill' }, { type: 'skill', name: 'shared-skill' }] }], cursor: {} }); }
       if (path === '/api/session/' + sessionID + '/inbox' || path === '/api/session/' + sessionID + '/form') { route.expect('GET', ['directory'], ['directory']); scoped(params, 'directory', true); return ok({ data: [] }); }
       if (path === '/api/config/catalog/providers') { route.expect('GET', ['directory']); scoped(params); return ok({ schemaVersion: 1, providers: [{ id: 'fixture', name: 'Fixture provider', models: { model: { id: 'model', name: 'Fixture model', limit: { context: 128000 } } } }] }); }
       if (path === '/api/agent') { route.expect('GET', ['location[directory]']); return ok([scoped(params, 'location[directory]') ? scopedAgent() : globalAgent]); }
@@ -217,7 +222,18 @@ export function createHost(initial = {}) {
         return ok({ source: 'json', scope: local ? 'project' : 'user', config: { description: local ? agentDescription : globalAgent.description, prompt: local ? 'Actual worktree prompt' : 'Global user prompt' } });
       }
       if (path === '/api/location') { route.expect('GET', ['location[directory]'], ['location[directory]']); scoped(params, 'location[directory]', true); return ok({ project: { id: 'second' }, directory: actual }); }
-      if (path === '/api/config/skills') { route.expect('GET', ['summary', 'directory'], ['summary']); if (params.get('summary') !== 'true') throw new Error('Unexpected skill summary'); return ok({ skills: [scoped(params) ? scopedSkill() : globalSkill] }); }
+      if (path === '/api/config/skills') { route.expect('GET', ['summary', 'directory'], ['summary']); if (params.get('summary') !== 'true') throw new Error('Unexpected skill summary'); return ok({ skills: scoped(params) ? [scopedSkill(), sharedSkill(true), globalSkill] : [globalSkill, sharedSkill(false)] }); }
+      if (path === '/api/config/skills/shared-skill') {
+        route.expect('GET', ['directory']);
+        const project = scoped(params), row = sharedSkill(project);
+        const instructions = project ? 'Project instructions only' : 'Global instructions only';
+        const supportingFiles = project ? [{ path: 'guide.txt', size: 17 }] : [];
+        return ok({ name: row.name, scope: row.scope, sources: { md: { exists: true, path: row.path, description: row.description, instructions, supportingFiles }, json: { exists: false } } });
+      }
+      if (path === '/api/config/skills/shared-skill/files/guide.txt') {
+        route.expect('GET', ['directory'], ['directory']); scoped(params, 'directory', true);
+        return ok({ content: 'Project file only' });
+      }
       if (path === '/api/config/skills/scope-skill' && method === 'GET' || path === '/api/config/skills/global-skill' && method === 'GET') {
         route.expect('GET', ['directory']); const local = scoped(params), row = local ? scopedSkill() : globalSkill;
         if (path !== '/api/config/skills/' + row.name) throw new Error('Skill identity escaped scope');

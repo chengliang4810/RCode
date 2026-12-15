@@ -257,6 +257,7 @@ function DesktopSettingsWindowBody(props: {
     void r.entity;
     void r.create;
     void r.directory;
+    void r.skillDirectory;
     untracked(() => {
       setUi({
         shortcutsActive: false,
@@ -646,7 +647,7 @@ function DesktopSettingsWindowBody(props: {
                     >
                       <Each
                         of={[activeRoute()]}
-                        key={r => `${r.page}:${r.entity ?? ''}:${r.create ? '1' : '0'}:${r.directory ?? ''}`}
+                        key={r => `${r.page}:${r.entity ?? ''}:${r.create ? '1' : '0'}:${r.directory ?? ''}:${r.skillDirectory ?? ''}`}
                       >
                         {route => (
                           <SettingsPage
@@ -656,6 +657,7 @@ function DesktopSettingsWindowBody(props: {
                             target={route().target}
                             collectionDraft={route().collectionDraft}
                             directory={route().directory}
+                            skillDirectory={route().skillDirectory}
                             retention={retention}
                             active
                             onOpen={next => desktopState.settingsRoute.set(next)}

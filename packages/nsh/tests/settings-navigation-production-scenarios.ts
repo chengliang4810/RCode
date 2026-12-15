@@ -184,16 +184,48 @@ export async function scopedSettingsScenario(app: App, audit: () => SettingsNavi
   check(value.requests.filter(row => row.path === '/api/fs/find').every(row => row.method === 'GET' && row.resource.startsWith('/api/fs/find?location%5Bdirectory%5D=%2Ffixture%2Fsecond%2F.worktrees%2Ftopic&query=') && row.resource.endsWith('&limit=40&type=file'))).toBe(true);
 }
 
+export async function chatSkillScenario(app: App, audit: () => SettingsNavigationAudit, check: Check) {
+  await enterActualChat(app, check);
+  const from = audit().requests.length;
+  await app.waitFor('text:shared-skill');
+  await app.press('text:shared-skill');
+  await app.waitFor('text:Project instructions only');
+  check(app.shows('id:settings-instructions')).toBe(false);
+  check(app.shows('id:settings-entity-delete')).toBe(false);
+  await app.press('text:guide.txt');
+  await app.waitFor('text:Project file only');
+  check(app.shows('id:settings-skill-file-content')).toBe(false);
+  check(app.shows('id:settings-skill-file-save')).toBe(false);
+  await app.press('id:settings-skill-file-close');
+  await app.waitFor('id:settings-skill-file-editor', { state: 'gone' });
+  await app.back();
+  await app.waitFor('id:composer');
+  check(app.value('id:composer')).toBe('Unsaved actual worktree draft');
+  const value = audit();
+  const reads = value.requests.slice(from).filter(row => row.path.startsWith('/api/config/skills'));
+  const scope = 'directory=%2Ffixture%2Fsecond%2F.worktrees%2Ftopic';
+  check(reads.map(row => row.path)).toEqual(['/api/config/skills', '/api/config/skills/shared-skill', '/api/config/skills/shared-skill/files/guide.txt']);
+  check(reads.every(row => row.method === 'GET' && row.resource.includes(scope))).toBe(true);
+  check(value.writes).toEqual([]);
+  check(value.rejected).toEqual([]);
+}
+
 export async function globalSkillsScenario(app: App, audit: () => SettingsNavigationAudit, check: Check) {
   await app.waitFor('text:global-skill');
   await app.press('text:global-skill');
   await app.waitUntil(() => app.value('id:settings-instructions') === 'Global instructions');
   await app.back();
+  await app.waitFor('text:shared-skill');
+  await app.press('text:shared-skill');
+  await app.waitUntil(() => app.value('id:settings-instructions') === 'Global instructions only');
+  check(app.enabled('id:settings-instructions')).toBe(true);
+  check(app.shows('text:guide.txt')).toBe(false);
+  await app.back();
   await app.back();
   await app.waitFor('id:settings-search');
   const value = audit();
   const calls = value.requests.filter(row => row.path.startsWith('/api/config/skills'));
-  for (const resource of ['/api/config/skills?summary=true', '/api/config/skills/global-skill']) check(calls.some(row => row.method === 'GET' && row.resource === resource)).toBe(true);
+  for (const resource of ['/api/config/skills?summary=true', '/api/config/skills/global-skill', '/api/config/skills/shared-skill']) check(calls.some(row => row.method === 'GET' && row.resource === resource)).toBe(true);
   check(calls.every(row => !row.resource.includes('directory'))).toBe(true);
   check(value.requests.some(row => row.path === '/api/location' || row.path === '/api/permission/saved')).toBe(false);
   check(value.writes).toEqual([]);

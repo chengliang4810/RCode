@@ -25,7 +25,7 @@ import { NativeSheet } from './native-sheet';
 import { androidNavigationHeaderTopInset } from './navigation-inset';
 import { createSettingsTargetNavigation, prepareCollectionSearchTarget } from './settings-search-core';
 import { confirmDiscardChanges, confirmSettingsAction, createStore, SettingsConfirmButton, SettingsEditorSheetHeader, SettingsFeedback, SettingsField, SettingsGroup, SettingsHeaderIconButton, SettingsInputRow, SettingsPageActions, SettingsRow, SettingsSelect, SettingsSheetLoading, SettingsTextInput, SettingsToggleRow, settingsCanvasStyle, settingsPageContent, settingsPageLifetime, settingsPullToRefresh, settingsSegmentedOption, settingsSegmentedText, settingsSegmentedTrack, useSettingsInvalidation, type SettingsOperation } from './settings-controls';
-import { readSettingsCollection, settingsMutation, settingsObject, settingsSkillReadOnly, type SettingsDomain } from './settings-protocol';
+import { readSettingsCollection, scopedSettingsPath, settingsMutation, settingsObject, settingsSkillReadOnly, type SettingsDomain } from './settings-protocol';
 
 export type SettingsCollectionDraft = { editor: Row; config: Row };
 type CollectionRenameSource = { item: Row; snapshot: SettingsCollectionDraft };
@@ -78,6 +78,7 @@ export function SettingsCollection(props: Props) {
   let renameSource: CollectionRenameSource | null = null, renameOp: ReturnType<typeof createCollectionRename> | null = null, scroll: ScrollRef | undefined;
   const renameJournals = new Map<string, { operation: ReturnType<typeof createCollectionRename>; source: CollectionRenameSource; nextName: string }>();
   const prepared = prepareCollectionSearchTarget(props.page, props.target), creating = !!props.create || !!prepared?.create, editing = !!props.entity || creating;
+  const skillDirectory = domain === 'skills.installed' && props.entity && !creating ? props.skillDirectory : undefined;
   const current = state.current;
   const navigation = createSettingsTargetNavigation(() => scroll, current, () => state.operation()?.current ?? (() => false), androidNavigationHeaderTopInset);
   const targets = new Map<string, ViewRef>();
@@ -90,7 +91,8 @@ export function SettingsCollection(props: Props) {
     const key = builtInAgent(item) && BUILTIN_DESCRIPTIONS.get(text(item.name));
     return key ? t(key) : text(item.description);
   };
-  const readOnly = () => builtInAgent(s.original()) || builtInCommand(s.original()) || domain === 'skills.installed' && settingsSkillReadOnly(s.original());
+  const projectSkill = () => domain === 'skills.installed' && s.original().scope === 'project';
+  const readOnly = () => projectSkill() || builtInAgent(s.original()) || builtInCommand(s.original()) || domain === 'skills.installed' && settingsSkillReadOnly(s.original());
   const value = (key: string) => typeof s.draft()[key] === 'number' ? String(s.draft()[key]) : text(s.draft()[key]);
   const busy = () => !current() || state.busy() || !state.ready() || s.committed();
   const locked = () => busy() || readOnly();
@@ -136,14 +138,19 @@ export function SettingsCollection(props: Props) {
         state.ready.set(true); return;
       }
       if (!(op.current() && current())) return;
-      const loaded = (await readSettingsCollection(op.request, domain)).filter(row => row.scope !== 'project');
+      const rows = await readSettingsCollection(op.request, domain, skillDirectory);
+      const loaded = skillDirectory ? rows : rows.filter(row => row.scope !== 'project');
       if (!(op.current() && current())) return;
       setS('rows', loaded);
       if (editing && !state.ready()) {
-        let item = loaded.find(r => String(r.id || r.name) === props.entity);
-        if (!item) throw new Error(t('settings.agents.sidebar.toast.definitionNotFound'));
+        const project = skillDirectory ? loaded.find(r => r.scope === 'project' && r.name === props.entity) : undefined;
+        let item = project ?? loaded.find(r => String(r.id || r.name) === props.entity);
+        if (!item) throw new Error(t(domain === 'skills.installed' ? 'common.unavailable' : 'settings.agents.sidebar.toast.definitionNotFound'));
         if (domain === 'skills.installed') {
-          const detail = settingsObject(await op.request(`/api/config/skills/${encodeURIComponent(s.name())}`)), src = record(record(detail.sources).md);
+          const path = scopedSettingsPath(`/api/config/skills/${encodeURIComponent(s.name())}`, project ? skillDirectory : undefined);
+          const detail = settingsObject(await op.request(path)), src = record(record(detail.sources).md);
+          if (skillDirectory && (item.scope !== (project ? 'project' : 'user') || detail.scope !== item.scope
+            || detail.name !== props.entity || !text(item.path) || src.path !== item.path)) throw new Error(t('common.unavailable'));
           item = { ...item, ...detail, description: src.description ?? item.description, instructions: src.instructions, targetPath: src.path, supportingFiles: src.supportingFiles };
         }
         if (domain === 'agents') {
@@ -151,7 +158,7 @@ export function SettingsCollection(props: Props) {
           if (builtInAgent(item)) item = { ...item, description: description(item) };
         }
         if (!(op.current() && current())) return;
-        if (item.scope === 'project') throw new Error(t('common.unavailable'));
+        if (item.scope === 'project' && !project) throw new Error(t('common.unavailable'));
         const next: Row = domain === 'agents' ? item : { ...item, scope: item.scope || 'user' };
         setS({ original: item, name: text(item.name) || s.name(), draft: next, initial: next, changed: {}, commandText: Array.isArray(next.command) ? (next.command as string[]).join('\n') : '' });
       }
@@ -338,7 +345,7 @@ export function SettingsCollection(props: Props) {
           {target('skills.description', () => <If when={readOnly()} else={() => input('description', 'settings.common.field.description', true, true)}><SettingsRow label={t('settings.common.field.description')} description={value('description')} layout="stacked" separated /></If>)}
         </SettingsGroup>)}
         {editor('skills.instructions', 'instructions', 'settings.skills.page.section.instructions')}
-        {target('skills.supporting-files', () => <SettingsSkillFiles name={s.name()} files={Array.isArray(s.draft().supportingFiles) ? s.draft().supportingFiles as Row[] : []} create={creating} readOnly={readOnly()} disabled={state.busy() || s.committed()} onDraft={n => set('supportingFiles', n)} />)}
+        {target('skills.supporting-files', () => <SettingsSkillFiles name={s.name()} directory={projectSkill() ? skillDirectory : undefined} files={Array.isArray(s.draft().supportingFiles) ? s.draft().supportingFiles as Row[] : []} create={creating} readOnly={readOnly()} disabled={state.busy() || s.committed()} onDraft={n => set('supportingFiles', n)} />)}
       </If>
       <If when={domain === 'mcp'}>
         {target('mcp.server', () => <SettingsGroup label={t('settings.mcp.page.server.title')}>{nameField('settings.mcp.page.server.name')}{target('mcp.description', () => input('description', 'settings.common.field.description', true, true))}{choice('type', 'settings.mcp.page.server.transportMode', ['local', 'remote'], true)}{toggle('enabled', 'settings.mcp.page.server.enable', true)}</SettingsGroup>)}
