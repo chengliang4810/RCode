@@ -112,12 +112,9 @@ bun run --cwd packages/nsh desktop:build
 # 桌面端 headless 引擎集成测试
 bunx --package vitest@4.1.11 vitest run --config packages/nsh/vitest.config.ts packages/nsh/desktop-app.test.ts
 
-# 验证带 Bun 的完整桌面包。使用隔离目录联网安装 OpenCode 并验证重启复用。Windows 将路径换成 GCodeNative-win 目录。
-GCODE_TEST_DESKTOP_RESOURCES="$PWD/packages/nsh/.nsh/out/desktop/GCodeNative.app/Contents/Resources" \
-  bunx vitest run --project @jimuqu/nsh packages/nsh/desktop-host-update.test.mjs -t 'packaged desktop'
 ```
 
-`desktop:dev` 可与已安装的正式版 `GCodeNative.app` 双开并存：宿主使用独立的 `com.jimuqu.gcode.nsh.dev` 应用标识与「GCode Dev」窗口标题，数据写入单独的 `com.jimuqu.gcode.nsh.dev` 目录（`GCODE_NSH_DATA_DIR` 可改），其下 `gcode/` 作为本地服务的 `GCODE_DATA_DIR`。dev 模式下 `assistants.sqlite`、`assistant-workspaces/` 与 `scheduled-tasks.sqlite` 与正式版严格隔离（不从旧版迁移助手与定时任务，且默认关闭定时任务调度，可通过`GCODE_SCHEDULER_ENABLED=1` 按需开启）；OpenCode 仍通过共享服务（`opencode serve --service`）挂接同一套对话数据，退出或重启任一端都不会停止 OpenCode 服务。
+`desktop:dev` 可与已安装的正式版 `GCodeNative.app` 双开并存：宿主使用独立的 `com.jimuqu.gcode.nsh.dev` 应用标识与「GCode Dev」窗口标题，数据写入单独的 `com.jimuqu.gcode.nsh.dev` 目录（`GCODE_NSH_DATA_DIR` 可改），其下 `gcode/` 作为本地服务的 `GCODE_DATA_DIR`。dev 模式下 `assistants.sqlite`、`assistant-workspaces/` 与 `scheduled-tasks.sqlite` 与正式版严格隔离（不从旧版迁移助手与定时任务，且默认关闭定时任务调度，可通过`GCODE_SCHEDULER_ENABLED=1` 按需开启）。桌面端通过 Rust 宿主直接调用内置编程助手。
 
 验证边界：macOS ARM64 Rust 宿主构建、`GCodeNative.app` 打包（含 `validateNativeApplicationBundle` 资源与路径中立性校验）及 headless NSH 引擎集成测试已在本地通过；Windows Win32 原生编译/开窗、真机多显示器/IME/实窗视觉像素对比需在对应目标平台完成。
 
