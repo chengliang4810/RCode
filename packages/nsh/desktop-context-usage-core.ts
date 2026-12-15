@@ -1,4 +1,4 @@
-import { shake } from 'radashi';
+import { formatAbsoluteMessageTimestamp, type ClockMode } from './shared/lib/time-format-core';
 import { projectTurnRecords } from './shared/components/chat/lib/turns/projectTurnRecords';
 import {
   type AssistantTpsInput,
@@ -53,6 +53,7 @@ export type DesktopContextUsageViewModel = {
   providerModel: DesktopContextProviderModel;
   tokenBreakdown: DesktopContextTokenBreakdown;
   cacheHitRate: ReturnType<typeof computeCacheHitRate>;
+  totalAssistantTokens: number;
   totalAssistantCost: number;
   hasUnpricedAssistant: boolean;
   sessionTpsLabel: string | null;
@@ -417,8 +418,11 @@ export function buildDesktopContextUsageViewModel(input: {
     cache: { read: tokenBreakdown.cacheRead, write: tokenBreakdown.cacheWrite },
   });
 
+  let totalAssistantTokens = 0;
   let totalAssistantCost = 0, hasUnpricedAssistant = false;
-  for (const { info } of assistantMessages) {
+  for (const message of assistantMessages) {
+    const { info } = message;
+    totalAssistantTokens += extractTokenBreakdown(message).total;
     if (typeof info.cost === 'number' && Number.isFinite(info.cost) && info.cost >= 0) totalAssistantCost += info.cost;
     else hasUnpricedAssistant = true;
   }
@@ -535,6 +539,7 @@ export function buildDesktopContextUsageViewModel(input: {
     providerModel,
     tokenBreakdown,
     cacheHitRate,
+    totalAssistantTokens,
     totalAssistantCost,
     hasUnpricedAssistant,
     sessionTpsLabel: sessionTpsLabel && sessionTpsLabel.length > 0 ? sessionTpsLabel : null,
@@ -580,25 +585,8 @@ export function extractDesktopContextNextCursor(payload: unknown): string | null
   return trimmed || null;
 }
 
-export function formatDesktopContextDateTime(
-  timestamp: number | null,
-  locale: string,
-  preference: '12h' | '24h' | 'auto' | 'system' | null | undefined = 'auto',
-): string | null {
-  if (!timestamp || !Number.isFinite(timestamp) || timestamp <= 0) return null;
-  const hour12 = preference === '12h' ? true : preference === '24h' ? false : undefined;
-  try {
-    return new Intl.DateTimeFormat(locale, shake({
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-      hour12,
-    })).format(new Date(timestamp));
-  } catch {
-    return new Date(timestamp).toLocaleString();
-  }
+export function formatDesktopContextDateTime(timestamp: number | null, locale: string, mode: ClockMode): string | null {
+  return timestamp && timestamp > 0 ? formatAbsoluteMessageTimestamp(timestamp, locale, mode) || null : null;
 }
 
 export function desktopContextChartColors(

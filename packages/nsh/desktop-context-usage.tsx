@@ -81,7 +81,7 @@ import {
   desktopPalette,
 } from './desktop-theme';
 import { Icon } from './Icon';
-import { effectiveLocale, t } from './i18n';
+import { effectiveLocale, systemClockMode, t } from './i18n';
 import {
   createMutation,
   createQuery,
@@ -1760,7 +1760,6 @@ export function DesktopContextUsagePane(props: {
   const error = () => contextQuery.error() || payload()?.messagesError || '';
   const compacting = () => compactMutation.isPending();
   const showAssistantTps = () => nativeAppearance.current()?.showAssistantTps === true;
-  const timeFormatPref = () => nativeAppearance.current()?.timeFormatPreference ?? 'auto';
 
   const viewModel = computed(() => {
     const data = payload();
@@ -1776,8 +1775,8 @@ export function DesktopContextUsagePane(props: {
   const textTarget = signal<ContextTextTarget | null>(null);
   const colors = computed(() => desktopContextChartColors(p().dark, p().primary, p().card));
 
-  const createdLabel = () =>
-    formatDesktopContextDateTime(viewModel().createdAt, effectiveLocale(), timeFormatPref());
+  const createdLabel = computed(() =>
+    formatDesktopContextDateTime(viewModel().createdAt, effectiveLocale(), systemClockMode()));
 
   const providerModelLine = () => {
     const pm = viewModel().providerModel;
@@ -1827,11 +1826,8 @@ export function DesktopContextUsagePane(props: {
                   {providerModelLine()}
                 </Text>
                 <If when={Boolean(createdLabel())}>
-                  <Text style={{ fontSize: 12, color: desktopColorWithAlpha(p().mutedForeground, 0.65) }}>
-                    ·
-                  </Text>
                   <Text style={{ fontSize: 12, color: desktopColorWithAlpha(p().mutedForeground, 0.85) }}>
-                    {createdLabel() ?? ''}
+                    {`· ${createdLabel() ?? ''}`}
                   </Text>
                 </If>
               </View>
@@ -1969,33 +1965,42 @@ export function DesktopContextUsagePane(props: {
             </View>
 
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              <View
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  borderRadius: 10,
-                  paddingHorizontal: 12,
-                  paddingVertical: 10,
-                  backgroundColor: p().card,
-                  borderWidth: 0.5,
-                  borderColor: p().divider,
-                  gap: 3,
-                }}
-              >
-                <Text
+              {(
+                [
+                  [t('contextSidebar.stats.loadedTokens'), () => viewModel().totalAssistantTokens > 0
+                    ? formatDesktopContextNumber(viewModel().totalAssistantTokens, effectiveLocale()) : '—'],
+                  [t('contextSidebar.stats.cost'), () => formatDesktopContextMoney(viewModel().totalAssistantCost, effectiveLocale(), viewModel().hasUnpricedAssistant)],
+                ] as const
+              ).map(([label, readVal]) => (
+                <View
+                  tooltip={label + ' · ' + readVal()}
                   style={{
-                    fontSize: 11,
-                    color: desktopColorWithAlpha(p().mutedForeground, 0.8),
-                    numberOfLines: 1,
-                    textOverflow: 'ellipsis',
+                    flex: 1,
+                    minWidth: 0,
+                    borderRadius: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    backgroundColor: p().card,
+                    borderWidth: 0.5,
+                    borderColor: p().divider,
+                    gap: 3,
                   }}
                 >
-                  {t('contextSidebar.stats.cost')}
-                </Text>
-                <Text style={{ fontSize: 14, fontWeight: '600', color: p().foreground }}>
-                  {formatDesktopContextMoney(viewModel().totalAssistantCost, effectiveLocale(), viewModel().hasUnpricedAssistant)}
-                </Text>
-              </View>
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      color: desktopColorWithAlpha(p().mutedForeground, 0.8),
+                      numberOfLines: 1,
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    {label}
+                  </Text>
+                  <Text style={{ numberOfLines: 1, textOverflow: 'ellipsis', fontSize: 14, fontWeight: '600', color: p().foreground }}>
+                    {readVal()}
+                  </Text>
+                </View>
+              ))}
 
               <If when={showAssistantTps()}>
                 <View

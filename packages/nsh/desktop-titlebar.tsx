@@ -1,5 +1,5 @@
 import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
-import { cleanup, Clipboard, computed, effect, Image, keymap, platform, Scroll, Storage, Text, untracked, View, windowSize, type ViewRef, type ViewStyle } from 'nsh';
+import { cleanup, Clipboard, computed, effect, Image, keymap, platform, Scroll, Storage, Text, untracked, View, type ViewRef, type ViewStyle } from 'nsh';
 import { Button, Popover } from 'nsh/base';
 import { isAvailable as isDesktopAvailable, titleBar, windowState } from 'nsh/desktop';
 import { windowsCaption } from './windows-caption';
@@ -9,7 +9,6 @@ import {
   OPEN_IN_APPS,
   type OpenInApp,
 } from './shared/lib/openInApps';
-import { formatContextTokens } from './shared/mobile/chat/mobileContextUsage';
 import { Icon } from './Icon';
 import { t } from './i18n';
 import {
@@ -31,9 +30,7 @@ import {
 } from './desktop-window-manager';
 import {
   desktopState,
-  desktopWorkStatusFits,
   useDesktopWindowState,
-  type DesktopContextUsage,
   useDesktopWindowActions,
 } from './desktop-state';
 import { bindDesktopEscapeBlocker } from './desktop-abort-escape';
@@ -65,7 +62,6 @@ import {
   desktopPalette,
   desktopStageOpaqueColor,
 } from './desktop-theme';
-import { clamp } from 'radashi';
 
 const desktopHostConnectionIcon = ({ isLocal, isRelay }: { isLocal: boolean; isRelay: boolean }) => isLocal ? 'connection-local' : isRelay ? 'connection-relay' : 'connection-lan';
 const isMac = () => platform.os === 'macos';
@@ -416,6 +412,11 @@ function DesktopOpenInAppButton(props: { directory: () => string }) {
     return listItems.find(item => item.id === id) ?? listItems.find(item => item.id === DEFAULT_OPEN_IN_APP_ID) ?? listItems[0] ?? null;
   });
 
+  const launchLabel = () => {
+    const app = selectedApp();
+    return app ? t('openInApp.actions.openInAria', { app: app.label }) : t('openInApp.actions.copyPath');
+  };
+
   const openIn = (item: DesktopOpenInAppOption) => {
     const dir = props.directory();
     if (!dir) return;
@@ -498,9 +499,8 @@ function DesktopOpenInAppButton(props: { directory: () => string }) {
     >
       <Button
         testID="desktop-header-open-in-app-launch"
-        accessibilityLabel={
-          selectedApp() ? t('openInApp.actions.openInAria', { app: selectedApp()!.label }) : t('openInApp.actions.copyPath')
-        }
+        accessibilityLabel={launchLabel()}
+        tooltip={launchLabel()}
         style={{ width: 28, height: 26, alignItems: 'center', justifyContent: 'center', opacity: openInState.scanning() ? 0.65 : 1 }}
         onPress={() => {
           const item = selectedApp();
@@ -508,9 +508,7 @@ function DesktopOpenInAppButton(props: { directory: () => string }) {
           else copyPath();
         }}
       >
-        <If when={!!selectedApp()} else={() => <Icon name="file-copy" size={16} color={p().foreground} />}>
-          <DesktopOpenInAppIcon app={selectedApp()!} />
-        </If>
+        <Icon name={selectedApp() ? 'external-link' : 'file-copy'} size={16} color={p().mutedForeground} />
       </Button>
 
       <Popover
@@ -538,6 +536,7 @@ function DesktopOpenInAppButton(props: { directory: () => string }) {
             testID="desktop-header-open-in-app-chevron"
             role="button"
             accessibilityLabel={t('openInApp.actions.chooseAppAria')}
+            tooltip={t('openInApp.actions.chooseAppAria')}
             style={{ width: 12, height: 26, alignItems: 'center', justifyContent: 'center' }}
           >
             <Icon name="arrow-down-s" size={10} color={p().mutedForeground} />
@@ -632,20 +631,14 @@ function DesktopOpenInAppButton(props: { directory: () => string }) {
 
 export function DesktopHeader(props: {
   sessionTitle?: string;
-  contextUsage?: DesktopContextUsage | null;
   onRefresh?: () => void;
 }) {
   const {
     desktopCurrentDirectory,
     desktopState,
-    desktopToggleContextUsageTab,
     desktopToggleWorkStatus,
   } = useDesktopWindowActions();
   const p = () => desktopPalette();
-  const [header, setHeader] = createStore({
-    contextHover: false,
-  });
-
   const leftSpacerWidth = () => (desktopState.sidebarOpen() ? 0 : desktopLeftControlsClearance());
   const activeChat = () => desktopState.activeChat();
   const activeConnection = () => app.connection();
@@ -680,20 +673,7 @@ export function DesktopHeader(props: {
   });
 
 
-  const isContextTabActive = computed(() => {
-    const chat = activeChat();
-    return chat?.kind === 'session' && desktopState.contextPanelOpen() && desktopState.activeContextTabId() === `context:${chat.id}`;
-  });
-
-  const toggleContextUsageTab = () => {
-    const chat = activeChat();
-    if (chat?.kind === 'session') desktopToggleContextUsageTab(chat.id, chat.directory, t('contextPanel.mode.context'));
-  };
-
-  const workStatusFits = computed(() => desktopWorkStatusFits(windowSize().width));
-  const workStatusSelected = computed(
-    () => (desktopState.workStatusPanelEnabled() && workStatusFits()) || desktopState.workStatusOverlayOpen(),
-  );
+  const workStatusSelected = desktopState.workStatusOverlayOpen;
 
   const toolbarInk = () => isMac() && !p().dark ? p().foreground : p().mutedForeground;
   const iconBtnStyle = (pressed = false) => ({
@@ -703,35 +683,6 @@ export function DesktopHeader(props: {
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
     ...DESKTOP_BTN_TRANSITION,
-  });
-
-  const showContextUsage = computed(
-    () => activeChat()?.kind === 'session' && props.contextUsage != null,
-  );
-
-  // Subtle ContextUsageDisplay ring: 18x18 viewBox, strokeWidth 2, visible track & muted arc matching Electron
-  const contextRingSrc = computed(() => {
-    const usage = props.contextUsage;
-    const progressPct = !usage || usage.pending ? 0 : clamp(usage.percentage, 0, 100);
-    const size = 18, strokeWidth = 2, r = (size - strokeWidth) / 2, c = 2 * Math.PI * r;
-    const offset = c * (1 - progressPct / 100);
-    const track = p().dark ? 'rgba(255, 255, 255, 0.20)' : 'rgba(0, 0, 0, 0.16)';
-    const stroke = p().dark ? '#A0A0A0' : toolbarInk();
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 ${size} ${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${track}" stroke-width="${strokeWidth}"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${stroke}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" transform="rotate(-90 ${size / 2} ${size / 2})"/></svg>`;
-    return `data:image/svg+xml,${encodeURIComponent(svg)}`;
-  });
-
-  const contextPercentText = computed(() => {
-    const usage = props.contextUsage;
-    if (!usage) return '';
-    return usage.pending ? t('contextUsage.pending') : `${Math.min(usage.percentage, 999).toFixed(1)}%`;
-  });
-
-  const contextUsedLimitText = computed(() => {
-    const usage = props.contextUsage;
-    if (!usage) return '';
-    const used = usage.pending ? '—' : formatContextTokens(usage.totalTokens);
-    return `${used} / ${formatContextTokens(usage.contextLimit)}`;
   });
 
   return (
@@ -802,57 +753,22 @@ export function DesktopHeader(props: {
             gap: 2,
           }}
         >
-        {/* 2. Subtle Context Usage Ring (reveals % + used / limit on hover or when open) */}
-        <If when={showContextUsage()}>
-          <Button
-            testID="desktop-header-context-usage"
-            accessibilityLabel={t('contextUsage.aria.label')}
-            onMouseEnter={() => setHeader('contextHover', true)}
-            onMouseLeave={() => setHeader('contextHover', false)}
-            style={{
-              height: 28,
-              paddingHorizontal: 7,
-              ...desktopGlassSelectionStyle(isContextTabActive(), 14),
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 5,
-              ...DESKTOP_BTN_TRANSITION,
-            }}
-            hoverStyle={isContextTabActive() ? undefined : { backgroundColor: desktopGlassHoverFill() }}
-            activeStyle={desktopGlassToolbarCapsuleActiveStyle()}
-            onPress={toggleContextUsageTab}
-          >
-            <Image src={contextRingSrc()} fadeDuration={0} style={{ width: 16, height: 16 }} />
-            <If when={header.contextHover() || isContextTabActive()}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={{ fontSize: 11.5, fontWeight: '500', color: p().foreground }}>
-                  {contextPercentText()}
-                </Text>
-                <Text style={{ fontSize: 11.5, color: p().mutedForeground }}>
-                  {contextUsedLimitText()}
-                </Text>
-              </View>
-            </If>
-          </Button>
+        <If when={isLocalHost() && !!activeDir()}>
+          <DesktopOpenInAppButton directory={activeDir} />
         </If>
 
-        {/* 3. WorkStatusToggle (settings-2) */}
         <If when={activeChat()?.kind === 'session'}>
           <Button
             testID="desktop-header-work-status-toggle"
             accessibilityLabel={t('header.workStatusPanel.toggleAria')}
-            style={{ ...iconBtnStyle(workStatusSelected()), ...desktopSpringTransition(), opacity: workStatusSelected() ? 1 : 0.65 }}
+            tooltip={t('header.workStatusPanel.toggleAria')}
+            style={{ ...iconBtnStyle(workStatusSelected()), ...desktopSpringTransition() }}
             hoverStyle={workStatusSelected() ? undefined : desktopIconSpringHoverStyle(desktopGlassHoverFill())}
             activeStyle={desktopGlassToolbarCapsuleActiveStyle()}
-            onPress={() => desktopToggleWorkStatus(workStatusFits())}
+            onPress={() => desktopToggleWorkStatus()}
           >
-            <Icon name="settings-2" size={16} color={workStatusSelected() ? p().foreground : toolbarInk()} />
+            <Icon name="list-check-3" size={16} color={workStatusSelected() ? p().foreground : toolbarInk()} />
           </Button>
-        </If>
-
-        {/* 4. OpenInAppButton (48x28 bordered split pill with real app icons) */}
-        <If when={isLocalHost() && !!activeDir()}>
-          <DesktopOpenInAppButton directory={activeDir} />
         </If>
 
         <If when={!!activeChat()}>

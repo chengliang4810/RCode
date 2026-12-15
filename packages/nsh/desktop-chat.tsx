@@ -26,6 +26,7 @@ import {
   type ViewRef,
 } from 'nsh';
 import { hasMacGlass } from './glass-surface';
+import { formatContextTokens } from './shared/mobile/chat/mobileContextUsage';
 import { Button, Input, Popover } from 'nsh/base';
 import {
   clampPasteSelection,
@@ -644,6 +645,7 @@ export function DesktopChat(props: DesktopChatProps) {
     desktopSetPromptNavigatorPanelOpen,
     desktopShowToast,
     desktopState,
+    desktopToggleContextUsageTab,
     desktopTogglePromptNavigatorPanel,
   } = useDesktopWindowActions();
   const p = () => desktopPalette();
@@ -2138,12 +2140,39 @@ export function DesktopChat(props: DesktopChatProps) {
   // Compute context usage using the same authoritative token-baseline scan as Electron (`contextRaw`),
   // only when message count changes or streaming settles, never on 32ms token deltas.
   const rawMessageCount = computed(() => rawMessages().length);
+  const composerUsage = signal<DesktopContextUsage | null>(null);
+  const contextHovered = signal(false);
+  const contextSelected = computed(() => desktopState.contextPanelOpen() && desktopState.activeContextTabId() === `context:${props.target.id}`);
+  const contextRingSrc = computed(() => {
+    const usage = composerUsage();
+    const progressPct = !usage || usage.pending ? 0 : Math.min(100, Math.max(0, usage.percentage));
+    const size = 18, strokeWidth = 2, r = (size - strokeWidth) / 2, c = 2 * Math.PI * r;
+    const offset = c * (1 - progressPct / 100);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 ${size} ${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${p().mutedForeground}" stroke-opacity="0.3" stroke-width="${strokeWidth}"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${p().foreground}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" transform="rotate(-90 ${size / 2} ${size / 2})"/></svg>`;
+    return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  });
+
+  const contextPercentText = computed(() => {
+    const usage = composerUsage();
+    if (!usage) return '';
+    return usage.pending ? t('contextUsage.pending') : `${Math.min(usage.percentage, 999).toFixed(1)}%`;
+  });
+
+  const contextUsedLimitText = computed(() => {
+    const usage = composerUsage();
+    if (!usage) return '';
+    const used = usage.pending ? '—' : formatContextTokens(usage.totalTokens);
+    return `${used} / ${formatContextTokens(usage.contextLimit)}`;
+  });
+
+  const contextLabel = computed(() => `${t('contextUsage.aria.label')} · ${contextUsedLimitText()} (${contextPercentText()})`);
   let lastContextKey = '';
   function emitContextUsage(next: DesktopContextUsage) {
     if (!untracked(viewActive)) return;
     const key = `${next.pending ? 1 : 0}:${next.totalTokens}:${next.contextLimit}:${next.percentage.toFixed(2)}`;
     if (key !== lastContextKey) {
       lastContextKey = key;
+      if (!props.miniChat && !contextPanel()) composerUsage.set(next);
       untracked(() => props.onContextUsageChange?.(next));
     }
   }
@@ -2151,6 +2180,7 @@ export function DesktopChat(props: DesktopChatProps) {
   effect(() => {
     if (!session || assistantSurface()) return;
     if (!viewActive()) {
+      contextHovered.set(false);
       lastContextKey = '';
       return;
     }
@@ -5192,6 +5222,39 @@ export function DesktopChat(props: DesktopChatProps) {
                         />
                       </If>
                     </View>
+
+                    <If when={!!composerUsage()}>
+                      <View style={{ flex: 1, minWidth: 28, marginRight: 6, alignItems: 'flex-end', opacity: dictation.active() ? 0.4 : 1 }}>
+                        <Button
+                          testID="desktop-composer-context-usage"
+                          accessibilityLabel={contextLabel()}
+                          onMouseEnter={() => contextHovered.set(true)}
+                          onMouseLeave={() => contextHovered.set(false)}
+                          style={{
+                            height: 28, maxWidth: '100%', paddingHorizontal: 6, borderRadius: 8,
+                            flexDirection: 'row', alignItems: 'center', gap: 5,
+                            backgroundColor: contextSelected() ? p().selection : 'transparent',
+                            ...DESKTOP_BTN_TRANSITION,
+                          }}
+                          hoverStyle={{ backgroundColor: p().hover }}
+                          activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
+                          onPress={() => {
+                            const target = props.target;
+                            if (target.kind === 'session') desktopToggleContextUsageTab(target.id, target.directory, t('contextPanel.mode.context'));
+                          }}
+                        >
+                          <Image src={contextRingSrc()} fadeDuration={0} style={{ width: 16, height: 16, flexShrink: 0 }} />
+                          <If when={contextHovered() || contextSelected()}>
+                            <Text
+                              testID="desktop-composer-context-values"
+                              style={{ fontSize: 11.5, fontWeight: '500', color: p().mutedForeground, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: 'ellipsis' }}
+                            >
+                              {`${contextPercentText()}  ${contextUsedLimitText()}`}
+                            </Text>
+                          </If>
+                        </Button>
+                      </View>
+                    </If>
 
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0, opacity: dictation.active() ? 0.4 : 1 }}>
                       <If when={session}>

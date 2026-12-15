@@ -235,6 +235,7 @@ describe('desktop-context-usage-core', () => {
     expect(vm.window.cache).toEqual({ read: 40_000, total: 50_000 });
     expect(vm.cacheHitRate.percent).toBeCloseTo(80, 1);
     expect(vm.window.requestTotals).toEqual([32_000, 50_000]);
+    expect(vm.totalAssistantTokens).toBe(86_000);
     expect(vm.totalAssistantCost).toBeCloseTo(0.055, 6);
     expect(vm.sessionTpsLabel).toBeTruthy();
 
@@ -317,7 +318,11 @@ describe('desktop-context-usage-core', () => {
     expect(formatDesktopContextMoney(0.0025, 'en-US', false)).toBe('$0.0025');
     expect(formatDesktopContextMoney(1.25, 'en-US', false)).toBe('$1.25');
     expect(formatDesktopContextDateTime(null, 'en-US', '24h')).toBeNull();
-    expect(formatDesktopContextDateTime(1700000000000, 'en-US', '24h')).toBeTruthy();
+    const created = new Date(2026, 11, 15, 8, 23, 7).getTime();
+    expect(formatDesktopContextDateTime(created, 'zh-CN', '24h')).toBe('2026年12月15日 08:23:07');
+    expect(formatDesktopContextDateTime(created, 'zh-CN', '12h')).toBe('2026年12月15日 上午8:23:07');
+    expect(formatDesktopContextDateTime(created, 'en', '24h')).toBe('12/15/2026 08:23:07');
+    expect(formatDesktopContextDateTime(9e20, 'zh-CN', '24h')).toBeNull();
   });
 
   it('builds runtime compliant message pagination paths without combining order=desc and cursor', () => {
