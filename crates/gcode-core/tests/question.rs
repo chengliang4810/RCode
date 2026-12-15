@@ -290,3 +290,64 @@ async fn closing_a_question_continues_while_interrupting_another_session_reclaim
     other.finished(&b, true, false).await?;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reply_and_dismiss_wait_for_jsonl_and_retry_the_same_form_after_a_write_conflict(
+) -> io::Result<()> {
+    use std::{
+        fs::OpenOptions,
+        io::{Seek, SeekFrom, Write},
+    };
+    let (dir, app, listener) = Project::open()?;
+    let app = Arc::new(app);
+    for dismiss in [false, true] {
+        let mut session = Session::new(&app, &dir.0)?;
+        let form = session.ask(&listener, false).await?;
+        let action = if dismiss { "cancel" } else { "reply" };
+        let path = format!("form/{}/{action}", form["id"].as_str().unwrap());
+        let body = if dismiss {
+            json!({})
+        } else {
+            json!({"answer":answer()})
+        };
+        let expected = if dismiss {
+            json!({"cancelled":true})
+        } else {
+            json!({"answers":[["中文"],["桌面","手机"],["只验收本次变更"],["保留历史\n不修改已有文件"]]})
+        };
+
+        let file = app.sessions.snapshot(&session.id)?.path().to_owned();
+        let mut writer = OpenOptions::new().write(true).open(&file)?;
+        let size = writer.seek(SeekFrom::End(0))?;
+        writer.write_all(b" ")?;
+        writer.sync_data()?;
+        let error = session.call("POST", &path, body.clone()).await.unwrap_err();
+        assert!(
+            error.to_string().contains("session changed externally"),
+            "{error}"
+        );
+        assert_eq!(session.get("form").await?, json!([form]));
+        assert_eq!(writer.metadata()?.len(), size + 1);
+        writer.set_len(size)?;
+        writer.sync_data()?;
+        drop(writer);
+
+        let (a, b) = tokio::join!(
+            session.call("POST", &path, body.clone()),
+            session.call("POST", &path, body)
+        );
+        let (ok, duplicate) = if a.is_ok() { (a, b) } else { (b, a) };
+        assert_eq!(ok?, json!({"ok":true}));
+        assert_eq!(duplicate.unwrap_err().kind(), ErrorKind::NotFound);
+        assert_eq!(session.get("form").await?, json!([]));
+        let snapshot = app.sessions.snapshot(&session.id)?;
+        let history = gcode_sessions::history::history(&snapshot)?;
+        assert!(
+            matches!(history.last(),Some(gcode_ai::Message::ToolResult{id,content,is_error:false,..})
+            if id=="ask" && serde_json::from_str::<Value>(content)?==expected)
+        );
+        continuation(&listener, expected)?;
+        session.finished(&form, dismiss, false).await?;
+    }
+    Ok(())
+}

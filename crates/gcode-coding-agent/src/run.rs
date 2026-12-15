@@ -683,6 +683,20 @@ impl<'a> Run<'a> {
                 }
                 let todo = call.name == "todo";
                 emit(Event::ToolStarted(call.clone()));
+                if call.name == "question" {
+                    let result = crate::question::execute(
+                        self.control,
+                        self.session,
+                        &self.profile.directory,
+                        &assistant_id,
+                        call,
+                        &mut emit,
+                    )
+                    .await?;
+                    emit(Event::ToolFinished(result.clone()));
+                    req.messages.push(result);
+                    continue;
+                }
                 let result = if call.name == "goal" {
                     while let Ok(edit) = edits.try_recv() {
                         edited |= edit.persist(objective, self.session, &mut emit);
@@ -717,16 +731,6 @@ impl<'a> Run<'a> {
                     goal::finish(change, objective, call.id, self.session, &mut emit)?
                 } else if call.name == "schedule_task" {
                     crate::schedule::execute(self.control, call, &mut emit).await
-                } else if call.name == "question" {
-                    crate::question::execute(
-                        self.control,
-                        &self.session.header().id,
-                        &self.profile.directory,
-                        &assistant_id,
-                        call,
-                        &mut emit,
-                    )
-                    .await
                 } else if call.name == "subagent" {
                     delegate::execute(
                         delegate::Parent {

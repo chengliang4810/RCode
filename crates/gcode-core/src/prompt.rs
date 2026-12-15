@@ -157,7 +157,7 @@ impl Application {
         body: &Value,
         emit: impl Fn(String, Event) + Send + Sync + 'static,
     ) -> Option<Result<Value>> {
-        if let Some(result) = self.form_route(method, path, body) {
+        if let Some(result) = self.form_route(method, path, body).await {
             return Some(result);
         }
         let path = path.split_once('?').map_or(path, |(path, _)| path);

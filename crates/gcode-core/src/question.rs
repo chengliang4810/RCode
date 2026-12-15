@@ -19,7 +19,7 @@ fn same_directory(path: &str, requested: &str) -> bool {
 }
 
 impl Application {
-    pub(super) fn form_route(
+    pub(super) async fn form_route(
         &self,
         method: &str,
         path: &str,
@@ -50,10 +50,10 @@ impl Application {
         if action != "form" && !action.starts_with("form/") {
             return None;
         }
-        Some(self.session_form(method, sid, action, body))
+        Some(self.session_form(method, sid, action, body).await)
     }
 
-    fn session_form(
+    async fn session_form(
         &self,
         method: &str,
         sid: &str,
@@ -76,7 +76,7 @@ impl Application {
                 .ok_or_else(|| ErrorKind::NotFound.into()),
             ("POST", Some((id, action @ ("reply" | "cancel")))) => {
                 let answer = (action == "reply").then_some(&body["answer"]);
-                questions.resolve(id, answer)?;
+                questions.resolve(id, answer).await?;
                 Ok(json!({"ok":true}))
             }
             _ => Err(ErrorKind::NotFound.into()),

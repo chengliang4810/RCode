@@ -1,4 +1,5 @@
 use crate::{Control, Event, Message, Tool, ToolCall};
+use gcode_sessions::{history::record, Session};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -127,10 +128,15 @@ impl Question {
     }
 }
 
+struct Submission {
+    result: Value,
+    committed: oneshot::Sender<io::Result<()>>,
+}
+
 struct Pending {
     form: Value,
     questions: Vec<Question>,
-    sender: oneshot::Sender<Value>,
+    sender: Option<oneshot::Sender<Submission>>,
 }
 
 #[derive(Default)]
@@ -149,11 +155,24 @@ impl Questions {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
     }
 
-    pub fn resolve(&self, id: &str, answer: Option<&Value>) -> io::Result<()> {
+    pub async fn resolve(&self, id: &str, answer: Option<&Value>) -> io::Result<()> {
+        let (committed, receipt) = oneshot::channel();
+        self.submit(id, answer, committed)?;
+        receipt
+            .await
+            .map_err(|_| io::Error::from(ErrorKind::Interrupted))?
+    }
+
+    fn submit(
+        &self,
+        id: &str,
+        answer: Option<&Value>,
+        committed: oneshot::Sender<io::Result<()>>,
+    ) -> io::Result<()> {
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let pending = slot
-            .as_ref()
-            .filter(|p| p.form["id"] == id)
+            .as_mut()
+            .filter(|p| p.form["id"] == id && p.sender.is_some())
             .ok_or(ErrorKind::NotFound)?;
         let result = if let Some(answer) = answer {
             let fields = answer.as_object().ok_or_else(invalid)?;
@@ -170,10 +189,11 @@ impl Questions {
         } else {
             json!({"cancelled":true})
         };
-        slot.take()
-            .ok_or(ErrorKind::NotFound)?
+        pending
             .sender
-            .send(result)
+            .take()
+            .ok_or(ErrorKind::NotFound)?
+            .send(Submission { result, committed })
             .map_err(|_| ErrorKind::NotFound.into())
     }
 }
@@ -187,12 +207,12 @@ impl Drop for Registration<'_> {
 
 async fn ask(
     control: &Control,
-    session: &str,
+    session: &mut Session,
     directory: &Path,
     message: &str,
     call: &ToolCall,
     emit: &mut impl FnMut(Event),
-) -> io::Result<Value> {
+) -> io::Result<Message> {
     let questions = control.questions.as_ref().ok_or(ErrorKind::Unsupported)?;
     let input: Input = serde_json::from_value(call.arguments.clone()).map_err(|_| invalid())?;
     if !(1..=MAX_QUESTIONS).contains(&input.questions.len()) {
@@ -205,9 +225,9 @@ async fn ask(
         .map(|(i, q)| q.field(i))
         .collect::<io::Result<Vec<_>>>()?;
     let id = gcode_sessions::new_message_id()?;
-    let form = json!({"id":id,"sessionID":session,"location":{"directory":directory},
+    let form = json!({"id":id,"sessionID":session.header().id,"location":{"directory":directory},
         "metadata":{"kind":"question","tool":{"messageID":message,"id":call.id}},"fields":fields});
-    let (sender, receiver) = oneshot::channel();
+    let (sender, mut receiver) = oneshot::channel();
     {
         let mut slot = questions.0.lock().unwrap_or_else(|e| e.into_inner());
         if control.stopped() {
@@ -219,34 +239,64 @@ async fn ask(
         *slot = Some(Pending {
             form: form.clone(),
             questions: input.questions,
-            sender,
+            sender: Some(sender),
         });
     }
     let _registration = Registration(questions);
     emit(Event::FormOpened(form.clone()));
-    let result = receiver
-        .await
-        .map_err(|_| io::Error::from(ErrorKind::Interrupted));
-    let cancelled = result
-        .as_ref()
-        .map_or(true, |value| value["cancelled"] == true);
-    emit(Event::FormClosed { form, cancelled });
-    result
+    while let Ok(submission) = receiver.await {
+        let cancelled = submission.result["cancelled"] == true;
+        let message = Message::ToolResult {
+            id: call.id.clone(),
+            is_error: false,
+            content: submission.result.to_string(),
+            images: Vec::new(),
+        };
+        match record(session, &message) {
+            Ok(_) => {
+                questions.stop();
+                let _ = submission.committed.send(Ok(()));
+                emit(Event::FormClosed { form, cancelled });
+                return Ok(message);
+            }
+            Err(error) => {
+                let mut slot = questions.0.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(pending) = slot.as_mut() else {
+                    let _ = submission.committed.send(Err(error));
+                    break;
+                };
+                let (sender, retry) = oneshot::channel();
+                pending.sender = Some(sender);
+                receiver = retry;
+                let _ = submission.committed.send(Err(error));
+            }
+        }
+    }
+    emit(Event::FormClosed {
+        form,
+        cancelled: true,
+    });
+    Err(ErrorKind::Interrupted.into())
 }
 
 pub(super) async fn execute(
     control: &Control,
-    session: &str,
+    session: &mut Session,
     directory: &Path,
     message: &str,
     call: ToolCall,
     emit: &mut impl FnMut(Event),
-) -> Message {
-    let result = ask(control, session, directory, message, &call, emit).await;
-    Message::ToolResult {
+) -> io::Result<Message> {
+    let error = match ask(control, session, directory, message, &call, emit).await {
+        Ok(result) => return Ok(result),
+        Err(error) => error,
+    };
+    let result = Message::ToolResult {
         id: call.id,
-        is_error: result.is_err(),
-        content: result.map_or_else(|error| error.to_string(), |answer| answer.to_string()),
+        is_error: true,
+        content: error.to_string(),
         images: Vec::new(),
-    }
+    };
+    record(session, &result)?;
+    Ok(result)
 }
