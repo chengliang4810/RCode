@@ -471,7 +471,7 @@ impl Repository {
     }
     pub fn resume(&self, id: &str) -> Result<Session> {
         let mut session = self.load_session(id, true)?;
-        self.recover_delegation(&mut session)?;
+        self.recover_execution(&mut session)?;
         Ok(session)
     }
     pub(super) fn load_session(&self, id: &str, writable: bool) -> Result<Session> {

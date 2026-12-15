@@ -386,7 +386,7 @@ struct Outcome {
 impl Environment<'_> {
     async fn run(
         &self,
-        child: Child,
+        mut child: Child,
         control: Arc<Control>,
         session: Result<Session>,
         model: Option<&ChildModel>,
@@ -394,6 +394,7 @@ impl Environment<'_> {
         let session_id = session.as_ref().ok().map(|s| s.header().id.clone());
         let result = async {
             let mut session = session?;
+            child.profile.directory = session.project_root()?;
             let sid = session.header().id.clone();
             let provider = session
                 .entries()

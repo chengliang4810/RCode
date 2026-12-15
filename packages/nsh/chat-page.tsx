@@ -92,7 +92,7 @@ import { nativeMessageEntry, nativeMessageRole, type NativeBodyRow } from './tra
 import { NativeTurnChangesCard } from './transcript-changes';
 import { turnChangesMessageID, turnChangesSignature, workspaceTurnChange } from './transcript-changes-model';
 import { TranscriptSearchBar } from './transcript-search-bar';
-import { createNativeReplyStatusPresentation, createNativeTurnModelNames, NativeSessionReplyStatus, NativeTurnInterruption, NativeTurnHeader } from './transcript-tools-turn';
+import { createNativeReplyStatusPresentation, createNativeTurnModelNames, NativeSessionReplyStatus, NativeTurnInterruption, NativeTurnError, NativeTurnHeader } from './transcript-tools-turn';
 import { createNativePendingHeaders, isEmptyInitialAssistantRow, nativeRowTurnPresentation, nativeSessionReplyStatus, nativeSessionRowGap, nativeTurnHeaderMessage, nativeUserActionsVisible } from './transcript-tools-turn-model';
 import { ResourceCard } from './workspace-surfaces';
 
@@ -644,6 +644,7 @@ export function Chat(props: ChatPageProps) {
                   const floor = () => { const s = floorState(); return s.key === row().key ? s.height : 0; };
                   const streaming = computed(() => chat.streamingMessageIDs().has(item().id)), working = () => row().isLastTurn && chat.busy();
                   const presentation = computed(() => session ? nativeRowTurnPresentation(row(), working()) : undefined);
+                  const executionError = () => row().isLastTurn && chat.active() && !readOnlyPrompt() ? chat.executionError() : undefined;
                   const hasTurnHeader = () => row().head.role === 'assistant' && presentation()?.header === true, hasPendingHeader = () => session && latestRowKey() !== row().key && pendingHeaders().has(row().head.id);
                   const hasReplyFooter = () => session && presentation()?.footer === true, followedByStatus = () => latestRowKey() === row().key && statusBelowRows();
                   const provisionalActions = () => item().role === 'user' && (dispatch.sendFlight.hidden(item().id) || dispatch.optimisticMessage()?.id === item().id), concealedActions = () => item().role === 'user' && dispatch.sendFlight.hidden(item().id);
@@ -680,7 +681,10 @@ export function Chat(props: ChatPageProps) {
                         </AssistantTranscriptRow>
                         <If when={session && nativeUserActionsVisible(row())}><If when={dispatch.failedMessageID() === row().head.id} else={renderActions()}><NativeFailedUserActions message={item} editDisabled={!dispatch.canEditFailedSend()} onEdit={dispatch.editFailedSend} /></If></If>
                         <If when={hasPendingHeader()}><View style={{ marginTop: 28 }}>{renderTurnHeader(row)}</View></If>
-                        <If when={session}><NativeTurnInterruption row={row()} executionError={row().isLastTurn && chat.active() && !readOnlyPrompt() ? chat.executionError() : undefined} /></If>
+                        <If when={session && (!!item().error || !!executionError())}>
+                          <NativeTurnInterruption row={row()} executionError={executionError()} />
+                          <NativeTurnError row={row()} executionError={executionError()} />
+                        </If>
                         <If when={cardTurn()}>{turn => <View class={row().head.role === 'assistant' ? 'mt-2' : ''}><NativeTurnChangesCard turn={turn()} disclosure={rowDisclosures(`changes:${turn().turnId}`, () => signal(false))} target={props.target} directories={workspaceDirectories()} operation={operations.operation} onOpen={src => openTurnChanges(src, row())} revertDisabled={chat.busy() || chat.sending() || chat.historyBusy()} onRevert={readOnlyPrompt() ? undefined : messageID => { const snap = turn(), sig = turnChangesSignature(snap); return revertTurnChanges(messageID, () => { const v = cardTurn(); return !!v && v.turnId === snap.turnId && turnChangesSignature(v) === sig; }); }} /></View>}</If>
                         <If when={session && followedByStatus() && row().head.role === 'assistant'}>{renderReplyStatus()}</If>
                         <If when={hasReplyFooter()}>{renderActions(() => !!cardTurn())}</If>

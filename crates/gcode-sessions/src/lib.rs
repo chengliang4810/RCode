@@ -53,6 +53,8 @@ pub struct Header {
     version: u8,
     pub id: String,
     pub cwd: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_root: Option<PathBuf>,
     pub timestamp: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_session: Option<PathBuf>,
@@ -257,6 +259,25 @@ fn line(writer: &mut impl Write, value: &impl Serialize) -> Result<()> {
     writer.write_all(b"\n")
 }
 
+fn resolved_project(cwd: &Path) -> Result<PathBuf> {
+    let root = cwd.canonicalize()?;
+    #[cfg(windows)]
+    if let Some(path) = root.to_str() {
+        // Shells and project tools expect ordinary drive or UNC paths.
+        let ordinary = if let Some(tail) = path.strip_prefix(r"\\?\UNC\") {
+            Some(PathBuf::from(format!(r"\\{tail}")))
+        } else {
+            path.strip_prefix(r"\\?\")
+                .filter(|s| s.as_bytes().get(1) == Some(&b':'))
+                .map(PathBuf::from)
+        };
+        if let Some(path) = ordinary.filter(|p| p.canonicalize().is_ok_and(|p| p == root)) {
+            return Ok(path);
+        }
+    }
+    Ok(root)
+}
+
 impl Session {
     pub fn create(directory: &Path, cwd: &Path) -> Result<Self> {
         Self::write_new(directory, cwd, None, None)
@@ -269,6 +290,10 @@ impl Session {
         client_id: Option<&str>,
     ) -> Result<Self> {
         fs::create_dir_all(directory)?;
+        let project_root = match source {
+            Some((session, _)) => session.project_root()?,
+            None => resolved_project(cwd)?,
+        };
         let header = Header {
             kind: "session".into(),
             version: 3,
@@ -277,6 +302,7 @@ impl Session {
                 None => format!("ses_{}", id()?),
             },
             cwd: cwd.to_owned(),
+            project_root: (project_root != cwd).then_some(project_root),
             timestamp: now(),
             parent_session: source.map(|(session, _)| session.first_path.clone()),
             segment: None,
@@ -354,7 +380,10 @@ impl Session {
             )?;
             if header.segment != (index > 0).then_some(index)
                 || root.as_ref().is_some_and(|h| {
-                    h.id != header.id || h.cwd != header.cwd || h.timestamp != header.timestamp
+                    h.id != header.id
+                        || h.cwd != header.cwd
+                        || h.project_root != header.project_root
+                        || h.timestamp != header.timestamp
                 })
             {
                 return Err(invalid("invalid session segment chain"));
@@ -440,6 +469,21 @@ impl Session {
     }
     pub fn header(&self) -> &Header {
         &self.header
+    }
+    pub fn project_root(&self) -> Result<PathBuf> {
+        let root = resolved_project(&self.header.cwd)?;
+        let bound = self
+            .header
+            .project_root
+            .as_ref()
+            .unwrap_or(&self.header.cwd);
+        if root != *bound {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "session project directory has been redirected",
+            ));
+        }
+        Ok(root)
     }
     pub fn entries(&self) -> &[Entry] {
         &self.tree.entries

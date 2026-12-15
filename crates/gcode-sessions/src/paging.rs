@@ -25,6 +25,7 @@ struct MessageHeader {
     role: String,
     stop_reason: Option<String>,
     gcode_turn_id: Option<Value>,
+    gcode_awaiting_reply: Option<String>,
 }
 
 pub(super) fn metadata(line: &str) -> serde_json::Result<Entry> {
@@ -44,6 +45,9 @@ pub(super) fn metadata(line: &str) -> serde_json::Result<Entry> {
             }
             if let Some(turn) = head.gcode_turn_id {
                 message.insert("gcodeTurnId".into(), turn);
+            }
+            if let Some(owner) = head.gcode_awaiting_reply {
+                message.insert("gcodeAwaitingReply".into(), owner.into());
             }
             return Ok(Entry {
                 id,
@@ -93,6 +97,7 @@ fn stamps(paths: &[PathBuf]) -> Result<Vec<Stamp>> {
 }
 
 pub(super) struct Index {
+    awaiting_reply: bool,
     contacts: bool,
     paths: Vec<PathBuf>,
     stamps: Vec<Stamp>,
@@ -113,6 +118,7 @@ impl Index {
         let project = if contacts { contact_metadata } else { metadata };
         let session = Session::read_parts(&paths, false, Some(&mut offsets), project)?;
         Ok(Self {
+            awaiting_reply: session.awaiting_reply().is_some(),
             contacts,
             paths,
             stamps,
@@ -199,7 +205,7 @@ impl Repository {
             .as_ref()
             .filter(|page| page.contacts == contacts && page.paths == paths && page.stamps == stamp)
             .cloned();
-        let index = if let Some(index) = cached {
+        let mut index = if let Some(index) = cached {
             index
         } else {
             let mut index = Index::open(paths, stamp, contacts)?;
@@ -208,11 +214,30 @@ impl Repository {
                 return Err(invalid("session ID mismatch"));
             }
             session.storage = Some(self.storage.clone());
-            if Self::needs_recovery(session) {
+            if Self::needs_delegation_recovery(session) {
                 return read(&self.snapshot(id)?, None);
             }
             Arc::new(index)
         };
+        // A cached pending request can outlive the writer without a file change.
+        if index.awaiting_reply {
+            match Session::read_parts(&index.paths, true, Some(&mut Vec::new()), metadata) {
+                Ok(mut writer) => {
+                    if writer.header.id != id {
+                        return Err(invalid("session ID mismatch"));
+                    }
+                    writer.storage = Some(self.storage.clone());
+                    writer.recover_request()?;
+                    let paths = self.parts(id)?;
+                    let stamp = stamps(&paths)?;
+                    let mut fresh = Index::open(paths, stamp, contacts)?;
+                    fresh.session.storage = Some(self.storage.clone());
+                    index = Arc::new(fresh);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e),
+            }
+        }
         let mut reader = index.reader();
         let value = read(&index.session, Some(&mut reader));
         if stamps(&index.paths)? != index.stamps {
@@ -320,7 +345,12 @@ fn contact_metadata(line: &str) -> serde_json::Result<Entry> {
     if let Body::Message { message } = &mut entry.body {
         let visible = contact_visible(message);
         if let Some(fields) = message.as_object_mut() {
-            fields.retain(|k, _| matches!(k.as_str(), "role" | "stopReason" | "gcodeTurnId"));
+            fields.retain(|k, _| {
+                matches!(
+                    k.as_str(),
+                    "role" | "stopReason" | "gcodeTurnId" | "gcodeAwaitingReply"
+                )
+            });
             if visible {
                 fields.insert("contactVisible".into(), true.into());
             }

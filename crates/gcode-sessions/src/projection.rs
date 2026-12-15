@@ -294,7 +294,10 @@ pub(super) fn visible(entry: &Entry) -> bool {
     match &entry.body {
         Body::Message { message } => message["role"] != "toolResult",
         Body::Compaction { .. } => true,
-        Body::Custom { custom_type, .. } => custom_type == crate::recovery::INTERRUPTED,
+        Body::Custom { custom_type, .. } => matches!(
+            custom_type.as_str(),
+            crate::recovery::INTERRUPTED | crate::recovery::REQUEST_END
+        ),
         _ => false,
     }
 }
@@ -450,6 +453,9 @@ fn role_matches(entry: &Entry, role: Option<&str>) -> bool {
     visible(entry)
         && role.is_none_or(|r| match &entry.body {
             Body::Message { message } => message["role"] == r,
+            Body::Custom { custom_type, .. } if custom_type == crate::recovery::REQUEST_END => {
+                r == "assistant"
+            }
             Body::Compaction { .. } => r == "compaction",
             _ => false,
         })
@@ -501,6 +507,27 @@ fn project(
             info["agent"] = agent.into();
         }
         let mut parts = match &entry.body {
+            Body::Custom { custom_type, data } if custom_type == crate::recovery::REQUEST_END => {
+                let status = data["status"].as_str().unwrap_or_default();
+                let error = match status {
+                    "aborted" => {
+                        json!({"name":"MessageAbortedError","type":"aborted","message":"Session interrupted by user"})
+                    }
+                    "error" => {
+                        json!({"type":"error","message":"Request failed before a response was received"})
+                    }
+                    "interrupted" => {
+                        json!({"type":"interrupted","message":"Session interrupted before a response was received"})
+                    }
+                    _ => return Err(invalid("invalid request outcome")),
+                };
+                info["role"] = "assistant".into();
+                info["parentID"] = data["requestID"].clone();
+                info["finish"] = status.into();
+                info["error"] = error;
+                info["time"]["completed"] = info["time"]["created"].clone();
+                Vec::new()
+            }
             Body::Custom { custom_type, .. } if custom_type == crate::recovery::INTERRUPTED => {
                 rows.push(
                     json!({"type":"idle","id":entry.id,"sessionID":session.header().id,

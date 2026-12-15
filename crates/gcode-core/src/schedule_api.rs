@@ -532,7 +532,7 @@ impl Application {
             "" => SessionPolicy::New,
             id => {
                 let session = self.sessions.snapshot(id)?;
-                if session.header().cwd.canonicalize()? != directory.canonicalize()? {
+                if session.project_root()?.canonicalize()? != directory.canonicalize()? {
                     return Err(invalid());
                 }
                 SessionPolicy::Continue(id.into())

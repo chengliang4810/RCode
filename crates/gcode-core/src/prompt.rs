@@ -524,7 +524,7 @@ impl Application {
             let mut owned = body.clone();
             let app = self.clone();
             let cwd = if resource {
-                Some(repository.snapshot(sid)?.header().cwd.clone())
+                Some(repository.snapshot(sid)?.project_root()?)
             } else {
                 None
             };

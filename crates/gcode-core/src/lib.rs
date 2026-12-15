@@ -355,7 +355,8 @@ impl Application {
             }
             control.prompt_source = input.source;
         }
-        match self.child_roles(&s.session.header().cwd) {
+        let directory = s.session.project_root()?;
+        match self.child_roles(&directory) {
             Ok(roles) => control.set_child_roles(roles, roles::child),
             Err(error) => emit(Event::HookError(format!("Subagent configuration: {error}"))),
         }
@@ -400,7 +401,6 @@ impl Application {
                 control.stop();
             }
         }
-        let directory = s.session.header().cwd.clone();
         let home = self.home.clone();
         let project = directory.clone();
         let mut context =
@@ -546,7 +546,7 @@ impl Application {
                 SessionPolicy::New => self.sessions.create(&task.project)?,
                 SessionPolicy::Continue(id) => self.sessions.resume(id)?,
             };
-            if session.header().cwd.canonicalize()? != task.project.canonicalize()? {
+            if session.project_root()?.canonicalize()? != task.project.canonicalize()? {
                 return Err(Error::other("scheduled session project mismatch"));
             }
             let sid = session.header().id.clone();

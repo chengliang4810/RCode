@@ -7,6 +7,76 @@ use std::{fs, io::Result, path::PathBuf};
 
 struct Scratch(PathBuf);
 
+#[cfg(windows)]
+#[test]
+fn redirected_junction_keeps_history_but_cannot_rebind_a_session() -> Result<()> {
+    use std::io::ErrorKind;
+    use std::path::Path;
+    use std::process::Command;
+
+    let scratch = Scratch::create()?;
+    let first = scratch.0.join("项目 A");
+    let second = scratch.0.join("项目 B");
+    let alias = scratch.0.join("当前项目");
+    fs::create_dir(&first)?;
+    fs::create_dir(&second)?;
+    fs::write(first.join("marker"), "A")?;
+    fs::write(second.join("marker"), "B")?;
+    let point_at = |target: &Path| -> Result<()> {
+        let status = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg("New-Item -ItemType Junction -Path $env:GCODE_TEST_LINK -Target $env:GCODE_TEST_SOURCE -ErrorAction Stop | Out-Null")
+            .env("GCODE_TEST_LINK", &alias)
+            .env("GCODE_TEST_SOURCE", target)
+            .status()?;
+        assert!(status.success());
+        assert_eq!(alias.canonicalize()?, target.canonicalize()?);
+        Ok(())
+    };
+    point_at(&first)?;
+    let data = scratch.0.join("data");
+    let mut session = Repository::open(&data)?.create(&alias)?;
+    let id = session.header().id.clone();
+    let input = session.append_message(json!({"role":"user","content":"original"}))?;
+    let bound = session.project_root()?;
+    assert!(!bound.to_string_lossy().starts_with(r"\\?\"));
+    let fork = session.fork_at(&input)?.header().id.clone();
+    let copy = session.clone_branch()?.header().id.clone();
+    drop(session);
+    fs::remove_dir(&alias)?;
+    point_at(&second)?;
+    assert_eq!(fs::read_to_string(bound.join("marker"))?, "A");
+    let repo = Repository::open(&data)?;
+    for sid in [&id, &fork, &copy] {
+        let original = repo.resume(sid)?;
+        assert_eq!(original.header().cwd, alias);
+        assert_eq!(
+            fs::read_to_string(original.header().cwd.join("marker"))?,
+            "B"
+        );
+        assert_eq!(history(&original)?.len(), 1);
+        assert_eq!(
+            original.project_root().unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+        assert!(matches!(original.clone_branch(), Err(e) if e.kind() == ErrorKind::WouldBlock));
+    }
+    let other = repo.create(&alias)?;
+    assert_eq!(
+        other.project_root()?.canonicalize()?,
+        second.canonicalize()?
+    );
+    fs::remove_dir(&alias)?;
+    point_at(&first)?;
+    assert_eq!(repo.resume(&id)?.project_root()?, bound);
+    assert_eq!(
+        other.project_root().unwrap_err().kind(),
+        ErrorKind::WouldBlock
+    );
+    fs::remove_dir(&alias)?;
+    Ok(())
+}
+
 #[test]
 fn history_replays_original_user_text_without_retired_instructions() -> Result<()> {
     let scratch = Scratch::create()?;

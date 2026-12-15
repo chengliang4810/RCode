@@ -6,6 +6,57 @@ use std::{
 };
 
 pub(super) const INTERRUPTED: &str = "gcode.execution.interrupted";
+pub(super) const REQUEST_END: &str = "gcode.request.end";
+
+impl Session {
+    pub(super) fn awaiting_reply(&self) -> Option<&str> {
+        if self.tree.control_time.is_some() || self.tree.staged.is_some() {
+            return None;
+        }
+        // Only a contiguous journal tail can belong to the interrupted writer.
+        let mut expected = self.leaf()?.id.as_str();
+        for entry in self.entries().iter().rev() {
+            if entry.id != expected {
+                return None;
+            }
+            match &entry.body {
+                Body::Message { message } => {
+                    return (message["role"] == "user"
+                        && message["gcodeAwaitingReply"] == self.header().id)
+                        .then_some(entry.id.as_str());
+                }
+                Body::Custom { custom_type, .. }
+                    if matches!(custom_type.as_str(), REQUEST_END | INTERRUPTED) =>
+                {
+                    return None;
+                }
+                _ => expected = entry.parent_id.as_deref()?,
+            }
+        }
+        None
+    }
+
+    fn end_request(&mut self, status: &str) -> Result<()> {
+        if let Some(request) = self.awaiting_reply() {
+            self.append(Body::Custom {
+                custom_type: REQUEST_END.into(),
+                data: json!({"requestID":request,"status":status}),
+            })?;
+        }
+        Ok(())
+    }
+
+    pub fn fail_pending_request(&mut self, stopped: bool) -> Result<()> {
+        self.end_request(if stopped { "aborted" } else { "error" })
+    }
+
+    pub(super) fn recover_request(&mut self) -> Result<()> {
+        if parent_id(self).is_none() {
+            self.end_request("interrupted")?;
+        }
+        Ok(())
+    }
+}
 
 fn parent_id(session: &Session) -> Option<&str> {
     session
@@ -85,6 +136,10 @@ impl Repository {
     }
 
     pub(super) fn needs_recovery(snapshot: &Session) -> bool {
+        Self::needs_delegation_recovery(snapshot) || snapshot.awaiting_reply().is_some()
+    }
+
+    pub(super) fn needs_delegation_recovery(snapshot: &Session) -> bool {
         !pending(snapshot).is_empty() || (parent_id(snapshot).is_some() && needs_outcome(snapshot))
     }
 
@@ -95,12 +150,12 @@ impl Repository {
         let Some(mut writer) = self.recovery_writer(&snapshot.header().id)? else {
             return Ok(snapshot);
         };
-        self.recover_delegation(&mut writer)?;
+        self.recover_execution(&mut writer)?;
         writer.lock.take();
         Ok(writer)
     }
 
-    pub(super) fn recover_delegation(&self, session: &mut Session) -> Result<()> {
+    pub(super) fn recover_execution(&self, session: &mut Session) -> Result<()> {
         // A child writer can close before its parent records the outcome. Require both locks.
         if let Some(id) = parent_id(session) {
             if needs_outcome(session) {
@@ -114,6 +169,8 @@ impl Repository {
                     }
                 }
             }
+        } else {
+            session.end_request("interrupted")?;
         }
         let tasks: Vec<_> = pending(session).into_values().cloned().collect();
         for task in tasks {

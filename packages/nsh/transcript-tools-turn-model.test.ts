@@ -189,6 +189,26 @@ describe('authoritative native turn identity and settle metadata', () => {
     expect(liveStatus).toEqual(expected);
     expect(liveStatus).toEqual(nativeTurnInterruption(nativeBodyRows([user, history]).at(-1)!, key => key));
   });
+  it.each([
+    ['aborted', 'Session interrupted by user', 'chat.response.stopped'],
+    ['interrupted', 'Session interrupted before a response was received', 'chat.response.interrupted'],
+    ['error', 'Request failed before a response was received', 'chat.response.failed'],
+  ])('presents exactly one %s outcome for a saved request with no assistant parts', (finish, diagnostic, label) => {
+    const rows = nativeBodyRows([
+      message({ id: 'u', type: 'user', text: 'Question' }),
+      message({ info: { id: 'a', role: 'assistant', parentID: 'u', finish, time: { created: 20, completed: 20 },
+        error: { type: finish, message: diagnostic, ...(finish === 'aborted' ? { name: 'MessageAbortedError' } : {}) } }, parts: [] }),
+    ]);
+    expect(rows.at(-1)?.tail.error).toBe(diagnostic);
+    for (const live of [undefined, 'Execution failed']) {
+      const notices = rows.flatMap(row => [
+        nativeTurnInterruption(row, key => key, live),
+        nativeTurnError(row, key => key, live),
+      ]).filter(Boolean);
+      expect(notices).toEqual([expect.objectContaining({ text: label })]);
+      if (finish === 'error') expect(notices[0]).toMatchObject({ rawMessage: diagnostic, variant: 'error' });
+    }
+  });
   it('suppresses an earlier interruption after recovery even across a visible notice', () => {
     const stopped = message({ id: 'stopped', type: 'assistant', error: { type: 'aborted', message: 'Session interrupted by user' } });
     const notice = message({ id: 'notice', type: 'synthetic', description: 'Continuing after restart' });

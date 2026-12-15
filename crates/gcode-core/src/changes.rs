@@ -32,7 +32,7 @@ impl Application {
             return Err(ErrorKind::WouldBlock.into());
         }
         let session = self.sessions.resume(id)?;
-        if session.header().cwd.canonicalize()? != project.canonicalize()? {
+        if session.project_root()?.canonicalize()? != project.canonicalize()? {
             return Err(ErrorKind::PermissionDenied.into());
         }
         let turn = session.code_turn(message_id)?;

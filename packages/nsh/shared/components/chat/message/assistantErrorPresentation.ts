@@ -57,6 +57,7 @@ export function resolveAssistantErrorPresentation(
     });
 
     if (name === 'SessionRetry') return result('chat.response.retrying', 'refresh', 'info');
+    if (type === 'interrupted') return result('chat.response.interrupted', INTERRUPTED.icon, INTERRUPTED.variant, true);
     if (type === 'aborted') {
         if (message === 'Execution was interrupted repeatedly and will not be resumed automatically.') {
             return result('chat.response.resumeExhausted', 'error-warning', 'error', true);

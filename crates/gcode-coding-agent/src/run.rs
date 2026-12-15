@@ -165,6 +165,11 @@ impl<'a> Run<'a> {
             .drive(input, &mut emit, &mut objective, follow_up)
             .await;
         if let Err(error) = &outcome {
+            if !self.control.is_child() {
+                self.session.fail_pending_request(
+                    error.kind() == std::io::ErrorKind::Interrupted,
+                )?;
+            }
             if let Some(current) = objective
                 .as_mut()
                 .filter(|g| g.status == goal::Status::Active)
@@ -195,7 +200,7 @@ impl<'a> Run<'a> {
         };
         check()?;
         if !matches!(&input, Message::User { .. })
-            || self.profile.directory != self.session.header().cwd
+            || self.profile.directory != self.session.project_root()?
         {
             return Err(Error::other("invalid request"));
         }

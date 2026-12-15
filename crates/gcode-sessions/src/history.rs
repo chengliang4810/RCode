@@ -145,6 +145,7 @@ fn record_message(
             return Err(invalid("expected a user message for the code turn"));
         }
         value["gcodeTurnId"] = turn.into();
+        value["gcodeAwaitingReply"] = session.header().id.as_str().into();
     }
     session.append_with_id(Body::Message { message: value }, id.into())
 }
