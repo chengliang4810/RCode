@@ -109,6 +109,7 @@ actor NativeSocketInbox {
 /// are never replayed. SSE reconnection/backoff and UTF-8/event parsing belong to the caller.
 actor RelayTunnel {
     typealias Response = (status: Int, headers: [String: String], body: Data)
+    struct DeliveryFailure: Error { let status: Int? }
     typealias OnResponse = @Sendable (Int, [String: String]) async throws -> Void
     typealias OnData = @Sendable (Data) async throws -> Void
 
@@ -152,6 +153,8 @@ actor RelayTunnel {
         let acceptsGzip: Bool
         var requestBody: Data?
         var streamID: UInt32?
+        var reportDeliveryFailure = false
+        var dispatched = false
         var head: (Int, [String: String])?
         var body = Data()
         var gzip = false
@@ -253,9 +256,9 @@ actor RelayTunnel {
     }
 
     func request(path: String, method: String = "GET", headers: [String: String] = [:],
-                 body: Data? = nil, timeout: TimeInterval? = 60) async throws -> Response {
+                 body: Data? = nil, timeout: TimeInterval? = 60, reportDeliveryFailure: Bool = false) async throws -> Response {
         try await perform(path: path, method: method, headers: headers, body: body,
-                          timeout: timeout, onResponse: nil, onData: nil)
+                          timeout: timeout, onResponse: nil, onData: nil, reportDeliveryFailure: reportDeliveryFailure)
     }
 
     /// Proactively establishes the singleflight Relay handshake before the first business request.
@@ -511,7 +514,7 @@ actor RelayTunnel {
     }
 
     private func perform(path: String, method: String, headers: [String: String], body: Data?,
-                         timeout: TimeInterval?, onResponse: OnResponse?, onData: OnData?) async throws -> Response {
+                         timeout: TimeInterval?, onResponse: OnResponse?, onData: OnData?, reportDeliveryFailure: Bool = false) async throws -> Response {
         try Task.checkCancellation()
         guard !closed else { throw Failure.closed }
         if let error = terminalError { throw error }
@@ -542,6 +545,7 @@ actor RelayTunnel {
             return try await withCheckedThrowingContinuation { continuation in
                 let item = Pending(token: token, requestHead: head, requestBody: body, acceptsGzip: acceptsGzip,
                                    continuation: continuation, onResponse: onResponse, onData: onData)
+                item.reportDeliveryFailure = reportDeliveryFailure
                 pending[token] = item
                 inputBytes += item.inputBytes
                 if let timeout {
@@ -844,6 +848,7 @@ actor RelayTunnel {
             do {
                 guard let crypto, let wire = socket else { throw Failure.disconnected }
                 let encrypted = try crypto.encrypt(entry.frame)
+                if entry.frame.first == 1, let token = streams[entry.streamID] { pending[token]?.dispatched = true }
                 try await wire.send(.data(encrypted))
                 guard current == generation, writing?.id == entry.id else { return }
                 writing = nil
@@ -907,6 +912,10 @@ actor RelayTunnel {
         item.timer?.cancel()
         item.upload?.cancel()
         item.requestBody = nil
+        if item.reportDeliveryFailure, item.dispatched, case .failure(let error) = result, !(error is CancellationError) {
+            item.continuation.resume(throwing: DeliveryFailure(status: item.head?.0))
+            return
+        }
         item.continuation.resume(with: result)
     }
 

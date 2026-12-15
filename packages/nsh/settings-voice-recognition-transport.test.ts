@@ -1,12 +1,14 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 
-// Entirely in-memory native I/O. No ports, HTTP/WS requests, Host, Keychain,
-// microphone, NSH engine or UIKit are started by this fixture.
+// Only the project upload contract opens an ephemeral loopback listener.
 const root = path.dirname(fileURLToPath(import.meta.url));
 let temporary: string, runner: string, retirementRunner: string;
 beforeAll(() => {
@@ -57,6 +59,51 @@ beforeAll(() => {
   run([...inputs, path.join(root, 'tests/runtime-authorization-retirement.swift'), '-o', retirementRunner]);
 }, 90_000);
 afterAll(() => { if (temporary) rmSync(temporary, { recursive: true, force: true }); });
+
+test('project uploads preserve committed bytes on lost ACK and never retry a PUT automatically', async () => {
+  const received: string[] = [];
+  const committed = path.join(temporary, 'lost.txt');
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url!, 'http://127.0.0.1');
+    const name = url.searchParams.get('path');
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    if (request.method !== 'PUT' || url.pathname !== '/api/fs/upload' ||
+        url.searchParams.get('directory') !== '/project' || !name ||
+        bytes.toString() !== 'synthetic' || request.headers['x-gcode-sha256'] !== digest ||
+        request.headers['x-gcode-content-length'] !== String(bytes.length)) {
+      response.writeHead(400).end();
+      return;
+    }
+    received.push(name);
+    if (name === 'lost.txt' && received.length === 1) {
+      writeFileSync(committed, bytes, { flag: 'wx' });
+      response.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '512' });
+      response.write('{"success":', () => response.destroy());
+      return;
+    }
+    const status = name === 'lost.txt' ? 409 : name === 'denied.txt' ? 403 : name === 'server.txt' ? 503 : 200;
+    response.writeHead(status, { 'Content-Type': 'application/json' });
+    response.end(name === 'broken.txt' ? '{' : JSON.stringify({
+      success: true, path: '/project/' + name, size: bytes.length,
+      sha256: name === 'digest.txt' ? '0'.repeat(64) : digest,
+    }));
+  });
+  try {
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('No loopback port');
+    const { stdout } = await promisify(execFile)(runner, ['project-upload', String(address.port)], { timeout: 12_000 });
+    expect(stdout.trim()).toBe('PASS project-upload');
+    expect(received).toEqual(['lost.txt', 'lost.txt', 'denied.txt', 'server.txt', 'broken.txt', 'digest.txt', 'ok.txt']);
+    expect(readFileSync(committed, 'utf8')).toBe('synthetic');
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}, 15_000);
 
 const scenarios = ['speech-settings-flight', 'provider-asr', 'provider-expired', 'provider-legacy', 'routes', 'file-limit', 'bad-credential', 'response-oversize', 'response-html', 'response-unauthorized', 'response-redirect', 'response-private-error',
   'cancel-http', 'generation-http', 'select-http', 'cancel-file', 'generation-file', 'cancel-open', 'generation-open', 'late-open', 'cancel-receive', 'generation-receive', 'close-receive', 'cancel-send', 'generation-send',

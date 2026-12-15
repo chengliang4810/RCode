@@ -71,6 +71,7 @@ it('typechecks the production picker and exact Runtime uploader against the iOS 
     const sdk = run(['--sdk', 'iphonesimulator', '--show-sdk-path']);
     const runtime = readFileSync(path.join(root, 'ios/RuntimeBridge.swift'), 'utf8');
     const method = runtime.slice(runtime.indexOf('    func contactAttachmentOperation('), runtime.indexOf('    private func connect('));
+    const scoped = runtime.slice(runtime.indexOf('    private func scopedJSON('), runtime.indexOf('    private func request(_ input:'));
     const stub = path.join(temp, 'Runtime.swift');
     writeFileSync(stub, `import Foundation
 import CryptoKit
@@ -86,8 +87,9 @@ struct Admission { let connection = SavedConnection(); let generation = 0; let e
   private func admit(_ scope: RuntimeHostScope?, required: Bool) throws -> Admission { Admission(expectedHost: scope!) }
   private func checkHost(_ connection: SavedConnection, generation: Int, expected: RuntimeHostScope? = nil) throws { }
   private func makeRequest(_ path: String, connection: SavedConnection, method: String, body: Any? = nil) throws -> URLRequest { URLRequest(url: URL(string: "https://fixture.invalid")!) }
-  private func scopedJSON(_ request: URLRequest, connection: SavedConnection, scope: Int, expectedHost: RuntimeHostScope? = nil) async throws -> (Int, Any) { (201, [:]) }
-  private func json(_ request: URLRequest, connection: SavedConnection) async throws -> (Int, Any) { (200, [:]) }
+  private var runtimeRequests: [UUID: Task<(Int, Any), Error>] = [:]
+  private func json(_ request: URLRequest, connection: SavedConnection, projectUpload: Bool = false) async throws -> (Int, Any) { (200, [:]) }
+${scoped}
 ${method}
 }`);
     run(['swiftc', '-swift-version', '5', '-sdk', sdk, '-target', 'arm64-apple-ios15.0-simulator', '-typecheck', path.join(root, 'ios/RuntimeHostScope.swift'), path.join(root, 'ios/AttachmentUploadPolicy.swift'), path.join(root, 'ios/AttachmentReceiptJournal.swift'), path.join(root, 'ios/AttachmentBridge.swift'), stub]);

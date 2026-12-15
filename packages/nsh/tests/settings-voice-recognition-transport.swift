@@ -138,8 +138,37 @@ import NativeShell
         let deadline = ProcessInfo.processInfo.systemUptime + 1
         while !condition() { try check(ProcessInfo.processInfo.systemUptime < deadline, "synthetic operation did not settle"); try await Task.sleep(nanoseconds: 1_000_000) }
     }
+    @MainActor static func projectUpload(_ port: UInt16) async throws {
+        let app = NshAppView(), store = try ConnectionStore(memoryData: nil)
+        try store.save(url: URL(string: "http://127.0.0.1:\(port)")!, token: UUID().uuidString, label: "project")
+        let runtime = RuntimeBridge(app: app, store: store)
+        defer { runtime.stop() }
+        runtime.setForeground(true)
+        let scope = try RuntimeHostScope(runtime.snapshot["runtimeScope"])
+        @MainActor func send(_ name: String) async throws -> [String: Any] {
+            try await runtime.uploadProjectFile(scope, "/project", Data("synthetic".utf8), name, "text/plain")
+        }
+        @MainActor func failure(_ name: String, _ expected: AttachmentUploadFailure) async throws {
+            do { _ = try await send(name); try check(false, "accepted invalid upload \(name)") }
+            catch let error as AttachmentUploadFailure { try check(error == expected, "wrong upload outcome \(name)") }
+        }
+        try await failure("../outside.txt", .invalid)
+        try await failure("lost.txt", .unknown)
+        let conflict = try await send("lost.txt")
+        try check(conflict["status"] as? Int == 409 && conflict["code"] as? String == "project_file_exists"
+            && conflict["name"] as? String == "lost.txt", "manual retry lost the conflict")
+        try await failure("denied.txt", .invalid)
+        for name in ["server.txt", "broken.txt", "digest.txt"] { try await failure(name, .unknown) }
+        let result = try await send("ok.txt")
+        try check(result["path"] as? String == "/project/ok.txt" && result["size"] as? Int == 9, "valid receipt lost")
+    }
     @MainActor static func main() async throws {
         let scenario = CommandLine.arguments[1], relayMode = CommandLine.arguments[2] == "relay"
+        if scenario == "project-upload" {
+            try await projectUpload(UInt16(CommandLine.arguments[2])!)
+            print("PASS project-upload")
+            return
+        }
         let io = MemoryIO(), app = NshAppView(), store = try ConnectionStore(memoryData: nil)
         let relay = relayMode ? RelayConfiguration(relayUrl: "wss://relay-fixture.invalid", serverId: "fixture-host", hostEncPubJwk: ["fixture": "never-dialed"]) : nil
         let origin = URL(string: relayMode ? "https://relay.invalid" : "https://native-fixture.invalid")!

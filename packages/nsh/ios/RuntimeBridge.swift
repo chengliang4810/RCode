@@ -427,19 +427,36 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         if data.isEmpty { return (status, NSNull()) }
         return (status, try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed))
     }
-    private func json(_ request: URLRequest, connection: SavedConnection, candidateTunnel: RelayTunnel? = nil) async throws -> (Int, Any) {
-        if let hostIO { return try await hostIO.json(request, connection) }
+    private func json(_ request: URLRequest, connection: SavedConnection, candidateTunnel: RelayTunnel? = nil, projectUpload: Bool = false) async throws -> (Int, Any) {
+        if let hostIO {
+            do { return try await hostIO.json(request, connection) }
+            catch { throw projectUpload ? AttachmentUploadPolicy.projectTransportError(error) : error }
+        }
         let waitsForGeneration = request.timeoutInterval == .infinity
         if let relay = connection.relay {
             let transport = try candidateTunnel ?? tunnel(for: relay)
-            let response = try await transport.request(path: route(request), method: request.httpMethod ?? "GET", headers: request.allHTTPHeaderFields ?? [:], body: request.httpBody, timeout: waitsForGeneration ? nil : request.timeoutInterval)
+            let response: RelayTunnel.Response
+            do {
+                response = try await transport.request(path: route(request), method: request.httpMethod ?? "GET", headers: request.allHTTPHeaderFields ?? [:], body: request.httpBody, timeout: waitsForGeneration ? nil : request.timeoutInterval, reportDeliveryFailure: projectUpload)
+            } catch let failure as RelayTunnel.DeliveryFailure where projectUpload {
+                if let status = failure.status, (400...499).contains(status) { return (status, NSNull()) }
+                throw AttachmentUploadFailure.unknown
+            }
+            if projectUpload && response.status != 200 { return (response.status, NSNull()) }
             let contentType = response.headers.first { $0.key.lowercased() == "content-type" }?.value
-            let text = try responseKind(path: request.url?.path, status: response.status, contentType: contentType)
-            return try decoded(response.body, status: response.status, plainText: text)
+            do {
+                let text = try responseKind(path: request.url?.path, status: response.status, contentType: contentType)
+                return try decoded(response.body, status: response.status, plainText: text)
+            } catch { throw projectUpload ? AttachmentUploadFailure.unknown : error }
         }
-        let (bytes, response) = try await (waitsForGeneration ? generationSession : session).bytes(for: request)
+        do { return try await directJSON(request, session: waitsForGeneration ? generationSession : session, projectUpload: projectUpload) }
+        catch { throw projectUpload ? AttachmentUploadPolicy.projectTransportError(error) : error }
+    }
+    private func directJSON(_ request: URLRequest, session: URLSession, projectUpload: Bool) async throws -> (Int, Any) {
+        let (bytes, response) = try await session.bytes(for: request)
         defer { bytes.task.cancel() }
         guard let response = response as? HTTPURLResponse else { throw NativeFailure.message("无效的 Host 响应") }
+        if projectUpload && response.statusCode != 200 { return (response.statusCode, NSNull()) }
         let plainText = try responseKind(path: request.url?.path, status: response.statusCode, contentType: response.value(forHTTPHeaderField: "Content-Type"))
         let limit = 32 * 1024 * 1024
         guard response.expectedContentLength <= limit else { throw NativeFailure.message("Host 响应超过 32 MiB 限制") }
@@ -1385,12 +1402,17 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         request.setValue(mime, forHTTPHeaderField: "X-GCode-Mime")
         let componentCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
         request.setValue(name.addingPercentEncoding(withAllowedCharacters: componentCharacters), forHTTPHeaderField: "X-GCode-Filename")
+        if let projectRoute {
+            let wire = request
+            let (status, body) = try await scopedHostJSON(connection, scope: scope, expectedHost: admission.expectedHost) {
+                try await self.json(wire, connection: connection, projectUpload: true)
+            }
+            try Task.checkCancellation()
+            return try AttachmentUploadPolicy.projectReceipt(projectRoute, status: status, body: body, name: name, mime: mime, size: data.count, digest: digest)
+        }
         let (status, body) = try await scopedJSON(request, connection: connection, scope: scope, expectedHost: admission.expectedHost)
         try Task.checkCancellation()
         try checkHost(connection, generation: scope, expected: admission.expectedHost)
-        if let conflict = AttachmentUploadPolicy.projectConflict(projectRoute, status: status, name: name) {
-            return conflict
-        }
         guard status == 200, let result = body as? [String: Any], result["success"] as? Bool == true,
               let hostPath = result["path"] as? String,
               result["sha256"] as? String == digest, result["size"] as? Int == data.count else { throw NativeFailure.message("附件上传失败 (\(status))，请重新选择文件重试") }
@@ -1398,12 +1420,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         if hostPath.hasPrefix("/") { localPath = hostPath }
         else if hostPath.range(of: "^[A-Za-z]:[/\\\\]", options: .regularExpression) != nil { localPath = "/" + hostPath.replacingOccurrences(of: "\\", with: "/") }
         else { throw NativeFailure.message("Host 返回了无效的附件绝对路径") }
-        var descriptor: [String: Any] = ["uri": URL(fileURLWithPath: localPath).absoluteString, "name": name, "mime": mime, "size": data.count]
-        if projectRoute != nil {
-            descriptor["path"] = hostPath.replacingOccurrences(of: "\\", with: "/")
-            descriptor["sha256"] = digest
-        }
-        return descriptor
+        return ["uri": URL(fileURLWithPath: localPath).absoluteString, "name": name, "mime": mime, "size": data.count]
     }
     private static let deviceDedupeDefaultsKey = "com.jimuqu.gcode.nsh.deviceDedupeId"
     private static func mobileDedupeKey() -> String {

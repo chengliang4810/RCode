@@ -49,6 +49,27 @@ import Foundation
         for status in [200, 400, 403, 500] {
             precondition(AttachmentUploadPolicy.projectConflict(projectRoute, status: status, name: "file") == nil)
         }
+        precondition(AttachmentUploadPolicy.projectTransportError(CancellationError()) is CancellationError)
+        for code in [URLError.Code.cancelled, .cannotConnectToHost, .notConnectedToInternet, .serverCertificateUntrusted] {
+            precondition((AttachmentUploadPolicy.projectTransportError(URLError(code)) as? URLError)?.code == code)
+        }
+        for code in [URLError.Code.networkConnectionLost, .timedOut, .cannotParseResponse] {
+            precondition(AttachmentUploadPolicy.projectTransportError(URLError(code)) as? AttachmentUploadFailure == .unknown)
+        }
+        let digest = String(repeating: "a", count: 64)
+        let good: [String: Any] = ["success": true, "size": 1, "path": "D:\\work +#&\\中+%.txt", "sha256": digest]
+        let saved = try AttachmentUploadPolicy.projectReceipt(projectRoute, status: 200, body: good,
+            name: "中+%.txt", mime: "text/plain", size: 1, digest: digest)
+        precondition(saved["path"] as? String == "D:/work +#&/中+%.txt")
+        for (key, value) in ["size": true, "success": 1, "path": "/work/other.txt", "sha256": "bad"] as [String: Any] {
+            var malformed = good
+            malformed[key] = value
+            do {
+                _ = try AttachmentUploadPolicy.projectReceipt(projectRoute, status: 200, body: malformed,
+                    name: "中+%.txt", mime: "text/plain", size: 1, digest: digest)
+                fatalError("accepted malformed receipt")
+            } catch AttachmentUploadFailure.unknown {}
+        }
         for name in ["../out", "a/b", "a\\b", ".", "x:stream"] {
             precondition((try? AttachmentUploadPolicy.projectRoute("/work", name)) == nil)
         }

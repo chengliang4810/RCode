@@ -108,6 +108,34 @@ struct AttachmentUploadRequest {
         return ["status": status, "code": "project_file_exists", "name": name]
     }
 
+    static func projectTransportError(_ error: Error) -> Error {
+        if error is CancellationError || error is AttachmentUploadFailure { return error }
+        if let transport = error as? URLError {
+            switch transport.code {
+            case .cancelled, .badURL, .unsupportedURL, .cannotFindHost, .cannotConnectToHost,
+                 .dnsLookupFailed, .notConnectedToInternet, .appTransportSecurityRequiresSecureConnection,
+                 .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
+                 .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+                 .clientCertificateRejected, .clientCertificateRequired:
+                return error
+            default: break
+            }
+        }
+        return AttachmentUploadFailure.unknown
+    }
+
+    static func projectReceipt(_ projectRoute: String, status: Int, body: Any, name: String, mime: String, size: Int, digest: String) throws -> [String: Any] {
+        if let conflict = projectConflict(projectRoute, status: status, name: name) { return conflict }
+        if (400...499).contains(status) { throw AttachmentUploadFailure.invalid }
+        guard status == 200, let receipt = body as? [String: Any],
+              let success = receipt["success"] as? NSNumber, CFGetTypeID(success) == CFBooleanGetTypeID(), success.boolValue,
+              receipt["sha256"] as? String == digest, (try? safeInteger(receipt["size"])) == size,
+              let path = try? projectDirectory(receipt["path"]), path.hasSuffix("/" + name)
+        else { throw AttachmentUploadFailure.unknown }
+        let local = path.hasPrefix("/") ? path : "/" + path
+        return ["uri": URL(fileURLWithPath: local).absoluteString, "name": name, "mime": mime, "size": size, "path": path, "sha256": digest]
+    }
+
     static func projectRoute(_ directory: String, _ name: String) throws -> String {
         guard validName(name), name != ".", !name.contains(":"),
               let root = try projectDirectory(directory).addingPercentEncoding(withAllowedCharacters: component),
