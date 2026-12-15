@@ -201,7 +201,7 @@ export function resolveNewSessionDefaultSelection(input: {
 }
 
 /**
- * Cycle thinking variant through `[undefined (Default), ...model.variants]`.
+ * Cycle only through the ordered variants reported by the model.
  * Returns `null` when the model is absent or exposes no variants.
  */
 export function nextThinkingVariant(
@@ -213,11 +213,8 @@ export function nextThinkingVariant(
   const model = findCatalogModel(providerID, modelID, catalog);
   if (!model || model.variants.length === 0) return null;
 
-  const cycle: Array<string | undefined> = [undefined, ...model.variants];
-  const trimmed = currentVariant?.trim();
-  const normalized = trimmed && trimmed.toLowerCase() !== 'default' ? trimmed : undefined;
-  const idx = normalized ? cycle.findIndex(v => v === normalized) : 0;
-  return cycle[(idx + 1) % cycle.length];
+  const idx = model.variants.indexOf(currentVariant?.trim() ?? '');
+  return model.variants[(idx + 1) % model.variants.length];
 }
 
 export function cachedCatalogFor(

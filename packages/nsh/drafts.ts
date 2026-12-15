@@ -35,6 +35,21 @@ export function openForkDraft(hostID: string, target: ChatTarget, authority: str
 }
 
 /** Flushes every open draft lane immediately (e.g. before app quit, window close, or backgrounding). */
+/** Retire any live writer before removing the durable draft for a confirmed deletion. */
+export async function removeSessionDraft(hostID: string, target: ChatTarget) {
+  const key = draftKey(hostID, target);
+  const fork = forkDrafts.get(key);
+  if (fork) { clearTimeout(fork.timer); forkDrafts.delete(key); }
+  const lane: Lane = lanes.get(key) ?? { owner: 0, tail: Promise.resolve() };
+  lane.owner = ++nextOwner;
+  lane.flush = undefined;
+  lanes.set(key, lane);
+  const removal = lane.tail.catch(() => {}).then(() => draftStorage.removeItem(key));
+  lane.tail = removal;
+  try { await removal; }
+  finally { if (lane.tail === removal && lanes.get(key) === lane) lanes.delete(key); }
+}
+
 export async function flushAllDrafts(): Promise<void> {
   await Promise.allSettled([...lanes.values()].map(lane => lane.flush?.()));
 }

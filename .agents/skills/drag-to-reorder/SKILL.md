@@ -5,6 +5,16 @@ license: MIT
 compatibility: opencode
 ---
 
+## 列表排序交互规范
+
+适用于桌面、移动和 Web 的列表排序。NSH 参考 `packages/nsh/settings-providers.tsx` 的 `sortable` 和 `projects-order-touch.ts` 的 `insertBetween`。下文 dnd-kit 示例仅适用于 Web，列表交互以本节为准。
+
+- **整行命中**。行容器覆盖图标、文字和留白，不显示专用手柄，不为手柄预留空列。按下只记录候选项，保留焦点和原有行内按钮行为。
+- **区分意图**。鼠标或笔移动 5 个逻辑像素起拖。触屏长按 300 毫秒后再纵向移动 4 个逻辑像素起拖，提前滑动交给滚动容器。起拖后接管手势，松手不得触发选择、编辑或删除。
+- **反馈稳定**。源行保留原尺寸并淡至 40%，等尺寸或紧凑预览跟随指针，预览和插入线均穿透点击。兄弟行保持原位。按指针在目标行实际中线的上、下方显示顶部、底部插入线，正中算下方。滚动时按最新偏移修正落点。目标或边缘改变才更新插入线。
+- **落点与提交**。仅接受同一排序作用域。松手以最终坐标重新命中，按稳定 ID 仅提交一次。过滤项保持原位置。越界、取消、多指、原位、数据顺序或作用域变化均不写入。失败时恢复可信顺序并提供错误反馈。
+- **验收**。覆盖点击与小幅抖动、触屏滚动与长按、跨行上下半区、变高行、边缘滚动、快速松手、取消与越界。至少一次在真实组件上从行正文拖动并验证顺序和无误点击。
+
 ## Overview
 
 GCode uses **@dnd-kit** (`@dnd-kit/core`, `@dnd-kit/sortable`, `@dnd-kit/utilities`) for drag-to-reorder. Getting it to feel right on both desktop and mobile — especially for chips/tags of **variable width that wrap onto multiple rows** — has several non-obvious gotchas. This skill captures the configuration that works, and the bugs to avoid.
@@ -50,13 +60,13 @@ import { MouseSensor, TouchSensor, useSensor, useSensors } from '@dnd-kit/core';
 
 const sensors = useSensors(
   // Desktop: drag after a small move; a click still fires.
-  useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+  useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
   // Touch: long-press to drag — tap fires the element's onClick, a quick swipe scrolls.
-  useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
+  useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 6 } }),
 );
 ```
 
-This gives: tap = activate the item (e.g. submit), **long-press ≈200ms = drag**, swipe = scroll.
+This gives: tap = activate the item (e.g. submit), **long-press 300ms = armed, then move to drag**, swipe = scroll.
 
 ### 4. `touch-action: none` on the draggable
 
@@ -99,8 +109,8 @@ const Item: React.FC<{ id: string; label: string; onClick: () => void }> = ({ id
 
 const Row: React.FC<{ items: Item[]; onReorder: (next: Item[]) => void }> = ({ items, onReorder }) => {
   const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 6 } }),
   );
   const onDragEnd = (e: DragEndEvent) => {
     const { active, over } = e;

@@ -6,7 +6,7 @@ import { nativeCatalogCache } from './catalog-cache';
 const STORAGE_PREFIX = 'nsh:catalog-cache:v2:';
 const MAX_DIRECTORIES = 12, MAX_SESSIONS = 64, MAX_PARTITION_BYTES = 384 * 1024, FLUSH_DELAY_MS = 150;
 const MODEL_TEXT_KEYS = ['id', 'name', 'displayName', 'label', 'status', 'release_date'] as const;
-const PREFERENCE_KEYS = ['favoriteModels', 'recentModels', 'hiddenModels', 'providerOrder'] as const;
+const PREFERENCE_KEYS = ['favoriteModels', 'recentModels', 'hiddenModels', 'providerOrder', 'hiddenProviders', 'providerModelOrder'] as const;
 const DIR_FIELDS = ['providers'] as const;
 
 type PersistedDirectoryEntry = { updatedAt: number; providers?: { providers: Row[]; partial: false; complete: true } };
@@ -63,7 +63,7 @@ function compactModel(raw: Row): Row {
 }
 
 export const compactPersistedProviders = (providers: readonly Row[]): Row[] => providers.flatMap(p =>
-  text(p.id) ? [{ id: text(p.id), ...(text(p.name) ? { name: text(p.name) } : {}), models: mapEntries(p.models, v => hasKeys(record(v)) ? compactModel(record(v)) : undefined) }] : []);
+  text(p.id) ? [{ id: text(p.id), ...pickText(p, ['name', 'logo']), models: mapEntries(p.models, v => hasKeys(record(v)) ? compactModel(record(v)) : undefined) }] : []);
 export const compactPersistedPreferences = (value: Row): Row => Object.fromEntries(PREFERENCE_KEYS.flatMap(k => value[k] === undefined ? [] : [[k, value[k]]]));
 export function compactPersistedSessionSelection(value: Row): Row {
   const m = record(value.model), providerID = text(m.providerID), modelID = text(m.id), variant = text(m.variant);

@@ -347,3 +347,17 @@ describe('native durable draft storage boundary', () => {
     expect(JSON.parse((await storage.get(second.key))!).draft).toBe('unsaved second draft');
   });
 });
+
+it('removes a deleted session draft after pending writes and fences the old writer', async () => {
+  const { removeSessionDraft, draftKey } = await import('./drafts');
+  const store = await open();
+  await store.whenReady();
+  store.draft.set('draft');
+  const write = store.flush();
+  await removeSessionDraft('host', target);
+  await write;
+  store.draft.set('late');
+  await store.flush();
+  expect(store.ownsDraft()).toBe(false);
+  expect(await storage.get(draftKey('host', target))).toBeNull();
+});

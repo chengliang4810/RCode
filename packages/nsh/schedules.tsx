@@ -222,7 +222,12 @@ function ScopedHome(props: ScheduledHomeProps) {
     <View class="flex-1 flex-col" style={{ ...outerHeaderOverlap(props.topInset), display: ui.view() === 'tasks' ? 'flex' : 'none' }} accessibilityElementsHidden={ui.view() !== 'tasks'}><Scroll testID="scheduled-tasks" scrollsToTop={active() && ui.view() === 'tasks'} class="flex-1" onScroll={tasksHeader.onScroll} scrollEventThrottle={16} contentClass="px-[18px] pt-5 pb-8 gap-4" contentStyle={{ ...nativeDensity().pages.scheduledTasks, paddingTop: outerHeaderContentTop(props.topInset), paddingBottom: (props.bottomInset ?? 0) + 32 * nativeDensity().scale }} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
       refreshing={!isDesktop() && platform.os === 'android' ? pull.refreshing() : undefined} onRefresh={!isDesktop() && platform.os === 'android' ? () => { void pull.trigger(); } : undefined} onScrollDragEnd={isDesktop() || platform.os === 'android' ? undefined : pull.onScrollDragEnd}>
       {controls('tasks')}
-       <If when={catalog.partial().length > 0 || !!catalog.notice() || !!catalog.actionError()}><View class="gap-2"><If when={catalog.partial().length > 0}><Text role="alert" class="text-sm" style={{ color: token('muted-foreground') }}>{t('sessions.scheduledTasks.workspace.partialLoadWarning')}</Text>{retryButton(() => { void catalog.load(); }, catalog.loading)}</If><If when={!!catalog.notice()}><Text class="text-sm" style={{ color: token('muted-foreground') }}>{catalog.notice()}</Text></If><If when={!!catalog.actionError()}><Text class="text-sm" style={{ color: token('destructive') }}>{catalog.actionError()}</Text></If></View></If>
+      <If when={catalog.partial().length > 0}>
+        <View class="gap-2">
+          <Text role="alert" class="text-sm" style={{ color: token('muted-foreground') }}>{t('sessions.scheduledTasks.workspace.partialLoadWarning')}</Text>
+          {retryButton(() => { void catalog.load(); }, catalog.loading)}
+        </View>
+      </If>
       <If when={!filtered().length && catalog.loaded()}><View class="rounded-xl border border-dashed p-4" style={{ borderColor: token('border') }}><Text class="text-sm" style={{ color: token('muted-foreground') }}>{t(sorted().length ? 'sessions.scheduledTasks.workspace.search.noResults' : 'sessions.scheduledTasks.dialog.empty.noTasks')}</Text></View></If>
        <Each of={groups()} key={group => group.global ? 'global' : 'project'}>{group => <><If when={group().global && group().items.length > 0}><Text role="header" class="text-sm" style={{ color: token('muted-foreground') }}>{t('sessions.scheduledTasks.script.scope.global')}</Text></If><Each of={group().items} key={taskKey}>{item => <View testID="scheduled-task-card" class="flex-row items-center px-2" style={settingsCardStyle()}>
         <Button class="flex-1 min-h-[64px] py-3 pl-1 flex-row items-center gap-2" style={{ opacity: record(item().task).enabled ? 1 : 0.65, ...mobilePressTransition('card') }} activeStyle={mobilePressActiveStyle('card', record(item().task).enabled ? 1 : 0.65)} accessibilityLabel={`${text(record(item().task).name)}, ${scheduledStatusLabel(record(record(item().task).state).lastStatus)}, ${t('sessions.scheduledTasks.dialog.lastRun.label')} ${dateTime(record(record(item().task).state).lastRunAt)}`} onPress={() => { if (catalog.current()) (props.onOpenTask ?? props.onEdit)(item()); }}>
@@ -234,6 +239,7 @@ function ScopedHome(props: ScheduledHomeProps) {
        </View>}</Each></>}</Each>
     </Scroll></View>
     <If when={ui.historyVisited()}><View class="flex-1 flex-col" style={{ ...outerHeaderOverlap(props.topInset), display: ui.view() === 'history' ? 'flex' : 'none' }} accessibilityElementsHidden={ui.view() !== 'history'}><Each of={[ui.historyTask()]} key={i => i ? taskKey(i) : 'global'}>{selected => <History bottomInset={props.bottomInset} header={controls('history')} headerContentTop={outerHeaderContentTop(props.topInset)} onScroll={historyHeader.onScroll} active={active() && ui.view() === 'history'} identity={selected() ? taskIdentity(selected()!) : undefined} onOpenRun={props.onOpenRun} onOpenSession={props.onOpenSession} onLoadingChange={v => setUi('historyBusy', v)} />}</Each></View></If>
+    <SettingsFeedback state={{ error: catalog.actionError, notice: catalog.notice }} />
   </View>;
 }
 

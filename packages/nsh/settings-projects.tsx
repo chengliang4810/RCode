@@ -129,7 +129,13 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
   function loadProjectResources(selected: Row, op: SettingsOperation) {
     editor?.replaceLane(null);
     setS({ auxiliary: emptyProjectSettings(), expanded: {}, git: null });
-    editor = createProjectSettingsEditor(op.request, op.current, { id: text(selected.id), path: text(selected.path) }, next => setS('auxiliary', next));
+    editor = createProjectSettingsEditor(op.request, op.current, { id: text(selected.id), path: text(selected.path) }, next => {
+      const previous = auxiliary().saved;
+      setS('auxiliary', next);
+      if (next.saved !== previous) {
+        state.notice.set(next.saved ? t(next.saved === 'actions' ? 'settings.projects.actions.toast.saved' : 'filesView.editor.saved') : '');
+      }
+    });
     void editor.load(); void loadRepository(op);
   }
   const load = (op: SettingsOperation | null = state.operation()) => !op?.current() ? Promise.resolve() : state.perform(async lane => {
@@ -358,7 +364,6 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
     }
     void editor?.reload(section);
   }
-  const sectionFeedback = (section: ProjectSettingsSection) => <SettingsRow layout="stacked" separated><Text class="text-xs text-muted-foreground">{t(section === 'actions' ? 'settings.projects.actions.toast.saved' : 'filesView.editor.saved')}</Text></SettingsRow>;
   // Section failures surface as one toast; pulling down reloads every failed read instead of per-row retry buttons.
   const sectionError = () => (['actions', 'setup'] as const).find(sec => !!auxiliary().errors[sec]);
   const reloadFailedSections = () => {
@@ -401,7 +406,6 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
       </If>
       <SettingsConfirmButton inNavigationBar={props.inNavigationBar} testID={s.workspace() ? 'settings-workspace-save' : s.committed() ? 'settings-project-done' : 'settings-project-save'} label={saveLabel()} disabled={!canSave()} onPress={() => { if (s.workspace()) void saveWorkspace(); else if (s.committed()) void back(); else void save(); }} />
     </SettingsPageActions></If>
-    <If when={!!state.error() || !!state.notice()}><SettingsFeedback state={state} /></If>
     <If when={!editing && state.ready()}><SettingsGroup>
       <Each of={s.projects()} key={p => text(p.id)}>{(p, i) => <SettingsRow label={text(p().label) || text(p().name) || text(p().path)} description={text(p().path)} separated={i() > 0} labelPressed={isDesktop() && props.selectedEntity === text(p().id)} onLabelPress={() => props.onOpen({ page: 'projects', entity: text(p().id) })} />}</Each>
       <If when={state.ready() && !s.projects().length}><SettingsRow label={t('settings.projects.page.empty.noProjects')} /></If>
@@ -624,7 +628,6 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
           </If>
         </>}</Each>
         <If when={!projectSettingsActionsValid(auxiliary().actions)}><SettingsRow description={t('settings.projects.actions.validation.fillNameAndCommand')} separated /></If>
-        <If when={auxiliary().saved === 'actions'}>{sectionFeedback('actions')}</If>
       </SettingsGroup>
       <SettingsGroup label={t('settings.projects.page.section.worktree')} actions={s.git() === true ? sectionSave('setup') : undefined} description={s.git() === true ? `${t('settings.gcode.worktrees.setup.tooltipPrefix')} $ROOT_PROJECT_PATH ${t('settings.gcode.worktrees.setup.tooltipSuffix')}` : undefined}>
         <If when={s.git() === false}><SettingsRow label={t('settings.gcode.worktrees.state.gitOnly')} /></If>
@@ -635,7 +638,6 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
           </SettingsRow>}</Each>
           <SettingsRow layout="stacked" separated={!!auxiliary().commandIDs.length}><SettingsActionButton testID="project-setup-add" disabled={auxiliaryDisabled('setup')} label={t('settings.gcode.worktrees.setup.addCommand')} onPress={() => editor?.appendCommand()} /></SettingsRow>
           <SettingsToggleRow testID="project-setup-wait" label={t('settings.gcode.worktrees.setup.waitForCommands')} checked={auxiliary().wait} separated disabled={auxiliaryDisabled('setup')} onChange={wait => { editor?.edit('setup', { wait }); requested.setup.set(true); }} />
-          <If when={auxiliary().saved === 'setup'}>{sectionFeedback('setup')}</If>
         </If>
       </SettingsGroup>
       <Sheet open={!!s.iconPicker()} onOpenChange={e => { if (!e.open) setS('iconPicker', null); }} popupClass={isDesktop() ? 'rounded-xl p-4 gap-3' : 'rounded-t-3xl p-5 gap-3'} popupStyle={settingsCanvasStyle()}>
@@ -643,5 +645,6 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
       </Sheet>
     </If>
   </Scroll><If when={state.busy() && (!editing || !state.ready() || !!s.workspace())}><SettingsSheetLoading /></If>
+    <SettingsFeedback state={state} />
     <SettingsErrorToast testID="project-section-error" title={sectionError() ? t(projectSettingsErrorKey(sectionError()!)) : null} description={sectionError() && auxiliary().errors[sectionError()!].startsWith('HTTP ') ? auxiliary().errors[sectionError()!] : undefined} /></View>;
 }

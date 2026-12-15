@@ -50,7 +50,8 @@ import {
   desktopRemoveConversationQuote,
 } from './desktop-selection';
 import { NativeModelLogo } from './chat-identity';
-import { compactVariantLabel, modelRefs, wireModelOf } from './chat-models-helpers';
+import { modelRefs, wireModelOf } from './chat-models-helpers';
+import { DesktopThinkingPicker } from './desktop-thinking-picker';
 import { ChatModels } from './chat-models';
 import { Icon } from './Icon';
 import { t } from './i18n';
@@ -105,7 +106,7 @@ import { NativeProjectIcon } from './projects-icon';
 import { requestWorktree } from './projects-worktree-form';
 import { native, query, sessionPath } from './runtime';
 import { deviceChatPreferences } from './settings-preferences-device';
-import { app, createSession, refresh, run, sessionIndexCheckouts } from './state';
+import { app, createSession, refresh, run } from './state';
 import { desktopHostPool, runWithHostRuntime, useHostRuntime } from './desktop-host-pool';
 import {
   createDesktopNewSessionDraft,
@@ -1141,13 +1142,8 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     dictation.cancel();
   });
 
-  const checkoutBranchHint = computed(() => {
-    const normDir = normalizePath(directory());
-    if (!normDir) return '';
-    return sessionIndexCheckouts().get(normDir)?.branch?.trim() ?? '';
-  });
-
-  const displayBranch = computed(() => git.currentBranch() || checkoutBranchHint());
+  const displayBranch = git.currentBranch;
+  const canPickBranch = computed(() => hasDraftTarget() && git.isGitRepo() === true);
 
   // Sync activeProjectId and persist last draft target (matches Electron openNewSessionDraft)
   effect(() => {
@@ -1167,6 +1163,11 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     });
   });
 
+  function resetBranchPicker(isGitRepo: false | null) {
+    setPickers({ branchOpen: false, branchHovered: false });
+    setGit({ currentBranch: '', branches: [], recency: {}, worktrees: [], loading: false, isGitRepo, pendingBranch: null });
+  }
+
   function hydrateGitBranches(
     dir: string,
     scopeKey: string,
@@ -1180,14 +1181,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
       branchHydrateSerial++;
       lastHydratedDir = '';
       lastHydratedBranchScope = '';
-      setGit({
-        currentBranch: '',
-        branches: [],
-        recency: {},
-        worktrees: [],
-        loading: false,
-        isGitRepo: null,
-      });
+      resetBranchPicker(null);
       return;
     }
     // Skip redundant re-fetch when discovering the primary worktree root of the
@@ -1206,7 +1200,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     }
     const serial = ++branchHydrateSerial;
     if (lastHydratedDir !== normDir || lastHydratedBranchScope !== scopeKey) {
-      setGit({ currentBranch: '', isGitRepo: null });
+      resetBranchPicker(null);
     }
     lastHydratedDir = normDir;
     lastHydratedBranchScope = scopeKey;
@@ -1219,60 +1213,42 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
       req(`/api/git/worktrees?${query(listDir)}`),
     ]).then(([listBranchRes, selectedBranchRes, worktreeRes]) => {
       if (!alive() || serial !== branchHydrateSerial || !currentLane.current()) return;
-      const primaryBranchRes =
-        listBranchRes.status === 'fulfilled'
-          ? listBranchRes.value
-          : !sameDir && selectedBranchRes.status === 'fulfilled' && selectedBranchRes.value
-            ? selectedBranchRes.value
-            : null;
-      let nextPatch: Partial<ReturnType<typeof setGit.peek>>;
-      if (primaryBranchRes) {
-        const data = record(primaryBranchRes);
-        const all = Array.isArray(data.all)
-          ? [
-              ...new Set(
-                data.all.filter(
-                  (value): value is string =>
-                    typeof value === 'string' &&
-                    value.length > 0 &&
-                    !value.startsWith('-') &&
-                    !/^remotes\/.+\/HEAD$/.test(value),
-                ),
-              ),
-            ]
-          : [];
-        const recency: Record<string, BranchRecencySource> = {};
-        const branchMeta = record(data.branches);
-        for (const [name, details] of Object.entries(branchMeta)) {
-          const ts = record(details).lastUsedAt;
-          if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
-            recency[name] = { lastUsedAt: ts };
-          }
-        }
-        const selectedData = sameDir
-          ? data
-          : selectedBranchRes.status === 'fulfilled' && selectedBranchRes.value
-            ? record(selectedBranchRes.value)
-            : null;
-        nextPatch = {
-          loading: false,
-          currentBranch:
-            selectedData && typeof selectedData.current === 'string'
-              ? selectedData.current.trim()
-              : '',
-          branches: all,
-          recency,
-          isGitRepo: true,
-        };
-      } else {
-        nextPatch = {
-          loading: false,
-          currentBranch: '',
-          branches: [],
-          recency: {},
-          isGitRepo: false,
-        };
+      const selected = sameDir ? listBranchRes : selectedBranchRes;
+      const selectedData = selected.status === 'fulfilled' ? record(selected.value) : {};
+      if (selectedData.isGitRepository !== true) {
+        resetBranchPicker(selectedData.isGitRepository === false ? false : null);
+        return;
       }
+      const data = listBranchRes.status === 'fulfilled' && record(listBranchRes.value).isGitRepository === true
+        ? record(listBranchRes.value) : selectedData;
+      const all = Array.isArray(data.all)
+        ? [
+            ...new Set(
+              data.all.filter(
+                (value): value is string =>
+                  typeof value === 'string' &&
+                  value.length > 0 &&
+                  !value.startsWith('-') &&
+                  !/^remotes\/.+\/HEAD$/.test(value),
+              ),
+            ),
+          ]
+        : [];
+      const recency: Record<string, BranchRecencySource> = {};
+      const branchMeta = record(data.branches);
+      for (const [name, details] of Object.entries(branchMeta)) {
+        const ts = record(details).lastUsedAt;
+        if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
+          recency[name] = { lastUsedAt: ts };
+        }
+      }
+      const nextPatch: Partial<ReturnType<typeof setGit.peek>> = {
+        loading: false,
+        currentBranch: text(selectedData.current).trim(),
+        branches: all,
+        recency,
+        isGitRepo: true,
+      };
       if (worktreeRes.status === 'fulfilled' && Array.isArray(worktreeRes.value)) {
         const entries = list(worktreeRes.value)
           .map(item => ({
@@ -1464,6 +1440,11 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     return t('chat.greeting.evening');
   });
 
+  const thinkingOptions = computed(() => {
+    const m = draft.selection().model;
+    return catalog.models().find(row => row.providerID === m?.providerID && row.id === m?.id)?.variants ?? [];
+  });
+
   function cycleThinkingVariant() {
     if (draft.submitting()) return;
     const m = draft.selection().model;
@@ -1471,8 +1452,13 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     const models = catalog.models().length > 0
       ? catalog.models()
       : (cachedCatalogFor(untracked(hostScope), untracked(directory)) ?? []);
-    const next = nextThinkingVariant(m.providerID, m.id, m.variant, models);
-    if (next === null) return;
+    const next = nextThinkingVariant(m.providerID, m.id, m.variant || thinkingOptions()[0], models);
+    if (next) chooseThinkingVariant(next);
+  }
+
+  function chooseThinkingVariant(next: string) {
+    const m = draft.selection().model;
+    if (!m || draft.submitting()) return;
     setDraft({
       userManuallyPickedModel: true,
       selection: {
@@ -1708,7 +1694,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
   }
 
   function openBranchPicker() {
-    if (!hasDraftTarget() || git.isGitRepo() === false) return;
+    if (!canPickBranch()) return;
     if (pickers.branchOpen()) {
       setPickers({ projectOpen: false, branchOpen: false });
       return;
@@ -2027,7 +2013,11 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     const beforeComposerRect = measurementToTransitionRect(beforeComposerMeasurement);
     const needsPostClearMeasure = pendingFiles.length > 0 || pendingQuotes.length > 0 || (draftEditorHeight ?? 0) > 46;
 
-    const sel = draft.selection();
+    const selection = draft.selection();
+    const options = thinkingOptions();
+    const sel = selection.model && options.length && !options.includes(selection.model.variant ?? '')
+      ? { ...selection, model: { ...selection.model, variant: options[0]! } }
+      : selection;
     const launchKey = JSON.stringify([hostScope(), targetDir, standaloneCommand ? starter.ref.name : null]);
     const messageID = newSessionDraft.launchFor(launchKey)?.messageID ?? generateId();
     const createdAt = Date.now();
@@ -2787,7 +2777,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
   });
 
   effect(() => {
-    if (!pickers.projectOpen() || pickers.projectSearch().trim().length > 0 || git.isGitRepo() === false) return;
+    if (!pickers.projectOpen() || pickers.projectSearch().trim().length > 0 || !canPickBranch()) return;
     if (!desktopWindowAcceptsKeys()) return;
     cleanup(keymap.bind('right', () => openBranchPicker(), { when: 'always', overFocused: true }));
   });
@@ -3443,18 +3433,13 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                 <PopoverFooterHints
                   extraToken="→"
                   extraLabel={() => t('chat.leaderKey.action.branch')}
-                  showExtra={() => git.isGitRepo() !== false}
+                  showExtra={canPickBranch}
                 />
               </View>
             </Popover>
           </If>
 
-          <If
-            when={
-              hasDraftTarget() &&
-              (git.isGitRepo() !== false || git.loading() || !!displayBranch() || git.branches().length > 0)
-            }
-          >
+          <If when={canPickBranch()}>
             <Popover
               open={pickers.branchOpen()}
               placement="bottom"
@@ -3979,7 +3964,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
             composing={composer.composing}
             restoreFocus={focusDraftInputNow}
             showProjectAction
-            showBranchAction
+            showBranchAction={canPickBranch}
           />
 
           <View style={{ position: 'absolute', left: 0, right: 0, bottom: '100%', zIndex: 20 }}>
@@ -4235,14 +4220,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                       >
                         {selectedModelLabel()}
                       </Text>
-                      <If when={!!compactVariantLabel(draft.selection().model?.variant)}>
-                        <Text
-                          testID="desktop-new-session-model-variant"
-                          style={{ fontSize: 14, fontWeight: '400', color: p().mutedForeground, flexShrink: 0 }}
-                        >
-                          {compactVariantLabel(draft.selection().model?.variant)}
-                        </Text>
-                      </If>
                     </View>
                   </View>
                 }
@@ -4258,6 +4235,8 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                   </If>
                 </View>
               </Popover>
+              <DesktopThinkingPicker testID="desktop-new-session-model-variant" placement="bottom" options={thinkingOptions()}
+                value={draft.selection().model?.variant} disabled={draft.submitting()} onChange={chooseThinkingVariant} />
 
               <View style={{ ...sendWake.style, width: 28, height: 28, flexShrink: 0 }}>
                 <Button

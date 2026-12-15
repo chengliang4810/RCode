@@ -1,3 +1,4 @@
+import { createProjectsOrderGesture } from './projects-order-gesture';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +23,7 @@ function fixture(name: string, ids = ['/a', '/b', '/c'], centers = [28, 328, 388
   let epoch = 1, current = true, pending: string[] = [];
   let leased = false;
   const stops = new Set<() => void>(), audit = vi.fn();
-  const scroll = { dragging: () => leased, drag: { claim: () => { if (leased) return null; leased = true; return () => { leased = false; }; } }, register: (stop: () => void) => { stops.add(stop); return () => stops.delete(stop); } };
+  const scroll = { dragging: () => leased, drag: { viewport: async () => ({ top: 0, height: 900 }), offset: () => 0, max: () => 0, scrollTo: vi.fn(), claim: () => { if (leased) return null; leased = true; return () => { leased = false; }; } }, register: (stop: () => void) => { stops.add(stop); return () => stops.delete(stop); } };
   const commit = vi.fn(), measured = vi.fn(async (id: string) => ({ pagePosition: { x: 0, y: centers[ids.indexOf(id)]! - 28 }, bounds: { size: { width: 300, height: 56 } } }));
   const refs = sharedRefs ?? new Map(ids.map(id => [id, { measure: () => measured(id) }]));
   const rows = ids.map(id => ({ id, path: id, title: id, branch: id, directory: '/repo' }));
@@ -41,13 +42,7 @@ function fixture(name: string, ids = ['/a', '/b', '/c'], centers = [28, 328, 388
     createSessionTitleGeneratingSignal: () => () => false,
     sessionWork: () => ({ running: new Set() }),
   };
-  // Load the same import-free gesture implementation used by production, when present.
-  const helperPath = path.join(root, 'projects-order-gesture.ts');
-  try {
-    const exports = {};
-    vm.runInNewContext(ts.transpileModule(readFileSync(helperPath, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023 } }).outputText, { exports });
-    Object.assign(globals, exports);
-  } catch (failure) { if ((failure as NodeJS.ErrnoException).code !== 'ENOENT') throw failure; }
+  globals.createProjectsOrderGesture = createProjectsOrderGesture;
   const compiled = ts.transpileModule(`${declaration.getText(parsed)}\nresult = ${name};`, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2023 } }).outputText;
   const context = vm.createContext({ ...globals, result: undefined }); vm.runInContext(compiled, context);
   const props = { project: { path: '/repo' }, tree: rows[0], row: rows[0], rows: () => rows, scope: '/repo', geometry: refs, scroll, onOrderGesture: audit, active: () => current, home: name === 'SessionRow',
@@ -55,10 +50,10 @@ function fixture(name: string, ids = ['/a', '/b', '/c'], centers = [28, 328, 388
   const tree = context.result(props) as Element;
   const find = (node: Element): Element | undefined => node?.props?.testID === `project-worktree-drag-${ids[0]}` ? node : node?.children?.flat(Infinity).map(child => find(child as Element)).find(Boolean);
   const handle = find(tree);
-  const touch = (dy = 0, dx = 0, count = 1) => ({ identifier: 1, pageX: 51 + dx, pageY: 356 + dy, touches: Array.from({ length: count }, (_, i) => ({ identifier: i + 1 })) });
+  const touch = (dy = 0, dx = 0, count = 1) => ({ identifier: 1, pageX: 51 + dx, pointerType: 'mouse', pageY: centers[0]! + dy, touches: Array.from({ length: count }, (_, i) => ({ identifier: i + 1 })) });
   const invoke = (key: string, event = touch()) => (handle?.props[key] as ((event: unknown) => unknown) | undefined)?.(event);
   const raw = handle?.props.onTouchStartCapture ? {
-    onPanResponderGrant: () => { invoke('onTouchStartCapture'); invoke('onResponderGrant'); },
+    onPanResponderGrant: () => { invoke('onTouchStartCapture'); invoke('onTouchMoveCapture', touch(6)); invoke('onResponderGrant'); },
     onPanResponderMove: (_: unknown, g: Gesture) => invoke('onResponderMove', touch(g.dy, g.dx)),
     onPanResponderRelease: (_: unknown, g: Gesture) => invoke('onResponderRelease', touch(g.dy, g.dx, 0)),
     onPanResponderTerminate: () => invoke('onResponderTerminate'),
@@ -70,17 +65,15 @@ const impact = vi.fn();
 const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 
 describe('production Projects drag closures', () => {
-  it('claims the actual Detail handle before Scroll/Back compete, returns native grant true and releases on a tap', () => {
+  it('keeps taps and scrolling available until the worktree row moves', () => {
     const f = fixture('WorktreeRow');
-    expect(f.handle?.props.onTouchStartCapture).toBeTypeOf('function');
-    f.invoke('onTouchStartCapture'); expect(f.leased()).toBe(true);
-    expect(f.invoke('onStartShouldSetResponder')).toBe(true);
-    expect(f.invoke('onResponderGrant')).toBe(true);
-    expect(f.invoke('onResponderTerminationRequest')).toBe(false);
-    f.invoke('onTouchEndCapture', f.touch(0, 0, 0)); expect(f.leased()).toBe(false);
+    f.invoke('onTouchStartCapture');
+    expect(f.leased()).toBe(false);
+    expect(f.invoke('onMoveShouldSetResponderCapture')).toBe(false);
+    f.invoke('onTouchEndCapture', f.touch(0, 0, 0));
     expect(f.commit).not.toHaveBeenCalled();
   });
-  it('the actual Detail gates native swipe-back and root scrolling with the same handle lease, never permanently disables Back', () => {
+  it('the actual Detail gates native swipe-back and root scrolling with the same row lease, never permanently disables Back', () => {
     const declaration = parsed.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'ProjectDetail')!;
     const expressions: Record<string, string> = {};
     const visit = (node: ts.Node) => {
@@ -104,17 +97,17 @@ describe('production Projects drag closures', () => {
       release(); expect(vm.runInNewContext(expressions[key]!, { scroll })).toBe(true);
     }
   });
-  it('routes a real raw vertical handle drag to one write after delayed measurement, restores the lease before ACK', async () => {
+  it('routes a real raw vertical row drag to one write after delayed measurement, restores the lease before ACK', async () => {
     const f = fixture('WorktreeRow', ['/a', '/b', '/c'], [362, 426, 490]);
-    f.invoke('onTouchStartCapture'); f.invoke('onResponderGrant');
+    f.pan.onPanResponderGrant();
     for (let i = 1; i <= 18; i++) f.invoke('onResponderMove', f.touch(i * 64 / 18));
     f.invoke('onTouchEndCapture', f.touch(64, 0, 0));
     f.invoke('onResponderRelease', f.touch(64, 0, 0));
     expect(f.leased()).toBe(false); await settle();
     expect(f.commit).toHaveBeenCalledExactlyOnceWith(f.props.project, '/a', '/b');
   });
-  it.each(['cancelScroll', 'close', 'retire', 'dispose'] as const)('restores the handle lease on %s and fences delayed geometry', async action => {
-    const f = fixture('WorktreeRow'); f.invoke('onTouchStartCapture'); f.invoke('onResponderGrant');
+  it.each(['cancelScroll', 'close', 'retire', 'dispose'] as const)('restores the row lease on %s and fences delayed geometry', async action => {
+    const f = fixture('WorktreeRow'); f.pan.onPanResponderGrant();
     f.invoke('onResponderMove', f.touch(300)); f[action]();
     expect(f.leased()).toBe(false); f.invoke('onResponderRelease', f.touch(300, 0, 0));
     await settle(); expect(f.commit).not.toHaveBeenCalled();
@@ -125,9 +118,9 @@ describe('production Projects drag closures', () => {
     expect(f.leased()).toBe(false); expect(f.commit).not.toHaveBeenCalled();
     expect(f.audit).not.toHaveBeenCalledWith('grant');
   });
-  it('keeps a diagonal handle gesture out of the parent swipe owner and restores Back after release', async () => {
+  it('keeps a diagonal row gesture out of the parent swipe owner and restores Back after release', async () => {
     const f = fixture('WorktreeRow', ['/a', '/b', '/c'], [362, 426, 490]);
-    f.invoke('onTouchStartCapture'); expect(f.leased()).toBe(true); f.invoke('onResponderGrant');
+    f.pan.onPanResponderGrant(); expect(f.leased()).toBe(true);
     f.invoke('onResponderMove', f.touch(64, 152));
     expect(f.swipe.onMoveShouldSetPanResponder(null, { dx: 152, dy: 64 })).toBe(false);
     expect(f.invoke('onResponderTerminationRequest')).toBe(false);
@@ -178,7 +171,7 @@ describe('production Projects drag closures', () => {
   });
   it('cancels a second finger or native cancellation and never admits their release', async () => {
     for (const multi of [false, true]) {
-      const f = fixture('WorktreeRow'); f.invoke('onTouchStartCapture'); f.invoke('onResponderGrant');
+      const f = fixture('WorktreeRow'); f.pan.onPanResponderGrant();
       f.invoke('onResponderMove', f.touch(300));
       if (multi) f.invoke('onTouchStartCapture', f.touch(300, 0, 2)); else f.invoke('onTouchCancelCapture');
       expect(f.leased()).toBe(false); f.invoke('onResponderRelease', f.touch(300, 0, 0)); await settle();
@@ -217,7 +210,7 @@ describe('production Projects drag closures', () => {
     f.pan.onPanResponderGrant(); f.pan.onPanResponderMove(null, g(150)); f.pan.onPanResponderRelease(null, g(150)); await settle();
     expect(f.commit).not.toHaveBeenCalled();
   });
-  it('selects the closest measured header across expanded groups', async () => {
+  it('selects the measured header under the pointer across expanded groups', async () => {
     const f = fixture('WorktreeRow');
     f.pan.onPanResponderGrant(); f.pan.onPanResponderMove(null, g(300)); f.pan.onPanResponderRelease(null, g(300)); await settle();
     expect(f.commit).toHaveBeenCalledWith(f.props.project, '/a', '/b');
@@ -251,14 +244,18 @@ describe('production Projects drag closures', () => {
     const changed = fixture(name); changed.pan.onPanResponderGrant(); changed.rows.reverse();
     changed.pan.onPanResponderRelease(null, g(300)); await settle(); expect(changed.commit).not.toHaveBeenCalled();
   });
-  it('matches the editor handle distance 8 sensor while rejecting a pending order gesture', async () => {
-    for (const distance of [8, 9]) {
-      const f = fixture('WorktreeRow', ['/a', '/b'], [28, 37]);
-      f.pan.onPanResponderGrant(); f.pan.onPanResponderMove(null, g(distance)); f.pan.onPanResponderRelease(null, g(distance)); await settle();
-      expect(f.commit).toHaveBeenCalledTimes(distance === 8 ? 0 : 1);
-    }
-    const f = fixture('WorktreeRow'); f.pending(['tree-order:/repo']);
-    f.invoke('onTouchStartCapture'); expect(f.invoke('onStartShouldSetResponder')).toBe(false); expect(f.leased()).toBe(false);
+  it('waits for 5px movement and rejects a pending worktree order', () => {
+    const f = fixture('WorktreeRow');
+    f.invoke('onTouchStartCapture');
+    f.invoke('onTouchMoveCapture', f.touch(4));
+    expect(f.leased()).toBe(false);
+    f.invoke('onTouchMoveCapture', f.touch(5));
+    expect(f.leased()).toBe(true);
+    f.dispose();
+    const busy = fixture('WorktreeRow');
+    busy.pending(['tree-order:/repo']);
+    busy.pan.onPanResponderGrant();
+    expect(busy.leased()).toBe(false);
   });
   it('suppresses the selection click following a worktree drag', async () => {
     impact.mockClear();

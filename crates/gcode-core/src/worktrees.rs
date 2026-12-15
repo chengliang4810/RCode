@@ -270,7 +270,7 @@ fn branches(dir: &Path) -> Result<Value> {
         all.push(name);
         details[name] = json!({"name":name,"current":name==current,"commit":commit,"lastUsedAt":time,"label":fields.next()});
     }
-    Ok(json!({"current":current,"branches":details,"all":all,"supportsCreateWithoutCheckout":true}))
+    Ok(json!({"isGitRepository":true,"current":current,"branches":details,"all":all,"supportsCreateWithoutCheckout":true}))
 }
 fn read_status(dir: &Path, query: &str) -> Result<Value> {
     let raw = git(
@@ -502,6 +502,56 @@ fn remove(dir: &Path, roots: &[PathBuf], input: &Value, validate: bool) -> Resul
     }
     Ok(json!({"success":true}))
 }
+static LIFECYCLE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn release_session_tree(
+    repo: &gcode_sessions::Repository,
+    directory: &Path,
+) -> Result<&'static str> {
+    let roots = repo.data_roots();
+    let Some(tree) = directory.ancestors().find(|p| {
+        roots
+            .iter()
+            .any(|root| p.parent().and_then(Path::parent) == Some(root.join("worktrees").as_path()))
+    }) else {
+        return Ok("none");
+    };
+    let _guard = LIFECYCLE
+        .lock()
+        .map_err(|_| Error::other("worktree lock unavailable"))?;
+    let target = tree.canonicalize()?;
+    repo.with_session_catalog(|sessions| {
+        for row in sessions {
+            if row.cwd.starts_with(tree)
+                || row
+                    .cwd
+                    .canonicalize()
+                    .is_ok_and(|dir| dir.starts_with(&target))
+            {
+                return Ok("shared");
+            }
+        }
+        let trees = catalog(tree)?;
+        let primary = Path::new(field(&trees[0], "path")?);
+        ownership::verify(&roots, primary, tree)?;
+        let row = trees
+            .iter()
+            .skip(1)
+            .find(|r| {
+                r["path"]
+                    .as_str()
+                    .is_some_and(|p| Path::new(p).canonicalize().ok().as_ref() == Some(&target))
+            })
+            .ok_or(ErrorKind::NotFound)?;
+        let head = field(row, "head")?;
+        if git(primary, &["merge-base", "--is-ancestor", head, "HEAD"]).is_err() {
+            return Ok("unmerged");
+        }
+        remove(primary, &roots, &json!({"directory":tree}), false)?;
+        Ok("removed")
+    })
+}
+
 fn dispatch(
     dir: &Path,
     roots: &[PathBuf],
@@ -509,7 +559,6 @@ fn dispatch(
     action: &str,
     body: &Value,
 ) -> Result<Value> {
-    static LIFECYCLE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = if matches!(
         (method, action),
         ("POST" | "DELETE", "worktrees") | ("POST", "worktrees/validate-remove")
@@ -620,7 +669,7 @@ pub fn route_with_history(
     };
     Some(match result {
         Err(e) if e.kind() == ErrorKind::NotADirectory && method == "GET" => match action {
-            "branches" => Ok(json!({"all":[],"current":"","branches":{}})),
+            "branches" => Ok(json!({"isGitRepository":false,"all":[],"current":"","branches":{}})),
             "status" | "check" => Ok(json!({"isGitRepository":false})),
             "worktrees" | "remotes" => Ok(json!([])),
             _ => Err(e),

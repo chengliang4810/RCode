@@ -437,6 +437,65 @@ impl Repository {
         self.config_dir().join("session-retention/removal.json")
     }
 
+    pub fn delete_local(&self, sid: &str, directory: &Path) -> Result<bool> {
+        if !directory.is_absolute() {
+            return Err(invalid("missing session directory"));
+        }
+        let (_guard, _) = self.retention_ready()?;
+        let paths = self.parts(sid)?;
+        let page = self.list_by_parent(None, None, "", 0..usize::MAX, None)?;
+        if !page.errors.is_empty()
+            || page
+                .items
+                .iter()
+                .any(|r| r.id != sid && r.id.eq_ignore_ascii_case(sid))
+        {
+            return Err(invalid("ambiguous session snapshot owner"));
+        }
+        if page
+            .items
+            .iter()
+            .any(|r| r.parent_id.as_deref() == Some(sid))
+        {
+            return Err(io::Error::new(
+                ErrorKind::WouldBlock,
+                "session still has children",
+            ));
+        }
+        let session = self.load_paths(sid, &paths, true)?;
+        if session.header().cwd != directory {
+            return Err(invalid("session directory mismatch"));
+        }
+        let op = format!("{}{}", crate::id()?, crate::id()?);
+        let path = self.receipt_path(&op)?;
+        fs::create_dir_all(path.parent().unwrap())?;
+        let intent = Receipt {
+            id: sid.to_owned(),
+            directory: directory.to_owned(),
+            action: Action::Delete,
+            status: Status::Uncertain,
+        }
+        .persist(&path, Status::Uncertain)?;
+        let receipt = self.remove_session(&op, &paths, intent)?;
+        if receipt.status != Status::Completed {
+            return Err(io::Error::other("session removal failed"));
+        }
+        let indexed = self.forget_deleted(sid).is_ok();
+        Ok(fs::remove_file(path).is_ok() && indexed)
+    }
+
+    pub fn with_session_catalog<T>(
+        &self,
+        work: impl FnOnce(&[SessionSummary]) -> Result<T>,
+    ) -> Result<T> {
+        let (_guard, _) = self.retention_ready()?;
+        let page = self.list_by_parent(None, None, "", 0..usize::MAX, None)?;
+        if !page.errors.is_empty() || page.items.len() != page.total {
+            return Err(invalid("incomplete session catalog"));
+        }
+        work(&page.items)
+    }
+
     fn remove_session(&self, op: &str, paths: &[PathBuf], intent: Receipt) -> Result<Receipt> {
         let pending = self.pending_removal();
         let removal = Removal {

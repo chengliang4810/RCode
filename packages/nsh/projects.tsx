@@ -942,8 +942,8 @@ export function createProjectsController(active: () => boolean = () => true, tra
 }
 type Controller = ReturnType<typeof createProjectsController>;
 
-function WorktreeRow(props: { project: Project; tree: Worktree; controller: Controller; geometry?: ProjectsOrderGeometry; scroll?: ProjectsScroll; onOrderGesture?: (phase: ProjectsOrderGesturePhase) => void; expanded?: boolean; onSelect: () => void; onNewSession: () => void; onRemoved?: () => void; home?: boolean }) {
-  const offset = signal(0), deleting = signal(false), local = signal(false), remote = signal(false), checked = signal(false), dragOffset = signal(0), dragX = signal(0);
+function WorktreeRow(props: { project: Project; tree: Worktree; controller: Controller; geometry?: ProjectsOrderGeometry; insertion?: () => ProjectsSessionDragProjection | null; onInsertion?: (v: ProjectsSessionDragProjection | null) => void; scroll?: ProjectsScroll; onOrderGesture?: (phase: ProjectsOrderGesturePhase) => void; expanded?: boolean; onSelect: () => void; onNewSession: () => void; onRemoved?: () => void; home?: boolean }) {
+  const offset = signal(0), deleting = signal(false), local = signal(false), remote = signal(false), checked = signal(false), dragOffset = signal<number | null>(null);
   let headerRef: ViewRef | undefined, start = 0, suppress = false, checkRev = 0;
   effect(() => { app.connection(); untracked(() => { checkRev++; checked.set(false); deleting.set(false); offset.set(0); }); });
   const removable = () => props.tree.managed !== false;
@@ -954,20 +954,38 @@ function WorktreeRow(props: { project: Project; tree: Worktree; controller: Cont
     onPanResponderGrant: () => { start = offset(); suppress = true; }, onPanResponderMove: (_, g) => offset.set(Math.max(-swipeWidth(), Math.min(0, start + g.dx))),
     onPanResponderRelease: () => offset.set(offset() < -swipeWidth() * 0.35 ? -swipeWidth() : 0), onPanResponderTerminate: () => offset.set(start),
   });
-  const gesture = props.geometry ? createProjectsOrderGesture({ id: props.tree.path, ids: () => rows().map(r => r.path), geometry: props.geometry, current: () => props.controller.current() && !props.controller.pending().includes(`tree-order:${props.project.path}`), generation: epoch, offset: v => dragOffset.set(v), horizontal: v => dragX.set(v), started: () => { suppress = true; offset.set(0); }, claim: () => props.scroll?.drag.claim() ?? null, audit: props.onOrderGesture, commit: over => { void props.controller.reorderWorktree(props.project, props.tree.path, over); } }) : undefined;
+  const gesture = props.geometry && props.scroll ? createProjectsOrderGesture({ id: props.tree.path, ids: () => rows().map(r => r.path), geometry: props.geometry, current: () => props.controller.current() && !props.controller.pending().includes(`tree-order:${props.project.path}`), generation: epoch, scroll: props.scroll.drag,
+    changed(v) {
+      dragOffset.set(v?.translationY ?? null);
+      const prev = props.insertion?.();
+      if (prev?.over !== v?.over || prev?.edge !== v?.edge) props.onInsertion?.(v);
+    },
+    started: () => { suppress = true; offset.set(0); }, audit: props.onOrderGesture, commit: over => { void props.controller.reorderWorktree(props.project, props.tree.path, over); } }) : undefined;
   const unregister = gesture ? props.scroll?.register(gesture.cancel) : undefined;
   effect(() => { props.controller.current(); props.controller.pending(); props.controller.worktrees(); props.controller.treeOrders(); epoch(); untracked(() => gesture?.reconcile()); });
   cleanup(() => { unregister?.(); gesture?.dispose(); if (props.geometry?.get(props.tree.path) === headerRef) props.geometry?.delete(props.tree.path); });
   const check = async () => { const rev = ++checkRev; checked.set(false); const ok = await props.controller.loadWorktreeStatus(props.tree); if (props.controller.current() && rev === checkRev) checked.set(ok === true); };
   const openDelete = () => { offset.set(0); if (!removable()) return; local.set(false); remote.set(false); deleting.set(true); void check(); };
   const menu = async () => { Haptics.impact('light'); const started = epoch(), { action } = await showNativeActionSheet({ title: props.tree.branch || props.tree.name, items: [{ id: 'new', label: t('mobile.sessions.startNewChat'), icon: 'add' }, ...(removable() ? [{ id: 'delete', label: t('mobile.projectEdit.deleteWorktreeConfirmButton'), icon: 'delete-bin' as const, role: 'destructive' as const }] : [])] }); if (props.controller.current() && started === epoch()) { if (action === 'new') props.onNewSession(); else if (action === 'delete') openDelete(); } };
-  return <View class="gap-1" style={{ transform: [{ translateX: dragX() }, { translateY: dragOffset() }], zIndex: dragOffset() || dragX() ? 1 : 0 }}>
+  const marker = () => props.insertion?.()?.over === props.tree.path ? props.insertion()?.edge : undefined;
+  return <View class="gap-1" style={{ zIndex: dragOffset() !== null ? 2 : 0 }}>
+    <If when={!!marker()}>
+      <View class="absolute left-0 right-0" style={{ height: 2, zIndex: 4, pointerEvents: 'none', backgroundColor: token('ring'),
+        ...(marker() === 'top' ? { top: 0 } : { bottom: 0 }) }} />
+    </If>
+    <If when={dragOffset() !== null}>
+      <View class="absolute inset-0 justify-center items-start px-2" style={{ pointerEvents: 'none', zIndex: 3, transform: [{ translateY: dragOffset() ?? 0 }] }}>
+        <Text class="bg-secondary text-foreground rounded-lg px-2 py-1" style={{ numberOfLines: 1 }}>{props.tree.branch || props.tree.name}</Text>
+      </View>
+    </If>
     <View class="overflow-hidden rounded-xl">
       <If when={offset() < 0}><View class="absolute right-0 top-0 bottom-0 flex-row" style={{ width: swipeWidth() }}><Button class="flex-1 bg-secondary items-center justify-center" onPress={() => { offset.set(0); props.onNewSession(); }} accessibilityLabel={t('mobile.sessions.newSessionAria')}><Icon name="add" size={18} /></Button><If when={removable()}><Button class="flex-1 bg-muted items-center justify-center" disabled={pending()} onPress={openDelete} accessibilityLabel={t('mobile.projectEdit.deleteWorktreeAria', { label: props.tree.branch || props.tree.name })}><Icon name="delete-bin" size={18} /></Button></If></View></If>
-      <View ref={n => { headerRef = n; props.geometry?.set(props.tree.path, n); }} {...pan.panHandlers} class={props.home ? 'flex-row items-center bg-transparent' : 'flex-row items-center bg-card'} style={{ transform: [{ translateX: offset() }], height: props.home ? homeGeometry().worktreeHeight : nativeDensity().forms.worktree.minHeight, ...(props.home && props.expanded ? { borderBottomWidth: 1, borderColor: projectHomeDivider(token('foreground'), colorScheme() === 'dark') } : {}) }}>
-        <If when={!!gesture}><View testID={`project-worktree-drag-${props.tree.path}`} {...gesture?.handlers} class="min-w-11 min-h-11 items-center justify-center" accessibilityLabel={t('mobile.projectEdit.dragWorktreeAria', { label: props.tree.branch || props.tree.name })}><Icon name="drag-move-2" size={15} /></View></If>
-        <View class="flex-1" onLongPress={() => { suppress = true; void menu(); }}><Button testID={`project-worktree-${props.tree.path}`} class={props.home ? 'flex-1 flex-row items-center gap-1.5 px-2.5 py-1.5' : 'flex-1 flex-row gap-2 min-h-11 px-3 py-2 rounded-xl items-center justify-center'} style={props.home ? { minHeight: homeGeometry().worktreeHeight, paddingHorizontal: 10 * nativeDensity().scale, paddingVertical: 6 * nativeDensity().scale, gap: 6 * nativeDensity().scale, ...mobilePressTransition('row') } : { ...nativeDensity().forms.quiet, ...nativeDensity().forms.inline, ...mobilePressTransition('row') }} activeStyle={mobilePressActiveStyle('row')} onPress={() => { if (suppress) { suppress = false; return; } if (offset()) { offset.set(0); return; } Haptics.impact('light'); props.onSelect(); }}><Icon name="git-branch" size={props.home ? 14 : 15} /><Text class={props.home ? 'flex-1 font-semibold text-foreground' : 'flex-1 text-foreground'} style={{ numberOfLines: 1, ...(props.home ? geometry.title : { fontSize: 14 }) }}>{props.tree.branch || props.tree.name}</Text><If when={props.expanded !== undefined}><Text class="text-muted-foreground" style={{ fontSize: props.home ? 11 : 12 }}>{sessionCount(props.controller.byDirectory().get(props.tree.path)?.length ?? 0)}</Text><Icon name={props.expanded ? 'arrow-down-s' : 'arrow-right-s'} size={14} /></If></Button></View>
-        <Button class={props.home ? 'shrink-0 items-center justify-center rounded-full' : 'min-h-11 px-3 py-2 rounded-xl items-center justify-center'} style={props.home ? { ...homeGeometry().rowMenu, ...mobilePressTransition('icon') } : { ...nativeDensity().forms.quiet, ...mobilePressTransition('icon') }} activeStyle={mobilePressActiveStyle('icon')} accessibilityLabel={t('sessions.sidebar.project.actions.projectMenu')} accessibilityValue={{ text: props.tree.branch || props.tree.name }} onPress={() => { void menu(); }}><Icon name="more-2" size={props.home ? 14 : 16} /></Button>
+      <View testID={gesture ? `project-worktree-drag-${props.tree.path}` : undefined} {...gesture?.handlers}
+        onTouchStartCapture={e => { suppress = false; gesture?.handlers.onTouchStartCapture(e); }}>
+        <View ref={n => { headerRef = n; props.geometry?.set(props.tree.path, n); }} {...pan.panHandlers} class={props.home ? 'flex-row items-center bg-transparent' : 'flex-row items-center bg-card'} style={{ opacity: dragOffset() !== null ? 0.4 : 1, transform: [{ translateX: offset() }], height: props.home ? homeGeometry().worktreeHeight : nativeDensity().forms.worktree.minHeight, ...(props.home && props.expanded ? { borderBottomWidth: 1, borderColor: projectHomeDivider(token('foreground'), colorScheme() === 'dark') } : {}) }}>
+          <View class="flex-1" onLongPress={() => { if (!props.scroll?.dragging()) { suppress = true; void menu(); } }}><Button testID={`project-worktree-${props.tree.path}`} class={props.home ? 'flex-1 flex-row items-center gap-1.5 px-2.5 py-1.5' : 'flex-1 flex-row gap-2 min-h-11 px-3 py-2 rounded-xl items-center justify-center'} style={props.home ? { minHeight: homeGeometry().worktreeHeight, paddingHorizontal: 10 * nativeDensity().scale, paddingVertical: 6 * nativeDensity().scale, gap: 6 * nativeDensity().scale, ...mobilePressTransition('row') } : { ...nativeDensity().forms.quiet, ...nativeDensity().forms.inline, ...mobilePressTransition('row') }} activeStyle={mobilePressActiveStyle('row')} onPress={() => { if (suppress) { suppress = false; return; } if (offset()) { offset.set(0); return; } Haptics.impact('light'); props.onSelect(); }}><Icon name="git-branch" size={props.home ? 14 : 15} /><Text class={props.home ? 'flex-1 font-semibold text-foreground' : 'flex-1 text-foreground'} style={{ numberOfLines: 1, ...(props.home ? geometry.title : { fontSize: 14 }) }}>{props.tree.branch || props.tree.name}</Text><If when={props.expanded !== undefined}><Text class="text-muted-foreground" style={{ fontSize: props.home ? 11 : 12 }}>{sessionCount(props.controller.byDirectory().get(props.tree.path)?.length ?? 0)}</Text><Icon name={props.expanded ? 'arrow-down-s' : 'arrow-right-s'} size={14} /></If></Button></View>
+          <Button class={props.home ? 'shrink-0 items-center justify-center rounded-full' : 'min-h-11 px-3 py-2 rounded-xl items-center justify-center'} style={props.home ? { ...homeGeometry().rowMenu, ...mobilePressTransition('icon') } : { ...nativeDensity().forms.quiet, ...mobilePressTransition('icon') }} activeStyle={mobilePressActiveStyle('icon')} accessibilityLabel={t('sessions.sidebar.project.actions.projectMenu')} accessibilityValue={{ text: props.tree.branch || props.tree.name }} onPress={() => { if (!suppress) void menu(); }}><Icon name="more-2" size={props.home ? 14 : 16} /></Button>
+        </View>
       </View>
     </View>
     <Sheet open={deleting() && removable()} onOpenChange={e => { if (!pending()) deleting.set(e.open); }} closeOnSwipe={!pending()} closeOnEscape={!pending()} closeOnBackdropPress={!pending()} popupClass="bg-background rounded-t-3xl p-5 gap-3">
@@ -1000,7 +1018,11 @@ function ProjectsArchiveToast(props: { controller: Controller; active?: boolean;
       secondary: props.onOpenArchivedSessions ? { label: t('settings.gcode.archivedSessions.actions.view'), onPress: () => { if (controller.current() && controller.archiveUndoDeadline() === deadline && Date.now() < deadline) { controller.dismissArchiveUndo(); props.onOpenArchivedSessions?.(); } } } : undefined,
     };
   });
-  return <NativeToast testID={feedback() ? 'projects-archive-undo-error' : 'projects-archive-toast'} active={props.active !== false && controller.current()} message={feedback() ?? message()} />;
+  const success = computed<ToastMessage | null>(() => {
+    const title = controller.notice();
+    return title ? { kind: 'success', title } : null;
+  });
+  return <NativeToast testID={feedback() ? 'projects-archive-undo-error' : 'projects-archive-toast'} active={props.active !== false && controller.current()} message={feedback() ?? message() ?? success()} />;
 }
 
 export function createProjectsScroll() {
@@ -1028,7 +1050,7 @@ type ShowRowOptions = (kind: 'session' | 'project', title: string, items: Projec
 
 function ProjectsSessionGroup(props: { controller: Controller; scope: string; projectID?: string; rows: () => ProjectSession[]; scroll: ProjectsScroll; onOpen: ProjectsNavigation['onOpenChat']; subtitle?: (row: ProjectSession) => string; branch?: (row: ProjectSession) => string | null; home?: boolean; pagination?: boolean; showRowOptions?: ShowRowOptions }) {
   const capScope = props.scope, capProjectID = props.projectID, geometry: ProjectsSessionGeometry = new Map();
-  const overlay = signal<ProjectsSessionDragProjection | null>(null), draggedID = signal<string | null>(null), shifts = signal<ReadonlyMap<string, number>>(new Map());
+  const overlay = signal<ProjectsSessionDragProjection | null>(null), draggedID = signal<string | null>(null), rowInsertion = signal<ProjectsSessionDragProjection | null>(null);
   const draggedTitle = computed(() => props.rows().find(r => r.id === draggedID())?.title ?? ''), firstID = computed(() => props.rows()[0]?.id), lastID = computed(() => props.rows().at(-1)?.id), ids = () => props.rows().map(r => r.id);
   const current = () => props.scope === capScope && props.projectID === capProjectID && props.controller.current() && !props.controller.pending().includes(`order:${capScope}`);
   const rowMotion = createSessionListMotion({
@@ -1041,9 +1063,9 @@ function ProjectsSessionGroup(props: { controller: Controller; scope: string; pr
     exitMode: 'layout',
   });
   const drag = createProjectsSessionDrag({
-    ids, geometry, scroll: props.scroll.drag, generation: epoch, current, batch, holdMovePx: 4,
+    ids, geometry, scroll: props.scroll.drag, generation: epoch, current, batch,
     onLift: () => Haptics.impact('light'),
-    changed(v) { batch(() => { overlay.set(v); if (draggedID() !== (v?.id ?? null)) draggedID.set(v?.id ?? null); if (shifts() !== v?.shifts) shifts.set(v?.shifts ?? new Map()); }); },
+    changed(v) { batch(() => { overlay.set(v); if (draggedID() !== (v?.id ?? null)) draggedID.set(v?.id ?? null); if (rowInsertion()?.over !== v?.over || rowInsertion()?.edge !== v?.edge) rowInsertion.set(v); }); },
     commit: (a, o, vis) => { rowMotion.suppressNext(); if (capProjectID) void props.controller.reorder(capScope, a, o, vis, capProjectID); else void props.controller.reorder(capScope, a, o, vis); },
   });
   const unregister = props.scroll.register(drag.cancel);
@@ -1053,7 +1075,12 @@ function ProjectsSessionGroup(props: { controller: Controller; scope: string; pr
     <View testID={`projects-session-group-${props.scope}`} class={props.home ? 'gap-0' : 'gap-1'} style={props.home ? undefined : nativeDensity().forms.rowGap}>
       <Each of={rowMotion.entries()} key={e => e.key}>{entry => {
         const row = () => entry().item;
-        return <SessionListAnimatedRow controller={rowMotion} itemKey={() => entry().key} exiting={() => entry().exiting} slotRef={ref => { if (ref) geometry.set(entry().key, ref); else geometry.delete(entry().key); }} style={() => ({ opacity: draggedID() === entry().key ? .3 : 1, transform: [{ translateY: shifts().get(entry().key) ?? 0 }], transitionProperty: 'transform', transitionDuration: draggedID() ? 200 : 0 })}><SessionRow row={row()} controller={props.controller} onOpen={props.onOpen} subtitle={props.subtitle?.(row())} branch={props.branch?.(row())} showRowOptions={props.showRowOptions} drag={drag} dragScope={props.scope} dragActive={() => draggedID() === entry().key} home={props.home} scroll={props.home ? props.scroll : undefined} first={row().id === firstID()} divider={props.pagination || row().id !== lastID()} /></SessionListAnimatedRow>;
+        return <SessionListAnimatedRow controller={rowMotion} itemKey={() => entry().key} exiting={() => entry().exiting} slotRef={ref => { if (ref) geometry.set(entry().key, ref); else geometry.delete(entry().key); }} style={() => draggedID() === entry().key ? { opacity: 0.4 } : undefined}>
+          <If when={rowInsertion()?.over === entry().key && !!rowInsertion()?.edge}>
+            <View class="absolute left-0 right-0" style={{ height: 2, zIndex: 4, pointerEvents: 'none', backgroundColor: token('ring'),
+              ...(rowInsertion()?.edge === 'top' ? { top: 0 } : { bottom: 0 }) }} />
+          </If>
+          <SessionRow row={row()} controller={props.controller} onOpen={props.onOpen} subtitle={props.subtitle?.(row())} branch={props.branch?.(row())} showRowOptions={props.showRowOptions} drag={drag} dragScope={props.scope} dragActive={() => draggedID() === entry().key} home={props.home} scroll={props.home ? props.scroll : undefined} first={row().id === firstID()} divider={props.pagination || row().id !== lastID()} /></SessionListAnimatedRow>;
       }}</Each>
     </View>
     <If when={overlay() !== null}><Overlay testID={`projects-session-drag-overlay-${props.scope}`} onCancel={drag.cancel} style={{ position: 'absolute', top: overlay()?.y ?? 0, left: overlay()?.x ?? 0, width: overlay()?.width ?? 0, height: overlay()?.height ?? 0, pointerEvents: 'none' }}><View class="flex-1 flex-row items-center gap-2 rounded-lg border border-border bg-card px-3"><Icon name="chat-thread" size={16} /><Text class="flex-1 text-sm text-foreground" style={{ numberOfLines: 1 }}>{draggedTitle()}</Text></View></Overlay></If>
@@ -1364,7 +1391,7 @@ export function ProjectsTaskList(props: { active: boolean; visible?: boolean; co
   const shelfReady = () => controller.indexReady() && !controller.loading() && !controller.error() && !app.notificationCatalog().sessionIssues;
   const allDone = computed(() => props.active && props.filter === 'active' && shelfReady() && rows().every(r => pins().has(r.id)));
   const taskGeometry: ProjectsSessionGeometry = new Map();
-  const taskDragOverlay = signal<ProjectsSessionDragProjection | null>(null), taskDraggedKey = signal<string | null>(null), taskDragShifts = signal<ReadonlyMap<string, number>>(new Map());
+  const taskDragOverlay = signal<ProjectsSessionDragProjection | null>(null), taskDraggedKey = signal<string | null>(null), taskInsertion = signal<ProjectsSessionDragProjection | null>(null);
   let taskDragScope: typeof PINNED_SESSION_ORDER_SCOPE | typeof TASK_SESSION_ORDER_SCOPE | null = null;
   const taskDragIds = (scope: typeof PINNED_SESSION_ORDER_SCOPE | typeof TASK_SESSION_ORDER_SCOPE | null): string[] => {
     if (!scope || props.filter !== 'active') return [];
@@ -1378,7 +1405,7 @@ export function ProjectsTaskList(props: { active: boolean; visible?: boolean; co
   const taskDrag = props.scroll && createProjectsSessionDrag({
     ids: () => taskDragIds(taskDragScope),
     geometry: taskGeometry,
-    holdMovePx: 4,
+
     onLift: () => Haptics.impact('light'),
     scroll: props.scroll.drag,
     generation: epoch,
@@ -1388,7 +1415,7 @@ export function ProjectsTaskList(props: { active: boolean; visible?: boolean; co
       batch(() => {
         taskDragOverlay.set(v);
         if (taskDraggedKey() !== (v?.id ?? null)) taskDraggedKey.set(v?.id ?? null);
-        if (taskDragShifts() !== v?.shifts) taskDragShifts.set(v?.shifts ?? new Map());
+        if (taskInsertion()?.over !== v?.over || taskInsertion()?.edge !== v?.edge) taskInsertion.set(v);
       });
     },
     commit(activeKey, overKey, visibleKeys) {
@@ -1451,7 +1478,12 @@ export function ProjectsTaskList(props: { active: boolean; visible?: boolean; co
             const row = () => item().local, d = () => metadata().get(taskArchiveKey(row())), actions = computed(() => taskActions(row())), target = () => ({ kind: 'session' as const, id: row().id, title: row().title, directory: row().directory });
             return <ProjectsTaskCard id={row().id} identity={`${props.filter}:${taskArchiveKey(row())}:${row().archived}`} title={row().title || t('mobile.sessions.untitled')} project={d()?.project} projectIcon={d()?.projectIcon} projectColor={d()?.projectColor} projectMark={d()?.projectMark} branch={d()?.branch} branchState={d()?.branchState} pathLabel={d()?.pathLabel} multiPath={d()?.multiPath} activity={relative(row().activity ?? row().updated)} startedAt={taskStartedAt(row())} observedRunningAt={controller.taskRunObservedAt().get(row().id)} indicator={resolveMobileSessionIndicator({ ...blocking(row()), running: live().has(row().id), unread: isUnread(row()) })} unread={isUnread(row())} pinned={pins().has(row().id)} actions={actions()} current={current()} selected={props.selected?.(target())} revealed={st.revealed()} onReveal={v => setSt('revealed', v)} onMenu={() => openMenu(row())} onAction={id => runTaskAction(row(), id)} onSelect={() => { if (!current()) return; Haptics.impact('light'); if (!row().archived) controller.markViewed(row().id); props.onOpen(target()); }} {...taskDragProps} />;
           })();
-      return <SessionListAnimatedRow controller={taskMotion} itemKey={itemKey} exiting={() => entry().exiting} slotRef={ref => { if (ref) taskGeometry.set(itemKey(), ref); else taskGeometry.delete(itemKey()); }} style={() => taskDraggedKey() === null ? undefined : ({ opacity: taskDraggedKey() === itemKey() ? .3 : 1, transform: [{ translateY: taskDragShifts().get(itemKey()) ?? 0 }], transitionProperty: 'transform', transitionDuration: taskDraggedKey() ? 200 : 0 })}>{content}</SessionListAnimatedRow>;
+      return <SessionListAnimatedRow controller={taskMotion} itemKey={itemKey} exiting={() => entry().exiting} slotRef={ref => { if (ref) taskGeometry.set(itemKey(), ref); else taskGeometry.delete(itemKey()); }} style={() => taskDraggedKey() === itemKey() ? { opacity: 0.4 } : undefined}>
+          <If when={taskInsertion()?.over === itemKey() && !!taskInsertion()?.edge}>
+            <View class="absolute left-0 right-0" style={{ height: 2, zIndex: 4, pointerEvents: 'none', backgroundColor: token('ring'),
+              ...(taskInsertion()?.edge === 'top' ? { top: 0 } : { bottom: 0 }) }} />
+          </If>
+          {content}</SessionListAnimatedRow>;
     }}</Each></View>
     <If when={taskDragOverlay() !== null}><Overlay testID="projects-task-drag-overlay" onCancel={() => { taskDragScope = null; taskDrag?.cancel(); }} style={{ position: 'absolute', top: taskDragOverlay()?.y ?? 0, left: taskDragOverlay()?.x ?? 0, width: taskDragOverlay()?.width ?? 0, height: taskDragOverlay()?.height ?? 0, pointerEvents: 'none' }}><View class="flex-1 flex-row items-center gap-2 rounded-lg border border-border bg-card px-3"><Icon name="chat-thread" size={16} /><Text class="flex-1 text-sm text-foreground" style={{ numberOfLines: 1 }}>{taskDraggedTitle()}</Text></View></Overlay></If>
     <ProjectsRowMenu open={st.menuOpen()} title={st.menu()?.row.title || t('mobile.sessions.untitled')} contentHeight={st.menuHeight()} items={menuItems()} onDismiss={closeMenu} onClose={() => { const run = picked; picked = undefined; setSt('menu', null); run?.(); }} onPick={item => { if (st.menuOpen() && !item.disabled) { picked = item.onClick; setSt('menuOpen', false); } }} />
@@ -1557,7 +1589,6 @@ export function ProjectsHome(props: ProjectsHomeProps) {
     <Scroll testID="projects-home-scroll" ref={scroll.ref} scrollsToTop={props.active !== false} onScroll={e => { scroll.onScroll(e); headerCollapse.onScroll(e); taskViewport.onScroll?.(e); }} onTouchStartCapture={scroll.onTouchStartCapture} onScrollDragStart={scroll.onScrollDragStart} scrollEventThrottle={16} scrollable={!scroll.dragging()} class="flex-1" style={outerHeaderOverlap(props.topInset)} contentStyle={{ paddingTop: outerHeaderContentTop(props.topInset), paddingBottom: props.bottomInset ?? 0 }} refreshing={pull.refreshing()} onRefresh={pull.trigger}>
       <View style={{ maxWidth: ui.homeView() === 'projects' ? 452 : undefined, width: '100%', alignSelf: 'center' }}>
         <View ref={scroll.contentRef} onLayout={scroll.onContentLayout} class="pb-6" style={{ paddingHorizontal: homeGeometry().pageInset, paddingBottom: 24 * nativeDensity().scale, gap: homeGeometry().pageGap }}>
-          <If when={controller.notice()}><Text class="text-sm text-muted-foreground px-2">{controller.notice()}</Text></If>
           <If when={ui.homeView() === 'projects' && (controller.deleteBatches().length > 0 || controller.archiveFailures().length > 0)}><ProjectsMutationRecovery controller={controller} /></If>
           <If when={controller.remoteDeletes().length > 0}><RemoteDeleteRetries controller={controller} /></If>
           <If when={ui.tasksVisited()}><View class="flex-col self-stretch" style={{ display: ui.homeView() === 'tasks' ? 'flex' : 'none' }}><ProjectsTaskList active={props.active !== false && ui.homeView() === 'tasks' && !ui.searching()} visible={(props.visible ?? props.active !== false) && ui.homeView() === 'tasks' && !ui.searching()} controller={controller} filter={ui.taskFilter()} onFilter={f => setUi('taskFilter', f)} viewport={taskViewport} scroll={scroll} inset={homeGeometry().pageInset} onOpen={props.onOpenChat} onArchive={props.onOpenArchivedSessions} onNewSession={openNewSession} archiveRefresh={ui.archiveRefresh()} /></View></If>
@@ -1607,7 +1638,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
     <If when={!!ui.rowOptions()}><ProjectsRowMenu kind={ui.rowOptions()?.kind} open={ui.optionsOpen()} title={ui.rowOptions()?.title ?? ''} contentHeight={ui.rowOptions()?.height ?? 0} items={ui.rowOptions()?.items ?? []} onDismiss={dismissOptions} onClose={finishOptions} onPick={pickOption} /></If>
     <Sheet open={ui.searching()} detents={[.85]} viewportDetents onOpenChange={e => { if (!e.open) closeSearch(); }} closeOnSwipe popupClass="bg-background rounded-t-3xl p-4 gap-3" popupStyle={{ paddingBottom: 0 }}>
       <View class="flex-row items-center gap-2" style={nativeDensity().forms.inline}><Input testID="projects-search" class={`flex-1 ${field}`} style={nativeDensity().settings.field} value={ui.term()} placeholder={t('mobile.sessions.search.placeholder')} onChange={e => { setUi('term', e.value); debouncedSearch.run(); }} /><Button testID="projects-search-close" class={quiet} style={nativeDensity().forms.quiet} accessibilityLabel={t('mobile.surface.closeAria')} onPress={closeSearch}><Icon name="close" size={20} /></Button></View>
-      <If when={controller.error()}><Text class="text-destructive text-sm">{controller.error()}</Text></If><If when={controller.notice()}><Text class="text-sm text-muted-foreground">{controller.notice()}</Text></If>
+      <If when={controller.error()}><Text class="text-destructive text-sm">{controller.error()}</Text></If>
       <ProjectsMutationRecovery controller={controller} /><ProjectsArchiveToast controller={controller} active={ui.searching()} />
       <If when={!controller.searching() && !controller.error() && controller.searchResults().length === 0}><Text class="text-muted-foreground">{t('mobile.sessions.empty.searchTitle')}</Text></If>
       <If when={controller.error()}><Button class={quiet} style={nativeDensity().forms.quiet} onPress={() => { void controller.search(ui.term()); }}><Text class="text-foreground">{t('layout.browserProvider.retry')}</Text></Button></If>
@@ -1623,6 +1654,7 @@ export function ProjectsHome(props: ProjectsHomeProps) {
 }
 
 export function ProjectDetail(props: ProjectDetailProps) {
+  const treeInsertion = signal<ProjectsSessionDragProjection | null>(null);
   const treeGeometry: ProjectsOrderGeometry = new Map(), scroll = createProjectsScroll(), controller = createProjectsController(() => props.active !== false);
   const directory = signal(props.project.path), creating = signal(props.initialCreateWorktree === true), sessionPending = signal(false), conn = app.connection();
   const form = createWorktreeForm({ directory: props.project.path, hostKey: JSON.stringify([conn?.id, conn?.url, conn?.authorizationID]), active: () => creating() && props.active !== false, current: controller.current, capture: controller.captureWorktreeOperation, worktrees: () => controller.worktrees()[props.project.path] });
@@ -1645,7 +1677,7 @@ export function ProjectDetail(props: ProjectDetailProps) {
         <If when={controller.error()}><Text class="text-destructive text-sm">{controller.error()}</Text></If>
         <RemoteDeleteRetries controller={controller} /><ProjectsMutationRecovery controller={controller} />
         <View class="flex-row gap-2" style={nativeDensity().forms.inline}><Button class={`flex-1 ${action}`} style={nativeDensity().forms.quiet} onPress={() => props.onOpenFiles(directory(), props.project)}><Icon name="folder" size={17} /><Text class="text-foreground">{t('mobile.menu.files')}</Text></Button><Button class={`flex-1 ${action}`} style={nativeDensity().forms.quiet} onPress={() => props.onOpenChanges(directory(), props.project)}><Icon name="git-branch" size={17} /><Text class="text-foreground">{t('mobile.menu.changes')}</Text></Button><Button class={action} style={nativeDensity().forms.quiet} onPress={() => props.onEditProject(props.project)}><Icon name="edit" size={17} /></Button></View>
-        <View class={shell} style={nativeDensity().forms.card}><Text class="text-sm font-semibold text-foreground">{t('mobile.projectEdit.worktreesTitle')}</Text><Button class={quiet} style={nativeDensity().forms.quiet} onPress={() => select(props.project.path)}><Text class="text-foreground">{t('mobile.sessions.mainWorkspace')}{directory() === props.project.path ? ' ✓' : ''}</Text><Text class="text-xs text-muted-foreground">{props.project.path}</Text></Button><Each of={controller.orderedWorktrees(props.project)}>{tree => <WorktreeRow project={props.project} tree={tree()} controller={controller} geometry={treeGeometry} scroll={scroll} onOrderGesture={props.onOrderGesture} onSelect={() => select(tree().path)} onNewSession={() => { select(tree().path); void create(); }} onRemoved={() => { if (directory() === tree().path) select(props.project.path); }} />}</Each><Button class={action} style={nativeDensity().forms.quiet} onPress={() => { form.reset(); creating.set(true); }}><Icon name="add" size={17} /><Text class="text-foreground">{t('session.newWorktree.actions.createWorktree')}</Text></Button></View>
+        <View class={shell} style={nativeDensity().forms.card}><Text class="text-sm font-semibold text-foreground">{t('mobile.projectEdit.worktreesTitle')}</Text><Button class={quiet} style={nativeDensity().forms.quiet} onPress={() => select(props.project.path)}><Text class="text-foreground">{t('mobile.sessions.mainWorkspace')}{directory() === props.project.path ? ' ✓' : ''}</Text><Text class="text-xs text-muted-foreground">{props.project.path}</Text></Button><Each of={controller.orderedWorktrees(props.project)}>{tree => <WorktreeRow project={props.project} tree={tree()} controller={controller} geometry={treeGeometry} insertion={treeInsertion} onInsertion={v => treeInsertion.set(v)} scroll={scroll} onOrderGesture={props.onOrderGesture} onSelect={() => select(tree().path)} onNewSession={() => { select(tree().path); void create(); }} onRemoved={() => { if (directory() === tree().path) select(props.project.path); }} />}</Each><Button class={action} style={nativeDensity().forms.quiet} onPress={() => { form.reset(); creating.set(true); }}><Icon name="add" size={17} /><Text class="text-foreground">{t('session.newWorktree.actions.createWorktree')}</Text></Button></View>
         <View class={shell} style={nativeDensity().forms.card}><DirectoryRows directory={directory()} controller={controller} scroll={scroll} onOpenChat={props.onOpenChat} /><Button class={action} style={nativeDensity().forms.quiet} disabled={sessionPending()} onPress={() => { void create(); }}><Text class="text-foreground">{t('mobile.sessions.startNewChat')}</Text></Button></View>
       </View>
     </Scroll></If>

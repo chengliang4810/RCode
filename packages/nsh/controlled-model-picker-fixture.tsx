@@ -3,7 +3,9 @@ import { ModelPicker } from './model-picker';
 import type { ModelRef } from './chat-models-helpers';
 
 const providers = [{ id: 'local', name: 'Local', models: {
-  first: { id: 'first', name: 'First', variants: { low: {}, high: {} } },
+  first: { id: 'first', name: 'First', variants: { high: {}, low: {} } },
+  plain: { id: 'plain', name: 'Plain' },
+  single: { id: 'single', name: 'Single', variants: { medium: {} } },
   second: { id: 'second', name: 'Second', variants: { low: {}, high: {} } },
 } }];
 const key = 'controlled-picker.preferences';

@@ -331,7 +331,12 @@ async fn contact_retains_memories_across_reset_and_restart() -> io::Result<()> {
         .await
         .map_err(io::Error::other)?;
         let snap = request(&app, "GET", "/snapshot", Value::Null).await?;
-        let current = &snap["assistants"][0];
+        let current = snap["assistants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["id"] == id)
+            .unwrap();
         assert_eq!(current["unreadCount"], 1);
         assert_eq!(current["working"], false);
         let latest = request(
@@ -414,7 +419,11 @@ async fn stale_contact_edits_cannot_replace_live_settings_or_wipe_history() -> i
         .is_err());
     }
     let snapshot = request(&app, "GET", "/snapshot", Value::Null).await?;
-    assert_eq!(snapshot["assistants"][0]["name"], "新名称");
+    assert!(snapshot["assistants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["id"] == id && b["name"] == "新名称"));
     let removed = request(&app, "DELETE", &path, json!({"expectedRevision":2})).await?;
     assert_eq!(removed["assistantID"], id);
     assert!(app.contact_generation(id).is_err());
@@ -508,5 +517,65 @@ fn storage_switch_rejects_conflicting_assistant_directory_before_commit() -> io:
     );
     drop(app);
     assert_eq!(Application::open(&dir.0)?.sessions.data_dir(), old);
+    Ok(())
+}
+
+#[tokio::test]
+async fn builtin_can_be_customized_but_not_removed() -> io::Result<()> {
+    let (dir, app, _listener) = Project::open()?;
+    let app = Arc::new(app);
+    let snap = request(&app, "GET", "/snapshot", Value::Null).await?;
+    let bot = &snap["assistants"][0];
+    assert_eq!(bot["builtIn"], true);
+    assert_eq!(bot["name"], "我的助理");
+    assert_eq!(bot["modelID"], "vendor/model");
+    assert!(!bot["defaultPrompt"].as_str().unwrap().is_empty());
+    let path = format!("/{}", bot["id"].as_str().unwrap());
+    request(&app, "PATCH", &path, json!({"expectedRevision":1,"name":"Custom","defaultPrompt":"Plan","avatarSeed":"test","builtIn":false})).await?;
+    drop(app);
+    let app = Arc::new(Application::open(&dir.0)?);
+    let snap = request(&app, "GET", "/snapshot", Value::Null).await?;
+    assert_eq!(snap["assistants"].as_array().unwrap().len(), 1);
+    let edited = &snap["assistants"][0];
+    assert_eq!(edited["builtIn"], true);
+    assert_eq!(edited["name"], "Custom");
+    assert_eq!(edited["defaultPrompt"], "Plan");
+    assert_eq!(edited["avatarSeed"], "test");
+    assert_eq!(
+        request(&app, "DELETE", &path, json!({"expectedRevision":2}))
+            .await
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn builtin_without_provider_is_editable_and_created_once() -> io::Result<()> {
+    let (dir, _app, _listener) = Project::open()?;
+    let app = Arc::new(Application::open(&dir.0.join("empty"))?);
+    let (left, right) = tokio::join!(
+        request(&app, "GET", "/snapshot", Value::Null),
+        request(&app, "GET", "/snapshot", Value::Null)
+    );
+    let snap = left?;
+    assert_eq!(snap, right?);
+    assert_eq!(snap["assistants"].as_array().unwrap().len(), 1);
+    let bot = &snap["assistants"][0];
+    assert_eq!(bot["modelID"], "");
+    let path = format!("/{}", bot["id"].as_str().unwrap());
+    let edited = request(
+        &app,
+        "PATCH",
+        &path,
+        json!({"expectedRevision":1,"name":"Custom","defaultPrompt":""}),
+    )
+    .await?;
+    assert_eq!(edited["defaultPrompt"], "");
+    assert_eq!(
+        request(&app, "GET", &path, Value::Null).await?["name"],
+        "Custom"
+    );
     Ok(())
 }

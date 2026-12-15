@@ -6,6 +6,7 @@ const store = createDeviceAppearance({ get: k => Storage.getItem(k), set: (k, v)
 const run = async <T>(code: string, work: () => Promise<T>): Promise<T> => { try { return await work(); } catch (e) { deviceAppearanceError.set(code); throw e; } };
 
 export const loadDeviceAppearance = () => run('device-appearance-read-failed', () => store.load());
+export const saveDeviceEffortTheme = (id: string) => run('device-appearance-write-failed', () => store.saveEffortTheme(id));
 export const saveDeviceCodeFontSize = (size: number) => run('device-appearance-write-failed', () => store.saveCodeFontSize(size));
 export const saveDeviceEditorFontSize = (size: number) => run('device-appearance-write-failed', () => store.saveEditorFontSize(size));
 export const saveDeviceFileEditorKeymap = (keymap: DeviceAppearance['fileEditorKeymap']) => run('device-appearance-write-failed', () => store.saveFileEditorKeymap(keymap));

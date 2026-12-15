@@ -18,6 +18,14 @@ impl Desktop {
         Ok(Self { app, catalog })
     }
 
+    pub async fn update_local_provider(
+        &self,
+        body: &Value,
+    ) -> std::result::Result<Value, NativeError> {
+        let mut write = self.app.models.write().await;
+        native::update_local_provider(&mut write, &self.catalog, body)
+    }
+
     pub async fn models(
         &self,
         method: &str,

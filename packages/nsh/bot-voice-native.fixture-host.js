@@ -35,10 +35,10 @@ export function createHost() {
     }
     if (path === '/api/config') return reply({ model: 'configured/model#high' });
     if (path === '/api/config/catalog/providers') return reply({ schemaVersion: 1, providers: [{ id: 'configured', name: 'Configured', models: { model: { id: 'model', name: 'Configured model', variants: { high: {}, low: {} } } } }] });
-    if (path === '/api/gcode/assistants/snapshot') return reply({ assistants: saved ? [{ id: 'fixture-bot', revision: 1, name: 'GCode' }] : [] });
+    if (path === '/api/gcode/assistants/snapshot') return reply({ assistants: saved ? [{ id: 'fixture-bot', revision: 1, name: 'My assistant' }] : [] });
     if (path === '/api/gcode/assistants/capability') return reply({ supported: true, enabled: true, schemaVersion: 1 });
     if (path === '/api/gcode/assistants' && input.method === 'POST') {
-      if (input.body.name !== 'GCode' || input.body.providerID !== 'configured' || input.body.modelID !== 'model' || input.body.variant !== 'high' || input.body.workspacePath !== null) throw new Error('Wrong Bot defaults');
+      if (input.body.name !== 'My assistant' || input.body.providerID !== 'configured' || input.body.modelID !== 'model' || input.body.variant !== 'high' || input.body.workspacePath !== null) throw new Error('Wrong Bot defaults');
       saved = true; return reply({ id: 'fixture-bot', revision: 1 });
     }
     if (path === '/api/gcode/session-index') return reply({ available: true, directories: [] });

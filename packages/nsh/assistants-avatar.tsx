@@ -31,14 +31,14 @@ function DesktopAssistantAvatarPicker(props: { seed: string; disabled: boolean; 
   const notifyDirty = assistantAvatarDirtyContext?.() ?? null;
   const recipe = computed(() => resolveAssistantAvatar(props.seed));
   const previewBot = computed<Row>(() => ({ id: 'avatar-picker-preview', avatarSeed: props.seed }));
-  const shapeUris = computed(() => {
-    const current = recipe();
-    const map: Record<string, string> = {};
-    for (const shape of AVATAR_PICKER_SHAPES) {
-      map[shape] = avatarUri(encodeAssistantAvatar({ ...current, shape }));
-    }
-    return map;
-  });
+  // Cold shape geometry is expensive. Keep the grid stable and yield between thumbnails.
+  const readyCount = signal(0);
+  const timer = createTimeout();
+  const revealNext = () => {
+    readyCount.set(readyCount() + 1);
+    if (readyCount() < AVATAR_PICKER_SHAPES.length) timer.schedule(revealNext, 16);
+  };
+  timer.schedule(revealNext, 16);
   const emit = (next: string) => {
     notifyDirty?.();
     props.onChange(next);
@@ -78,7 +78,7 @@ function DesktopAssistantAvatarPicker(props: { seed: string; disabled: boolean; 
             style={{ width: '100%', maxWidth: 340, flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}
           >
             <Each of={AVATAR_PICKER_SHAPES}>
-              {shape => {
+              {(shape, index) => {
                 const selected = () => recipe().shape === shape();
                 return (
                   <Button
@@ -101,7 +101,9 @@ function DesktopAssistantAvatarPicker(props: { seed: string; disabled: boolean; 
                     activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
                     onPress={() => emit(encodeAssistantAvatar({ ...recipe(), shape: shape() }))}
                   >
-                    <Image src={shapeUris()[shape()]} fadeDuration={0} style={{ width: 28, height: 28 }} />
+                    <If when={index() < readyCount()}>
+                      {() => <Image src={avatarUri(encodeAssistantAvatar({ ...recipe(), shape: shape() }))} fadeDuration={0} style={{ width: 28, height: 28 }} />}
+                    </If>
                   </Button>
                 );
               }}

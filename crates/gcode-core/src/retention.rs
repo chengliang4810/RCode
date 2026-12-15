@@ -155,10 +155,46 @@ impl Application {
         stored(&settings::read(&self.home.join(".gcode/settings.json"))?)
     }
 
+    pub fn delete_session(
+        &self,
+        sid: &str,
+        directory: &std::path::Path,
+        cleanup: bool,
+        emit: impl Fn(&str, Value),
+    ) -> Result<Value> {
+        let scheduler = lock(&self.scheduler)?;
+        let indexed = self.protected(&scheduler, &Ids::new(), false, |protected| {
+            if protected.contains(sid) {
+                return Err(Error::new(ErrorKind::WouldBlock, "session is in use"));
+            }
+            self.sessions.delete_local(sid, directory)
+        })?;
+        drop(scheduler);
+        let layout = self.forget_layout(sid).is_ok() && indexed;
+        let tree = if cleanup {
+            super::worktrees::release_session_tree(&self.sessions, directory).unwrap_or("retained")
+        } else {
+            "none"
+        };
+        let dir = directory.to_string_lossy();
+        let created = millis()?;
+        emit(
+            &dir,
+            json!({"id":gcode_sessions::new_message_id()?,"type":"gcode:session-index-changed","created":created,
+            "properties":{"sessionID":sid,"directory":dir,"occurredAt":created,"deleted":true,"worktree":tree}}),
+        );
+        if cleanup {
+            Ok(json!({"success":true,"id":sid,"worktree":tree,"layout":layout}))
+        } else {
+            Ok(json!(true))
+        }
+    }
+
     fn protected<T>(
         &self,
         scheduler: &Scheduler,
         supplied: &Ids,
+        protect_viewed: bool,
         work: impl FnOnce(&Ids) -> Result<T>,
     ) -> Result<T> {
         let active = lock(&self.active)?;
@@ -189,8 +225,10 @@ impl Application {
                 .filter(|(_, draft)| draft.pending())
                 .map(|(sid, _)| sid.clone()),
         );
-        for (_, ids) in clients.values() {
-            protected.extend(ids.iter().cloned());
+        if protect_viewed {
+            for (_, ids) in clients.values() {
+                protected.extend(ids.iter().cloned());
+            }
         }
         work(&protected)
     }
@@ -202,7 +240,7 @@ impl Application {
         supplied: &Ids,
     ) -> Result<Preview> {
         let protected =
-            self.protected(&*lock(&self.scheduler)?, supplied, |all| Ok(all.clone()))?;
+            self.protected(&*lock(&self.scheduler)?, supplied, true, |all| Ok(all.clone()))?;
         let root = self.sessions.data_dir();
         let plan = self
             .sessions
@@ -410,7 +448,7 @@ impl Application {
                 let scheduler = lock(&self.scheduler)?;
                 let _settings = lock(&settings::WRITES)?;
                 self.ensure_policy(&preview)?;
-                self.protected(&scheduler, supplied, |protected| {
+                self.protected(&scheduler, supplied, true, |protected| {
                     self.sessions
                         .apply_retention(&op, &preview.plan, item, millis()?, protected)
                 })

@@ -1,11 +1,14 @@
-import { platform, Text, View, type ViewStyle } from 'nsh';
+import { effortLabel } from './effort-label';
+import { computed, platform, Text, View, type ViewStyle } from 'nsh';
 import { Button, Popover } from 'nsh/base';
 import { getProviderModelDisplayName } from './shared/lib/modelDisplay';
 import { nativeDensity } from './appearance';
 import { catalogHydrationRevision, stableCatalogScope } from './catalog-persistence';
 import { NativeModelLogo } from './chat-identity';
+import { DesktopThinkingPicker } from './desktop-thinking-picker';
 import { ChatModels, type ControlledModelPickerSource } from './chat-models';
-import { compactVariantLabel, variantLabel, type ModelRef } from './chat-models-helpers';
+import { orderModelVariants } from './shared/lib/modelVariantOrder';
+import { rawModelVariants, type ModelRef } from './chat-models-helpers';
 import {
   DESKTOP_GLASS_POPOVER_FADE_CLASS,
   DESKTOP_GLASS_POPOVER_TRANSITION,
@@ -14,7 +17,7 @@ import {
 import { Icon } from './Icon';
 import { t } from './i18n';
 import { createStore } from './kit';
-import type { Row } from './model';
+import { record, type Row } from './model';
 import { createModelPickerSheet } from './model-picker-presentation';
 import { NativeSheet } from './native-sheet';
 import { peekNewSessionProviders } from './new-session-selection';
@@ -94,9 +97,8 @@ export function ModelPicker(props: ModelPickerProps) {
   };
   const displayName = () => resolveModelPickerDisplayName(props.value, resolvedProviders(), emptyLabel());
   const showVariants = () => props.showVariants !== false;
-  const desktopVariantText = () => (showVariants() && props.value.modelID ? compactVariantLabel(props.value.variant) : '');
-  const mobileVariantText = () => (showVariants() && props.value.modelID ? variantLabel(props.value.variant, t('chat.modelControls.default')) : '');
-  const selectionHint = () => [displayName(), isDesktop() ? desktopVariantText() : mobileVariantText()].filter(Boolean).join(' ');
+  const mobileVariantText = () => (showVariants() && props.value.modelID ? effortLabel(props.value.variant, t('chat.modelControls.default')) : '');
+  const selectionHint = () => [displayName(), isDesktop() ? '' : mobileVariantText()].filter(Boolean).join(' ');
 
   const controlledSource: ControlledModelPickerSource = {
     get directory() { return props.directory ?? ''; },
@@ -117,6 +119,15 @@ export function ModelPicker(props: ModelPickerProps) {
   };
 
   if (isDesktop()) {
+    const options = computed(() => {
+      if (!showVariants() || !props.value.modelID) return [];
+      const provider = resolvedProviders().find(p => p.id === props.value.providerID);
+      const models = provider?.models;
+      const model = Array.isArray(models)
+        ? models.find(m => record(m).id === props.value.modelID)
+        : record(models)[props.value.modelID];
+      return orderModelVariants(rawModelVariants(record(model).variants));
+    });
     const triggerView = (
       <View
         testID={props.testID}
@@ -153,70 +164,59 @@ export function ModelPicker(props: ModelPickerProps) {
         >
           {displayName()}
         </Text>
-        <If when={!!desktopVariantText()}>
-          <Text
-            class="shrink min-w-0"
-            style={{
-              ...settingsType('helper'),
-              maxWidth: '40%',
-              textOverflow: 'ellipsis',
-              fontWeight: '300',
-              color: settingsPalette().secondaryLabel,
-              numberOfLines: 1,
-            }}
-          >
-            {desktopVariantText()}
-          </Text>
-        </If>
         <Icon name="arrow-down-s" size={14} color={settingsPalette().chevron} />
       </View>
     );
 
     return (
-      <View class={props.fullWidth ? 'w-full min-w-0' : 'shrink min-w-0'}>
-        <Popover
-          open={requested()}
-          placement={props.placement ?? 'bottom'}
-          align={props.align ?? 'end'}
-          offset={6}
-          margin={12}
-          closeOnEscape
-          closeOnPressOutside
-          onOpen={() => {
-            setSt('ready', true);
-          }}
-          onClose={() => {
-            setSt('ready', false);
-          }}
-          onOpenChange={event => {
-            if (event.open) openPicker();
-            else close();
-          }}
-          popupStyle={{
-            ...desktopGlassPopoverStyle(18),
-            width: 388,
-            height: 390,
-            maxWidth: '90%',
-            overflow: 'hidden',
-            flexDirection: 'column',
-            ...DESKTOP_GLASS_POPOVER_TRANSITION,
-          }}
-          popupStartingClass={DESKTOP_GLASS_POPOVER_FADE_CLASS}
-          popupEndingClass={DESKTOP_GLASS_POPOVER_FADE_CLASS}
-          trigger={triggerView}
-        >
-          <View testID={props.sheetTestID ?? 'model-picker-popover'} style={{ flex: 1, flexDirection: 'column' }}>
-            <If when={st.mounted()}>
-              <ChatModels
-                controlled={controlledSource}
-                active={() => requested()}
-                embedded
-                onOpenProviders={props.onOpenProviders}
-                onDone={close}
-              />
-            </If>
-          </View>
-        </Popover>
+      <View class={props.fullWidth ? 'w-full min-w-0 flex-row items-center' : 'shrink min-w-0 flex-row items-center'}>
+        <View class={props.fullWidth ? 'flex-1 min-w-0' : 'shrink min-w-0'}>
+          <Popover
+            open={requested()}
+            placement={props.placement ?? 'bottom'}
+            align={props.align ?? 'end'}
+            offset={6}
+            margin={12}
+            closeOnEscape
+            closeOnPressOutside
+            onOpen={() => {
+              setSt('ready', true);
+            }}
+            onClose={() => {
+              setSt('ready', false);
+            }}
+            onOpenChange={event => {
+              if (event.open) openPicker();
+              else close();
+            }}
+            popupStyle={{
+              ...desktopGlassPopoverStyle(18),
+              width: 388,
+              height: 390,
+              maxWidth: '90%',
+              overflow: 'hidden',
+              flexDirection: 'column',
+              ...DESKTOP_GLASS_POPOVER_TRANSITION,
+            }}
+            popupStartingClass={DESKTOP_GLASS_POPOVER_FADE_CLASS}
+            popupEndingClass={DESKTOP_GLASS_POPOVER_FADE_CLASS}
+            trigger={triggerView}
+          >
+            <View testID={props.sheetTestID ?? 'model-picker-popover'} style={{ flex: 1, flexDirection: 'column' }}>
+              <If when={st.mounted()}>
+                <ChatModels
+                  controlled={controlledSource}
+                  active={() => requested()}
+                  embedded
+                  onOpenProviders={props.onOpenProviders}
+                  onDone={close}
+                />
+              </If>
+            </View>
+          </Popover>
+        </View>
+        <DesktopThinkingPicker testID={`${props.testID}-variant`} options={options()} value={props.value.variant}
+          disabled={props.disabled} onChange={variant => { void props.onChange({ ...props.value, variant }); }} />
       </View>
     );
   }

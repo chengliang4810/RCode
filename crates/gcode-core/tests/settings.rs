@@ -63,7 +63,7 @@ fn delivery_and_partial_settings_survive_reopen() -> io::Result<()> {
         "PUT",
         &json!({"projects":projects,"hiddenModels":[{"providerID":"custom","modelID":"local"}]}),
     )?;
-    app.settings("PATCH", &json!({"followUpBehavior":"queue"}))?;
+    app.settings("PATCH", &json!({"followUpBehavior":"queue","hiddenProviders":["custom"],"providerOrder":["other","custom"],"providerModelOrder":{"custom":["b","a"]}}))?;
     drop(app);
     let app = Application::open(&home.0)?;
     assert_eq!(app.default_delivery()?, Delivery::FollowUp);
@@ -76,6 +76,12 @@ fn delivery_and_partial_settings_survive_reopen() -> io::Result<()> {
     let data = app.settings("PUT", &json!({"followUpBehavior":"steer"}))?;
     assert_eq!(data["projects"], projects);
     assert_eq!(data["hiddenModels"][0]["modelID"], "local");
+    assert_eq!(data["hiddenProviders"], json!(["custom"]));
+    assert_eq!(data["providerOrder"], json!(["other","custom"]));
+    assert_eq!(data["providerModelOrder"]["custom"], json!(["b","a"]));
+    assert!(app
+        .settings("PUT", &json!({"providerModelOrder":{"custom":false}}))
+        .is_err());
     assert_eq!(app.default_delivery()?, Delivery::Steer);
     Ok(())
 }

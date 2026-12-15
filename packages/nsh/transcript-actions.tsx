@@ -72,8 +72,8 @@ function historyActionNotice(failure: unknown, kind: HistoryNoticeAction = 'hist
   }
   return { kind: 'error', title: t(kind === 'fork' ? 'chat.fork.toast.failed' : kind === 'revert' || kind === 'redo' ? 'chat.revert.toast.failed' : feedbackErrorKey(failure)) };
 }
-const ActionIcon = (props: { testID: string; icon: 'arrow-go-back' | 'edit' | 'git-branch' | 'file-copy' | 'check' | 'close'; label: string; disabled?: boolean; onPress: () => void }) =>
-  <Button testID={props.testID} class={iconAction} hitSlop={10} accessibilityLabel={props.label} disabled={props.disabled} onPress={props.onPress}><Icon name={props.icon} size={actionIconSize()} color={token('muted-foreground')} /></Button>;
+const ActionIcon = (props: { testID: string; icon: 'edit' | 'file-copy' | 'check' | 'close'; label: string; disabled?: boolean; onPress: () => void }) =>
+  <Button testID={props.testID} class={iconAction} hitSlop={10} tooltip={props.label} accessibilityLabel={props.label} disabled={props.disabled} onPress={props.onPress}><Icon name={props.icon} size={actionIconSize()} color={token('muted-foreground')} /></Button>;
 const CopyAction = (props: { id: string; copied: () => boolean; disabled?: boolean; onPress: () => void }) =>
   <ActionIcon testID={`history-copy-${props.id}`} icon={props.copied() ? 'check' : 'file-copy'} label={t(props.copied() ? 'chat.messageBody.shellCommand.copied' : 'chat.messageBody.actions.copyMessage')} disabled={props.disabled} onPress={props.onPress} />;
 
@@ -83,9 +83,7 @@ export function NativeProvisionalUserActions(props: { message: () => Message; co
   effect(() => { props.message().id; copied.set(false); });
   return <View class="gap-2" accessibilityElementsHidden={props.concealed} style={props.concealed ? { pointerEvents: 'none' as const, opacity: 0 } : undefined}><View testID={`history-actions-${props.message().id}-provisional`} class="flex-row items-center justify-end gap-2">
     <If when={!!props.message().time?.created}><NativeUserTimestamp created={props.message().time!.created!} /></If>
-    <ActionIcon testID={`history-revert-${props.message().id}`} icon="arrow-go-back" label={t('chat.messageBody.actions.revert')} disabled onPress={() => {}} />
     <ActionIcon testID={`history-edit-${props.message().id}`} icon="edit" label={t('chat.messageBody.actions.edit')} disabled onPress={() => {}} />
-    <ActionIcon testID={`history-fork-${props.message().id}`} icon="git-branch" label={t('chat.messageBody.actions.fork')} disabled onPress={() => {}} />
     <If when={!!(props.message().text || props.message().error)}><CopyAction id={props.message().id} copied={copied} disabled={!!props.concealed} onPress={() => { const content = props.message().text || props.message().error; if (content) void Clipboard.writeText(content).then(() => { if (alive()) copied.set(true); }, () => {}); }} /></If>
   </View></View>;
 }
@@ -100,10 +98,10 @@ export function NativeFailedUserActions(props: { message: () => Message; editDis
   </View></View>;
 }
 
-type HistoryActionIconName = 'arrow-go-back' | 'edit' | 'git-branch' | 'file-copy' | 'check';
+type HistoryActionIconName = 'edit' | 'git-branch' | 'file-copy' | 'check';
 
 function HistoryActionButton(p: {
-  kind: 'copy' | 'revert' | 'edit' | 'fork';
+  kind: 'copy' | 'edit' | 'fork';
   desktop?: boolean;
   actionClass: string;
   actionStyle?: ViewStyle;
@@ -130,6 +128,7 @@ function HistoryActionButton(p: {
       activeStyle={p.activeStyle()}
       hitSlop={p.hitSlop}
       accessibilityLabel={p.label()}
+      tooltip={p.desktop ? p.label() : undefined}
       disabled={p.disabled()}
       onPress={p.onPress}
     >
@@ -152,7 +151,7 @@ function HistoryActionButton(p: {
 /** Keep mounted with the chat (not inside the hidden reverted tail) to retain redo. */
 export function NativeMessageActions(props: { history: ReturnType<typeof createNativeTranscriptHistory>; message: () => Message; tps?: string; duration?: string; startedAt?: number; timestamp?: string; timestampVisible?: boolean; backgroundCount?: number; current?: () => boolean; provisional?: boolean; concealed?: boolean; desktop?: boolean; class?: string; style?: ViewStyle }) {
   const binding = computed(() => { const options = props.history.props(props.message); return { options, scope: options.scope, actions: createTranscriptActions(options) }; });
-  const options = () => binding().options, message = () => props.message(), pending = signal(false), pendingAction = signal<'copy' | 'revert' | 'edit' | 'fork' | null>(null), copied = signal(false), alive = createActive(() => true, false);
+  const options = () => binding().options, message = () => props.message(), pending = signal(false), pendingAction = signal<'copy' | 'edit' | 'fork' | null>(null), copied = signal(false), alive = createActive(() => true, false);
   const footerColor = () => token('muted-foreground');
   const isDesktop = props.desktop === true || platform?.desktop === true;
   const iconSize = isDesktop ? 14 : platform.os === 'android' ? 14 : 16;
@@ -167,7 +166,7 @@ export function NativeMessageActions(props: { history: ReturnType<typeof createN
     : undefined;
   const actionHoverStyle = () => (props.desktop ? desktopIconSpringHoverStyle(token('accent')) : undefined);
   const actionActiveStyle = () => (props.desktop ? DESKTOP_ICON_SPRING_ACTIVE_STYLE : undefined);
-  const showSpinner = (kind: 'copy' | 'revert' | 'edit' | 'fork') => props.desktop === true && pending() && (pendingAction() === kind || pendingAction() === null);
+  const showSpinner = (kind: 'copy' | 'edit' | 'fork') => props.desktop === true && pending() && (pendingAction() === kind || pendingAction() === null);
   // Virtualization/revert may remove this row while the page-owned operation settles.
   // For desktop warm-retained chats, visual button disablement avoids flipping every hidden row
   // on every session switch while `perform()` still strictly enforces `captured.scope.current()`.
@@ -179,7 +178,7 @@ export function NativeMessageActions(props: { history: ReturnType<typeof createN
   effect(() => { binding(); pending.set(false); pendingAction.set(null); }); effect(() => { message().id; copied.set(false); });
   async function perform(kind: HistoryNoticeAction, work: (captured: ReturnType<typeof binding>) => Promise<void>, captured = binding()) {
     if (actionDisabled() || !captured.scope.current()) return; pending.set(true);
-    if (kind === 'copy' || kind === 'revert' || kind === 'edit' || kind === 'fork') pendingAction.set(kind);
+    if (kind === 'copy' || kind === 'edit' || kind === 'fork') pendingAction.set(kind);
     try { await work(captured); } catch (failure) { if (captured.scope.current()) captured.options.onError(failure, kind); } finally { if (alive() && captured === binding()) { pending.set(false); pendingAction.set(null); } }
   }
   const copyConfirmed = () => copied();
@@ -215,26 +214,6 @@ export function NativeMessageActions(props: { history: ReturnType<typeof createN
           />
         </If>
         <If when={isSession()}>
-          <If when={isUser()}>
-            <HistoryActionButton
-              kind="revert"
-              desktop={props.desktop}
-              actionClass={actionClass}
-              actionStyle={actionStyle}
-              hoverStyle={actionHoverStyle}
-              activeStyle={actionActiveStyle}
-              hitSlop={actionHitSlop}
-              iconSize={iconSize}
-              footerColor={footerColor}
-              testID={() => `history-revert-${message().id}`}
-              icon={() => 'arrow-go-back'}
-              label={() => t('chat.messageBody.actions.revert')}
-              disabled={() => historyDisabled() || options().scope.busy()}
-              confirmed={neverConfirmed}
-              spinning={() => showSpinner('revert')}
-              onPress={() => { if (!props.provisional) void perform('revert', c => c.actions.revert()); }}
-            />
-          </If>
           <If when={isUser() && !isShellUser() && !!options().onEditDraft}>
             <HistoryActionButton
               kind="edit"
@@ -255,7 +234,7 @@ export function NativeMessageActions(props: { history: ReturnType<typeof createN
               onPress={() => { if (!props.provisional) void perform('edit', c => c.actions.edit()); }}
             />
           </If>
-          <If when={!!options().onOpenChat}>
+          <If when={message().role === 'assistant' && !!options().onOpenChat}>
             <HistoryActionButton
               kind="fork"
               desktop={props.desktop}

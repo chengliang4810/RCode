@@ -21,7 +21,7 @@ function fixture(count = 3) {
   const drag = createProjectsSessionDrag(options);
   return { drag, options, commit, changed, measures, viewport, ids, members, geometry, frames, scrollTo, release, claim,
     retire: () => { generation++; }, hide: () => { current = false; }, offset: (y: number) => { offset = y; }, max: (value: number) => { max = value; }, locked: () => locked,
-    last: () => changed.mock.calls.at(-1)?.[0], hold: async (id = 's0', y = 24) => { drag.start(id, touch(y)); await vi.advanceTimersByTimeAsync(350); await settle(); } };
+    last: () => changed.mock.calls.at(-1)?.[0], hold: async (id = 's0', y = 24) => { drag.start(id, touch(y)); await vi.advanceTimersByTimeAsync(300); drag.move(id, touch(y + 4)); await settle(); } };
 }
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
@@ -29,7 +29,7 @@ afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 describe('homepage body hold-to-sort production owner', () => {
   it('does not lock scrolling, measure rows or suppress a delayed tap until a post-hold vertical move', async () => {
     const f = fixture(500);
-    const drag = createProjectsSessionDrag({ ...f.options, holdMovePx: 4 });
+    const drag = createProjectsSessionDrag({ ...f.options });
     drag.start('s0', touch(24));
     drag.move('s0', touch(28));
     await vi.advanceTimersByTimeAsync(600);
@@ -43,7 +43,7 @@ describe('homepage body hold-to-sort production owner', () => {
   });
   it('lets native press handling decide small pre-hold drift after sorting is disarmed', async () => {
     const f = fixture();
-    const drag = createProjectsSessionDrag({ ...f.options, holdMovePx: 4 });
+    const drag = createProjectsSessionDrag({ ...f.options });
     drag.start('s0', touch(24));
     drag.move('s0', touch(31));
     await vi.advanceTimersByTimeAsync(500);
@@ -54,14 +54,14 @@ describe('homepage body hold-to-sort production owner', () => {
 
   it('signals a lift only once per visible drag and never for a stationary hold', async () => {
     const f = fixture(), onLift = vi.fn();
-    const drag = createProjectsSessionDrag({ ...f.options, holdMovePx: 4, onLift });
+    const drag = createProjectsSessionDrag({ ...f.options, onLift });
     drag.start('s0', touch(24));
     await vi.advanceTimersByTimeAsync(500);
     drag.finish('s0', touch(24, 20, 0));
     expect(onLift).not.toHaveBeenCalled();
     for (const count of [1, 2]) {
       drag.start('s0', touch(24));
-      await vi.advanceTimersByTimeAsync(350);
+      await vi.advanceTimersByTimeAsync(300);
       drag.move('s0', touch(30));
       await settle();
       for (let y = 31; y <= 120; y++) drag.move('s0', touch(y));
@@ -72,9 +72,9 @@ describe('homepage body hold-to-sort production owner', () => {
 
   it('commits a deliberate post-hold drag even when release precedes measurement', async () => {
     const f = fixture();
-    const drag = createProjectsSessionDrag({ ...f.options, holdMovePx: 4 });
+    const drag = createProjectsSessionDrag({ ...f.options });
     drag.start('s0', touch(24));
-    await vi.advanceTimersByTimeAsync(350);
+    await vi.advanceTimersByTimeAsync(300);
     drag.move('s0', touch(28));
     expect(drag.claimed('s0')).toBe(true);
     drag.finish('s0', touch(100, 20, 0));
@@ -83,11 +83,11 @@ describe('homepage body hold-to-sort production owner', () => {
     expect(drag.consumeClick('s0')).toBe(true);
     expect(f.locked()).toBe(false);
   });
-  it('arms at 350ms, measures natural rectangles once and takes native scrolling only after hold', async () => {
+  it('arms at 300ms, measures natural rectangles once and takes native scrolling only after hold', async () => {
     const f = fixture(); f.drag.start('s0', touch(24));
-    await vi.advanceTimersByTimeAsync(349); expect(f.claim).not.toHaveBeenCalled(); expect(f.measures[0]).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1); await settle();
-    expect(f.drag.claimed('s0')).toBe(true); expect(f.last()).toMatchObject({ id: 's0', x: 12, y: 0, width: 300, height: 48 });
+    await vi.advanceTimersByTimeAsync(299); expect(f.claim).not.toHaveBeenCalled(); expect(f.measures[0]).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1); f.drag.move('s0', touch(28)); await settle();
+    expect(f.drag.claimed('s0')).toBe(true); expect(f.last()).toMatchObject({ id: 's0', x: 12, y: 4, width: 300, height: 48 });
     expect(f.claim).toHaveBeenCalledOnce(); expect(f.viewport).toHaveBeenCalledOnce(); f.measures.forEach(measure => expect(measure).toHaveBeenCalledOnce());
     f.drag.dispose(); expect(f.release).toHaveBeenCalledOnce(); expect(vi.getTimerCount()).toBe(0);
   });
@@ -101,17 +101,17 @@ describe('homepage body hold-to-sort production owner', () => {
     f.drag.finish('s0', touch(30, 20, 0)); await vi.advanceTimersByTimeAsync(500);
     expect(f.drag.consumeClick('s0')).toBe(false); expect(f.commit).not.toHaveBeenCalled(); expect(f.claim).not.toHaveBeenCalled();
   });
-  it('drops against measured variable heights, shifts siblings, and suppresses only the drag click', async () => {
+  it('drops against measured variable heights, shows the insertion edge, and suppresses only the drag click', async () => {
     const f = fixture(); await f.hold();
     f.drag.move('s0', touch(100));
-    expect(f.last()?.over).toBe('s1'); expect(f.last()?.shifts.get('s1')).toBe(-60);
+    expect(f.last()?.over).toBe('s1'); expect(f.last()?.edge).toBe('bottom');
     f.drag.finish('s0', touch(100, 20, 0)); f.drag.finish('s0', touch(100, 20, 0));
     expect(f.commit).toHaveBeenCalledExactlyOnceWith('s0', 's1', ['s0', 's1', 's2']);
     expect(f.drag.consumeClick('s0')).toBe(true); expect(f.drag.consumeClick('s0')).toBe(false); expect(f.locked()).toBe(false);
   });
-  it('does not shift dimensions or recompute sibling shifts until the closest target changes', async () => {
-    const f = fixture(); await f.hold(); f.drag.move('s0', touch(100)); const shifts = f.last()?.shifts;
-    f.drag.move('s0', touch(101)); expect(f.last()?.shifts).toBe(shifts); expect(f.last()).toMatchObject({ x: 12, width: 300, height: 48 });
+  it('keeps preview dimensions and edge stable within a half row', async () => {
+    const f = fixture(); await f.hold(); f.drag.move('s0', touch(100)); const edge = f.last()?.edge;
+    f.drag.move('s0', touch(101)); expect(f.last()?.edge).toBe(edge); expect(f.last()).toMatchObject({ x: 12, width: 300, height: 48 });
     f.drag.dispose();
   });
   it.each(['generation', 'hide', 'cancel', 'dispose', 'membership', 'order', 'multitouch', 'finger'])('cancels %s without a write or a stranded scroll lock', async reason => {
@@ -137,7 +137,7 @@ describe('homepage body hold-to-sort production owner', () => {
     Object.assign(adjacent.frames[1]!, { y: 433.33331298828125, height: 42.33333206176758 });
     adjacent.viewport.mockResolvedValue({ top: 0, height: 874 });
     await adjacent.hold('s0', 412);
-    adjacent.drag.finish('s0', touch(454, 20, 0));
+    adjacent.drag.finish('s0', touch(455, 20, 0));
     expect(adjacent.commit).toHaveBeenCalledExactlyOnceWith('s0', 's1', ['s0', 's1']);
 
     const overlapping = fixture(2);
@@ -150,8 +150,8 @@ describe('homepage body hold-to-sort production owner', () => {
   it('does not let late measurement revive a released, closed, or newer gesture', async () => {
     const f = fixture(); let resolve!: (value: Awaited<ReturnType<typeof f.viewport>>) => void;
     f.viewport.mockImplementation(() => new Promise(done => { resolve = done; }));
-    f.drag.start('s0', touch(24)); await vi.advanceTimersByTimeAsync(350);
-    f.drag.finish('s0', touch(100, 20, 0)); f.drag.start('s1', touch(100));
+    f.drag.start('s0', touch(24)); await vi.advanceTimersByTimeAsync(300);
+    f.drag.move('s0', touch(32)); f.drag.finish('s0', touch(100, 20, 0)); f.drag.start('s1', touch(100));
     resolve({ top: 0, height: 200 }); await settle();
     expect(f.changed).not.toHaveBeenCalled(); expect(f.commit).not.toHaveBeenCalled(); expect(f.locked()).toBe(false); f.drag.dispose();
   });
@@ -176,7 +176,7 @@ describe('homepage body hold-to-sort production owner', () => {
   });
   it('includes the final adopted scroll ACK in collision even before the next frame timer', async () => {
     const f = fixture(); await f.hold(); f.drag.move('s0', touch(100)); expect(f.last()?.over).toBe('s1');
-    f.offset(100); f.drag.finish('s0', touch(100, 20, 0));
+    f.offset(90); f.drag.finish('s0', touch(100, 20, 0));
     expect(f.commit).toHaveBeenCalledExactlyOnceWith('s0', 's2', ['s0', 's1', 's2']);
   });
   it('includes the release coordinate when the final move callback was coalesced', async () => {
@@ -192,7 +192,7 @@ describe('homepage body hold-to-sort production owner', () => {
   it('keeps independent scopes and refuses another group while the root scroll is owned', async () => {
     const f = fixture(); await f.hold();
     const otherCommit = vi.fn(), other = createProjectsSessionDrag({ ...f.options, ids: () => ['x', 'y'], commit: otherCommit });
-    other.start('x', touch(20)); await vi.advanceTimersByTimeAsync(350);
+    other.start('x', touch(20)); await vi.advanceTimersByTimeAsync(300); other.move('x', touch(24));
     expect(other.claimed('x')).toBe(false); other.finish('x', touch(120, 20, 0)); expect(otherCommit).not.toHaveBeenCalled();
     expect(f.locked()).toBe(true); f.drag.cancel(); other.dispose();
   });
@@ -211,22 +211,22 @@ describe('desktop mouse distance activation and virtualized list geometry', () =
     ...extra,
   });
 
-  it('activates mouse drag at 8pt distance without a hold delay and lets clicks under 8pt through', async () => {
+  it('activates mouse drag at 5pt distance without a hold delay and lets clicks under 5pt through', async () => {
     const f = fixture();
-    const drag = createProjectsSessionDrag({ ...f.options, activation: 'auto', distancePx: 8 });
+    const drag = createProjectsSessionDrag({ ...f.options });
 
-    // Small movement under 8pt stays a plain click.
+    // Small movement under 5pt stays a plain click.
     drag.start('s0', mouseTouch(24, 20, 1, { pointerType: 'mouse' }));
-    drag.move('s0', mouseTouch(31, 20, 1, { pointerType: 'mouse' }));
+    drag.move('s0', mouseTouch(28, 20, 1, { pointerType: 'mouse' }));
     expect(drag.claimed('s0')).toBe(false);
     expect(f.claim).not.toHaveBeenCalled();
-    drag.finish('s0', mouseTouch(31, 20, 0, { pointerType: 'mouse' }));
+    drag.finish('s0', mouseTouch(28, 20, 0, { pointerType: 'mouse' }));
     expect(drag.consumeClick('s0')).toBe(false);
     expect(f.commit).not.toHaveBeenCalled();
 
-    // Movement >= 8pt activates immediately with zero hold timer.
+    // Movement >= 5pt activates immediately with zero hold timer.
     drag.start('s0', mouseTouch(24, 20, 1, { pointerType: 'mouse' }));
-    drag.move('s0', mouseTouch(32, 20, 1, { pointerType: 'mouse' }));
+    drag.move('s0', mouseTouch(29, 20, 1, { pointerType: 'mouse' }));
     expect(drag.claimed('s0')).toBe(true);
     expect(f.claim).toHaveBeenCalledOnce();
     await settle();
@@ -238,9 +238,9 @@ describe('desktop mouse distance activation and virtualized list geometry', () =
     drag.dispose();
   });
 
-  it('ignores Ctrl+Click mouse events and preserves 350ms hold for touch pointers in auto mode', async () => {
+  it('ignores Ctrl+Click mouse events and preserves 300ms hold for touch pointers in auto mode', async () => {
     const f = fixture();
-    const drag = createProjectsSessionDrag({ ...f.options, activation: 'auto', distancePx: 8 });
+    const drag = createProjectsSessionDrag({ ...f.options });
 
     // macOS Ctrl+Click opens context menu instead of starting a drag.
     drag.start('s0', mouseTouch(24, 20, 1, { pointerType: 'mouse', modifiers: { control: true } }));
@@ -248,16 +248,16 @@ describe('desktop mouse distance activation and virtualized list geometry', () =
     expect(drag.claimed('s0')).toBe(false);
     expect(f.claim).not.toHaveBeenCalled();
 
-    // Touch pointer in auto mode still requires 350ms hold and cancels on >6pt swipe.
+    // Touch pointer in auto mode still requires 300ms hold and cancels on >6pt swipe.
     drag.start('s0', mouseTouch(24, 20, 1, { pointerType: 'touch' }));
     drag.move('s0', mouseTouch(34, 20, 1, { pointerType: 'touch' }));
     await vi.advanceTimersByTimeAsync(400);
     expect(drag.claimed('s0')).toBe(false);
 
     drag.start('s0', mouseTouch(24, 20, 1, { pointerType: 'touch' }));
-    await vi.advanceTimersByTimeAsync(350);
+    await vi.advanceTimersByTimeAsync(300);
     await settle();
-    expect(drag.claimed('s0')).toBe(true);
+    expect(drag.claimed('s0')).toBe(false);
     drag.dispose();
   });
 
@@ -271,7 +271,6 @@ describe('desktop mouse distance activation and virtualized list geometry', () =
 
     const drag = createProjectsSessionDrag({
       ...f.options,
-      activation: 'auto',
       allowPartialGeometry: true,
     });
     drag.start('s0', mouseTouch(24, 20, 1, { pointerType: 'mouse' }));
@@ -300,43 +299,79 @@ describe('desktop mouse distance activation and virtualized list geometry', () =
     drag.dispose();
   });
 
-  it('omits sibling shifts when computeShifts is false (e.g. project headers with nested sessions)', async () => {
+  it('shows a drop edge for project headers with nested sessions', async () => {
     const f = fixture(3);
     const drag = createProjectsSessionDrag({
       ...f.options,
-      activation: 'auto',
-      computeShifts: false,
     });
     drag.start('s0', mouseTouch(24, 20, 1, { pointerType: 'mouse' }));
     drag.move('s0', mouseTouch(104, 20, 1, { pointerType: 'mouse' }));
     await settle();
     drag.move('s0', mouseTouch(108, 20, 1, { pointerType: 'mouse' }));
     expect(f.last()?.over).toBe('s1');
-    expect(f.last()?.shifts.size).toBe(0);
     drag.finish('s0', mouseTouch(108, 20, 0, { pointerType: 'mouse' }));
     expect(f.commit).toHaveBeenCalledExactlyOnceWith('s0', 's1', ['s0', 's1', 's2']);
     drag.dispose();
   });
 
-  it('tracks moved(id) cleanly and activates mouse pointers at 8pt even in default hold mode (iPad/desktop mouse on shared lists)', async () => {
+  it('tracks moved(id) cleanly and activates mouse pointers at 5pt even in default hold mode (iPad/desktop mouse on shared lists)', async () => {
     const f = fixture(3);
     const drag = createProjectsSessionDrag(f.options);
 
-    // Touch hold without movement: claimed=true, moved=false (allows stationary long-press menu coexistence).
+    // Touch hold without movement: claimed=false, moved=false (allows stationary long-press menu coexistence).
     drag.start('s0', mouseTouch(24, 20, 1, { pointerType: 'touch' }));
-    await vi.advanceTimersByTimeAsync(350);
+    await vi.advanceTimersByTimeAsync(300);
     await settle();
-    expect(drag.claimed('s0')).toBe(true);
+    expect(drag.claimed('s0')).toBe(false);
     expect(drag.moved('s0')).toBe(false);
     drag.move('s0', mouseTouch(40, 20, 1, { pointerType: 'touch' }));
     expect(drag.moved('s0')).toBe(true);
     drag.cancel();
 
-    // Mouse pointer in default hold mode still activates immediately on 8pt drag.
+    // Mouse pointer in default hold mode still activates immediately on 5pt drag.
     drag.start('s0', mouseTouch(24, 20, 1, { pointerType: 'mouse' }));
     drag.move('s0', mouseTouch(33, 20, 1, { pointerType: 'mouse' }));
     expect(drag.claimed('s0')).toBe(true);
     expect(drag.moved('s0')).toBe(true);
     drag.dispose();
+  });
+});
+
+describe('whole row insertion', () => {
+  const mouse = (y: number) => ({ ...touch(y), pointerType: 'mouse' as const });
+  function rows() {
+    const f = fixture();
+    const drag = createProjectsSessionDrag({ ...f.options, insertBetween: () => true });
+    return { ...f, drag };
+  }
+  it('uses the pointer and the measured midpoint without moving siblings', async () => {
+    const f = rows();
+    f.drag.start('s0', mouse(4));
+    f.drag.move('s0', mouse(99));
+    await settle();
+    expect(f.last()).toMatchObject({ over: 's1', edge: 'top' });
+    f.drag.move('s0', mouse(100));
+    expect(f.last()).toMatchObject({ over: 's1', edge: 'bottom' });
+    expect(f.commit).not.toHaveBeenCalled();
+    f.drag.finish('s0', { ...mouse(158), touches: [] });
+    expect(f.commit).toHaveBeenCalledWith('s0', 's1', f.members);
+    expect(f.drag.consumeClick('s0')).toBe(true);
+  });
+  it('does not consume clicks or reorder during a swipe or outside the list', async () => {
+    const f = rows();
+    f.drag.start('s0', mouse(20));
+    f.drag.move('s0', mouse(24));
+    f.drag.finish('s0');
+    expect(f.drag.consumeClick('s0')).toBe(false);
+    const finger = { ...touch(20), pointerType: 'touch' as const };
+    f.drag.start('s0', finger);
+    f.drag.move('s0', { ...finger, pageY: 65 });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(f.claim).not.toHaveBeenCalled();
+    f.drag.start('s2', mouse(170));
+    f.drag.move('s2', mouse(15));
+    f.drag.finish('s2', { ...mouse(15), pageX: 400, touches: [] });
+    await settle();
+    expect(f.commit).not.toHaveBeenCalled();
   });
 });

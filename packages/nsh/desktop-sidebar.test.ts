@@ -624,19 +624,32 @@ describe('cross-device task session order persistence and desktop pool sync', ()
   });
 });
 
-describe('project context menu and Liquid Glass project settings parity', () => {
-  it('aligns local project context menus with session Menu.popup and opens the selected project entity in Liquid Glass settings', () => {
+describe('themed project and session context menus', () => {
+  it('keeps desktop session management actions without manual read, sync or Mini Chat entries', () => {
+    const start = sidebarSource.indexOf('function showSessionContextMenu(');
+    const menu = sidebarSource.slice(start, sidebarSource.indexOf('openMenu(items, at)', start));
+    for (const key of ['pin', 'rename', 'cloneSession', 'exportMarkdown', 'archive', 'permanent']) {
+      expect(menu).toContain('.' + key + "'");
+    }
+    expect(menu).toContain('destructive: true');
+    expect(menu).not.toMatch(/markRead|markUnread|refreshTranscript|openMiniChatWindow|sessionTree|moveToFolder/);
+  });
+
+  it('aligns local project context menus with the session overlay and opens the selected project entity in Liquid Glass settings', () => {
     const projectMenuStart = sidebarSource.indexOf('function showProjectContextMenu(');
     expect(projectMenuStart).toBeGreaterThan(-1);
-    const projectMenuBlock = sidebarSource.slice(projectMenuStart, projectMenuStart + 1800);
-    expect(projectMenuBlock).toContain('Menu.popup([');
+    const projectMenuBlock = sidebarSource.slice(projectMenuStart, sidebarSource.indexOf('function setCollapsedProjects(', projectMenuStart));
+    expect(projectMenuBlock).toContain('openMenu([');
     expect(projectMenuBlock).toContain("t('sessions.sidebar.project.actions.newSession')");
-    expect(projectMenuBlock).toContain("t('sessions.sidebar.project.actions.syncSessions')");
-    expect(projectMenuBlock).toContain('syncProjectSessions(project)');
+    expect(projectMenuBlock).not.toMatch(/syncSessions|syncProjectSessions/);
+    expect(projectMenuBlock).toContain("native('desktop.revealInFolder', { path: project.path })");
+    expect(projectMenuBlock).toContain("platform.os === 'macos' ? 'directoryExplorerDialog.actions.openInFinder'");
+    expect(projectMenuBlock).toContain("platform.os === 'windows' ? 'common.revealPath.fileExplorer'");
+    expect(projectMenuBlock).not.toMatch(/layout\.rightSidebar\.(files|git)|desktopOpenRightSidebar/);
     expect(projectMenuBlock).toContain("t('settings.projects.page.title.default')");
     expect(projectMenuBlock).toContain("desktopOpenSettings({ page: 'projects', entity: project.id, directory: project.path })");
     expect(projectMenuBlock).toContain("t('sessions.sidebar.project.actions.closeProject')");
-    expect(projectMenuBlock).toContain('destructive: true');
+    expect(projectMenuBlock).not.toContain('destructive: true');
     expect(projectMenuBlock).toContain('closeProject(project)');
 
 

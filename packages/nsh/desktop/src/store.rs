@@ -757,10 +757,11 @@ impl DraftFileStore {
         match value {
             Some(content) => write_atomic_private(&path, content.as_bytes()),
             None => {
-                if path.exists() {
-                    let _ = std::fs::remove_file(&path);
+                match std::fs::remove_file(&path) {
+                    Ok(()) => Ok(()),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(err) => Err(err.to_string()),
                 }
-                Ok(())
             }
         }
     }

@@ -263,7 +263,22 @@ describe('Sending/provisional user message actions', () => {
     }),
   }) as unknown as Parameters<typeof import('./transcript-actions').NativeMessageActions>[0]['history'];
 
-  it('disables revert/edit/fork while keeping copy clickable for landed provisional user messages in Chat', async () => {
+  it.each(['user', 'assistant'] as const)('labels desktop %s actions on hover', role => {
+    const message = messageFrom({ id: 'm-tip', type: role, text: 'Hello' })!;
+    const tree = nodes(loadTranscriptActions().NativeMessageActions({
+      history: sessionHistory(), message: () => message, desktop: true,
+    }) as unknown as Node);
+    expect(tree.some(n => n.props.testID === 'history-revert-m-tip')).toBe(false);
+    expect(tree.some(n => n.props.testID === 'history-fork-m-tip')).toBe(role === 'assistant');
+    expect(tree.some(n => n.props.testID === 'history-edit-m-tip')).toBe(role === 'user');
+    for (const action of role === 'user' ? ['copy', 'edit'] : ['copy', 'fork']) {
+      const button = tree.find(n => n.props.testID === `history-${action}-m-tip`)!.props;
+      expect(button.tooltip).toBeTruthy();
+      expect(button.tooltip).toBe(button.accessibilityLabel);
+    }
+  });
+
+  it('disables edit while keeping copy clickable for landed provisional user messages in Chat', async () => {
     const mod = loadTranscriptActions();
     const message = messageFrom({ id: 'm-send', type: 'user', text: 'Sending prompt' })!;
     const rootNode = mod.NativeMessageActions({
@@ -282,14 +297,14 @@ describe('Sending/provisional user message actions', () => {
     const fork = tree.find(n => n.props.testID === 'history-fork-m-send')!;
     const copy = tree.find(n => n.props.testID === 'history-copy-m-send')!;
 
-    expect(revert.props.disabled).toBe(true);
+    expect(revert).toBeUndefined();
     expect(edit.props.disabled).toBe(true);
-    expect(fork.props.disabled).toBe(true);
+    expect(fork).toBeUndefined();
     expect(copy.props.disabled).toBe(false);
 
     // Guard against programmatic press while provisional.
-    (fork.props.onPress as () => void)();
-    expect(mod.actionsMock.fork).not.toHaveBeenCalled();
+    (edit.props.onPress as () => void)();
+    expect(mod.actionsMock.edit).not.toHaveBeenCalled();
 
     // Copy succeeds immediately while sending.
     (copy.props.onPress as () => void)();
@@ -297,7 +312,7 @@ describe('Sending/provisional user message actions', () => {
     expect(mod.clipboardWrite).toHaveBeenCalledWith('Sending prompt');
   });
 
-  it('keeps the entire footer hidden and inert while in flight (concealed), and enables fork once echoed', async () => {
+  it('keeps the entire footer hidden and inert while in flight (concealed), and enables edit once echoed', async () => {
     const mod = loadTranscriptActions();
     const message = messageFrom({ id: 'm-echo', type: 'user', text: 'Echoed prompt' })!;
 
@@ -310,7 +325,7 @@ describe('Sending/provisional user message actions', () => {
     expect(concealedRoot.props.accessibilityElementsHidden).toBe(true);
     expect(concealedRoot.props.style).toMatchObject({ opacity: 0, pointerEvents: 'none' });
     const concealedTree = nodes(concealedRoot);
-    expect(concealedTree.find(n => n.props.testID === 'history-fork-m-echo')?.props.disabled).toBe(true);
+    expect(concealedTree.find(n => n.props.testID === 'history-edit-m-echo')?.props.disabled).toBe(true);
     expect(concealedTree.find(n => n.props.testID === 'history-copy-m-echo')?.props.disabled).toBe(true);
 
     const echoedTree = nodes(mod.NativeMessageActions({
@@ -319,14 +334,14 @@ describe('Sending/provisional user message actions', () => {
       provisional: false,
       concealed: false,
     }));
-    const fork = echoedTree.find(n => n.props.testID === 'history-fork-m-echo')!;
-    expect(fork.props.disabled).toBe(false);
-    (fork.props.onPress as () => void)();
+    const edit = echoedTree.find(n => n.props.testID === 'history-edit-m-echo')!;
+    expect(edit.props.disabled).toBe(false);
+    (edit.props.onPress as () => void)();
     await Promise.resolve();
-    expect(mod.actionsMock.fork).toHaveBeenCalledTimes(1);
+    expect(mod.actionsMock.edit).toHaveBeenCalledTimes(1);
   });
 
-  it('renders disabled revert/edit/fork buttons and clickable copy in NativeProvisionalUserActions once landed', async () => {
+  it('renders a disabled edit button and clickable copy in NativeProvisionalUserActions once landed', async () => {
     const mod = loadTranscriptActions();
     const message = messageFrom({ id: 'm-new', type: 'user', text: 'First prompt' })!;
 
@@ -334,9 +349,9 @@ describe('Sending/provisional user message actions', () => {
     expect(landedRoot.props.accessibilityElementsHidden).toBe(false);
     expect(landedRoot.props.style).toBeUndefined();
     const landedTree = nodes(landedRoot);
-    expect(landedTree.find(n => n.props.testID === 'history-revert-m-new')?.props.disabled).toBe(true);
+    expect(landedTree.find(n => n.props.testID === 'history-revert-m-new')).toBeUndefined();
     expect(landedTree.find(n => n.props.testID === 'history-edit-m-new')?.props.disabled).toBe(true);
-    expect(landedTree.find(n => n.props.testID === 'history-fork-m-new')?.props.disabled).toBe(true);
+    expect(landedTree.find(n => n.props.testID === 'history-fork-m-new')).toBeUndefined();
     const copy = landedTree.find(n => n.props.testID === 'history-copy-m-new')!;
     expect(copy.props.disabled).toBe(false);
 

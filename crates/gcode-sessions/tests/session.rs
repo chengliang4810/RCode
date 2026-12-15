@@ -2960,3 +2960,41 @@ fn retention_cleans_only_owned_snapshots_and_replay_preserves_new_owner() -> Res
     assert_eq!(fs::read_to_string(owner.join("survivor"))?, "new");
     Ok(())
 }
+
+#[test]
+fn permanent_delete_checks_directory_and_writer_and_survives_reopen() -> Result<()> {
+    let scratch = Scratch::create()?;
+    let repo = Repository::open(&scratch.0)?;
+    let session = repo.create(&scratch.0)?;
+    let id = session.header().id.clone();
+    let other = repo.create(&scratch.0)?.header().id.clone();
+    let path = repo.resolve(&id)?;
+    assert!(repo.delete_local(&id, &scratch.0).is_err());
+    drop(session);
+    assert!(repo.delete_local(&id, &scratch.0.join("elsewhere")).is_err());
+    assert!(path.exists());
+    repo.delete_local(&id, &scratch.0)?;
+    assert!(!path.exists());
+    assert!(repo.delete_local(&id, &scratch.0).is_err());
+    drop(repo);
+    let reopened = Repository::open(&scratch.0)?;
+    assert!(reopened.resolve(&id).is_err());
+    assert!(reopened.resolve(&other).is_ok());
+    Ok(())
+}
+
+#[test]
+fn permanent_delete_refuses_new_children_after_confirmation() -> Result<()> {
+    let scratch = Scratch::create()?;
+    let repo = Repository::open(&scratch.0)?;
+    let id = repo.create(&scratch.0)?.header().id.clone();
+    let mut child = repo.create(&scratch.0)?;
+    child.set_parent(&id, "worker")?;
+    let child_id = child.header().id.clone();
+    drop(child);
+    assert!(repo.delete_local(&id, &scratch.0).is_err());
+    assert!(repo.resolve(&id).is_ok());
+    assert!(repo.delete_local(&child_id, &scratch.0)?);
+    assert!(repo.delete_local(&id, &scratch.0)?);
+    Ok(())
+}

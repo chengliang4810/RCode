@@ -11,7 +11,7 @@ const nshRoot = path.dirname(fileURLToPath(import.meta.url));
 mkdirSync(path.join(nshRoot, '.nsh', 'test'), { recursive: true });
 const cli = resolveNshBinSync();
 
-function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; failLaunch?: 'create' | 'model' | 'mismatch'; commandStarter?: boolean; auditGitStatus?: boolean; auditMiniRetention?: boolean }) {
+function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; modelDelayMs?: number; assistantDefaultsDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; failLaunch?: 'create' | 'model' | 'mismatch'; commandStarter?: boolean; auditGitStatus?: boolean; auditMiniRetention?: boolean }) {
   const temp = mkdtempSync(path.join(tmpdir(), 'gcode-nsh-desktop-smoke-'));
   const hostPath = path.join(temp, 'desktop-host.js');
   const imagePath = path.join(temp, 'shot.png');
@@ -55,11 +55,13 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
       let chatStream;
       let globalStream;
       let sessionTitle = 'Desktop smoke session';
+      let deletedSession = false;
       let serverPinnedSessionIds = pinnedSessions ? ['ses_pin_gcode', 'ses_pin_tools'] : [];
       const sessionOrder = { revision: 0, sessionOrderByScope: {}, sessionOrderActivityByScope: {} };
       const scheduleRun = id => ({ id, taskId: 'task_1', projectId: 'proj_1', taskName: 'Digest ' + id,
         status: 'success', trigger: 'scheduled', caller: { kind: 'user' }, sessionId: 'ses_desk_1', directory: '/workspace/gcode',
         startedAt: 1700000000000, finishedAt: 1700000000010, durationMs: 10, error: null });
+      let createdAssistant;
       let terminalCount = 0;
       return {
         call(name, input) {
@@ -136,6 +138,9 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
           if (p.startsWith('/api/github/auth')) console.log('desktop-test-unexpected-account-request');
           if (${options?.auditGitStatus === true} && p.startsWith('/api/git/status')) console.log('desktop-test-git-status-request');
           let body = {};
+          if (${options?.assistantDefaultsDelayMs ?? 0} && (p === '/api/config' || p.startsWith('/api/config?'))) {
+            return new Promise(resolve => setTimeout(() => resolve({ status: 200, body: {} }), ${options?.assistantDefaultsDelayMs ?? 0}));
+          }
           if (p === '/api/config/settings') {
             if (input.method === 'PUT' && Array.isArray(input.body?.recentSearches)) recentSearches = [...input.body.recentSearches];
             body = { ...${JSON.stringify(options?.skillStarter ? {draftStarters: [{type: 'skill', name: 'audit-docs'}]} : {})}, recentSearches: [...recentSearches], ...${JSON.stringify(options?.leaderKey ? { shortcutOverrides: { leader_key: options.leaderKey } } : {})}, projects: [
@@ -149,6 +154,9 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
             body = { disabled: [], agents: { 'global-agent': { scope: 'user' }, 'project-agent': { scope: 'project' } } };
           } else if (p.startsWith('/api/config/agents/project-agent/config')) {
             body = { scope: 'project', source: 'json', config: {} };
+          } else if (input.method === 'DELETE' && p === '/api/session/ses_desk_1?directory=%2Fworkspace%2Fgcode&cleanupWorktree=true') {
+            deletedSession = true;
+            body = { success: true, id: 'ses_desk_1', layout: true, worktree: 'none' };
           } else if (p === '/api/gcode/session-index') {
             body = {
               available: true,
@@ -158,7 +166,7 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
                 ...(pagedSessions ? { hasMore: true, nextCursor: 'cur_page_2' } : {}),
                 sessions: [
                   ...createdSessions,
-                  { id: 'ses_desk_1', title: sessionTitle, model: { providerID: 'example-agy-tui', id: 'gemini-4-neon' }, time: { updated: Date.now() } },
+                  ...(deletedSession ? [] : [{ id: 'ses_desk_1', title: sessionTitle, model: { providerID: 'example-agy-tui', id: 'gemini-4-neon' }, time: { updated: Date.now() } }]),
                   { id: 'ses_desk_run', title: 'Live running task', time: { updated: Date.now() - 120_000 } },
                   ...(pinnedSessions ? [{ id: 'ses_pin_gcode', title: 'Review changes', metadata: { branch: 'main' }, time: { created: Date.now() - 1000, updated: Date.now() - 1000 } }] : []),
                   ...Array.from({ length: extraSessionCount }, (_, idx) => ({
@@ -201,15 +209,21 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
             body = sessionOrder;
           } else if (p === '/api/gcode/assistants/capability') {
             body = { supported: true, enabled: true };
+          } else if (p === '/api/gcode/assistants' && input.method === 'POST') {
+            createdAssistant = { ...input.body, id: 'bot_created', revision: 1 };
+            body = createdAssistant;
+          } else if (p.startsWith('/api/gcode/assistants/bot_created/contact/messages')) {
+            body = { messages: [], nextCursor: null, complete: true, generation: 1, revision: 1 };
           } else if (p === '/api/gcode/assistants/snapshot') {
             body = {
               enabled: true,
-              revision: 1,
+              revision: createdAssistant ? 2 : 1,
               assistants: [
                 ...(${JSON.stringify(options?.pinnedAssistant === true)}
                   ? [{ id: 'bot_desk_pinned', name: 'Pinned Bot', pinnedAt: Date.now() - 1000, effectiveWorkspacePath: '/workspace/gcode', modelID: 'claude-4' }]
                   : []),
                 { id: 'bot_desk_1', name: 'Desktop Bot', effectiveWorkspacePath: '/workspace/gcode', modelID: 'claude-4' },
+                ...(createdAssistant ? [createdAssistant] : []),
               ],
             };
           } else if (p === '/api/gcode/scheduled-tasks') {
@@ -378,6 +392,10 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
               };
             }
             body = { ok: true, model: sessionModel };
+            if (${options?.modelDelayMs ?? 0} && input.body?.model) {
+              const response = { status: 200, body };
+              return new Promise(resolve => setTimeout(() => resolve(response), ${options?.modelDelayMs ?? 0}));
+            }
           } else if (p.startsWith('/api/session/wt_archived_early/message')) {
             body = {
               data: [
@@ -400,7 +418,7 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
               schemaVersion: 1,
               providers: [
                 { id: 'anthropic', name: 'Anthropic', models: { 'claude-4': { id: 'claude-4', name: 'Claude 4' } } },
-                { id: 'openai', name: 'OpenAI', models: { 'gpt-5': { id: 'gpt-5', name: 'GPT 5' } } },
+                { id: 'openai', name: 'OpenAI', models: { 'gpt-5': { id: 'gpt-5', name: 'GPT 5', variants: { high: {}, default: {}, low: {} } } } },
               ],
             };
           } else if (p.startsWith('/api/config/models/preferences') || p.startsWith('/api/gcode/model-preferences')) {
@@ -465,6 +483,8 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
             const sid = p.split('/')[3].split('?')[0];
             const found = createdSessions.find(s => s.id === sid);
             body = { data: { id: sid, title: found?.title || sid, execution: { type: 'idle' }, model: sessionModel } };
+          } else if (p.startsWith('/api/session?parentID=ses_desk_')) {
+            body = { data: [], cursor: {} };
           } else if (p.startsWith('/api/session?')) {
             if (pagedSessions && p.includes('directory=%2Fworkspace%2Fgcode') && p.includes('cursor=cur_page_2') && !p.includes('search=')) {
               body = {
@@ -565,6 +585,10 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
           } else if (p === '/api/fs/write') {
             savedContent = input.body.content;
             body = { ok: true };
+          } else if (p.startsWith('/api/git/branches?')) {
+            body = p.includes('tools')
+              ? { isGitRepository: false, current: '', all: [], branches: {} }
+              : { isGitRepository: true, current: 'main', all: [], branches: {} };
           } else if (p.startsWith('/api/git/status')) {
             body = pinnedSessions && p.includes('directory=%2Fworkspace%2Ftools')
               ? { isGitRepository: false }
@@ -818,6 +842,43 @@ test("steps", async () => {
 }
 
 describe('GCode NSH Desktop PC client', () => {
+  test('assistant creation stays inline, cancels and selects the created chat', () => {
+    runDesktopSmoke(`
+      await app.waitFor('Desktop smoke session');
+      await app.press('id:desktop-nav-assistants');
+      await app.waitFor('id:desktop-assistant-header-identity');
+      await app.press('id:desktop-assistants-create');
+      await app.waitFor('id:desktop-assistant-draft');
+      await app.waitFor('id:desktop-settings-window', { state: 'gone' });
+      for (const width of [2053, 1024]) {
+        await app.setViewport(width, 900);
+        await app.waitUntil(() => width > 1600 ? app.layout('id:desktop-assistant-editor').width === 800 : app.layout('id:desktop-assistant-editor').width < 800);
+        const panel = app.layout('id:desktop-assistant-editor');
+        const save = app.layout('id:features-bot-save');
+        const cancel = app.layout('id:features-bot-cancel');
+        const title = app.layout('id:desktop-nav-page-title');
+        expect(Math.abs(title.x - panel.x - 32)).toBeLessThanOrEqual(1);
+        expect(Math.abs(panel.x + panel.width - save.x - save.width - 32)).toBeLessThanOrEqual(1);
+        expect(Math.abs(cancel.y + cancel.height / 2 - save.y - save.height / 2)).toBeLessThanOrEqual(1);
+        expect(panel.width).toBeLessThanOrEqual(800);
+        expect(save.y).toBeGreaterThanOrEqual(36);
+        expect(cancel.x + cancel.width).toBeLessThanOrEqual(save.x);
+        expect(save.x + save.width).toBeLessThanOrEqual(panel.x + panel.width);
+      }
+      await app.press('id:features-bot-cancel');
+      await app.waitFor('id:desktop-assistant-draft', { state: 'gone' });
+      await app.waitFor('id:bot-editor-scroll', { state: 'gone' });
+      await app.waitFor('id:desktop-assistant-header-identity >> text:Desktop Bot');
+      await app.press('id:desktop-assistants-create');
+      await app.waitUntil(() => app.enabled('id:features-bot-name'));
+      expect(app.enabled('id:features-bot-save')).toBe(false);
+      await app.type('id:features-bot-name', 'New assistant');
+      await app.waitUntil(() => app.enabled('id:features-bot-save'));
+      await app.press('id:features-bot-save');
+      await app.waitFor('id:desktop-assistant-header-identity >> text:New assistant');
+      await app.waitFor('id:desktop-assistant-draft', { state: 'gone' });
+    `, { platform: 'windows', localConnection: true, assistantDefaultsDelayMs: 1200 });
+  }, 60000);
   test('outgoing image captions and About controls follow the window palette', () => {
     runDesktopSmoke(`
       await app.waitFor('Desktop smoke session');
@@ -888,6 +949,47 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'macos', localConnection: true, savedInstances: true });
   }, 30000);
 
+  test('desktop effort stays at the newest choice through delayed session writes', () => {
+    runDesktopSmoke(`
+      await app.waitFor('Desktop smoke session');
+      await app.press('Desktop smoke session');
+      await app.waitFor('Welcome to GCode Desktop NSH');
+      await app.press('id:desktop-composer-model-button');
+      await app.waitFor('id:model-provider-openai');
+      await app.press('id:model-provider-openai');
+      await app.waitFor('id:model-openai-gpt-5');
+      await app.press('id:model-openai-gpt-5');
+      const trigger = 'id:desktop-composer-model-variant';
+      await app.waitFor(trigger + ' >> text:Low');
+      await app.press(trigger);
+      await app.waitFor(trigger + '-slider');
+      await app.keyboard.press('end');
+      await app.wait(280);
+      expect(app.shows(trigger + ' >> text:High')).toBe(true);
+      await app.keyboard.press('home');
+      await app.waitFor(trigger + ' >> text:Low');
+      await app.wait(1500);
+      expect(app.shows(trigger + ' >> text:Low')).toBe(true);
+      await app.keyboard.press('escape');
+    `, { platform: 'windows', localConnection: true, modelDelayMs: 650 });
+  }, 60000);
+
+  test('desktop reasoning theme shows presets and keeps the selected swatch after reopening', () => {
+    runDesktopSmoke(`
+      await app.waitFor('id:desktop-footer-settings');
+      await app.press('id:desktop-footer-settings');
+      await app.waitFor('id:settings-effort-theme >> text:Purple');
+      await app.press('id:settings-effort-theme');
+      await app.waitFor('text:Aurora');
+      await app.press('text:Aurora');
+      await app.waitFor('id:settings-effort-theme >> text:Aurora');
+      await app.press('id:desktop-settings-close');
+      await app.waitFor('id:desktop-settings-window', { state: 'gone' });
+      await app.press('id:desktop-footer-settings');
+      await app.waitFor('id:settings-effort-theme >> text:Aurora');
+    `, { platform: 'windows', localConnection: true });
+  }, 60000);
+
   test('the Git sidebar and reopened model picker follow the workspace through opposite color modes', () => {
     runDesktopSmoke(`
       await app.waitFor('Desktop smoke session');
@@ -908,6 +1010,8 @@ describe('GCode NSH Desktop PC client', () => {
         await app.waitFor('id:desktop-settings-window', { state: 'gone' });
         expect(app.spanStyle('id:changes-working-index.ts >> text:index.ts').color).toBe(ink);
         await app.press('id:desktop-composer-model-button');
+        await app.waitFor('id:model-provider-openai');
+        await app.press('id:model-provider-openai');
         await app.waitFor('GPT 5');
         expect(app.spanStyle('id:desktop-model-picker-modal >> text:GPT 5').color).toBe(ink);
         await app.keyboard.press('escape');
@@ -1418,6 +1522,8 @@ describe('GCode NSH Desktop PC client', () => {
       await app.keyboard.press("m");
       await app.waitFor("id:desktop-model-picker-modal");
       await app.waitFor("id:model-search");
+      await app.waitFor("id:model-provider-openai");
+      await app.press("id:model-provider-openai");
       await app.waitFor("GPT 5");
 
       // Typing immediately goes to model search without clicking it
@@ -1430,7 +1536,7 @@ describe('GCode NSH Desktop PC client', () => {
       // Press Enter to pick highlighted GPT 5 and close the picker
       await app.keyboard.press("enter");
       await app.waitFor("id:desktop-model-picker-modal", { state: "gone" });
-      await app.waitFor("GPT 5");
+      await app.waitFor("id:desktop-composer-model-variant >> text:Low");
 
       // Wait past popover exit transition and verify focus returned to composer input
       await app.wait(220);
@@ -1466,6 +1572,8 @@ describe('GCode NSH Desktop PC client', () => {
       await app.keyboard.press("m");
       await app.waitFor("id:desktop-new-session-model-picker-modal");
       await app.waitFor("id:new-session-selection-search");
+      await app.waitFor("id:model-provider-openai");
+      await app.press("id:model-provider-openai");
       await app.waitFor("GPT 5");
 
       await app.keyboard.press("g");
@@ -1476,6 +1584,7 @@ describe('GCode NSH Desktop PC client', () => {
 
       await app.keyboard.press("enter");
       await app.waitFor("id:desktop-new-session-model-picker-modal", { state: "gone" });
+      await app.waitFor("id:desktop-new-session-model-variant >> text:Low");
       await app.wait(220);
       await app.keyboard.press("o");
       await app.keyboard.press("k");
@@ -2380,23 +2489,50 @@ describe('GCode NSH Desktop PC client', () => {
 
       // Unpinning a server-pinned session via context menu sends DELETE /pin and removes it from Pinned.
       await app.rightClick("id:desktop-session-pin-ses_pin_gcode");
-      await app.chooseMenuItem("Unpin");
+      await app.press("id:sidebar-menu-unpin");
       await app.waitUntil(() => !app.shows("id:desktop-session-pin-ses_pin_gcode"), { timeout: 5000 });
 
       // Pinning a regular session via context menu sends POST /pin and shows it in Pinned.
       await app.rightClick("id:desktop-session-row-ses_desk_1");
-      await app.chooseMenuItem("Pin");
+      await app.press("id:sidebar-menu-pushpin");
       await app.waitFor("id:desktop-session-pin-ses_desk_1", { timeout: 5000 });
     `, { platform: 'macos', pinnedSessions: true });
   }, 60_000);
 
-  test('allows manual message sync from the sidebar while a session is running', () => {
+  test('uses themed project and session menus and waits for confirmation to delete on Windows', () => {
+    runDesktopSmoke(`
+      const row = 'id:desktop-session-row-ses_desk_1';
+      await app.waitFor(row);
+      await app.rightClick('id:desktop-project-row-proj_1');
+      await app.waitFor('id:sidebar-menu-folder');
+      expect(app.shows('id:sidebar-menu-git-branch')).toBe(false);
+      await app.keyboard.press('Escape');
+      await app.waitUntil(() => !app.shows('id:sidebar-context-menu'));
+      await app.rightClick(row);
+      await app.waitFor('id:sidebar-menu-delete-bin');
+      await app.press('id:sidebar-menu-delete-bin');
+      await app.waitFor('id:native-confirm-dialog');
+      expect(app.shows(row)).toBe(true);
+      await app.press('id:native-confirm-action-delete');
+      await app.waitFor('Session deleted');
+      await app.waitUntil(() => !app.shows(row));
+    `, { platform: 'windows' });
+  }, 60_000);
+
+  test('keeps rename available in the context menu of a running session', () => {
     runDesktopSmoke(`
       const row = 'id:desktop-session-row-ses_desk_run';
       await app.waitFor(row);
       await app.rightClick(row);
-      await app.chooseMenuItem('Sync messages');
-      await app.waitFor('Messages synced');
+      await app.waitFor('id:sidebar-context-menu');
+      expect(app.shows('id:sidebar-menu-folder')).toBe(false);
+      await app.press('id:sidebar-menu-delete-bin');
+      await app.waitFor('id:native-confirm-dialog');
+      await app.press('id:native-confirm-action-cancel');
+      await app.waitUntil(() => !app.shows('id:native-confirm-dialog'));
+      await app.rightClick(row);
+      await app.press('id:sidebar-menu-pencil-ai');
+      await app.waitFor('id:desktop-session-rename-input');
     `, { platform: 'macos' });
   }, 60_000);
 
@@ -2576,6 +2712,20 @@ describe('GCode NSH Desktop PC client', () => {
       }
     `, { platform: 'windows', localConnection: true });
   }, 60_000);
+
+  test('draft branch chip follows the selected repository and hides for ordinary folders', () => {
+    runDesktopSmoke(`
+      await app.waitFor("id:desktop-draft-branch-chip");
+      await app.press("id:desktop-draft-project-chip");
+      await app.press("id:desktop-draft-project-item-proj_2");
+      await app.waitUntil(() => !app.shows("id:desktop-draft-branch-chip"));
+      await app.press("id:desktop-draft-project-chip");
+      await app.waitFor("id:desktop-draft-project-item-proj_1");
+      expect(app.shows("id:desktop-draft-branch-chip")).toBe(false);
+      await app.press("id:desktop-draft-project-item-proj_1");
+      await app.waitFor("id:desktop-draft-branch-chip");
+    `, { platform: 'windows', pinnedSessions: true });
+  }, 90_000);
 
   test('adapts session and welcome column widths responsively across viewports with a floating session overview', () => {
     runDesktopSmoke(`

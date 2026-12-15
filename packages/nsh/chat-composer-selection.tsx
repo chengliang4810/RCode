@@ -1,3 +1,4 @@
+import { effortLabel } from './effort-label';
 import { mobilePressClass } from './mobile-press-motion';
 import { cleanup, computed, effect, lifecycle, platform, reduceMotion, Text, token, untracked, View, type JSX } from 'nsh';
 import { Button } from 'nsh/base';
@@ -6,7 +7,7 @@ import { NativeSheet as Sheet } from './native-sheet';
 import { androidFloatingSurface } from './glass-surface';
 import { getProviderModelDisplayName } from './shared/lib/modelDisplay';
 import { ChatModels } from './chat-models';
-import { compactVariantLabel, wireModelOf, type ModelRef } from './chat-models-helpers';
+import { wireModelOf, type ModelRef } from './chat-models-helpers';
 import { createModelPickerSheet } from './model-picker-presentation';
 import { NativeModelLogo } from './chat-identity';
 import { t } from './i18n';
@@ -28,7 +29,7 @@ export function NativeComposerSelectionControls(props: {
   onOpen: (mode: 'model') => void; children?: JSX.Element;
 }) {
   const android = platform.os === 'android', controlH = (android ? 26 : 44) * nativeControlScale, logo = android ? 16 : 18;
-  const vSlop = { top: 5, bottom: 5 }, effort = computed(() => compactVariantLabel(props.model.variant));
+  const vSlop = { top: 5, bottom: 5 }, effort = computed(() => effortLabel(props.model.variant));
   return <View class="flex-row items-center android:min-h-9" style={{ flexShrink: 1, minWidth: 0, gap: nativeDensity().chat.actions.gap }}>
     <Button testID={props.modelID} class={`flex-row items-center gap-1 rounded-lg ${mobilePressClass('control')}`} style={{ height: controlH, maxWidth: 192, flexShrink: 1, minWidth: 0 }} hitSlop={android ? vSlop : { left: 3, right: 3 }} disabled={props.modelDisabled} accessibilityLabel={props.modelLoading ? t('common.loading') : `${props.modelLabel}${effort() ? ` ${effort()}` : ''}`} onPress={() => props.onOpen('model')}>
       <If when={props.modelLoading} else={<NativeModelLogo modelID={props.model.modelID} providerID={props.model.providerID} size={logo * nativeControlScale} />}><View class={props.active !== false && lifecycle() === 'active' && !reduceMotion() ? 'animate-spin' : undefined}><Icon name="loader-4" color={token('muted-foreground')} size={16} /></View></If>

@@ -276,10 +276,10 @@ impl Repository {
         );
         let guard;
         let mut s = if let Some(client) = body["id"].as_str() {
+            let _authority = self.storage.retention_guard()?;
             if !valid_id(client) || !cwd.is_dir() {
                 return Err(invalid("invalid session ID or directory"));
             }
-            let _authority = self.storage.retention_guard()?;
             let dir = self.storage.directory()?;
             guard = std::fs::File::options()
                 .create(true)

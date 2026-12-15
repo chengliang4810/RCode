@@ -257,11 +257,21 @@ fn read_config(store: &ModelStore, catalog: &Catalog, body: &Value) -> Result<Va
     Ok(data)
 }
 
+/// Only the local desktop owner can carry a stored key to another endpoint.
+pub fn update_local_provider(
+    store: &mut ModelStore,
+    catalog: &Catalog,
+    body: &Value,
+) -> Result<Value> {
+    save_config(store, catalog, body, true, true)
+}
+
 fn save_config(
     store: &mut ModelStore,
     catalog: &Catalog,
     body: &Value,
     update: bool,
+    local_owner: bool,
 ) -> Result<Value> {
     let pid = pin(id(&body["providerId"])?)?;
     let previous = if update {
@@ -287,10 +297,7 @@ fn save_config(
     if !logo.is_empty() && (logo.len() > 64 || pin(logo).is_err()) {
         return Err(invalid());
     }
-    let models = config["models"]
-        .as_object()
-        .filter(|m| !m.is_empty())
-        .ok_or_else(invalid)?;
+    let models = config["models"].as_object().ok_or_else(invalid)?;
     for (mid, v) in models {
         if !valid(mid) || !v.is_object() {
             return Err(invalid());
@@ -322,8 +329,17 @@ fn save_config(
         customize(&mut m, v.get("name"), tools, vision, &v["limit"])?;
         connection.models.push(m)
     }
-    let key = if previous.is_some() && body.get("apiKey").is_none() {
-        Credential::Keep
+    let retained;
+    let key = if let Some(old) = previous.filter(|_| body.get("apiKey").is_none()) {
+        if local_owner
+            && store.has_key(pid)
+            && (old.base_url != connection.base_url || old.protocol != connection.protocol)
+        {
+            retained = store.read_key(old)?;
+            Credential::Replace(&retained)
+        } else {
+            Credential::Keep
+        }
     } else {
         credential(body)?
     };
@@ -409,8 +425,8 @@ pub fn mutate(
     body: &Value,
 ) -> Option<Result<Value>> {
     Some(match (method, path_only(path)) {
-        ("POST", "/api/config/providers/custom") => save_config(store, catalog, body, false),
-        ("PUT", "/api/config/providers/custom") => save_config(store, catalog, body, true),
+        ("POST", "/api/config/providers/custom") => save_config(store, catalog, body, false, false),
+        ("PUT", "/api/config/providers/custom") => save_config(store, catalog, body, true, false),
         ("PUT", "/api/config/providers/model") => update_model(store, body),
         ("DELETE", p) => {
             let pid = p.strip_prefix("/api/config/providers/custom/")?;

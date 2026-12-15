@@ -6,12 +6,15 @@ use gcode_catalog::Catalog;
 use std::{
     fs,
     path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 struct Directory(PathBuf);
 fn unique() -> String {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     format!(
-        "gcode-test-{}-{}",
+        "gcode-test-{}-{}-{}",
+        NEXT.fetch_add(1, Ordering::Relaxed),
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -589,5 +592,71 @@ async fn native_rebind_replaces_saved_rates_without_importing_old_cache_prices()
         let price = serde_json::to_value(&model.metadata.pricing).unwrap();
         assert_eq!(price["input"].as_f64(), input);
         assert_eq!(price["cache_read"].as_f64(), cache_read);
+    }
+}
+
+#[tokio::test]
+async fn empty_provider_reopens_and_only_local_edits_can_rebind_a_key() {
+    use gcode_ai::native::{mutate, query, update_local_provider};
+    use serde_json::json;
+    let dir = Directory::create();
+    let catalog = Catalog::open(&dir.0.join("cache")).unwrap();
+    let mut store = ModelStore::open(&dir.0).unwrap();
+    let route = "/api/config/providers/custom";
+    let mut body = json!({"providerId":"blank","config":{"name":"New","package":"openai-completions","settings":{"baseURL":""},"models":{}}});
+    let created = mutate(&mut store, &catalog, "POST", route, &body)
+        .unwrap()
+        .unwrap();
+    drop(store);
+    let mut store = ModelStore::open(&dir.0).unwrap();
+    assert!(store.client("blank").is_err());
+    let read = query(
+        &store,
+        &catalog,
+        "POST",
+        "/api/config/providers/custom/read",
+        &body,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(read["baseURL"], "");
+    assert_eq!(read["models"], json!({}));
+    body["revision"] = created["revision"].clone();
+    body["config"]["settings"]["baseURL"] = json!("invalid");
+    assert!(update_local_provider(&mut store, &catalog, &body).is_err());
+    body["config"]["settings"]["baseURL"] = json!("");
+    let secret = unique();
+    if cfg!(windows) {
+        body["apiKey"] = json!(secret);
+    }
+    let saved = update_local_provider(&mut store, &catalog, &body).unwrap();
+    body.as_object_mut().unwrap().remove("apiKey");
+    body["revision"] = saved["revision"].clone();
+    body["config"]["settings"]["baseURL"] = json!("https://example.com");
+    body["config"]["package"] = json!("openai-responses");
+    if cfg!(windows) {
+        assert!(mutate(&mut store, &catalog, "PUT", route, &body)
+            .unwrap()
+            .is_err());
+    }
+    let updated = update_local_provider(&mut store, &catalog, &body).unwrap();
+    assert!(update_local_provider(&mut store, &catalog, &body).is_err());
+    drop(store);
+    let store = ModelStore::open(&dir.0).unwrap();
+    assert!(store.client("blank").is_ok());
+    if cfg!(windows) {
+        let export = json!({"providerId":"blank","revision":updated["revision"],"includeKey":true});
+        let result = query(
+            &store,
+            &catalog,
+            "POST",
+            "/api/config/providers/custom/export",
+            &export,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(result["apiKey"] == secret);
     }
 }

@@ -5,6 +5,12 @@ description: Use when creating or modifying GCode Settings pages, dialogs, contr
 
 # Settings UI Patterns
 
+## 临时提示与布局稳定性
+
+- 问号、字段解释和补充信息不占用表单布局空间。悬停使用 Tooltip，点击或触屏使用锚定 Popover。弹层随视口限宽、换行，支持点外部或 Escape 关闭，提供无障碍名称和说明。
+- 复制、保存等即时反馈使用已有 Toast 或等尺寸图标。不得临时插入行、增加表单间距、改变操作按钮宽度或移动滚动锚点。需要修复的持久错误和用户主动展开的编辑区保留独立入口。
+- 在常规和窄窗口下记录触发前、显示时、关闭后相邻字段的 x、y、宽和高，断言一致。参考 `settings-provider-removal-ui.test.ts` 与 `settings-outer.test.ts`。
+
 ## Required Companion Skills
 
 - Load `theme-system` for colors, buttons, icons, and visual states.

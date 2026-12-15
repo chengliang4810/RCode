@@ -70,7 +70,7 @@ import {
   desktopIconSpringHoverStyle,
   desktopSpringTransition,
 } from './desktop-motion';
-import { type DesktopContextTab, useDesktopWindowActions } from './desktop-state';
+import type { DesktopContextTab } from './desktop-state';
 import {
   desktopColorWithAlpha,
   desktopGlassDividerColor,
@@ -1601,17 +1601,15 @@ export function DesktopContextUsagePane(props: {
   tab: Extract<DesktopContextTab, { kind: 'context' }>;
   active?: () => boolean;
 }) {
-  const { desktopState } = useDesktopWindowActions();
   const p = () => desktopPalette();
   const lane = createScopeLane({ requireLifecycleActive: false });
   const isActive = () => (props.active ? props.active() : true);
-  const syncRev = () => desktopState.sessionSyncRevision()[props.tab.sessionId] ?? 0;
 
   const contextQuery = createQuery<DesktopContextQueryPayload>({
     lane,
     key: () =>
       props.tab.sessionId
-        ? ['desktop-context-usage', props.tab.directory, props.tab.sessionId, syncRev()]
+        ? ['desktop-context-usage', props.tab.directory, props.tab.sessionId]
         : null,
     keepPreviousData: true,
     staleTime: 0,

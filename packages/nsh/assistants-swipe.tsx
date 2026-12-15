@@ -12,6 +12,7 @@ export function AssistantSwipeRow(props: {
   id: string;
   name: string;
   pinned: boolean;
+  builtIn?: boolean;
   disabled: boolean;
   revealed: string | null;
   onReveal: (id: string) => void;
@@ -75,7 +76,7 @@ export function AssistantSwipeRow(props: {
     <If when={offset() < 0 && !props.pinned}>
       <View class="absolute right-0 top-0 bottom-0 flex-row" style={{ width: 128 }}>
         <Button testID={`assistant-swipe-edit-${props.id}`} class="flex-1 bg-secondary items-center justify-center gap-1" disabled={props.disabled} onPress={press(() => { if (props.pinned) return; touching = false; swipe.close(); props.onEdit(); })}><Icon name="edit" size={18} /><Text class="text-xs text-foreground">{t('assistants.menu.edit')}</Text></Button>
-        <Button testID={`assistant-swipe-delete-${props.id}`} class="flex-1 bg-muted items-center justify-center gap-1" disabled={props.disabled} onPress={press(() => { if (props.pinned) return; touching = false; swipe.close(); props.onDelete(); })}><Icon name="delete-bin" size={18} /><Text class="text-xs text-destructive">{t('assistants.settings.delete')}</Text></Button>
+        <If when={!props.builtIn}><Button testID={`assistant-swipe-delete-${props.id}`} class="flex-1 bg-muted items-center justify-center gap-1" disabled={props.disabled} onPress={press(() => { if (props.pinned) return; touching = false; swipe.close(); props.onDelete(); })}><Icon name="delete-bin" size={18} /><Text class="text-xs text-destructive">{t('assistants.settings.delete')}</Text></Button></If>
       </View>
     </If>
     <View {...pan.panHandlers} class={props.pinned ? 'items-center gap-1' : 'flex-row items-center min-h-20 px-3 py-3.5 gap-3'} style={{ ...(props.pinned ? {} : assistantPanelStyle()), left: offset() }}>

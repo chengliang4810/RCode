@@ -97,6 +97,14 @@ describe('native assistant contracts', () => {
     const request = vi.fn(async () => { if (++calls === 1) return capability; current = false; return { ...bot, revision: 8 }; });
     await expect(mutateAssistant({ current: () => current, request }, bot, { pinnedAt: 5 })).rejects.toThrow('runtime_stale');
   });
+  it('protects the built-in assistant after a rename without blocking normal edits', async () => {
+    const builtIn = { ...bot, builtIn: true, name: 'Custom' };
+    const s = setup([capability, { ...builtIn, revision: 8 }]);
+    await expect(mutateAssistant(s.fence, builtIn, null)).rejects.toThrow('builtin_assistant');
+    expect(s.request).not.toHaveBeenCalled();
+    await mutateAssistant(s.fence, builtIn, { name: 'Edited' });
+    expect(s.request.mock.calls[1][1]).toBe('PATCH');
+  });
   it('deletes through exact archived-history contract', async () => {
     const s = setup([capability, { assistantID: bot.id, tombstoneAt: 33 }]);
     await mutateAssistant(s.fence, bot, null);

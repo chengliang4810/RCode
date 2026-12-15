@@ -78,7 +78,7 @@ describe('Bot creation native defaults', () => {
       if (path.startsWith('/api/config/catalog')) return { schemaVersion: 1, providers };
       return { assistants: [] };
     };
-    expect(await readBotCreationDefaults(send, { directory: '/workspace/selected' })).toEqual({ name: 'GCode', model: { providerID: 'new', modelID: 'model', variant: 'effort' } });
+    expect(await readBotCreationDefaults(send, { directory: '/workspace/selected' })).toEqual({ isFirst: true, model: { providerID: 'new', modelID: 'model', variant: 'effort' } });
     expect(paths).toEqual(['/api/config/settings', '/api/config?location%5Bdirectory%5D=%2Fworkspace%2Fselected', '/api/config/catalog/providers?directory=%2Fworkspace%2Fselected', '/api/gcode/assistants/snapshot']);
   });
   it('does not infer first project/current model, and only names the first bot', async () => {
@@ -90,7 +90,7 @@ describe('Bot creation native defaults', () => {
       if (path.includes('catalog')) return { schemaVersion: 1, providers: [] };
       return { assistants: [{ id: 'existing' }] };
     });
-    expect(result).toEqual({ name: '', model: null });
+    expect(result).toEqual({ isFirst: false, model: null });
     expect(paths).not.toContainEqual(expect.stringContaining('must-not-read'));
   });
   it('does not treat partial/failed snapshot or config as empty authority', async () => {
@@ -113,7 +113,7 @@ describe('Bot creation native defaults', () => {
     } });
     const root = f.element('bot'); await settle();
     (root.props.headerRight as { props: { onPress: () => void } }).props.onPress(); await settle();
-    expect(f.calls.find(call => call.method === 'POST')?.body).toMatchObject({ name: 'GCode', providerID: 'provider', modelID: 'model', variant: 'high', workspacePath: null });
+    expect(f.calls.find(call => call.method === 'POST')?.body).toMatchObject({ name: 'assistants.settings.defaultName', providerID: 'provider', modelID: 'model', variant: 'high', workspacePath: null });
     expect(f.calls.some(call => call.path === '/api/config/settings' && call.method !== 'GET')).toBe(false);
   });
   it('resolved creation defaults are pristine, so Back does not show unsaved confirmation and no footer Cancel button is rendered', async () => {

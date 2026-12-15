@@ -375,6 +375,7 @@ impl Repository {
     }
 
     pub fn create(&self, cwd: &Path) -> Result<Session> {
+        let _guard = self.storage.retention_guard()?;
         if !cwd.is_dir() {
             return Err(invalid("missing project directory"));
         }
@@ -509,6 +510,27 @@ impl Repository {
         files.sort_unstable_by_key(|f| key(&f.0).map(|(_, n)| n));
         Ok(files)
     }
+    pub(super) fn forget_deleted(&self, id: &str) -> Result<()> {
+        self.search
+            .lock()
+            .map_err(|_| invalid("search cache unavailable"))?
+            .forget(id);
+        self.pages
+            .lock()
+            .map_err(|_| invalid("page cache unavailable"))?
+            .take();
+        let mut index = self
+            .index
+            .lock()
+            .map_err(|_| invalid("session index unavailable"))?;
+        let key = quoted(id);
+        Database::open(&self.database)?.exec(&format!(
+            "BEGIN IMMEDIATE;DELETE FROM flags WHERE id={key};DELETE FROM summaries WHERE id={key};COMMIT;"
+        ))?;
+        index.remove(id);
+        Ok(())
+    }
+
     pub fn archive(&self, id: &str, archived: bool) -> Result<()> {
         self.resume(id)?.archive(archived)
     }

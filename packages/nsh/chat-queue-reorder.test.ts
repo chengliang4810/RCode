@@ -395,97 +395,65 @@ describe('NativeChatQueue PC & Mobile drag-to-reorder UI', () => {
 
   it.each([1, 0.8])('Windows at zoom %s: quick upward drag commits once after measurement', async zoom => {
     const f = mountQueue({ os: 'windows', desktop: true, zoom: () => zoom });
-    const handle = f.find('queue-reorder-q2').props;
+    const handle = f.find('queue-row-q2').props;
     handle.onTouchStartCapture(pointer(104 + 52 * zoom, 'mouse'));
-    handle.onTouchMoveCapture(pointer(104 + 16 * zoom, 'mouse'));
-    handle.onTouchEndCapture(pointer(104 + 16 * zoom, 'mouse', 0));
-    handle.onResponderRelease(pointer(104 + 16 * zoom, 'mouse', 0));
+    handle.onTouchMoveCapture(pointer(104 + 10 * zoom, 'mouse'));
+    handle.onTouchEndCapture(pointer(104 + 10 * zoom, 'mouse', 0));
+    handle.onResponderRelease(pointer(104 + 10 * zoom, 'mouse', 0));
     await flush();
     expect(f.reorderInbox).toHaveBeenCalledExactlyOnceWith('q2', 'q1');
     f.dispose();
   });
 
-  it.each(['macos', 'windows'] as const)('PC desktop (%s): dragging handle or preview text reorders immediately with mouse', async os => {
+  it.each(['macos', 'windows'] as const)('PC desktop (%s): dragging the row reorders with mouse', async os => {
     const f = mountQueue({ os, desktop: true });
-    const handleNode = f.find('queue-reorder-q1');
-    expect(handleNode.props.style.cursor).toBe('grab');
-    expect(handleNode.props.onStartShouldSetResponder()).toBe(true);
-
-    // Drag via handle
-    handleNode.props.onTouchStartCapture(pointer(120, 'mouse'));
-    handleNode.props.onResponderMove(pointer(126, 'mouse')); // 6px >= 5px activates
+    const row = f.find('queue-row-q1').props;
+    expect(row.style.cursor).toBe('grab');
+    expect(row.onStartShouldSetResponder).toBeUndefined();
+    row.onTouchStartCapture(pointer(120, 'mouse'));
+    row.onTouchMoveCapture(pointer(126, 'mouse'));
+    expect(row.onMoveShouldSetResponderCapture()).toBe(true);
     await flush();
-    handleNode.props.onResponderMove(pointer(158, 'mouse')); // over q2
-    handleNode.props.onResponderRelease(pointer(158, 'mouse', 0));
+    row.onResponderMove(pointer(158, 'mouse'));
+    row.onResponderRelease(pointer(158, 'mouse', 0));
     expect(f.reorderInbox).toHaveBeenCalledExactlyOnceWith('q1', 'q2');
     expect(f.hapticsImpact).not.toHaveBeenCalled();
-
-    // Drag via preview wrapper
-    const row1 = f.find('queue-row-q1');
-    const previewWrapper = row1.children[1] as Node;
-    previewWrapper.props.onTouchStartCapture(pointer(120, 'mouse'));
-    previewWrapper.props.onTouchMoveCapture(pointer(126, 'mouse'));
-    expect(previewWrapper.props.onMoveShouldSetResponderCapture()).toBe(true);
-    await flush();
-    previewWrapper.props.onResponderMove(pointer(158, 'mouse'));
-    previewWrapper.props.onResponderRelease(pointer(158, 'mouse', 0));
-    expect(f.reorderInbox).toHaveBeenCalledTimes(2);
-    expect(f.reorderInbox).toHaveBeenLastCalledWith('q1', 'q2');
     f.dispose();
   });
 
-  it.each(['ios', 'android'] as const)('Mobile (%s): dragging handle activates immediately without scroll theft, while preview requires 200ms hold', async os => {
+  it.each(['ios', 'android'] as const)('Mobile (%s): swipe scrolls, hold then move reorders', async os => {
     const f = mountQueue({ os, desktop: false });
-    const handleNode = f.find('queue-reorder-q1');
-    expect(handleNode.props.onStartShouldSetResponder()).toBe(true);
-    expect(handleNode.props.onResponderTerminationRequest()).toBe(false);
-
-    // Immediate touch drag on the handle (no 200ms wait required)
-    handleNode.props.onTouchStartCapture(pointer(120, 'touch'));
-    handleNode.props.onResponderMove(pointer(126, 'touch'));
+    const row = f.find('queue-row-q1').props;
+    row.onTouchStartCapture(pointer(120, 'touch'));
+    row.onTouchMoveCapture(pointer(132, 'touch'));
+    await vi.advanceTimersByTimeAsync(350);
+    expect(row.onMoveShouldSetResponderCapture()).toBe(false);
+    row.onTouchEndCapture(pointer(132, 'touch', 0));
+    expect(f.reorderInbox).not.toHaveBeenCalled();
+    row.onTouchStartCapture(pointer(120, 'touch'));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(row.onMoveShouldSetResponderCapture()).toBe(false);
+    row.onTouchMoveCapture(pointer(126, 'touch'));
     await flush();
-    expect(f.hapticsImpact).toHaveBeenCalledTimes(1);
-    handleNode.props.onResponderMove(pointer(158, 'touch'));
-    handleNode.props.onResponderRelease(pointer(158, 'touch', 0));
+    expect(row.onMoveShouldSetResponderCapture()).toBe(true);
+    row.onResponderMove(pointer(158, 'touch'));
+    row.onResponderRelease(pointer(158, 'touch', 0));
     expect(f.hapticsImpact).toHaveBeenCalledTimes(2);
     expect(f.reorderInbox).toHaveBeenCalledExactlyOnceWith('q1', 'q2');
-
-    // Quick vertical swipe on preview cancels drag candidate so ScrollView keeps scrolling
-    const row1 = f.find('queue-row-q1');
-    const previewWrapper = row1.children[2] as Node;
-    expect(previewWrapper.props.onStartShouldSetResponder).toBeUndefined();
-    previewWrapper.props.onTouchStartCapture(pointer(120, 'touch'));
-    previewWrapper.props.onTouchMoveCapture(pointer(132, 'touch')); // > 6pt before 200ms cancels
-    await vi.advanceTimersByTimeAsync(250);
-    await flush();
-    expect(previewWrapper.props.onMoveShouldSetResponderCapture()).toBe(false);
-    previewWrapper.props.onTouchEndCapture(pointer(132, 'touch', 0));
-    expect(f.reorderInbox).toHaveBeenCalledTimes(1);
-
-    // 200ms long-press on preview activates drag and commits reorder on release
-    previewWrapper.props.onTouchStartCapture(pointer(120, 'touch'));
-    await vi.advanceTimersByTimeAsync(200);
-    await flush();
-    expect(previewWrapper.props.onMoveShouldSetResponderCapture()).toBe(true);
-    previewWrapper.props.onResponderMove(pointer(158, 'touch'));
-    previewWrapper.props.onResponderRelease(pointer(158, 'touch', 0));
-    expect(f.reorderInbox).toHaveBeenCalledTimes(2);
-    expect(f.reorderInbox).toHaveBeenLastCalledWith('q1', 'q2');
     f.dispose();
   });
 
   it('disables drag when fewer than two queued rows exist or on steering rows', () => {
     const single = mountQueue({ os: 'macos', desktop: true, items: [queueRow('q1', 'Only one')] });
-    const handle = single.find('queue-reorder-q1');
-    expect(handle.props.onStartShouldSetResponder()).toBe(false);
+    const handle = single.find('queue-row-q1');
     expect(handle.props.style.cursor).toBe('default');
     single.dispose();
 
     const steerRow: Row = { id: 'st', sessionID: 's', type: 'user', delivery: 'steer', payload: { text: 'Steering' } };
     const mixed = mountQueue({ os: 'ios', desktop: false, items: [steerRow, queueRow('q1', 'One'), queueRow('q2', 'Two')] });
-    expect(mixed.find('queue-reorder-st').props.onStartShouldSetResponder()).toBe(false);
-    expect(mixed.find('queue-reorder-q1').props.onStartShouldSetResponder()).toBe(true);
-    expect(mixed.find('queue-reorder-q2').props.onStartShouldSetResponder()).toBe(true);
+    expect(mixed.find('queue-row-st').props.style.cursor).toBe('default');
+    expect(mixed.find('queue-row-q1').props.style.cursor).toBe('grab');
+    expect(mixed.find('queue-row-q2').props.style.cursor).toBe('grab');
     mixed.dispose();
   });
 });

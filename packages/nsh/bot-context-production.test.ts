@@ -64,7 +64,7 @@ describe('Bot context production synthetic Host (Node/VM, not NSH)', () => {
     const context = createBotCreationContext(() => 1);
     context.update('/fixture/other', { providerID: 'fixture', modelID: 'claude-model', variant: 'high' });
     const result = await readBotCreationDefaults(request, context.snapshot());
-    expect(result).toEqual({ name: 'GCode', model: { providerID: 'fixture', modelID: 'claude-model', variant: 'high' } });
+    expect(result).toEqual({ isFirst: true, model: { providerID: 'fixture', modelID: 'claude-model', variant: 'high' } });
     expect(await audit()).toMatchObject({ settingsReads: 1, configDirectories: ['/fixture/other'], catalogDirectories: ['/fixture/other'], mutations: 0, rejected: [] });
   });
 
@@ -169,7 +169,7 @@ it.skipIf(process.env.NSH_BOT_CONTEXT_PRODUCTION_ENGINE !== '1')('public Project
     'await app.press("label:Bots");',
     'await app.waitFor("id:assistant-onboarding");',
     'await app.press("text:Create bot");',
-    'await app.waitUntil(() => app.value("id:features-bot-name") === "GCode");',
+    'await app.waitUntil(() => app.value("id:features-bot-name") === "My assistant");',
     'await app.waitFor("text:Claude fixture");',
     'await app.waitFor("text:High");',
     'expect(app.shows("id:features-bot-defaults-error")).toBe(false);',

@@ -10,9 +10,9 @@ function run(steps: string[]) {
   expect(result.error, result.stdout + result.stderr).toBeUndefined();
   expect(result.status, result.stdout + result.stderr).toBe(0);
 }
-engine('Bot production editor uses first GCode name and settings model/inline variant', () => run([
+engine('Bot production editor uses localized first assistant name and settings model/inline variant', () => run([
   'await app.press("id:fixture-open-bot");',
-  'await app.waitUntil(() => app.value("id:features-bot-name") === "GCode");',
+  'await app.waitUntil(() => app.value("id:features-bot-name") === "My assistant");',
   'await app.waitFor("Configured model");',
   'await app.waitFor("High");',
   'await app.waitUntil(() => app.enabled("id:features-bot-save"));',

@@ -32,6 +32,7 @@ export async function readAssistantSnapshot(fence: AssistantFence) {
 }
 
 export async function mutateAssistant(fence: AssistantFence, bot: Row, patch: Row | null) {
+  if (!patch && bot.builtIn === true) throw new Error('builtin_assistant');
   if (!text(bot.id) || !Number.isSafeInteger(bot.revision)) throw new Error('revision_conflict');
   await admitAssistantMutation(fence);
   const res = await assistantRequest(fence, assistantURL(text(bot.id)), patch ? 'PATCH' : 'DELETE', { ...patch, expectedRevision: bot.revision });

@@ -9,7 +9,7 @@ type Touch = {
 type Frame = { id: string; x: number; y: number; width: number; height: number };
 export type ProjectsSessionGeometry = Map<string, { measure(): Promise<{ pagePosition: { x: number; y: number }; bounds: { size: { width: number; height: number } } } | null> }>;
 export type ProjectsOrderScroll = { viewport(): Promise<{ top: number; height: number } | null>; offset(): number; max(): number; scrollTo(y: number): void; claim(): (() => void) | null };
-export type ProjectsSessionDragProjection = { id: string; over: string; x: number; y: number; width: number; height: number; shifts: ReadonlyMap<string, number> };
+export type ProjectsSessionDragProjection = { translationY: number; id: string; over: string; edge?: 'top' | 'bottom'; x: number; y: number; width: number; height: number };
 
 export const sessionDragHandlers = (drag: ReturnType<typeof createProjectsSessionDrag> | undefined, key: string, beforeStart?: () => void) => ({
   onTouchStartCapture: (e: Touch) => { beforeStart?.(); drag?.start(key, e); }, onTouchMoveCapture: (e: Touch) => drag?.move(key, e),
@@ -26,24 +26,19 @@ function framesValid(frames: readonly Frame[]): boolean {
   });
 }
 
-/**
- * Shared session drag engine for NSH mobile and desktop:
- * - Touch (`hold`): Web TouchSensor contract (350ms hold, 6pt tolerance).
- * - Mouse (`distance` / `auto` with `pointerType === 'mouse'`): Web MouseSensor contract (8pt distance, zero hold delay).
- */
+// Shared whole-row sorting. Only the preview moves until a valid release.
 export function createProjectsSessionDrag(options: {
   ids(): string[]; geometry: ProjectsSessionGeometry; current(): boolean; generation(): number;
   scroll: ProjectsOrderScroll; changed(value: ProjectsSessionDragProjection | null): void; commit(active: string, over: string, visibleIDs: readonly string[]): void;
   batch?: (fn: () => void) => void;
   pageScale?: () => number;
-  /** On tappable session rows a hold only arms sorting. Measure movement from that point. */
-  holdMovePx?: number;
+  insertBetween?: (source: string, target: string) => boolean;
   onLift?: () => void;
-  activation?: 'hold' | 'distance' | 'auto'; distancePx?: number; holdMs?: number; allowPartialGeometry?: boolean; computeShifts?: boolean | (() => boolean);
+  allowPartialGeometry?: boolean;
 }) {
-  type Active = { serial: number; generation: number; id: string; finger: number; x: number; y: number; latestY: number; ids: string[]; mode: 'hold' | 'distance'; claimed: boolean; release?: () => void; frames?: Frame[]; measuredIds: Set<string>; measuringMissing: boolean; own?: Frame; viewport?: { top: number; height: number }; originOffset: number; over?: string; shifts: ReadonlyMap<string, number>; pendingScroll?: number; forward: boolean; backward: boolean };
-  const activationMode = options.activation ?? 'hold', distancePx = options.distancePx ?? 8, holdMs = options.holdMs ?? 350, allowPartial = options.allowPartialGeometry === true;
-  const shouldComputeShifts = () => typeof options.computeShifts === 'function' ? options.computeShifts() : (options.computeShifts ?? true);
+  type Active = { serial: number; generation: number; id: string; finger: number; x: number; y: number; latestY: number; latestX: number; ids: string[]; mode: 'hold' | 'distance'; claimed: boolean; release?: () => void; frames?: Frame[]; measuredIds: Set<string>; measuringMissing: boolean; own?: Frame; viewport?: { top: number; height: number }; originOffset: number; pendingScroll?: number; forward: boolean; backward: boolean };
+  const distancePx = 5, holdMs = 300, holdMovePx = 4;
+  const allowPartial = options.allowPartialGeometry === true;
   const runBatch = (fn: () => void) => (options.batch ? options.batch(fn) : fn());
   let serial = 0, disposed = false, suppressed: string | undefined, hold: ReturnType<typeof setTimeout> | undefined, tick: ReturnType<typeof setTimeout> | undefined, prevProj: ProjectsSessionDragProjection | null = null, active: Active | undefined;
   const valid = (v: Active) => !disposed && v === active && v.serial === serial && v.generation === options.generation() && options.current();
@@ -58,35 +53,31 @@ export function createProjectsSessionDrag(options: {
     active?.release?.(); active = undefined;
     if (prevProj) { prevProj = null; options.changed(null); }
   }
-  function targetAt(v: Active) {
-    const { frames, own } = v; if (!frames || !own) return;
-    const dy = v.latestY - v.y, center = own.y + own.height / 2 + dy + options.scroll.offset() - v.originOffset;
+  function insertion(v: Active) {
+    const frames = v.frames, viewport = v.viewport;
+    if (!frames || !viewport || v.latestY < viewport.top || v.latestY >= viewport.top + viewport.height) return;
+    const y = v.latestY + options.scroll.offset() - v.originOffset;
     let lo = 0, hi = frames.length;
-    while (lo < hi) { const mid = (lo + hi) >>> 1, f = frames[mid]!; if (f.y + f.height / 2 < center) lo = mid + 1; else hi = mid; }
-    const before = frames[Math.max(0, lo - 1)]!, after = frames[Math.min(frames.length - 1, lo)]!;
-    return Math.abs(before.y + before.height / 2 - center) <= Math.abs(after.y + after.height / 2 - center) ? before : after;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1, row = frames[mid]!;
+      if (row.y + row.height <= y) lo = mid + 1; else hi = mid;
+    }
+    const row = frames[lo];
+    if (!row || y < row.y || v.latestX < row.x || v.latestX >= row.x + row.width ||
+        row.id === v.id || options.insertBetween?.(v.id, row.id) === false) return;
+    return { row, edge: y >= row.y + row.height / 2 ? 'bottom' as const : 'top' as const };
   }
   function project(v: Active) {
-    const { frames, own } = v;
-    const target = targetAt(v);
-    if (!frames || !own || !target) return;
+    const own = v.own;
+    if (!own) return;
+    const hit = insertion(v);
+    const target = hit?.row ?? own;
     const dy = v.latestY - v.y;
-    if (v.over !== target.id) {
-      v.over = target.id;
-      if (shouldComputeShifts()) {
-        const ordered = [...frames], from = ordered.indexOf(own), to = ordered.indexOf(target), shifts = new Map<string, number>();
-        ordered.splice(from, 1); ordered.splice(to, 0, own);
-        let top = frames[0]!.y;
-        const scale = options.pageScale?.() ?? 1;
-        ordered.forEach((f, i) => { if (f !== own && top !== f.y) shifts.set(f.id, (top - f.y) / scale); top += f.height + (i + 1 < frames.length ? frames[i + 1]!.y - (frames[i]!.y + frames[i]!.height) : 0); });
-        v.shifts = shifts;
-      } else if (v.shifts.size > 0) {
-        v.shifts = new Map();
-      }
-    }
-    if (prevProj?.id === v.id && prevProj.over === target.id && prevProj.y === own.y + dy) return;
+    const translationY = (dy + options.scroll.offset() - v.originOffset) / (options.pageScale?.() ?? 1);
+    if (prevProj?.id === v.id && prevProj.over === target.id && prevProj.edge === hit?.edge &&
+        prevProj.translationY === translationY && prevProj.y === own.y + dy) return;
     const lifting = !prevProj;
-    options.changed(prevProj = { id: v.id, over: target.id, x: own.x, y: own.y + dy, width: own.width, height: own.height, shifts: v.shifts });
+    options.changed(prevProj = { translationY, edge: hit?.edge, id: v.id, over: target.id, x: own.x, y: own.y + dy, width: own.width, height: own.height });
     if (lifting) options.onLift?.();
   }
   async function measureFrame(id: string, scrolling?: Active): Promise<Frame | null> {
@@ -114,7 +105,6 @@ export function createProjectsSessionDrag(options: {
       v.frames = merged;
       for (const f of added) v.measuredIds.add(f.id);
       v.own = merged.find(f => f.id === v.id) ?? v.own;
-      v.over = undefined;
       project(v);
     } catch {
       // Ignore transient unmount during virtualized scroll; already-measured frames remain valid.
@@ -138,7 +128,13 @@ export function createProjectsSessionDrag(options: {
     if (speed || v.pendingScroll !== undefined) tick = setTimeout(autoScroll, 16);
   }
   function drop(v: Active) {
-    const over = targetAt(v)?.id;
+    const hit = insertion(v);
+    let over: string | undefined;
+    if (hit) {
+      // commit accepts the final index after removing the source.
+      const from = v.ids.indexOf(v.id), target = v.ids.indexOf(hit.row.id);
+      over = v.ids[target + Number(hit.edge === 'bottom') - Number(from < target)];
+    }
     const commit = valid(v) && over && over !== v.id && sameIDs(options.ids(), v.ids);
     runBatch(() => { cancel(v.claimed); if (commit && over) options.commit(v.id, over, v.ids); });
   }
@@ -161,38 +157,31 @@ export function createProjectsSessionDrag(options: {
       v.measuredIds = new Set(frames.map(f => f.id));
       v.own = frames.find(f => f.id === v.id);
       if (!v.own) return cancel();
+      v.viewport = viewport;
       if (pendingDrop) return drop(v);
-      v.viewport = viewport; project(v); tick = setTimeout(autoScroll, 16);
+      project(v); tick = setTimeout(autoScroll, 16);
     } catch { if (active === v) cancel(); }
   }
   return {
-    start(id: string, e: Touch, modeOverride?: 'hold' | 'distance') {
+    start(id: string, e: Touch) {
       cancel(false); suppressed = undefined; const ids = options.ids();
       if (disposed || !options.current() || ids.length < 2 || !ids.includes(id) || e.touches.length !== 1) return;
       if (e.pointerType === 'mouse' && e.modifiers?.control) return;
-      const mode: 'hold' | 'distance' =
-        modeOverride
-          ? modeOverride
-          : activationMode === 'distance'
-            ? 'distance'
-            : activationMode === 'auto'
-              ? e.pointerType === 'touch' ? 'hold' : 'distance'
-              : e.pointerType === 'mouse' ? 'distance' : 'hold';
-      const v: Active = active = { serial, generation: options.generation(), id, finger: e.identifier, x: e.pageX, y: e.pageY, latestY: e.pageY, ids, mode, claimed: false, measuredIds: new Set(), measuringMissing: false, originOffset: options.scroll.offset(), shifts: new Map(), forward: false, backward: false };
+      const mode = e.pointerType === 'mouse' || e.pointerType === 'pen' ? 'distance' : 'hold';
+      const v: Active = active = { serial, generation: options.generation(), id, finger: e.identifier, x: e.pageX, y: e.pageY, latestY: e.pageY, latestX: e.pageX, ids, mode, claimed: false, measuredIds: new Set(), measuringMissing: false, originOffset: options.scroll.offset(), forward: false, backward: false };
       if (mode === 'hold') hold = setTimeout(() => {
         if (!valid(v)) { if (active === v) cancel(); return; }
-        if (options.holdMovePx) armedY = v.latestY;
-        else void activate(v);
+        armedY = v.latestY;
       }, holdMs);
     },
     move(id: string, e: Touch) {
       const v = active; if (!v || id !== v.id || pendingDrop) return;
       if (!valid(v) || e.touches.length !== 1 || e.identifier !== v.finger) return cancel();
-      const prevY = v.latestY; v.latestY = e.pageY;
+      v.latestX = e.pageX; const prevY = v.latestY; v.latestY = e.pageY;
       if (!v.claimed) {
-        if (armedY !== undefined && options.holdMovePx) {
+        if (armedY !== undefined) {
           const dy = v.latestY - armedY;
-          if (Math.abs(dy) >= options.holdMovePx) {
+          if (Math.abs(dy) >= holdMovePx) {
             v.forward = dy > 0; v.backward = dy < 0;
             void activate(v);
           }
@@ -207,7 +196,7 @@ export function createProjectsSessionDrag(options: {
           return;
         }
         // Losing eligibility for sorting alone must not eat a native press.
-        if (dist > 6) cancel(!options.holdMovePx || dist > 10);
+        if (dist > 6) cancel(dist > 10);
         return;
       }
       v.forward ||= v.latestY > prevY; v.backward ||= v.latestY < prevY;
@@ -215,14 +204,17 @@ export function createProjectsSessionDrag(options: {
       project(v);
       if (!tick && v.frames) tick = setTimeout(autoScroll, 16);
     },
-    finish(id: string, e?: Pick<Touch, 'identifier' | 'touches'> & Partial<Pick<Touch, 'pageY'>>) {
+    finish(id: string, e?: Pick<Touch, 'identifier' | 'touches'> & Partial<Pick<Touch, 'pageY' | 'pageX'>>) {
       const v = active; if (!v || id !== v.id || pendingDrop) return;
       if (e && (e.identifier !== v.finger || e.touches.length > 0)) return cancel();
       if (!valid(v)) return cancel(v.claimed);
+      if (typeof e?.pageX === 'number') v.latestX = e.pageX;
       if (typeof e?.pageY === 'number' && Number.isFinite(e.pageY)) v.latestY = e.pageY;
       // A pointer can cross the threshold and release within one native layout turn.
-      if ((v.mode === 'distance' || options.holdMovePx) && v.claimed && !v.frames) {
+      if (v.claimed && !v.frames) {
         pendingDrop = true;
+        v.release?.();
+        v.release = undefined;
         return;
       }
       drop(v);

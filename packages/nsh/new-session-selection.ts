@@ -109,7 +109,7 @@ export function createNewSessionCatalog(directory: string, current: () => boolea
   const key = (domain: string) => catalogKey(scope, directory, domain);
   const seed = cache.peek<Providers>(key('providers')), saved = cache.peek<Row>(key('preferences'));
   const populated = (rows: Row[]) => rows.some(provider => Object.keys(record(provider.models)).length > 0);
-  const pickPreferences = (value: Row): Row => Object.fromEntries(['favoriteModels', 'recentModels', 'hiddenModels', 'providerOrder'].filter(k => value[k] !== undefined).map(k => [k, value[k]]));
+  const pickPreferences = (value: Row): Row => Object.fromEntries(['favoriteModels', 'recentModels', 'hiddenModels', 'providerOrder', 'hiddenProviders', 'providerModelOrder'].filter(k => value[k] !== undefined).map(k => [k, value[k]]));
   const [state, setState] = createStore({
     providers: (seed?.providers ?? []) as Row[], preferences: (saved ?? {}) as Row,
     providersReady: !!seed && (seed.complete || populated(seed.providers)), preferencesReady: !!saved,

@@ -1,12 +1,19 @@
-import { Clipboard, Picker, cleanup, effect, platform, Scroll, Text, untracked, View } from 'nsh';
+import { createProviderDiscovery } from './settings-provider-discovery';
+import { modelOrder, moveVisibleIDs, orderedByID, pickerSettings, providerPreferencesValid } from './provider-order';
+import { createProjectsSessionDrag, sessionDragHandlers, type ProjectsSessionDragProjection, type ProjectsSessionGeometry } from './projects-order-touch';
+import type { ScrollRef, ViewRef, JSX } from 'nsh';
+import { Clipboard, Picker, cleanup, effect, platform, Scroll, Text, untracked, View, windowSize } from 'nsh';
 import { colorScheme, token } from './appearance-colors';
-import { Button, Input } from 'nsh/base';
+import { AlertDialog, Button, Input, Popover } from 'nsh/base';
+import { NativeActionMenuButton } from './native-action-menu';
+import { NativeSwitch } from './native-switch';
+import { createProviderIconPicker } from './settings-provider-icons';
 import { Icon } from './Icon';
 import { nativeDensity } from './appearance';
 import { NativeModelLogo } from './chat-identity';
 import { saveProviderFile } from './settings-provider-file';
 import { editProviderConfig, exportProviderJSON, importProviderJSON, providerJSONLimit } from './settings-provider-config';
-import { NativeProviderLogo, providerLogoIDs } from './provider-logo';
+import { NativeProviderLogo } from './provider-logo';
 import { NativeSheet as Sheet } from './native-sheet';
 import { effectiveLocale, t } from './i18n';
 import { record, text, type Row } from './model';
@@ -80,8 +87,9 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
   const isListMode = () => !props.entity && !isCreating();
   const state = settingsPageLifetime();
   const [s, setS] = createStore({
-    originalURL: '', originalProtocol: '', modelRevision: '', modelConflict: false, configEditing: false, logo: '', revision: '', hasKey: false, clearKey: false, editReceipt: '',
+    originalURL: '', originalProtocol: '', modelRevision: '', modelConflict: false, configEditing: false, dirty: false, savingFields: false, logo: '', revision: '', hasKey: false, clearKey: false, editReceipt: '',
     compactForm: !isDesktop(), revealKey: false, showURL: false,
+    preferences: {} as Row, dragging: false, dragY: 0, drag: null as ProjectsSessionDragProjection | null,
     providers: [] as Row[], providerName: '', baseURL: '', apiKey: '', protocol: customProviderProtocols[0].package,
     models: [] as ModelDraft[], editing: false, edit: null as ModelDraft | null, editingID: null as string | null,
     savedProvider: '', modelSaved: false, hiddenModels: [] as Row[], filter: '', providerSearch: '', removedModel: '',
@@ -94,26 +102,109 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
   const keepKey = () => s.configEditing() && s.hasKey() && !s.clearKey() && !s.apiKey().trim();
   let originals = new Map<string, ModelDraft>();
   const logoID = (row: Row | undefined, id: string) => text(row?.logo) || (id?.startsWith('custom-') && text(row?.name)) || id;
-  const creationID = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const newProviderID = () => `custom-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const creationID = newProviderID();
+  const providerAction = (next: () => void) => props.onProviderAction ? props.onProviderAction(next) : next();
+  const openProvider = (route: SettingsRoute) => providerAction(() => props.onOpen(route));
+  const addEmptyProvider = () => providerAction(() => {
+    void run(async op => {
+      const names = new Set(s.providers().map(row => text(row.name)));
+      const base = t('settings.providers.custom.newProvider');
+      let name = base;
+      for (let n = 2; names.has(name); n++) name = base + ' ' + n;
+      const providerId = newProviderID();
+      const config = { name, package: customProviderProtocols[0].package, settings: { baseURL: '' }, models: {} };
+      const result = await op.transaction('/api/config/providers/custom', 'POST', { providerId, config });
+      if (!op.current()) return;
+      if (result.providerId !== providerId) throw new Error(t('settings.providers.custom.refreshFailed'));
+      setS('providerSearch', '');
+      props.onOpen({ page: 'providers', entity: providerId });
+      publishCatalog();
+    });
+  });
   let creationAttempted = false;
   const initOp = state.operation();
   const removal = createProviderRemoval(initOp?.request ?? (async () => { throw new Error('Runtime changed'); }), { providerID: isDetailMode() ? (props.entity || '') : '', current: initOp?.current ?? (() => false) });
-  state.observeOperation(op => { removal.replaceLane(op); if (op) void load(op); });
+  let afterSave: (() => void) | undefined;
+  state.observeOperation(op => {
+    discovery.close();
+    removal.replaceLane(op);
+    afterSave = undefined;
+    if (isDetailMode()) {
+      originals.clear();
+      setS({ configEditing: false, savingFields: false, dirty: false, apiKey: '', revealKey: false, editReceipt: '', revision: '', editing: false, edit: null, providers: [], models: [] });
+    }
+    if (op) void load(op);
+  });
   const publishCatalog = useSettingsInvalidation({ key: ['settings-providers', state.identityKey], enabled: () => isListMode(), active: () => props.active === true, refreshOnActivate: true, busy: state.busy, current: state.current, onRefresh: () => { void load(); } });
   const currentProvider = () => isDetailMode() ? s.providers().find(i => i.id === props.entity) : undefined;
-  const detailLocked = () => state.busy() || s.removalStarted(), creationLocked = () => !!s.editReceipt() || state.busy() || creationAttempted || !!s.savedProvider();
-  const createLocked = () => !!s.editReceipt() || state.busy() || creationAttempted, modelLocked = () => state.busy() || s.modelConflict() || !!s.pendingModel();
-  const changeCreation = (work: () => void) => { if (state.current() && !creationLocked()) work(); };
+  const detailLocked = () => state.busy() || s.dirty() || s.removalStarted();
+  const creationLocked = () => createLocked() || !!s.savedProvider();
+  const createLocked = () => !!s.editReceipt() || state.busy() || s.removalStarted() || creationAttempted, modelLocked = () => state.busy() || s.modelConflict() || !!s.pendingModel();
+  let editVersion = 0, submittedVersion = 0;
+  let saveRequested = false;
+  const textLocked = () => creationLocked() && !s.savingFields();
+  const changeField = (work: () => void, immediate = false) => {
+    if (!state.current() || (immediate ? creationLocked() : textLocked())) return;
+    work();
+    if (!s.configEditing()) return;
+    editVersion++;
+    setS('dirty', true);
+    if (immediate) autoSave();
+  };
+  function autoSave() {
+    if (!s.dirty() || needsKeyChoice()) return;
+    if (s.savingFields()) {
+      saveRequested = true;
+      return;
+    }
+    if (state.busy()) return;
+    void run(async op => {
+      setS('savingFields', true);
+      try {
+        do {
+          saveRequested = false;
+          await writeProvider(op);
+        } while (op.current() && s.dirty() && saveRequested && !needsKeyChoice());
+      } finally {
+        if (op.current()) setS('savingFields', false);
+      }
+    });
+  }
   const run = (work: (op: SettingsOperation) => Promise<void>, op: SettingsOperation | null = state.operation()) => op?.current() ? state.perform(work, op) : Promise.resolve();
   cleanup(() => setS('apiKey', ''));
   effect(() => {
     if (props.active === false) setS('revealKey', false);
   });
 
-  if (isDesktop() && props.onCollectionNavigation) {
+  function leaveProvider(next: () => void) {
+    if (!state.current() || s.editing() || s.removalStarted() || s.pendingModel() || s.pendingVisibility()) return;
+    if (!s.dirty() && !state.busy()) return next();
+    if (needsKeyChoice()) return;
+    afterSave = next;
+    autoSave();
+  }
+  if (isCreating() && props.onCollectionNavigation) {
     effect(() => {
-      const blocked = s.configEditing() || !!state.busy() || s.removalStarted() || !!s.pendingModel() || !!s.pendingVisibility() || creationAttempted && !s.savedProvider();
+      const blocked = s.editing() || state.busy() || creationAttempted && !s.savedProvider();
       untracked(() => props.onCollectionNavigation?.({ blocked, back: props.onBack }));
+    });
+  }
+  if (isDetailMode() && props.onCollectionNavigation) {
+    effect(() => {
+      const busy = state.busy();
+      const blocked = s.dirty() || s.editing() || busy || s.removalStarted() || !!s.pendingModel() || !!s.pendingVisibility();
+      untracked(() => {
+        props.onCollectionNavigation?.({
+          blocked, back: () => leaveProvider(props.onBack),
+          leaveProvider,
+        });
+        if (!busy && afterSave) {
+          const next = afterSave;
+          afterSave = undefined;
+          if (state.current() && !blocked && !state.error()) next();
+        }
+      });
     });
   }
 
@@ -147,19 +238,22 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
       if (op.current()) setS({ removalMetadataFailed: true, sourcesLoaded: true, sourcesFailed: true });
     }
   }
-  const load = (operation: SettingsOperation | null = state.operation()) => isDetailMode() && removal.started() ? run(loadRemoval, operation) : run(async op => {
+  const load = (operation: SettingsOperation | null = state.operation(), discard = false) => isDetailMode() && removal.started() ? run(loadRemoval, operation) : run(async op => {
     if (isCreating() && !creationAttempted) { state.ready.set(true); return; }
     const rows = await readSettingsCollection(op.request, 'providers');
-    const prefs = isDetailMode() ? settingsObject(await op.request('/api/config/settings')) : {};
+    const prefs = settingsObject(await op.request('/api/config/settings'));
+    if (!providerPreferencesValid(prefs)) throw new Error(t('settings.providers.custom.refreshFailed'));
     if (!op.current()) return;
+    setS('preferences', pickerSettings(prefs));
     adoptVisibility(prefs); setS('hiddenModels', prefs.hiddenModels === undefined ? [] : settingsRows(prefs.hiddenModels));
     adoptCreation(rows); adoptModel(rows); setS('providers', rows); state.ready.set(true);
     if (isDetailMode() && !rows.some(i => i.id === props.entity)) throw new Error(t('common.unavailable'));
+    if (isListMode()) void loadSourcesQuiet(op);
     if (isDetailMode() && isDesktop()) {
       await loadRemoval(op);
-    } else if (isListMode() && op.current()) {
-      void loadSourcesQuiet(op);
+      if (op.current() && (discard || !s.dirty())) await readConfig(op);
     }
+    if (discard && op.current()) publishCatalog();
   }, operation);
   void load();
 
@@ -190,19 +284,124 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
   }, operation);
 
   const isAdded = (id: string) => !s.hiddenModels().some(i => i.providerID === props.entity && i.modelID === id);
-  const providerModels = () => Object.entries(record(currentProvider()?.models));
+  const providerModels = (prefs = s.preferences()) => {
+    const models = Object.entries(record(currentProvider()?.models));
+    const order = modelOrder(prefs, props.entity!);
+    if (Array.isArray(order) && order.length) return orderedByID(models, order, pair => pair[0]);
+    const hidden = new Set(s.hiddenModels().filter(ref => ref.providerID === props.entity).map(ref => ref.modelID));
+    return models.sort(([a], [b]) => Number(hidden.has(a)) - Number(hidden.has(b)));
+  };
+  const orderedProviders = (prefs = s.preferences()) => orderedByID(s.providers(), prefs.providerOrder, row => text(row.id));
   const addedCount = () => providerModels().filter(([id]) => isAdded(id)).length;
   const visibleModels = () => {
     const q = s.filter().trim().toLocaleLowerCase();
-    const list = providerModels().filter(([id, v]) => !q || `${id} ${text(record(v).name)}`.toLocaleLowerCase().includes(q));
-    return list.sort((a, b) => Number(!isAdded(a[0])) - Number(!isAdded(b[0])));
+    return providerModels().filter(([id, v]) => !q || `${id} ${text(record(v).name)}`.toLocaleLowerCase().includes(q));
   };
   const visibleProviders = () => {
     const q = s.providerSearch().trim().toLowerCase();
-    return s.providers().filter(p => (!q || `${text(p.name)} ${text(p.id)}`.toLowerCase().includes(q)));
+    return orderedProviders().filter(p => (!q || `${text(p.name)} ${text(p.id)}`.toLowerCase().includes(q)));
   };
   const userProviders = () => visibleProviders().filter(p => !s.sources()[text(p.id)]?.project?.exists);
   const projectProviders = () => visibleProviders().filter(p => s.sources()[text(p.id)]?.project?.exists === true);
+  const pickerEnabled = (id = props.entity!) => !(s.preferences().hiddenProviders as string[] | undefined)?.includes(id);
+  function updatePicker(patch: (fresh: Row) => Row | undefined) {
+    if (detailLocked()) return;
+    void run(async op => {
+      const fresh = settingsObject(await op.request('/api/config/settings'));
+      if (!op.current()) return;
+      if (!providerPreferencesValid(fresh)) throw new Error(t('settings.providers.custom.refreshFailed'));
+      const changes = patch(fresh);
+      if (!changes) {
+        setS('preferences', pickerSettings(fresh));
+        return;
+      }
+      const saved = await op.transaction('/api/config/settings', 'PUT', changes);
+      if (!op.current()) return;
+      if (!providerPreferencesValid(saved) || Object.keys(changes).some(key => {
+        const value = (row: Row) => key === 'providerModelOrder' ? modelOrder(row, props.entity!) : row[key];
+        return JSON.stringify(value(saved)) !== JSON.stringify(value(changes));
+      })) {
+        throw new Error(t('settings.providers.custom.refreshFailed'));
+      }
+      setS('preferences', pickerSettings({ ...fresh, ...saved }));
+      if (isDetailMode()) publishCatalog();
+    });
+  }
+  function togglePicker(enabled: boolean) {
+    updatePicker(fresh => {
+      const ids = new Set((fresh.hiddenProviders ?? []) as string[]);
+      if (enabled) ids.delete(props.entity!);
+      else ids.add(props.entity!);
+      return { hiddenProviders: [...ids] };
+    });
+  }
+
+  let listView: ScrollRef | null = null, offset = 0, maxOffset = 0;
+  const geometry: ProjectsSessionGeometry = new Map();
+  const dragIDs = () => isListMode()
+    ? [...userProviders(), ...projectProviders()].map(row => text(row.id))
+    : visibleModels().slice(0, MAX_VISIBLE_MODELS).map(([id]) => id);
+  const drag = createProjectsSessionDrag({
+    ids: dragIDs, geometry,
+    insertBetween: (from, to) => !isListMode() || !!s.sources()[from]?.project?.exists === !!s.sources()[to]?.project?.exists,
+    current: () => state.current() && props.active !== false && !detailLocked() && !s.editing(),
+    generation: () => state.operation()?.generation ?? -1,
+    scroll: {
+      async viewport() {
+        const m = await listView?.measure();
+        return m ? { top: m.pagePosition.y, height: m.bounds.size.height } : null;
+      },
+      offset: () => offset, max: () => maxOffset,
+      scrollTo: y => listView?.scrollTo({ y, animated: false }),
+      claim() {
+        setS('dragging', true);
+        return () => setS('dragging', false);
+      },
+    },
+    changed(value) {
+      const previous = untracked(s.drag);
+      if (previous?.over !== value?.over || previous?.edge !== value?.edge) setS('drag', value);
+      setS('dragY', value?.translationY ?? 0);
+    },
+    commit(from, to, visible) {
+      updatePicker(fresh => {
+        if (isListMode()) {
+          const project = (id: string) => !!s.sources()[id]?.project?.exists;
+          if (project(from) !== project(to)) return;
+          const group = visible.filter(id => project(id) === project(from));
+          const order = moveVisibleIDs(orderedProviders(fresh).map(row => text(row.id)), group, from, to);
+          return order ? { providerOrder: order } : undefined;
+        }
+        const order = moveVisibleIDs(providerModels(fresh).map(([id]) => id), visible, from, to);
+        return order ? { providerModelOrder: { ...record(fresh.providerModelOrder), [props.entity!]: order } } : undefined;
+      });
+    },
+  });
+  cleanup(() => { drag.dispose(); geometry.clear(); });
+  const sortable = (id: string, label: () => string, row: JSX.Element) => {
+    let node: ViewRef | null = null;
+    const lifted = () => s.drag()?.id === id;
+    const edge = () => s.drag()?.over === id ? s.drag()?.edge : undefined;
+    return <View testID={`settings-provider-drag-${id}`} class="min-w-0"
+      {...sessionDragHandlers(drag, id)}
+      ref={v => {
+        if (v) { node = v; geometry.set(id, v); }
+        else if (node && geometry.get(id) === node) { geometry.delete(id); node = null; }
+      }}
+      style={{ zIndex: lifted() ? 2 : edge() ? 1 : 0, cursor: lifted() ? 'grabbing' : 'grab' }}>
+      <View style={{ opacity: lifted() ? 0.4 : 1 }}>{row}</View>
+      <If when={!!edge()}>
+        <View class="absolute left-0 right-0" style={{ pointerEvents: 'none', height: 2, backgroundColor: token('ring'),
+          ...(edge() === 'top' ? { top: 0 } : { bottom: 0 }) }} />
+      </If>
+      <If when={lifted()}>
+        <View class="absolute inset-0 justify-center items-start px-2" style={{ pointerEvents: 'none', transform: [{ translateY: s.dragY() }] }}>
+          <Text style={{ ...settingsType('label'), numberOfLines: 1, textOverflow: 'ellipsis', maxWidth: '100%',
+            backgroundColor: token('secondary'), color: mp().label, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 7 }}>{label()}</Text>
+        </View>
+      </If>
+    </View>;
+  };
   const modelLimitsText = (val: unknown, localized: boolean) => {
     const limit = record(record(val).limit);
     const ctx = formatTokens(limit.context, localized);
@@ -244,12 +443,10 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
   }, operation);
 
   const endpoint = () => resolveCustomProviderURL(s.baseURL(), s.protocol());
-  const needsKeyChoice = () => keepKey() && (s.originalURL() !== endpoint()?.baseURL || s.originalProtocol() !== s.protocol());
-  const requestURL = () => endpoint()?.requestURL.split('?')[0] ?? '';
-  const requestPath = () => requestURL().replace(/^https?:\/\/[^/]+/i, '') || '/';
+  const needsKeyChoice = () => !(isDesktop() && state.operation()?.scope?.hostID === 'local') && keepKey() && (s.originalURL() !== endpoint()?.baseURL || s.originalProtocol() !== s.protocol());
   const modelActions = () => <View class="flex-row flex-wrap items-center justify-end gap-2">
-    <SettingsActionButton compact primary icon="refresh" testID="settings-provider-sync" label={t('settings.providers.custom.fetchModels')} disabled={creationLocked() || needsKeyChoice() || !endpoint()?.modelsURL} onPress={() => { void fetchModels(); }} />
-    <SettingsActionButton compact icon="add" testID="settings-provider-add-model" label={t('gitView.pr.actions.add')} accessibilityLabel={t('settings.providers.custom.addModel')} disabled={createLocked()} onPress={() => { if (state.current() && !createLocked()) setS({ editingID: null, editing: true, edit: newModel(), revealKey: false }); }} />
+    <SettingsActionButton compact primary icon="refresh" testID="settings-provider-sync" label={t('settings.providers.custom.fetchModels')} disabled={creationLocked() || needsKeyChoice() || !endpoint()?.modelsURL || (s.dirty() && !!state.error())} onPress={() => { if (!creationLocked()) void discovery.open(); }} />
+    <SettingsActionButton compact icon="add" testID="settings-provider-add-model" label={t('settings.providers.custom.addModel')} accessibilityLabel={t('settings.providers.custom.addModel')} disabled={createLocked() || s.dirty()} onPress={() => { if (state.current() && !createLocked() && !s.dirty()) setS({ editingID: null, editing: true, edit: newModel(), revealKey: false }); }} />
   </View>;
   const lookupTimer = createTimeout();
   let lookupVersion = 0;
@@ -303,28 +500,31 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
       setS('modelSaved', true); state.notice.set(t('settings.agents.page.toast.savedNextRequest'));
       const refreshed = await readSettingsCollection(op.request, 'providers');
       if (op.current()) { adoptModel(refreshed); setS('providers', refreshed); }
-    } else setS({ models: s.editingID() ? s.models().map(i => i.id === s.editingID() ? model : i) : [...s.models(), model], editing: false, edit: null, editingID: null });
+    } else {
+      setS({ models: s.editingID() ? s.models().map(i => i.id === s.editingID() ? model : i) : [...s.models(), model], editing: false, edit: null, editingID: null });
+      if (s.configEditing()) {
+        setS('dirty', true);
+        await writeProvider(op);
+      }
+    }
   }, operation);
 
-  const beginEdit = () => run(async op => {
+  async function readConfig(op: SettingsOperation) {
     const id = props.entity!;
     const result = settingsObject(await op.request('/api/config/providers/custom/read', 'POST', { providerId: id }));
     if (!op.current()) return;
     const draft = editProviderConfig(result, id);
     originals = new Map(draft.models.map(model => [model.id, model]));
-    setS({ ...draft, originalURL: draft.baseURL, originalProtocol: draft.protocol, configEditing: true, revealKey: false, clearKey: false, showURL: false });
-  });
-  const closeEdit = () => {
-    originals.clear();
-    setS({ configEditing: false, editReceipt: '', apiKey: '', revealKey: false, models: [], revision: '', hasKey: false, clearKey: false });
-  };
+    setS({ ...draft, originalURL: resolveCustomProviderURL(draft.baseURL, draft.protocol)?.baseURL ?? draft.baseURL, originalProtocol: draft.protocol, configEditing: true, dirty: false, editReceipt: '', revealKey: false, clearKey: false, showURL: false });
+  }
   const verifyEdit = async (op: SettingsOperation) => {
     const rows = await readSettingsCollection(op.request, 'providers');
     if (!op.current()) return;
     const updated = rows.find(row => row.id === props.entity);
     if (!updated || updated.revision !== s.editReceipt()) throw new Error(t('settings.providers.custom.changed'));
     setS('providers', rows);
-    closeEdit();
+    originals = new Map(s.models().map(model => [model.id, model]));
+    setS({ revision: s.editReceipt(), editReceipt: '', dirty: editVersion !== submittedVersion });
     publishCatalog();
     state.notice.set(t('settings.agents.page.toast.savedNextRequest'));
     await loadRemoval(op);
@@ -345,10 +545,19 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
       if (op.current()) setS({ ...draft, revealKey: false, showURL: false });
     } catch { throw new Error(t('settings.providers.custom.importFailed')); }
   });
-  const exportConfig = (file: boolean) => run(async op => {
+  const exportConfig = () => run(async op => {
     const id = props.entity!, revision = currentProvider()?.revision;
-    const label = t(file ? 'settings.providers.custom.exportFile' : 'settings.providers.custom.copyJSON');
-    if (!await confirmSettingsAction({ title: label, description: t('settings.providers.custom.keyWarning'), confirmLabel: label, current: op.current }) || !op.current()) return;
+    const { action } = await AlertDialog.show({
+      title: t('settings.providers.custom.exportProvider'),
+      description: t('settings.providers.custom.keyWarning'),
+      actions: [
+        { id: 'file', label: t('settings.providers.custom.exportFile') },
+        { id: 'copy', label: t('settings.providers.custom.copyJSON') },
+        { id: 'cancel', label: t('settings.common.actions.cancel'), role: 'cancel' },
+      ],
+    });
+    if (!op.current() || (action !== 'file' && action !== 'copy')) return;
+    const file = action === 'file';
     try {
       const result = settingsObject(await op.request('/api/config/providers/custom/export', 'POST', { providerId: id, revision, includeKey: true }));
       if (!op.current()) return;
@@ -359,23 +568,54 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
       if (op.current()) state.notice.set(t(file ? 'filesView.editor.saved' : 'settings.remoteInstances.clientAuth.actions.copied'));
     } catch { throw new Error(t('settings.providers.custom.exportFailed')); }
   });
-  const configActions = () => <View class="flex-row items-center flex-wrap gap-2">
-    <SettingsActionButton compact primary testID="settings-provider-config-edit" label={t('settings.providers.custom.editConfig')} disabled={detailLocked() || !!s.pendingModel() || !!s.pendingVisibility()} onPress={() => { void beginEdit(); }} />
-    <If when={isDesktop()}><SettingsActionButton compact testID="settings-provider-export" label={t('settings.providers.custom.exportFile')} disabled={detailLocked()} onPress={() => { void exportConfig(true); }} /></If>
-    <SettingsActionButton compact testID="settings-provider-copy" label={t('settings.providers.custom.copyJSON')} disabled={detailLocked()} onPress={() => { void exportConfig(false); }} />
+  const nameInput = () => <SettingsTextInput form testID="settings-provider-name" placeholder={t('settings.providers.custom.nameHint')} accessibilityLabel={t('settings.providers.custom.name')} value={s.providerName()} autoCapitalize="none" autoCorrect={false} disabled={textLocked()} onBlur={autoSave} onChange={next => changeField(() => setS('providerName', next))} />;
+  const icons = createProviderIconPicker({
+    value: s.logo, name: s.providerName, disabled: creationLocked,
+    select: id => changeField(() => setS('logo', id), true),
+  });
+  const providerHeader = () => <View class="flex-row items-center min-w-0" style={{ gap: s.compactForm() ? 5 : 10 }}>
+    <If when={s.configEditing()} else={<NativeProviderLogo providerID={logoID(currentProvider(), props.entity!)} size={22} />}>
+      {icons.trigger()}
+    </If>
+    <View class="flex-1 min-w-0">
+      <If when={s.configEditing()} else={<Text style={{ ...settingsType('label'), color: p().foreground }}>{text(currentProvider()?.name) || props.entity}</Text>}>
+        {nameInput()}
+      </If>
+    </View>
+    <If when={s.configEditing()}>
+      <NativeSwitch testID="settings-provider-enabled" accessibilityLabel={t('settings.providers.custom.showInPicker')} tooltip={t('settings.providers.custom.showInPicker')}
+        checked={pickerEnabled()} disabled={detailLocked()} onChange={e => togglePicker(e.checked)}
+        trackClass="w-11 rounded-full p-0.5 disabled:opacity-40" trackStyle={{ backgroundColor: pickerEnabled() ? token('ring') : token('secondary') }}
+        thumbClass="size-5 rounded-full bg-background checked:translate-x-5" />
+    </If>
+    <NativeActionMenuButton testID="settings-provider-more" title={text(currentProvider()?.name) || props.entity!}
+      accessibilityLabel={t('mobile.projects.menu.label')} style={desktopIconButtonStyle('ghost', 'md')}
+      hoverStyle={desktopIconButtonHoverStyle('ghost')} disabled={state.busy() || s.dirty()}
+      items={[
+        { id: 'delete', label: t(s.removalStarted() ? 'settings.voice.volcengine.retry' : 'settings.providers.custom.deleteProvider'), role: 'destructive', disabled: !s.removalSnapshot() || !!removalHint() },
+        { id: 'export', label: t('settings.providers.custom.exportProvider'), disabled: detailLocked() },
+      ]}
+      onSelect={id => {
+        if (id === 'delete') void deleteProvider();
+        if (id === 'export') void exportConfig();
+      }}>
+      <Icon name="more" size={16} color={p().foreground} />
+    </NativeActionMenuButton>
   </View>;
 
-  const saveProvider = (operation: SettingsOperation | null = state.operation()) => run(async op => {
+  async function writeProvider(op: SettingsOperation) {
     if (s.editReceipt()) return verifyEdit(op);
     if (s.savedProvider()) { props.onBack(); return; }
     if (creationAttempted) { const refreshed = await readSettingsCollection(op.request, 'providers'); if (op.current()) { adoptCreation(refreshed); setS('providers', refreshed); } return; }
     if (needsKeyChoice()) throw new Error(t('settings.providers.custom.keyChanged'));
     const resolved = endpoint(), list = s.models();
-    if (!resolved || !s.providerName().trim()) throw new Error(t('settings.providers.custom.saveFailed'));
-    if (!list.length) throw new Error(t('settings.providers.custom.modelsEmpty'));
+    if ((!resolved && (s.baseURL().trim() || props.onSetupConnected)) || !s.providerName().trim()) throw new Error(t('settings.providers.custom.saveFailed'));
+    if (props.onSetupConnected && !list.length) throw new Error(t('settings.providers.custom.modelsEmpty'));
     if (new Set(list.map(m => m.id.trim())).size !== list.length) throw new Error(t('settings.providers.custom.invalidModels'));
-    const config = { logo: s.logo(), name: s.providerName().trim(), package: s.protocol(), settings: { baseURL: resolved.baseURL }, models: Object.fromEntries(list.map(m => [m.id.trim(), originals.get(m.id) === m ? { preserve: true } : modelConfig(m, originals.has(m.id))])) };
+    const config = { logo: s.logo(), name: s.providerName().trim(), package: s.protocol(), settings: { baseURL: resolved?.baseURL ?? '' }, models: Object.fromEntries(list.map(m => [m.id.trim(), originals.get(m.id) === m ? { preserve: true } : modelConfig(m, originals.has(m.id))])) };
     if (s.configEditing()) {
+      submittedVersion = editVersion;
+      const key = s.apiKey(), hasKey = keepKey() || !!key.trim();
       let receipt: Row;
       try {
         receipt = await op.transaction('/api/config/providers/custom', 'PUT', {
@@ -387,7 +627,8 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
       }
       if (!op.current()) return;
       if (receipt.providerId !== props.entity || !text(receipt.revision)) throw new Error(t('settings.providers.custom.refreshFailed'));
-      setS({ editReceipt: text(receipt.revision), apiKey: '', revealKey: false });
+      setS({ editReceipt: text(receipt.revision), hasKey, originalURL: config.settings.baseURL, originalProtocol: config.package, clearKey: false, revealKey: false });
+      if (s.apiKey() === key) setS('apiKey', '');
       return verifyEdit(op);
     }
     creationAttempted = true;
@@ -400,21 +641,32 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     if (props.onSetupConnected) { props.onSetupConnected(); return; }
     if (!s.savedProvider()) throw new Error(t('settings.providers.custom.refreshFailed'));
     state.notice.set(t('settings.agents.page.toast.savedNextRequest'));
-  }, operation);
+  }
 
-  const fetchModels = () => creationAttempted || s.savedProvider() ? Promise.resolve() : state.perform(async op => {
-    if (needsKeyChoice()) throw new Error(t('settings.providers.custom.keyChanged'));
-    const resolved = endpoint(); if (!resolved?.modelsURL) throw new Error(t('settings.providers.custom.discoveryFailed'));
-    const response = settingsObject(await op.request('/api/config/providers/custom/models', 'POST', { package: s.protocol(), baseURL: resolved.baseURL, ...(keepKey() ? { providerId: props.entity, revision: s.revision() } : { apiKey: s.apiKey() }) }));
-    if (!op.current()) return;
-    const existing = new Set(s.models().map(m => m.id));
-    const models = settingsRows(response.models).flatMap(i => {
-      const id = text(i.id).trim();
-      if (!id || existing.has(id)) return [];
-      existing.add(id);
-      return [{ id, name: text(i.name) || id, tools: i.tools !== false, vision: i.vision === true, context: i.context ? String(i.context) : '', output: i.output ? String(i.output) : '' }];
-    });
-    setS('models', [...s.models(), ...models]);
+  const discovery = createProviderDiscovery({
+    models: s.models,
+    async request() {
+      const op = state.operation(), resolved = endpoint();
+      if (!op?.current() || !resolved?.modelsURL || needsKeyChoice()) throw new Error(t('settings.providers.custom.discoveryFailed'));
+      const response = settingsObject(await op.request('/api/config/providers/custom/models', 'POST', {
+        package: s.protocol(), baseURL: resolved.baseURL,
+        ...(keepKey() ? { providerId: props.entity, revision: s.revision() } : { apiKey: s.apiKey() }),
+      }));
+      if (!op.current() || response.failed === true || response.partial === true || response.complete === false) throw new Error(t('settings.providers.custom.discoveryFailed'));
+      return settingsRows(response.models);
+    },
+    apply(models) {
+      if (!state.current() || creationLocked()) return;
+      setS('models', models);
+      if (s.configEditing()) {
+        setS('dirty', true);
+        autoSave();
+      }
+    },
+  });
+
+  effect(() => {
+    if (props.active === false && discovery.visible()) discovery.close();
   });
 
   const closeModel = () => {
@@ -424,7 +676,12 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     if (refresh) void load();
   };
   const openModel = ([id, item]: [string, unknown]) => {
-    if (!state.current() || state.busy() || removal.started() || s.pendingModel()) return;
+    if (!state.current() || detailLocked() || s.pendingModel()) return;
+    const draft = s.models().find(model => model.id === id);
+    if (s.configEditing() && draft) {
+      setS({ editingID: id, editing: true, edit: { ...draft }, revealKey: false });
+      return;
+    }
     const row = record(item), limit = record(row.limit);
     setS({ modelRevision: text(currentProvider()?.revision), editingID: id, editing: true, edit: { id, name: text(row.name), context: limit.context ? String(limit.context) : '', output: limit.output ? String(limit.output) : '', tools: modelTools(row), vision: modelInput(row).includes('image') } });
   };
@@ -443,8 +700,9 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
         <Button
           testID={`settings-provider-item-${id()}`}
           class="w-full active:bg-accent"
+          style={{ opacity: pickerEnabled(id()) ? 1 : 0.55 }}
           accessibilityLabel={name()}
-          onPress={() => props.onOpen({ page: 'providers', entity: id() })}
+          onPress={() => { if (!drag.consumeClick(id())) openProvider({ page: 'providers', entity: id() }); }}
         >
           <View class="flex-row items-center min-w-0" style={{ ...nativeDensity().settings.row, ...nativeDensity().settings.rowColumns }}>
             <NativeProviderLogo providerID={logoID(prov(), id())} size={28} />
@@ -545,7 +803,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     return (
       <Button
         testID={`settings-provider-item-${id()}`}
-        onPress={() => props.onOpen({ page: 'providers', entity: id() })}
+        onPress={() => { if (!drag.consumeClick(id())) openProvider({ page: 'providers', entity: id() }); }}
         style={{
           flexDirection: 'row',
           alignItems: 'center',
@@ -554,6 +812,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
           paddingVertical: 7,
           minHeight: 42,
           borderRadius: 10,
+          opacity: pickerEnabled(id()) ? 1 : 0.55,
           backgroundColor: selected() ? desktopGlassActiveFill() : 'transparent',
         }}
         hoverStyle={{ backgroundColor: selected() ? desktopGlassActiveFill() : desktopGlassHoverFill() }}
@@ -597,8 +856,8 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
             testID={`settings-provider-edit-${id()}`}
             class="flex-1 min-w-0 flex-row items-baseline"
             style={{ gap: 8, justifyContent: 'flex-start', opacity: added() ? 1 : 0.65 }}
-            disabled={modelLocked() || s.removalStarted()}
-            onPress={() => openModel(pair())}
+            disabled={modelLocked() || s.dirty() || s.removalStarted()}
+            onPress={() => { if (!drag.consumeClick(id())) openModel(pair()); }}
           >
             <Text style={{ fontSize: 13.5, fontWeight: '500', lineHeight: 19, color: p().foreground, numberOfLines: 1, textOverflow: 'ellipsis', flexShrink: 1 }}>
               {text(record(value()).name) || id()}
@@ -640,9 +899,9 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
           </View>
           <Button
             accessibilityLabel={t('settings.providers.custom.editModel')}
-            disabled={modelLocked() || s.removalStarted()}
-            onPress={() => openModel(pair())}
-            style={{ ...desktopIconButtonStyle('ghost', 'sm'), opacity: modelLocked() || s.removalStarted() ? 0.35 : 1 }}
+            disabled={modelLocked() || s.dirty() || s.removalStarted()}
+            onPress={() => { if (!drag.consumeClick(id())) openModel(pair()); }}
+            style={{ ...desktopIconButtonStyle('ghost', 'sm'), opacity: modelLocked() || s.dirty() || s.removalStarted() ? 0.35 : 1 }}
             hoverStyle={desktopIconButtonHoverStyle('ghost')}
             activeStyle={DESKTOP_BUTTON_ACTIVE_STYLE}
           >
@@ -652,7 +911,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
             testID={`settings-provider-toggle-${id()}`}
             accessibilityLabel={t(added() ? 'settings.providers.custom.removeModel' : 'settings.providers.custom.addModel')}
             disabled={detailLocked()}
-            onPress={() => { void setAdded([id()], !added()); }}
+            onPress={() => { if (!drag.consumeClick(id())) void setAdded([id()], !added()); }}
             style={{ ...desktopIconButtonStyle('ghost', 'sm'), opacity: detailLocked() ? 0.35 : 1 }}
             hoverStyle={desktopIconButtonHoverStyle('ghost')}
             activeStyle={DESKTOP_BUTTON_ACTIVE_STYLE}
@@ -664,21 +923,34 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     );
   };
 
-  return <Scroll class="flex-1" contentStyle={settingsPageContent()} keyboardShouldPersistTaps="always">
+  return <Scroll class="flex-1" contentStyle={settingsPageContent()} keyboardShouldPersistTaps="always"
+    ref={v => { listView = v; }} scrollable={!s.dragging()}
+    onScrollDragStart={() => { if (!untracked(s.dragging)) drag.cancel(); }}
+    onScroll={e => { offset = Math.max(0, e.offset.y); maxOffset = Math.max(0, e.contentSize.height - e.size.height); }}>
     <If when={isListMode() && isDesktop()}>
       <SettingsPageActions register={props.registerHeader}>
-        <SettingsHeaderIconButton
-          testID="settings-provider-add"
-          placement={props.registerHeader ? 'navigation' : 'sheet'}
-          accessibilityLabel={t('settings.providers.sidebar.actions.connectProviderAria')}
-          onPress={() => props.onOpen({ page: 'providers', create: true })}
-        >
-          <Icon name="add" size={isDesktop() ? 15 : 20} color={isDesktop() ? p().foreground : undefined} />
-        </SettingsHeaderIconButton>
+        <View class="flex-row items-center gap-2">
+          <SettingsHeaderIconButton
+            testID="settings-provider-import-entry"
+            placement={props.registerHeader ? 'navigation' : 'sheet'}
+            accessibilityLabel={t('settings.providers.custom.importFile')}
+            onPress={() => openProvider({ page: 'providers', create: true })}
+          >
+            <Icon name="upload" size={15} color={p().foreground} />
+          </SettingsHeaderIconButton>
+          <SettingsHeaderIconButton
+            testID="settings-provider-add"
+            placement={props.registerHeader ? 'navigation' : 'sheet'}
+            accessibilityLabel={t('settings.providers.sidebar.actions.connectProviderAria')}
+            disabled={state.busy() || !state.ready()} onPress={addEmptyProvider}
+          >
+            <Icon name="add" size={15} color={p().foreground} />
+          </SettingsHeaderIconButton>
+        </View>
       </SettingsPageActions>
     </If>
-    <If when={inForm() && !s.editing()}>
-      <SettingsPageActions register={props.registerHeader}><SettingsConfirmButton inNavigationBar={!!props.registerHeader} testID="settings-provider-save" label={t(s.editReceipt() ? 'common.actionRetry' : s.savedProvider() ? 'gitView.common.done' : 'sidebarFilesTree.menu.save')} disabled={state.busy() || needsKeyChoice()} onPress={() => { void saveProvider(); }} /></SettingsPageActions>
+    <If when={isCreating() && !s.editing()}>
+      <SettingsPageActions register={props.registerHeader}><SettingsConfirmButton inNavigationBar={!!props.registerHeader} testID="settings-provider-save" label={t(s.savedProvider() ? 'gitView.common.done' : 'sidebarFilesTree.menu.save')} disabled={state.busy() || needsKeyChoice()} onPress={() => { void run(writeProvider); }} /></SettingsPageActions>
     </If>
       <If when={isDesktop() && !!state.error() && (!state.ready() || !!props.onSetupConnected)} else={<SettingsFeedback state={state} />}>
         <View role="alert" style={{ gap: 6, alignItems: 'flex-start' }}>
@@ -722,13 +994,13 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
       </If>
       <If when={state.ready()}>
         <If when={userProviders().length > 0}>
-          <SettingsGroup label={t(projectProviders().length > 0 ? 'settings.providers.sidebar.section.userProviders' : 'settings.page.providers.title')}>
-            <Each of={userProviders()} key={item => text(item.id)}>{(item, i) => renderMobileProviderRow(item, i)}</Each>
+          <SettingsGroup>
+            <Each of={userProviders()} key={item => text(item.id)}>{(item, i) => sortable(text(item().id), () => text(item().name) || text(item().id), renderMobileProviderRow(item, i))}</Each>
           </SettingsGroup>
         </If>
         <If when={projectProviders().length > 0}>
           <SettingsGroup label={t('settings.providers.sidebar.section.projectProviders')}>
-            <Each of={projectProviders()} key={item => text(item.id)}>{(item, i) => renderMobileProviderRow(item, i)}</Each>
+            <Each of={projectProviders()} key={item => text(item.id)}>{(item, i) => sortable(text(item().id), () => text(item().name) || text(item().id), renderMobileProviderRow(item, i))}</Each>
           </SettingsGroup>
         </If>
         <If when={!visibleProviders().length}>
@@ -773,10 +1045,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
             </If>
             <If when={userProviders().length > 0}>
               <View style={{ gap: 3 }}>
-                <Text style={{ fontSize: 11.5, fontWeight: '500', color: p().mutedForeground, paddingHorizontal: 8, paddingTop: 4, paddingBottom: 2 }}>
-                  {t('settings.providers.sidebar.section.userProviders')}
-                </Text>
-                <Each of={userProviders()} key={item => text(item.id)}>{item => renderDesktopSidebarRow(item)}</Each>
+                <Each of={userProviders()} key={item => text(item.id)}>{item => sortable(text(item().id), () => text(item().name) || text(item().id), renderDesktopSidebarRow(item))}</Each>
               </View>
             </If>
             <If when={projectProviders().length > 0}>
@@ -784,7 +1053,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
                 <Text style={{ fontSize: 11.5, fontWeight: '500', color: p().mutedForeground, paddingHorizontal: 8, paddingTop: 6, paddingBottom: 2 }}>
                   {t('settings.providers.sidebar.section.projectProviders')}
                 </Text>
-                <Each of={projectProviders()} key={item => text(item.id)}>{item => renderDesktopSidebarRow(item)}</Each>
+                <Each of={projectProviders()} key={item => text(item.id)}>{item => sortable(text(item().id), () => text(item().name) || text(item().id), renderDesktopSidebarRow(item))}</Each>
               </View>
             </If>
             <If when={s.providers().length > 0 && s.providerSearch().trim().length > 0 && !visibleProviders().length}>
@@ -796,56 +1065,74 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
       </View>
     </If>
 
-    {/* Custom provider creation */}
+    <If when={isDesktop() && isDetailMode() && !!currentProvider() && !s.configEditing() && !s.editing()}>
+      {providerHeader()}
+    </If>
+
+    {/* Shared connection form */}
     <If when={inForm() && !s.editing()}>
-      <View class="flex-row flex-wrap items-center justify-end gap-2">
-        <If when={s.configEditing()}>
-          <SettingsActionButton compact testID="settings-provider-cancel-edit" disabled={state.busy()} label={t('settings.common.actions.cancel')} onPress={() => { const reload = !!s.editReceipt(); closeEdit(); if (reload) void load(); }} />
-        </If>
-        <If when={!s.configEditing() && !s.savedProvider()}>
+      <If when={s.configEditing() && s.dirty() && !state.busy() && (!!state.error() || needsKeyChoice() || !!s.editReceipt())}>
+        <View class="flex-row flex-wrap items-center justify-end gap-2">
+          <If when={!needsKeyChoice() && (!!state.error() || !!s.editReceipt())}>
+            <SettingsActionButton compact testID="settings-provider-retry" label={t('common.actionRetry')} onPress={autoSave} />
+          </If>
+          <SettingsActionButton compact testID="settings-provider-cancel-edit" label={t('settings.common.actions.cancel')} onPress={() => { void load(state.operation(), true); }} />
+        </View>
+      </If>
+      <If when={!s.configEditing() && !s.savedProvider()}>
+        <View class="flex-row flex-wrap items-center justify-end gap-2">
           <If when={platform.os !== 'android'}><SettingsActionButton compact testID="settings-provider-import" disabled={creationLocked()} label={t('settings.providers.custom.importFile')} onPress={() => { void importConfig(true); }} /></If>
           <SettingsActionButton compact testID="settings-provider-paste" disabled={creationLocked()} label={t('settings.providers.custom.pasteJSON')} onPress={() => { void importConfig(false); }} />
-        </If>
-      </View>
-      <SettingsGroup label={t('settings.providers.custom.connection')}>
-        <View testID="settings-provider-form" class="w-full min-w-0" style={{ padding: s.compactForm() ? 14 : 20, gap: 16 }}
+        </View>
+      </If>
+      <SettingsGroup>
+        <View testID="settings-provider-form" class="w-full min-w-0" style={{ padding: s.compactForm() ? 12 : 16, gap: 12 }}
           onLayout={event => {
             const width = event.bounds.size.width;
             const compact = !isDesktop() || width < 480;
             if (width > 0 && compact !== s.compactForm()) setS('compactForm', compact);
           }}>
-          <SettingsFormField stacked={s.compactForm()} label={t('settings.providers.custom.name')}>
-            <SettingsTextInput form testID="settings-provider-name" placeholder={t('settings.providers.custom.nameHint')} accessibilityLabel={t('settings.providers.custom.name')} value={s.providerName()} autoCapitalize="none" autoCorrect={false} disabled={creationLocked()} onChange={next => changeCreation(() => setS('providerName', next))} />
-          </SettingsFormField>
-          <SettingsFormField stacked={s.compactForm()} label={t('settings.providers.custom.icon')}>
-            <View class="flex-row items-center gap-2">
-              <NativeProviderLogo providerID={s.logo() || s.providerName() || 'custom'} size={24} />
-              <View class="flex-1 min-w-0">
-                <SettingsSelect form testID="settings-provider-icon" label={t('settings.providers.custom.icon')} value={s.logo() || 'auto'}
-                  items={[{ title: t('settings.remoteInstances.page.field.auto'), value: 'auto' }, ...providerLogoIDs.map(value => ({ title: value, value }))]}
-                  disabled={creationLocked()} onChange={next => changeCreation(() => setS('logo', next === 'auto' ? '' : next))} />
-              </View>
+          <If when={s.configEditing()}>{providerHeader()}</If>
+          <If when={isCreating()}>
+            <SettingsFormField stacked label={t('settings.providers.custom.name')}>
+              {nameInput()}
+            </SettingsFormField>
+          </If>
+          <If when={isCreating()}>
+            <SettingsFormField stacked label={t('settings.providers.custom.icon')}>
+              {icons.trigger(true)}
+            </SettingsFormField>
+          </If>
+          <View class="min-w-0" style={{ gap: 6 }}>
+            <View class="flex-row items-center gap-1">
+              <Text style={{ ...settingsType('label'), color: mp().label }}>{t('settings.providers.custom.baseURL')}</Text>
+              <Popover placement="top" align="start" margin={12} offset={6}
+                open={s.showURL()} onOpenChange={e => setS('showURL', e.open)}
+                popupClass="rounded-xl border border-border bg-card shadow-md p-3"
+                popupStyle={{ width: Math.min(320, Math.max(1, windowSize().width - 24)) }}
+                trigger={<View testID="settings-provider-url-info" role="button" focusable
+                  class="size-6 items-center justify-center rounded-full hover:bg-accent active:opacity-70"
+                  accessibilityLabel={t('settings.providers.custom.urlRules')} accessibilityDescription={t('settings.providers.custom.urlHelp')}
+                  accessibilityState={{ expanded: s.showURL() }} tooltip={s.showURL() ? undefined : t('settings.providers.custom.urlHelp')}>
+                  <Icon name="question" size={15} color={mp().secondaryLabel} />
+                </View>}>
+                <Text testID="settings-provider-url-details" style={{ ...settingsType('helper'), color: mp().label }}>{t('settings.providers.custom.urlHelp')}</Text>
+              </Popover>
             </View>
+            <SettingsTextInput form testID="settings-provider-url" placeholder="https://example.com" accessibilityLabel={t('settings.providers.custom.baseURL')} value={s.baseURL()} autoCapitalize="none" autoCorrect={false} disabled={textLocked()} onBlur={autoSave} onChange={next => changeField(() => setS('baseURL', next))} />
+          </View>
+          <SettingsFormField stacked label={t('settings.providers.custom.protocol')}>
+            <SettingsSelect form align="start" popupStyle={{ width: 400, maxWidth: Math.max(1, windowSize().width - 16) }} testID="settings-provider-protocol" label={t('settings.providers.custom.protocol')} value={s.protocol()}
+              items={customProviderProtocols.map(i => ({ value: i.package, title: `${i.label} (/${i.version}${i.path})` }))}
+              renderItem={entry => <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                <View class="opacity-0 group-selected:opacity-100 shrink-0"><Icon name="check" size={14} color={mp().label} /></View>
+                <Text class="flex-1 min-w-0" style={{ ...settingsType('label'), color: mp().label }}>{entry.title}</Text>
+              </View>}
+              disabled={creationLocked()} onChange={next => changeField(() => setS('protocol', next), true)} />
           </SettingsFormField>
-          <SettingsFormField stacked={s.compactForm()} label={t('settings.providers.custom.protocol')}>
-            <SettingsSelect form testID="settings-provider-protocol" label={t('settings.providers.custom.protocol')} value={s.protocol()} items={customProviderProtocols.map(i => ({ value: i.package, title: i.label }))} disabled={creationLocked()} onChange={next => changeCreation(() => setS('protocol', next))} />
-          </SettingsFormField>
-          <SettingsFormField stacked={s.compactForm()} label={t('settings.providers.custom.baseURL')}>
-            <SettingsTextInput form testID="settings-provider-url" placeholder="https://example.com" accessibilityLabel={t('settings.providers.custom.baseURL')} value={s.baseURL()} autoCapitalize="none" autoCorrect={false} disabled={creationLocked()} onChange={next => changeCreation(() => setS('baseURL', next))} />
-            <If when={!!endpoint()}>
-              <Button testID="settings-provider-url-info" class="flex-row items-center min-w-0 active:opacity-70" style={{ gap: 6, minHeight: 32 }}
-                accessibilityLabel={t('settings.providers.custom.urlRules')} accessibilityDescription={t('settings.providers.custom.urlExact', { url: requestPath() })} onPress={() => setS('showURL', !s.showURL())}>
-                <Text class="shrink min-w-0" style={{ ...settingsType('helper'), color: mp().secondaryLabel, numberOfLines: 1, textOverflow: 'ellipsis' }}>{t('settings.providers.custom.urlExact', { url: requestPath() })}</Text>
-                <Icon name="information" size={15} color={mp().secondaryLabel} />
-              </Button>
-              <If when={s.showURL()}>
-                <Text testID="settings-provider-url-details" style={{ ...settingsType('helper'), color: mp().secondaryLabel }}>{t('settings.providers.custom.urlAuto', { url: requestURL() })}</Text>
-              </If>
-            </If>
-          </SettingsFormField>
-          <SettingsFormField stacked={s.compactForm()} label={t('settings.voice.page.field.apiKey')}>
+          <SettingsFormField stacked label={t('settings.voice.page.field.apiKey')}>
             <View class="w-full justify-center">
-              <SettingsTextInput form testID="settings-provider-key" placeholder={t(keepKey() && !needsKeyChoice() ? 'settings.providers.custom.keepKey' : 'settings.providers.custom.keyHint')} accessibilityLabel={t('settings.voice.page.field.apiKey')} value={s.apiKey()} masked={!s.revealKey()} inputStyle={{ paddingRight: 42 }} autoCapitalize="none" autoCorrect={false} disabled={creationLocked()} onChange={next => changeCreation(() => setS({ apiKey: next, clearKey: false, revealKey: !!next && s.revealKey() }))} />
+              <SettingsTextInput form testID="settings-provider-key" placeholder={t(keepKey() && !needsKeyChoice() ? 'settings.providers.custom.keepKey' : 'settings.providers.custom.keyHint')} accessibilityLabel={t('settings.voice.page.field.apiKey')} value={s.apiKey()} masked={!s.revealKey()} inputStyle={{ paddingRight: 42 }} autoCapitalize="none" autoCorrect={false} disabled={textLocked()} onBlur={autoSave} onChange={next => changeField(() => setS({ apiKey: next, clearKey: false, revealKey: !!next && s.revealKey() }))} />
               <Button testID="settings-provider-toggle-key" accessibilityLabel={t('settings.providers.custom.toggleKey')} class="absolute right-0 items-center justify-center active:opacity-70 disabled:opacity-40" style={{ width: 38, height: 36 }}
                 disabled={!s.apiKey()} onPress={() => setS('revealKey', !s.revealKey())}>
                 <Icon name={s.revealKey() ? 'eye-off' : 'eye'} size={17} color={mp().secondaryLabel} />
@@ -853,41 +1140,45 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
             </View>
             <If when={needsKeyChoice()}><Text style={{ ...settingsType('helper'), color: mp().secondaryLabel }}>{t('settings.providers.custom.keyChanged')}</Text></If>
             <If when={s.hasKey() && !s.apiKey().trim()}>
-              <SettingsToggleRow testID="settings-provider-clear-key" label={t('settings.providers.custom.clearKey')} checked={s.clearKey()} disabled={creationLocked()} onChange={next => changeCreation(() => setS('clearKey', next))} />
+              <SettingsToggleRow testID="settings-provider-clear-key" label={t('settings.providers.custom.clearKey')} checked={s.clearKey()} disabled={creationLocked()} onChange={next => changeField(() => setS('clearKey', next), true)} />
             </If>
           </SettingsFormField>
         </View>
       </SettingsGroup>
-      <SettingsGroup label={t('chat.unifiedControls.model.title')} count={s.models().length} actions={s.compactForm() ? undefined : modelActions()}>
-        <If when={s.compactForm()}>
-          <SettingsRow layout="stacked">{modelActions()}</SettingsRow>
-        </If>
-        <Each of={s.models()} key={m => m.id}>{(m, i) => <SettingsRow separated={s.compactForm() || i() > 0} layout="flush" dividerInset={isDesktop() ? 0 : nativeDensity().settings.navigationDividerInset}>
-          <View class="flex-row items-center min-w-0" style={{ ...nativeDensity().settings.row, ...nativeDensity().settings.rowColumns }}>
-            <NativeModelLogo modelID={m().id} size={22} />
-            <Button testID={`settings-provider-draft-${m().id}`} class="flex-1 min-w-0 items-start" style={{ gap: nativeDensity().settings.rowCopy.gap }} disabled={createLocked()} onPress={() => { if (state.current() && !createLocked()) setS({ editingID: m().id, editing: true, edit: { ...m() } }); }}>
-              <Text style={{ ...settingsType('label'), color: mp().label, numberOfLines: 1, textOverflow: 'ellipsis' }}>{m().name || m().id}</Text>
-              <If when={!!m().name}><Text style={{ ...settingsType('helper'), color: mp().secondaryLabel, fontFamily: 'monospace', numberOfLines: 1, textOverflow: 'ellipsis' }}>{m().id}</Text></If>
-            </Button>
-            <Button class="size-8 shrink-0 rounded-full items-center justify-center active:opacity-70 disabled:opacity-40"
-              style={{ backgroundColor: mp().inset }} accessibilityLabel={t('settings.providers.custom.removeModel')}
-              disabled={createLocked()} onPress={() => { if (state.current() && !createLocked()) setS('models', s.models().filter(item => item.id !== m().id)); }}>
-              <Icon name="subtract" size={16} color={mp().label} />
-            </Button>
-          </View>
-        </SettingsRow>}</Each>
-        <If when={!s.models().length}>
-          <View class="items-center" style={{ padding: 24, gap: 5 }}>
-            <Text style={{ ...settingsType('label'), color: mp().label, textAlign: 'center' }}>{t('settings.providers.custom.noModels')}</Text>
-            <Text style={{ ...settingsType('helper'), color: mp().secondaryLabel, textAlign: 'center' }}>{t(s.baseURL().endsWith('#') ? 'settings.providers.custom.modelsEmpty' : 'settings.providers.custom.syncHint')}</Text>
-          </View>
-        </If>
-      </SettingsGroup>
+      <If when={isCreating()}>
+        <SettingsGroup label={t('chat.unifiedControls.model.title')} count={s.models().length} actions={s.compactForm() ? undefined : modelActions()}>
+          <If when={s.compactForm()}>
+            <SettingsRow layout="stacked">{modelActions()}</SettingsRow>
+          </If>
+          <Each of={s.models()} key={m => m.id}>{(m, i) => <SettingsRow separated={s.compactForm() || i() > 0} layout="flush" dividerInset={isDesktop() ? 0 : nativeDensity().settings.navigationDividerInset}>
+            <View class="flex-row items-center min-w-0" style={{ ...nativeDensity().settings.row, ...nativeDensity().settings.rowColumns }}>
+              <NativeModelLogo modelID={m().id} size={22} />
+              <Button testID={`settings-provider-draft-${m().id}`} class="flex-1 min-w-0 items-start" style={{ gap: nativeDensity().settings.rowCopy.gap }} disabled={createLocked()} onPress={() => { if (state.current() && !createLocked()) setS({ editingID: m().id, editing: true, edit: { ...m() } }); }}>
+                <Text style={{ ...settingsType('label'), color: mp().label, numberOfLines: 1, textOverflow: 'ellipsis' }}>{m().name || m().id}</Text>
+                <If when={!!m().name}><Text style={{ ...settingsType('helper'), color: mp().secondaryLabel, fontFamily: 'monospace', numberOfLines: 1, textOverflow: 'ellipsis' }}>{m().id}</Text></If>
+              </Button>
+              <Button class="size-8 shrink-0 rounded-full items-center justify-center active:opacity-70 disabled:opacity-40"
+                style={{ backgroundColor: mp().inset }} accessibilityLabel={t('settings.providers.custom.removeModel')}
+                disabled={createLocked()} onPress={() => { if (state.current() && !createLocked()) setS('models', s.models().filter(item => item.id !== m().id)); }}>
+                <Icon name="subtract" size={16} color={mp().label} />
+              </Button>
+            </View>
+          </SettingsRow>}</Each>
+          <If when={!s.models().length}>
+            <View class="items-center" style={{ padding: 24, gap: 5 }}>
+              <Text style={{ ...settingsType('label'), color: mp().label, textAlign: 'center' }}>{t('settings.providers.custom.noModels')}</Text>
+              <Text style={{ ...settingsType('helper'), color: mp().secondaryLabel, textAlign: 'center' }}>{t(s.baseURL().endsWith('#') ? 'settings.providers.custom.modelsEmpty' : 'settings.providers.custom.syncHint')}</Text>
+            </View>
+          </If>
+        </SettingsGroup>
+      </If>
+    </If>
+    <If when={isDesktop() && isDetailMode() && !s.configEditing() && !!state.error() && !state.busy()}>
+      <SettingsActionButton compact label={t('common.actionRetry')} onPress={() => { void load(); }} />
     </If>
 
     {/* Provider detail view */}
-    <If when={isDetailMode() && !s.configEditing() && !!currentProvider() && !s.editing() && !isDesktop()}>
-      {/* Provider Identity Header */}
+    <If when={isDetailMode() && !!currentProvider() && !s.editing() && !isDesktop()}>
       <View testID="settings-provider-identity" class="flex-row items-center min-w-0" style={{ gap: 12, paddingHorizontal: 4 }}>
         <NativeProviderLogo providerID={logoID(currentProvider(), props.entity!)} size={38} />
         <View class="flex-1 min-w-0" style={{ gap: 2 }}>
@@ -900,6 +1191,9 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
         </View>
       </View>
 
+      <SettingsGroup label={t('settings.providers.custom.connection')}>
+        <SettingsToggleRow testID="settings-provider-enabled" label={t('settings.providers.custom.showInPicker')} checked={pickerEnabled()} disabled={detailLocked()} onChange={togglePicker} />
+      </SettingsGroup>
       {/* Models Section */}
       <SettingsGroup
         label={t('settings.providers.custom.modelsCount', { count: providerModels().length })}
@@ -923,7 +1217,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
             </If>
           </View>
         </SettingsRow>
-        <Each of={visibleModels().slice(0, MAX_VISIBLE_MODELS)} key={pair => pair[0]}>{(pair, index) => renderMobileModelRow(pair, index)}</Each>
+        <Each of={visibleModels().slice(0, MAX_VISIBLE_MODELS)} key={pair => pair[0]}>{(pair, index) => sortable(pair()[0], () => text(record(pair()[1]).name) || pair()[0], renderMobileModelRow(pair, index))}</Each>
         <If when={!visibleModels().length}><SettingsRow separated description={t('settings.providers.page.models.noModelsMatchFilter')} /></If>
       </SettingsGroup>
       <If when={visibleModels().length > MAX_VISIBLE_MODELS}>
@@ -932,43 +1226,17 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
         </Text>
       </If>
     </If>
-    <If when={isDetailMode() && !s.configEditing() && !!currentProvider() && !s.editing() && isDesktop()}>
-      <View style={{ gap: 20 }}>
-          {/* Provider Identity Header (aligned with Electron ProvidersPage) */}
-          <View class="flex-row items-center min-w-0" style={{ gap: 12 }}>
-            <NativeProviderLogo providerID={logoID(currentProvider(), props.entity!)} size={38} />
-            <View class="flex-1 min-w-0" style={{ gap: 2 }}>
-              <Text style={{ fontSize: 17, fontWeight: '600', color: p().foreground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
-                {text(currentProvider()?.name) || props.entity}
-              </Text>
-              <Text style={{ fontSize: 12, color: p().mutedForeground, fontFamily: 'monospace', numberOfLines: 1, textOverflow: 'ellipsis' }}>
-                {props.entity}
-              </Text>
-            </View>
-            <Button
-              testID="settings-provider-delete"
-              accessibilityLabel={t(s.removalStarted() ? 'settings.voice.volcengine.retry' : 'mobile.instances.delete')}
-              disabled={state.busy() || !s.removalSnapshot() || !!removalHint()}
-              onPress={() => { void deleteProvider(); }}
-              style={{
-                ...desktopIconButtonStyle('ghost', 'md'),
-                opacity: state.busy() || !s.removalSnapshot() || !!removalHint() ? 0.35 : 1,
-              }}
-              hoverStyle={state.busy() || !s.removalSnapshot() || !!removalHint() ? undefined : desktopIconButtonHoverStyle('ghost')}
-              activeStyle={DESKTOP_BUTTON_ACTIVE_STYLE}
-            >
-              <Icon name={s.removalStarted() ? 'refresh' : 'delete-bin'} size={16} color={s.removalStarted() ? p().foreground : p().mutedForeground} />
-            </Button>
-          </View>
-
-          {configActions()}
-
-          {/* Models Section with inline toolbar */}
+    <If when={isDetailMode() && !!currentProvider() && !s.editing() && isDesktop()}>
+      <View style={{ gap: 12 }}>
           <SettingsGroup
             label={t('settings.providers.custom.modelsCount', { count: addedCount() })}
-            actions={
-              <View class="flex-row items-center justify-end" style={{ gap: 6 }}>
-                <View class="flex-row items-center" style={{ width: 148, height: 28, borderRadius: 7, borderWidth: 0.5, borderColor: desktopGlassDividerColor(), backgroundColor: desktopGlassInsetFill(), paddingHorizontal: 8, gap: 6 }}>
+            actions={s.configEditing() && !s.compactForm() ? modelActions() : undefined}
+          >
+            <If when={s.configEditing() && s.compactForm()}>
+              <SettingsRow layout="stacked">{modelActions()}</SettingsRow>
+            </If>
+            <View class="flex-row flex-wrap items-center" style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 6 }}>
+                <View class="flex-row items-center flex-1" style={{ minWidth: 112, height: 28, borderRadius: 7, borderWidth: 0.5, borderColor: desktopGlassDividerColor(), backgroundColor: desktopGlassInsetFill(), paddingHorizontal: 8, gap: 6 }}>
                   <Icon name="search" size={13} color={p().mutedForeground} />
                   <Input
                     testID="settings-provider-filter"
@@ -1005,10 +1273,8 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
                 >
                   <Text style={{ fontSize: 12.5, fontWeight: '500', color: p().foreground }}>{t('settings.providers.models.removeAll')}</Text>
                 </Button>
-              </View>
-            }
-          >
-            <Each of={visibleModels().slice(0, MAX_VISIBLE_MODELS)} key={pair => pair[0]}>{(pair, index) => renderDesktopModelRow(pair, index)}</Each>
+            </View>
+            <Each of={visibleModels().slice(0, MAX_VISIBLE_MODELS)} key={pair => pair[0]}>{(pair, index) => sortable(pair()[0], () => text(record(pair()[1]).name) || pair()[0], renderDesktopModelRow(pair, index))}</Each>
             <If when={!visibleModels().length}><SettingsRow description={t('settings.providers.page.models.noModelsMatchFilter')} /></If>
           </SettingsGroup>
 
@@ -1037,6 +1303,8 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
       </View>
     </If>
 
+    {icons.render()}
+    {discovery.render()}
     <Sheet testID="settings-provider-model-sheet" open={s.editing()} closeOnSwipe={!state.busy()} closeOnEscape={!state.busy()} closeOnBackdropPress={!state.busy()} onOpenChange={e => { if (!e.open) closeModel(); }} popupStyle={settingsCanvasStyle()} detents={[.85, 1]}>
       <SettingsEditorSheetHeader title={t('settings.providers.custom.editModel')} onClose={closeModel} closeDisabled={state.busy()} actions={<SettingsConfirmButton testID="settings-provider-model-save" label={t('sidebarFilesTree.menu.save')} disabled={state.busy() || s.modelConflict()} onPress={() => { void saveModel(); }} />} />
       <Scroll class="flex-1" contentStyle={settingsPageContent()} keyboardShouldPersistTaps="handled">
@@ -1049,6 +1317,12 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
           <SettingsToggleRow label={t('settings.providers.custom.tools')} checked={s.edit()?.tools === true} disabled={modelLocked()} separated onChange={next => editValue('tools', next)} />
           <SettingsToggleRow label={t('settings.providers.custom.vision')} checked={s.edit()?.vision === true} disabled={modelLocked()} separated onChange={next => editValue('vision', next)} />
         </SettingsGroup>
+        <If when={s.configEditing() && !!s.editingID()}>
+          <SettingsActionButton compact label={t('settings.providers.custom.removeModel')} disabled={state.busy()} onPress={() => {
+            setS({ models: s.models().filter(item => item.id !== s.editingID()), editing: false, edit: null, editingID: null, dirty: true });
+            autoSave();
+          }} />
+        </If>
       </Scroll>
     </Sheet>
   </Scroll>;

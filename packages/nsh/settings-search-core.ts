@@ -68,6 +68,7 @@ export const settingsSearchItems: readonly SettingsSearchItem[] = [
     // General (Appearance + Typography & Layout + Chat core)
     ['general', 'appearance.theme-mode', 'settings.gcode.visual.section.colorMode', 'theme dark light system 主题 深色 浅色 外观'],
     ['general', 'appearance.light-theme', 'settings.gcode.visual.field.lightTheme', 'light theme color palette 浅色 主题 配色'],
+    ['general', 'appearance.effort-theme', 'chat.effort.theme', 'thinking reasoning effort slider 思考强度 主题 滑杆'],
     ['general', 'appearance.dark-theme', 'settings.gcode.visual.field.darkTheme', 'dark theme color palette 深色 主题 配色'],
     ['general', 'appearance.language', 'settings.appearance.language.label', 'locale language 语言 語言', 'settings.appearance.language.description'],
     ['general', 'appearance.code-font', 'settings.gcode.visual.field.codeFont', 'mono code font family 代码 字体'],

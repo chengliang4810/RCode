@@ -79,7 +79,8 @@ export function AssistantHome(props: AssistantHomeProps) {
     const fence = capture();
     const ans = await showNativeActionSheet({ title: text(bot.name), items: [
       { id: 'pin', label: t(catalog().pinned?.id === bot.id ? 'assistants.menu.unpin' : 'assistants.menu.pin'), icon: catalog().pinned?.id === bot.id ? 'unpin' : 'pushpin' },
-      { id: 'edit', label: t('assistants.menu.edit'), icon: 'edit' }, { id: 'delete', label: t('assistants.settings.delete'), icon: 'delete-bin', role: 'destructive' },
+      { id: 'edit', label: t('assistants.menu.edit'), icon: 'edit' },
+      ...(bot.builtIn === true ? [] : [{ id: 'delete', label: t('assistants.settings.delete'), icon: 'delete-bin' as const, role: 'destructive' as const }]),
     ] });
     if (!fence.current()) return;
     if (ans.action === 'edit') props.onEdit(bot);
@@ -94,7 +95,7 @@ export function AssistantHome(props: AssistantHomeProps) {
   function card(entry: () => { bot: Row; pinned: boolean }) {
     const bot = () => entry().bot, pinned = () => entry().pinned, unread = () => Number(bot().unreadCount);
     const badge = () => <View class={`${pinned() ? 'absolute -top-1 -right-1 ' : ''}rounded-full bg-primary min-w-5 min-h-5 px-1 items-center justify-center`} accessibilityLabel={t('assistants.unread.label', { count: unread() })}><Text class="text-xs text-primary-foreground" style={{ numberOfLines: 1, fontVariant: ['tabular-nums'] }}>{unread() > 99 ? '99+' : String(unread())}</Text></View>;
-    return <AssistantSwipeRow binding={entry()} generation={epoch()} id={text(bot().id)} name={text(bot().name)} pinned={pinned()} disabled={busy() || !lane.current()} revealed={revealed()} onReveal={id => revealed.set(id)} onOpen={() => props.onOpenChat(assistantChatTarget(bot()))} onEdit={() => props.onEdit(bot())} onDelete={() => { const c = bot(); void perform(() => remove(c)); }} onMenu={() => { void menu(bot()); }}>
+    return <AssistantSwipeRow binding={entry()} generation={epoch()} id={text(bot().id)} name={text(bot().name)} pinned={pinned()} builtIn={bot().builtIn === true} disabled={busy() || !lane.current()} revealed={revealed()} onReveal={id => revealed.set(id)} onOpen={() => props.onOpenChat(assistantChatTarget(bot()))} onEdit={() => props.onEdit(bot())} onDelete={() => { const c = bot(); void perform(() => remove(c)); }} onMenu={() => { void menu(bot()); }}>
       <View class="items-center justify-center" style={{ flexShrink: 0 }}>
         <AssistantAvatar bot={bot()} size={pinned() ? 64 : 44} active={foreground() && visibleIDs().has(text(bot().id))} />
         <If when={bot().working === true || !!bot().activeContactTurn}><View class="absolute bottom-0 right-0 w-2 h-2 bg-primary rounded-full" accessibilityLabel={t('assistants.contact.working')} /></If>

@@ -4,7 +4,7 @@
 
 ## 冻结接口
 
-- `device-appearance.ts` 的 `deviceAppearance(): { codeFontSize: number; editorFontSize: number; fileEditorKeymap: 'default' | 'vim' } | null`、`deviceAppearanceError(): string`、`loadDeviceAppearance()` 及三个窄 save 端口共用原 singleton、`device-appearance-v1` record 与串行 lane。代码字号 50–200%，默认 100；编辑字号与 Web useUIStore setter 一致，有限数值先 round 再 clamp 到 9–32pt（步长 1），默认 13；keymap 默认为 default。只有成功读取不存在的记录才提供默认值；旧 code-only/code+editor record 合法，成功解码后补缺键默认。每次保存先读取并合并其余两字段，交错保存不丢更新；非法 keymap、读取失败、损坏或写入失败保 prior，不覆盖 unread record。三字段均不进入 Host PUT，也不迁移其它客户端的浏览器存储。
+- `device-appearance.ts` 的 `deviceAppearance(): { codeFontSize: number; editorFontSize: number; fileEditorKeymap: 'default' | 'vim'; effortTheme?: EffortTheme } | null`、`deviceAppearanceError(): string`、`loadDeviceAppearance()` 及各字段的保存端口共用原 singleton、`device-appearance-v1` record 与串行 lane。代码字号 50–200%，默认 100；编辑字号与 Web useUIStore setter 一致，有限数值先 round 再 clamp 到 9–32pt（步长 1），默认 13；keymap 默认为 default。只有成功读取不存在的记录才提供默认值；旧 code-only/code+editor record 合法，成功解码后补缺键默认。每次保存先读取并合并其余两字段，交错保存不丢更新；非法 keymap、读取失败、损坏或写入失败保 prior，不覆盖 unread record。桌面思考强度主题默认紫色，与字号、键位一起串行保存。所有设备字段均不进入 Host PUT，也不迁移其它客户端的浏览器存储。
 - 设备范围与当前 Web 的 `useUIStore` → `createDeferredSafeJSONStorage` → `getSafeStorage` 一致：同一设备应用中跨 Host 保留。该字段并非 `runtimeScopedStorage` 的 appearance key，不按 Host、URL、lease 分桶，也不把浏览器另一客户端的 localStorage 宣称成已迁移。
 - 已由唯一 `NativeAppearanceSync` 加载一次设备值，并在根合入现有 `nativeAppearance.current().codeFontSize`。消息只消费原 appearance 信号，无逐消息 Storage/GET/新 store owner。设置 UI 不再挂第二个加载 root；失败可显式调用 `loadDeviceAppearance()` 重试，显示层不得把 null 当已保存的 100。
 - `NativeAppearance.terminalFontSize` 只从成功 canonical Host 快照解析：未设置为 13，合法范围 9–52pt，按 Web setter 四舍五入；非法快照抛错，由原同步保留 prior/error。`NativeAppearance.codeFontSize` 仅为设备投影，不读取 Host 同名字段。

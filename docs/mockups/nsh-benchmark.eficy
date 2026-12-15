@@ -229,40 +229,6 @@ const ADES: AdeRecord[] = [
     summaryEn: 'Fast turns (11.4s p95 at N=20), but heaviest footprint: 4.06 GB peak (8.9×) & 79.5% CPU',
   },
   {
-    id: 't3',
-    dmgBytes: 261412566,
-    name: 'T3 Code',
-    shortName: 'T3 Code',
-    version: '0.1.14-nightly',
-    fullConcurrent: true,
-    color: '#c084fc',
-    tti: 1177,
-    idleCpu: 35.9,
-    idleCpuPeak: 193.3,
-    idleRam: 1828,
-    idlePeak: 2225,
-    n5Peak: 1906,
-    n10Peak: 1827,
-    n20Peak: 2153,
-    n20Mean: 2001,
-    postGc: 1571,
-    n5Wall: 67.7,
-    n10Wall: 34.7,
-    n20Wall: 33.4,
-    n20TurnP95: 33.3,
-    n20CpuMean: 77.9,
-    n20CpuP95: 164.1,
-    n20CpuPeak: 224.6,
-    uiMb: 592,
-    rendererGpuMb: 393,
-    backendMb: 1407,
-    procsMax: 10,
-    threads: 180,
-    fds: 538,
-    summaryZh: '并发全通但高负载极吃资源：N=20 平均 CPU 77.9%、峰值 2.15 GB',
-    summaryEn: 'Completes all stages but heavy under load: 77.9% mean CPU & 2.15 GB peak at N=20',
-  },
-  {
     id: 'dsh',
     dmgBytes: 286438493,
     name: 'DeepSeek Harness',
@@ -384,7 +350,7 @@ function RssScalingSvg({ isZh, focused }: { isZh: boolean; focused: string | nul
   const xAt = (idx: number) => padL + (idx / (RSS_STAGES.length - 1)) * plotW;
   const yAt = (val: number) => padT + plotH - (val / maxY) * plotH;
 
-  // All 7 ADEs now have full single-instance 5/10/20 concurrency data on a unified 0–4.3 GB scale
+  // All 6 ADEs now have full single-instance 5/10/20 concurrency data on a unified 0–4.3 GB scale
   const concurrentAdes = ADES.filter((a) => a.fullConcurrent);
   const drawOrder = [...concurrentAdes.filter((a) => !a.winner), GCODE];
 
@@ -491,11 +457,6 @@ function RssScalingSvg({ isZh, focused }: { isZh: boolean; focused: string | nul
         </text>
       </g>
       <g>
-        <text x={xAt(3)} y={yAt(2153) - 9} textAnchor="middle" fontSize="10" fontWeight="550" fill="#d8b4fe" fontFamily="ui-monospace, SFMono-Regular, monospace">
-          T3 Code · 2,153 MB
-        </text>
-      </g>
-      <g>
         <text x={xAt(3)} y={yAt(994) + 14} textAnchor="middle" fontSize="10" fontWeight="500" fill="#f9a8d4" fontFamily="ui-monospace, SFMono-Regular, monospace">
           DS Harness · 994 MB
         </text>
@@ -527,7 +488,7 @@ function RssScalingSvg({ isZh, focused }: { isZh: boolean; focused: string | nul
 
       {/* Unit caption */}
       <text x={padL} y={13} fontSize="10" fill="#73726c">
-        {isZh ? '峰值内存 RSS（MB，7 款单实例 5/10/20 全量并发实测 · 越低越平直越好）' : 'Peak RSS (MB, all 7 single-instance ADEs · lower & flatter is better)'}
+        {isZh ? '峰值内存 RSS（MB，6 款单实例 5/10/20 全量并发实测 · 越低越平直越好）' : 'Peak RSS (MB, all 6 single-instance ADEs · lower & flatter is better)'}
       </text>
     </svg>
   );
@@ -1374,7 +1335,7 @@ const App = component(() => {
                 </div>
                 <div className="nf-kpi-val">454 MB</div>
                 <div className="nf-kpi-sub">
-                  {isZh ? <>比 Cursor 低 <strong>8.9×</strong> · 比 T3 Code 低 <strong>4.7×</strong></> : <><strong>8.9×</strong> less than Cursor · <strong>4.7×</strong> vs T3</>}
+                  {isZh ? <>比 Cursor 低 <strong>8.9×</strong></> : <><strong>8.9×</strong> less than Cursor</>}
                 </div>
               </div>
 
@@ -1426,8 +1387,8 @@ const App = component(() => {
                 </h2>
                 <p className="nf-sec-desc">
                   {isZh
-                    ? '7 款单实例桌面 ADE 同刻度（0–4.3 GB）对比：GCode NSH 全程维持 400–454 MB，显著低于 DeepSeek Harness（994 MB）、Codex（2,004 MB）、T3 Code（2,153 MB）与 Cursor（4,060 MB）。'
-                    : 'All 7 single-instance ADEs on a unified 0–4.3 GB scale: GCode NSH stays at 400–454 MB, well below DS Harness (994 MB), Codex (2,004 MB), T3 Code (2,153 MB) and Cursor (4,060 MB).'}
+                    ? '6 款单实例桌面 ADE 同刻度（0–4.3 GB）对比：GCode NSH 全程维持 400–454 MB，显著低于 DeepSeek Harness（994 MB）、Codex（2,004 MB）与 Cursor（4,060 MB）。'
+                    : 'All 6 single-instance ADEs on a unified 0–4.3 GB scale: GCode NSH stays at 400–454 MB, well below DS Harness (994 MB), Codex (2,004 MB) and Cursor (4,060 MB).'}
                 </p>
               </div>
               <span className="nf-sec-badge">{isZh ? '增量 +56 MB' : '+56 MB Delta'}</span>
@@ -1455,8 +1416,8 @@ const App = component(() => {
               </div>
               <p className="nf-panel-foot" style={{ marginTop: 10 }}>
                 {isZh
-                  ? '注：全部 7 款均在同一桌面实例内跑通 5/10/20 全量并发（35/35 全通）；其中 Cursor 3.33.38 使用内置 deepseek-v41-flash-1017 模型，其余 6 款走统一本地 Magpie 网关。'
-                  : 'Note: All 7 ADEs passed 5/10/20 single-instance concurrency (35/35); Cursor 3.33.38 ran built-in deepseek-v41-flash-1017 while the other 6 used local Magpie.'}
+                  ? '注：全部 6 款均在同一桌面实例内跑通 5/10/20 全量并发（35/35 全通）；其中 Cursor 3.33.38 使用内置 deepseek-v41-flash-1017 模型，其余 6 款走统一本地 Magpie 网关。'
+                  : 'Note: All 6 ADEs passed 5/10/20 single-instance concurrency (35/35); Cursor 3.33.38 ran built-in deepseek-v41-flash-1017 while the other 6 used local Magpie.'}
               </p>
             </div>
 
@@ -1541,8 +1502,8 @@ const App = component(() => {
                 </ol>
                 <p className="nf-panel-foot">
                   {isZh
-                    ? '7 款均在同一桌面实例内并发运行 20 路只读分析任务并全部 20/20 完成；GCode (NSH) 峰值仅 454 MB，较最高者 Cursor（4,060 MB）低 8.9×。'
-                    : 'All 7 ADEs completed 20/20 concurrent tasks inside a single desktop instance; GCode (NSH) peaks at 454 MB, 8.9× below Cursor (4,060 MB).'}
+                    ? '6 款均在同一桌面实例内并发运行 20 路只读分析任务并全部 20/20 完成；GCode (NSH) 峰值仅 454 MB，较最高者 Cursor（4,060 MB）低 8.9×。'
+                    : 'All 6 ADEs completed 20/20 concurrent tasks inside a single desktop instance; GCode (NSH) peaks at 454 MB, 8.9× below Cursor (4,060 MB).'}
                 </p>
               </div>
 
@@ -1584,7 +1545,7 @@ const App = component(() => {
                 <div className="nf-panel-head">
                   <h3 className="nf-panel-title">
                     <Gauge size={15} color="#6ee7a0" />
-                    <span>{isZh ? 'C. 多路并发完成耗时（5 / 10 / 20 路 7 款全通）' : 'C. Concurrent Execution Time (All 7 Full-Pass ADEs)'}</span>
+                    <span>{isZh ? 'C. 多路并发完成耗时（5 / 10 / 20 路 6 款全通）' : 'C. Concurrent Execution Time (All 6 Full-Pass ADEs)'}</span>
                   </h3>
                   <span className="nf-panel-sub">{isZh ? '单位：秒（越低越快）' : 'Unit: sec (lower is faster)'}</span>
                 </div>
@@ -1859,7 +1820,7 @@ const App = component(() => {
                       : ade.id === 'dsh'
                         ? (isZh ? '单实例固定 5 进程，N=20 均值 26.3%、峰值 140.2% CPU。' : 'Fixed 5 processes; 26.3% mean and 140.2% peak CPU at N=20.')
                         : ade.id === 'cursor'
-                          ? (isZh ? '全量 20 并发下均值 79.5%、峰值 252.2% CPU，为 7 款桌面端中高压负载最高。' : 'Highest stress load across all 7 ADEs: 79.5% mean and 252.2% peak CPU at N=20.')
+                          ? (isZh ? '全量 20 并发下均值 79.5%、峰值 252.2% CPU，为 6 款桌面端中高压负载最高。' : 'Highest stress load across all 6 ADEs: 79.5% mean and 252.2% peak CPU at N=20.')
                           : (isZh ? ade.summaryZh : ade.summaryEn)}
                   </div>
                 </div>
@@ -1876,7 +1837,7 @@ const App = component(() => {
                   <span>{isZh ? '完整实测数据集' : 'FULL BENCHMARK DATASET'}</span>
                 </div>
                 <h2 className="nf-sec-title">
-                  {isZh ? '7 款桌面 ADE 关键指标总览表' : 'All 7 Desktop ADEs — Complete Measurements'}
+                  {isZh ? '6 款桌面 ADE 关键指标总览表' : 'All 6 Desktop ADEs — Complete Measurements'}
                 </h2>
                 <p className="nf-sec-desc">
                   {isZh
@@ -1886,7 +1847,7 @@ const App = component(() => {
               </div>
               <span className="nf-sec-badge">
                 <Table2 size={12} style={{ display: 'inline', marginRight: 4, verticalAlign: -2 }} />
-                {isZh ? '7/7 全通' : '7/7 Full Pass'}
+                {isZh ? '6/6 全通' : '6/6 Full Pass'}
               </span>
             </div>
 
@@ -1969,7 +1930,7 @@ const App = component(() => {
                 <div className="nf-method-k">{isZh ? '并发测试' : 'Concurrency'}</div>
                 <div className="nf-method-v">
                   {isZh
-                    ? '7 款应用逐一测试，各自在单个桌面实例内完成 5、10、20 路并发，共 35 个任务。'
+                    ? '6 款应用逐一测试，各自在单个桌面实例内完成 5、10、20 路并发，共 35 个任务。'
                     : 'Tested one app at a time. Each completed 35 tasks in one desktop instance across 5, 10 and 20 concurrent sessions.'}
                 </div>
               </div>

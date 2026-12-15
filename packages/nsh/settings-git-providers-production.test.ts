@@ -1,3 +1,5 @@
+import * as providerOrder from './provider-order';
+import * as touch from './projects-order-touch';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +19,7 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const flush = async () => { for (let i = 0; i < 100; i++) await Promise.resolve(); };
 type Node = { type: string | ((props: Record<string, any>) => Node); props: Record<string, any>; children: any[] };
 // Inert native boundary; evaluate production JSX attributes lazily as NSH does.
-function fixture(options?: { desktop?: boolean }) {
+function fixture(options?: { desktop?: boolean; local?: boolean }) {
   let observer: (() => void) | null = null;
   const pending = new Set<() => void>();
   function signal<T>(initial: T) {
@@ -42,13 +44,17 @@ function fixture(options?: { desktop?: boolean }) {
     if (path === '/api/config/providers/custom') { const b = body as any; providers = [...providers, { ...b.config, id: b.providerId || 'generated' }]; return { providerId: b.providerId || 'generated' }; }
     throw new Error('Unexpected synthetic route: ' + path);
   };
-  const captureHostOperation = () => { const captured = generation(); return { generation: captured, scope: { hostID: 'synthetic', lease: String(captured) }, current: () => captured === generation() && foreground(), request }; };
+  const captureHostOperation = () => { const captured = generation(); return { generation: captured, scope: { hostID: options?.local ? 'local' : 'synthetic', lease: String(captured) }, current: () => captured === generation() && foreground(), request }; };
   const modules: Record<string, unknown> = {
     './appearance': { nativeDensity: () => nativeLayoutDensity(), nativeAppearance: { current: () => null } },
     './shared/lib/theme/themes': { getDefaultTheme },
-    nsh: { signal, effect, untracked, cleanup() {}, Keyboard: { dismiss() {} }, colorScheme: () => 'light', token: () => 'synthetic-color', lifecycle: () => foreground() ? 'active' : 'inactive', platform: { os: options?.desktop ? 'macos' : 'ios', desktop: options?.desktop === true }, Scroll: 'Scroll', Text: 'Text', View: 'View' },
-    'nsh/base': { Button: 'Button', Input: 'Input', Switch: 'Switch', AlertDialog: { show: async () => ({ action: 'delete' }) } },
+    nsh: { signal, effect, untracked, windowSize: () => ({ width: 900, height: 700 }), cleanup() {}, Keyboard: { dismiss() {} }, colorScheme: () => 'light', token: () => 'synthetic-color', lifecycle: () => foreground() ? 'active' : 'inactive', platform: { os: options?.desktop ? 'macos' : 'ios', desktop: options?.desktop === true }, List: 'List', Scroll: 'Scroll', Text: 'Text', View: 'View' },
+    'nsh/base': { Button: 'Button', Popover: (props: Node['props']) => [
+      { ...props.trigger, props: { ...props.trigger.props, onPress: () => props.onOpenChange({ open: !props.open }) } },
+      ...(props.open ? props.children : []),
+    ], Input: 'Input', Switch: 'Switch', AlertDialog: { show: async () => ({ action: 'delete' }) } },
     './confirm-dialog': { showNativeConfirm: async () => ({ action: 'delete' }) },
+    './native-action-menu': { NativeActionMenuButton: 'Menu' },
     './native-select': { NativeSelect: 'Select' }, './native-switch': { NativeSwitch: 'Switch' }, './native-sheet': { NativeSheet: 'Sheet' },
     './i18n': { t: (key: string) => key, effectiveLocale: () => 'en' }, './model': model, './settings-protocol': protocol,
     './state': { captureHostOperation, captureHostRequest: () => request, epoch: generation, app: { connection, runtimeScope: () => null } },
@@ -57,6 +63,7 @@ function fixture(options?: { desktop?: boolean }) {
     './navigation-inset': { androidNavigationHeaderTopInset: () => 0 },
     './settings-search-core': { createSettingsTargetNavigation: () => ({ onScroll() {}, reveal() {} }) },
     './shared/contracts/custom-provider-protocol': custom, './settings-provider-removal': removal,
+    './provider-order': providerOrder, './projects-order-touch': touch,
     './settings-model-draft': modelDraft, './settings-provider-config': providerConfig, './settings-provider-file': { saveProviderFile: async () => 'cancelled' },
     './provider-logo': { NativeProviderLogo: 'NativeProviderLogo', providerLogoIDs: ['openai', 'deepseek'] },
     './chat-identity': { NativeModelLogo: 'NativeModelLogo' },
@@ -104,10 +111,12 @@ function fixture(options?: { desktop?: boolean }) {
   modules['./appearance-colors'] = modules.nsh;
   modules['./glass-surface'] = { hasMacGlass: () => false };
   const controls = evaluate('settings-controls.tsx');
-  for (const name of ['SettingsInput', 'SettingsChoice', 'SettingsToggle', 'SettingsGroup', 'SettingsFeedback', 'SettingsActionHeader', 'SettingsField', 'SettingsRow', 'SettingsFormField', 'SettingsSelect', 'SettingsTextInput', 'SettingsToggleRow']) controls[name] = name;
+  for (const name of ['SettingsInput', 'SettingsChoice', 'SettingsToggle', 'SettingsGroup', 'SettingsFeedback', 'SettingsActionHeader', 'SettingsField', 'SettingsRow', 'SettingsFormField', 'SettingsSelect', 'SettingsTextInput', 'SettingsToggleRow', 'SettingsSwitch']) controls[name] = name;
   controls.SettingsInputRow = (props: Node['props']) => ({ type: 'SettingsRow', props, children: [{ type: 'SettingsTextInput', props: Object.create(props, { accessibilityLabel: { get: () => props.accessibilityLabel ?? props.label } }), children: [] }] });
   controls.SettingsSelectRow = (props: Node['props']) => ({ type: 'SettingsRow', props, children: [{ type: 'SettingsSelect', props: Object.create(props, { label: { get: () => props.selectLabel ?? props.label } }), children: [] }] });
   modules['./settings-controls'] = controls;
+  modules['./settings-provider-icons'] = evaluate('settings-provider-icons.tsx');
+  modules['./settings-provider-discovery'] = evaluate('settings-provider-discovery.tsx');
   const Page = evaluate('settings-providers.tsx').SettingsProviders;
   const pages: Node[] = [], backs: string[] = [], opened: model.Row[] = [];
   const open = (route: model.Row = {}) => {
@@ -119,6 +128,7 @@ function fixture(options?: { desktop?: boolean }) {
     if (Array.isArray(value)) return value.flatMap(nodes);
     if (!value || typeof value !== 'object' || !('props' in value)) return [];
     if (value.type === 'If' && !value.props.when) return nodes(value.props.else);
+    if (value.type === 'List') return value.props.each.flatMap((item: unknown) => nodes(value.children[0](() => item)));
     if (value.type === 'Each') return value.props.of.flatMap((item: unknown, index: number) => nodes(value.children[0](() => item, () => index)));
     if (typeof value.type === 'function') return nodes(value.type(Object.create(value.props, { children: { value: value.children } })));
     return [value, ...nodes(value.props.actions), ...value.children.flatMap(nodes)];
@@ -354,7 +364,7 @@ it('Desktop Providers view aligns with Electron: logo list, connection details c
   const detailCalls = f.calls.slice(callsBeforeDetail).map(c => c.path);
   expect(detailCalls.filter(p => p.startsWith('/api/config/providers/sources'))).toHaveLength(1);
   expect(detailCalls.some(p => p.startsWith('/api/integration'))).toBe(false);
-  expect(f.find(detail, 'settings-provider-delete').props.disabled).toBe(true);
+  expect(f.find(detail, 'settings-provider-more').props.items[0]).toMatchObject({ id: 'delete', disabled: true });
   expect(f.find(detail, 'settings-provider-filter')).toBeTruthy();
   expect(f.find(detail, 'settings-provider-add-all')).toBeTruthy();
   expect(f.find(detail, 'settings-provider-remove-all')).toBeTruthy();
@@ -369,7 +379,7 @@ it('Desktop Providers view aligns with Electron: logo list, connection details c
   expect(detailTexts).toContain('400K');
   expect(detailTexts).toContain('128K');
 
-  f.press(list, 'settings-provider-add');
+  f.press(list, 'settings-provider-import-entry');
   expect(f.opened[0]).toEqual({ page: 'providers', create: true });
   const choices = f.open(f.opened[0]); await flush();
   expect(f.find(choices, 'settings-provider-name').props.placeholder).toBe('settings.providers.custom.nameHint');
@@ -378,7 +388,7 @@ it('Desktop Providers view aligns with Electron: logo list, connection details c
   expect(f.find(choices, 'settings-provider-key').props.masked).toBe(true);
 });
 
-it('Mobile Providers supports read-only provider and model browsing', async () => {
+it('Mobile Providers allows picker visibility without requesting desktop credentials', async () => {
   const f = fixture();
   const manyModels: Record<string, model.Row> = {};
   for (let i = 0; i < 105; i++) manyModels[`m-${String(i).padStart(3, '0')}`] = { name: `Model ${i}` };
@@ -403,7 +413,6 @@ it('Mobile Providers supports read-only provider and model browsing', async () =
   const listNodes = f.nodes(list);
   const groupLabels = listNodes.filter(node => node.type === 'SettingsGroup' && node.props.label).map(node => node.props.label);
   expect(groupLabels).toEqual([
-    'settings.providers.sidebar.section.userProviders',
     'settings.providers.sidebar.section.projectProviders',
   ]);
   const deepseekItem = f.find(list, 'settings-provider-item-deepseek');
@@ -416,6 +425,8 @@ it('Mobile Providers supports read-only provider and model browsing', async () =
 
   const detail = f.open({ entity: 'openai' }); await flush();
   expect(f.find(detail, 'settings-provider-identity')).toBeTruthy();
+  expect(f.find(detail, 'settings-provider-enabled').props.checked).toBe(true);
+  expect(f.calls.some(c => c.path.endsWith('/custom/read'))).toBe(false);
   expect(f.nodes(f.find(detail, 'settings-provider-identity')).some(node => node.type === 'NativeProviderLogo' && node.props.providerID === 'openai')).toBe(true);
   const detailNodes = f.nodes(detail);
   const connectionGroup = detailNodes.find(node => node.type === 'SettingsGroup' && node.props.label === 'settings.providers.page.connectionDetails.title');
@@ -448,10 +459,18 @@ it('adapts provider fields to desktop pane width and masks credentials again on 
   const f = fixture({ desktop: true });
   const page = f.open({ create: true }); await flush();
   const fields = () => f.nodes(page).filter(node => node.type === 'SettingsFormField');
-  expect(fields().map(field => field.props.stacked)).toEqual([false, false, false, false, false]);
+  expect(f.find(page, 'settings-provider-protocol').props.items.map((item: model.Row) => item.title)).toEqual([
+    'OpenAI Chat Completions (/v1/chat/completions)', 'OpenAI Responses (/v1/responses)', 'Anthropic Messages (/v1/messages)',
+  ]);
+  expect(f.find(page, 'settings-provider-url-info').props.tooltip).toBe('settings.providers.custom.urlHelp');
+  expect(() => f.find(page, 'settings-provider-url-details')).toThrow();
+  f.press(page, 'settings-provider-url-info');
+  expect(f.find(page, 'settings-provider-url-details')).toBeDefined();
+  f.press(page, 'settings-provider-url-info');
+  expect(() => f.find(page, 'settings-provider-url-details')).toThrow();
   for (const width of [390, 620]) {
     f.find(page, 'settings-provider-form').props.onLayout({ bounds: { size: { width } } });
-    expect(fields().every(field => field.props.stacked === (width === 390))).toBe(true);
+    expect(fields().every(field => field.props.stacked === true)).toBe(true);
   }
   const key = () => f.find(page, 'settings-provider-key');
   f.change(page, 'settings-provider-key', 'fixture');
@@ -463,7 +482,7 @@ it('adapts provider fields to desktop pane width and masks credentials again on 
   expect(f.find(page, 'settings-provider-sync').props.disabled).toBe(true);
 });
 
-it('requires a new key or explicit clearing after endpoint changes', async () => {
+it('remote editing requires a new key or explicit clearing after endpoint changes', async () => {
   const f = fixture({ desktop: true });
   const original = { id: 'fixture', name: 'Example', package: 'openai-completions', revision: 'one', models: { coder: { name: 'Coder' } } };
   f.setProviders([original]);
@@ -477,18 +496,299 @@ it('requires a new key or explicit clearing after endpoint changes', async () =>
     }
   });
   const page = f.open({ entity: original.id }); await flush();
-  f.press(page, 'settings-provider-config-edit'); await flush();
+  expect(() => f.find(page, 'settings-provider-save')).toThrow();
   expect(f.find(page, 'settings-provider-key').props.value).toBe('');
   f.change(page, 'settings-provider-url', 'https://api.example.com');
-  expect(f.find(page, 'settings-provider-save').props.disabled).toBe(true);
+  f.find(page, 'settings-provider-url').props.onBlur(); await flush(); expect(submitted).toBeUndefined();
   expect(f.find(page, 'settings-provider-sync').props.disabled).toBe(true);
   f.change(page, 'settings-provider-url', 'https://example.com');
   expect(f.find(page, 'settings-provider-sync').props.disabled).toBe(false);
   f.change(page, 'settings-provider-url', 'https://api.example.com');
   f.find(page, 'settings-provider-clear-key').props.onChange(true);
-  expect(f.find(page, 'settings-provider-save').props.disabled).toBe(false);
-  f.press(page, 'settings-provider-save'); await flush();
+  await flush();
   expect(submitted).toMatchObject({ providerId: original.id, revision: 'one', config: { models: { coder: { preserve: true } } } });
   expect(submitted).toHaveProperty('apiKey', '');
-  expect(f.find(page, 'settings-provider-config-edit')).toBeDefined();
+  expect(f.find(page, 'settings-provider-url').props.value).toBe('https://api.example.com');
+});
+
+it('serializes blurred edits and switches only after the latest revision is verified', async () => {
+  const f = fixture({ desktop: true });
+  const row = { id: 'fixture', name: 'Example', package: 'openai-completions', revision: 'one', models: { coder: { name: 'Coder' } } };
+  f.setProviders([row]);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const writes: model.Row[] = [];
+  f.setResponse(async (path, method, body) => {
+    if (path.endsWith('/custom/read')) return { ...row, baseURL: 'https://example.com', hasKey: true };
+    if (method !== 'PUT') return;
+    writes.push(body);
+    if (writes.length === 1) await pending;
+    const revision = writes.length === 1 ? 'two' : 'three';
+    f.setProviders([{ ...row, revision }]);
+    return { providerId: row.id, revision };
+  });
+  let nav!: { leaveProvider: (next: () => void) => void };
+  const page = f.open({ entity: row.id, onCollectionNavigation: (next: typeof nav) => { nav = next; } });
+  await flush();
+  const name = () => f.find(page, 'settings-provider-name').props;
+  f.change(page, 'settings-provider-name', 'First');
+  expect(writes).toHaveLength(0);
+  name().onBlur(); await flush();
+  expect(name().disabled).toBe(false);
+  f.change(page, 'settings-provider-name', 'Second');
+  name().onBlur();
+  nav.leaveProvider(() => f.opened.push({ page: 'providers', entity: 'next' }));
+  expect(f.opened).toHaveLength(0);
+  release(); await flush();
+  expect(writes).toMatchObject([{ revision: 'one', config: { name: 'First' } }, { revision: 'two', config: { name: 'Second' } }]);
+  expect(writes.every(body => !('apiKey' in body))).toBe(true);
+  expect(f.opened).toEqual([{ page: 'providers', entity: 'next' }]);
+});
+
+it('keeps failed changes in the selected provider and retries without navigating', async () => {
+  const f = fixture({ desktop: true });
+  const row = { id: 'fixture', name: 'Example', package: 'openai-completions', revision: 'one', models: { coder: { name: 'Coder' } } };
+  f.setProviders([row]);
+  let attempts = 0;
+  f.setResponse(async (path, method) => {
+    if (path.endsWith('/custom/read')) return { ...row, baseURL: 'https://example.com', hasKey: false };
+    if (method !== 'PUT') return;
+    if (++attempts === 1) throw new Error('offline');
+    f.setProviders([{ ...row, revision: 'two' }]);
+    return { providerId: row.id, revision: 'two' };
+  });
+  let nav!: { leaveProvider: (next: () => void) => void };
+  const page = f.open({ entity: row.id, onCollectionNavigation: (next: typeof nav) => { nav = next; } });
+  await flush();
+  f.change(page, 'settings-provider-name', 'Changed');
+  nav.leaveProvider(() => f.opened.push({ page: 'providers', create: true })); await flush();
+  expect(f.find(page, 'settings-provider-name').props.value).toBe('Changed');
+  expect(f.opened).toHaveLength(0);
+  f.press(page, 'settings-provider-retry'); await flush();
+  expect(attempts).toBe(2);
+  expect(f.opened).toHaveLength(0);
+});
+
+it('verifies a saved provider revision without repeating the write', async () => {
+  const f = fixture({ desktop: true });
+  const row = { id: 'fixture', name: 'Example', package: 'openai-completions', revision: 'one', models: { coder: { name: 'Coder' } } };
+  f.setProviders([row]);
+  let failRefresh = false;
+  f.setResponse(async (path, method) => {
+    if (path.endsWith('/custom/read')) return { ...row, baseURL: 'https://example.com', hasKey: true };
+    if (method === 'PUT') {
+      failRefresh = true;
+      f.setProviders([{ ...row, revision: 'two' }]);
+      return { providerId: row.id, revision: 'two' };
+    }
+    if (failRefresh && path.startsWith('/api/config/catalog/providers')) {
+      failRefresh = false;
+      throw new Error('offline');
+    }
+  });
+  const page = f.open({ entity: row.id }); await flush();
+  f.change(page, 'settings-provider-name', 'Updated');
+  f.find(page, 'settings-provider-name').props.onBlur(); await flush();
+  f.press(page, 'settings-provider-retry'); await flush();
+  expect(f.calls.filter(call => call.method === 'PUT')).toHaveLength(1);
+  expect(f.find(page, 'settings-provider-name').props.value).toBe('Updated');
+  expect(f.find(page, 'settings-provider-name').props.disabled).toBe(false);
+});
+
+it('commits model edits without a second provider confirmation', async () => {
+  const f = fixture({ desktop: true });
+  const row = { id: 'fixture', name: 'Example', package: 'openai-completions', revision: 'one', models: { coder: { name: 'Coder' } } };
+  f.setProviders([row]);
+  f.setResponse(async (path, method) => {
+    if (path.endsWith('/custom/read')) return { ...row, baseURL: 'https://example.com', hasKey: true };
+    if (method === 'PUT') {
+      f.setProviders([{ ...row, revision: 'two', models: { coder: { name: 'Updated' } } }]);
+      return { providerId: row.id, revision: 'two' };
+    }
+  });
+  const page = f.open({ entity: row.id }); await flush();
+  f.press(page, 'settings-provider-edit-coder');
+  f.change(page, 'settings-model-name', 'Updated');
+  f.press(page, 'settings-provider-model-save'); await flush();
+  const writes = f.calls.filter(call => call.method === 'PUT');
+  expect(writes).toHaveLength(1);
+  expect(writes[0].body).toMatchObject({ revision: 'one', config: { models: { coder: { name: 'Updated' } } } });
+  expect(f.find(page, 'settings-provider-model-sheet').props.open).toBe(false);
+});
+
+it('creates an empty provider from plus, selects it and assigns an unused default name', async () => {
+  const f = fixture({ desktop: true, local: true });
+  f.setProviders([{ id: 'one', name: 'settings.providers.custom.newProvider', models: {} }]);
+  const page = f.open(); await flush();
+  f.press(page, 'settings-provider-add'); await flush();
+  const created = f.calls.find(c => c.method === 'POST' && c.path.endsWith('/custom'))!.body;
+  expect(created.config).toMatchObject({ name: 'settings.providers.custom.newProvider 2', models: {}, settings: { baseURL: '' } });
+  expect(f.opened).toEqual([{ page: 'providers', entity: created.providerId }]);
+});
+
+it('keeps the local credential across address edits and keeps model visibility independent', async () => {
+  const f = fixture({ desktop: true, local: true });
+  const row = { id: 'fixture', name: 'Example', package: 'openai-completions', revision: 'one', models: {} };
+  f.setProviders([row]);
+  f.setPreferences({ hiddenModels: [{ providerID: row.id, modelID: 'coder' }], hiddenProviders: ['other'] });
+  f.setResponse(async (path, method) => {
+    if (path.endsWith('/custom/read')) return { ...row, baseURL: '', hasKey: true };
+    if (method === 'PUT' && path.endsWith('/custom')) {
+      f.setProviders([{ ...row, revision: 'two' }]);
+      return { providerId: row.id, revision: 'two' };
+    }
+  });
+  const page = f.open({ entity: row.id }); await flush();
+  f.change(page, 'settings-provider-url', 'https://example.com');
+  f.find(page, 'settings-provider-url').props.onBlur(); await flush();
+  const write = f.calls.find(c => c.method === 'PUT')!;
+  expect(write.body.config.models).toEqual({});
+  expect(write.body).not.toHaveProperty('apiKey');
+  const toggle = () => f.find(page, 'settings-provider-enabled').props;
+  toggle().onChange({ checked: false }); await flush();
+  expect(toggle().checked).toBe(false);
+  toggle().onChange({ checked: true }); await flush();
+  expect(toggle().checked).toBe(true);
+  expect(f.calls.filter(c => c.method === 'PUT').slice(1).map(c => c.body)).toEqual([
+    { hiddenProviders: ['other', row.id] }, { hiddenProviders: ['other'] },
+  ]);
+});
+
+for (const kind of ['providers', 'models']) {
+  it('persists ' + kind + ' in drag order from the entire row', async () => {
+    const f = fixture({ desktop: true });
+    const ids = ['a', 'b', 'c'];
+    const row = { id: 'fixture', name: 'Example', package: 'openai-completions', revision: 'one', models: { a: {}, b: {}, c: {} } };
+    f.setProviders(kind === 'providers' ? ids.map(id => ({ id, name: id, models: {} })) : [row]);
+    f.setPreferences({ providerModelOrder: { other: ['z'] } });
+    f.setResponse(async path => path.endsWith('/custom/read') ? { ...row, baseURL: '', hasKey: false } : undefined);
+    const page = f.open(kind === 'providers' ? {} : { entity: row.id }); await flush();
+    const measure = (y: number, height: number) => ({ measure: async () => ({ pagePosition: { x: 0, y }, bounds: { size: { width: 320, height } } }) });
+    page.props.ref(measure(0, 400));
+    const nodes = f.nodes(page);
+    const dragRows = nodes.filter(n => n.props.testID?.startsWith('settings-provider-drag-'));
+    expect(dragRows).toHaveLength(3);
+    expect(nodes.some(n => n.props.name === 'draggable')).toBe(false);
+    dragRows.forEach((row, index) => row.props.ref(measure(index * 50, 50)));
+    const event = { identifier: 1, pageX: 160, pageY: 20, touches: [{ identifier: 1 }], pointerType: 'mouse' };
+    dragRows[0].props.onTouchStartCapture(event);
+    dragRows[0].props.onTouchMoveCapture({ ...event, pageY: 130 });
+    await flush();
+    expect(f.calls.some(c => c.method === 'PUT')).toBe(false);
+    dragRows[0].props.onTouchEndCapture({ ...event, pageY: 130, touches: [] });
+    await flush();
+    const writes = f.calls.filter(c => c.method === 'PUT');
+    expect(writes.map(c => c.body)).toEqual([kind === 'providers' ? { providerOrder: ['b','c','a'] } : { providerModelOrder: { other: ['z'], fixture: ['b','c','a'] } }]);
+    expect(f.nodes(page).filter(n => n.props.testID?.startsWith('settings-provider-drag-')).map(n => n.props.testID)).toEqual(['b','c','a'].map(id => 'settings-provider-drag-' + id));
+  });
+}
+
+it('keeps filtered-out IDs in place and rejects a stale drag order', () => {
+  expect(providerOrder.moveVisibleIDs(['a','x','b','c'], ['a','b','c'], 'c', 'a')).toEqual(['c','x','a','b']);
+  expect(providerOrder.moveVisibleIDs(['b','x','a','c'], ['a','b','c'], 'c', 'a')).toBeUndefined();
+});
+
+it('fetches into a selection sheet, preserves existing entries and commits only the checked changes', async () => {
+  const f = fixture({ desktop: true, local: true });
+  const row = { id: 'fixture', name: 'Example', package: 'openai-completions', revision: 'one',
+    models: { keep: { name: 'My name' }, local: { name: 'Local only' } } };
+  f.setProviders([row]);
+  f.setResponse(async (path, method) => {
+    if (path.endsWith('/custom/read')) return { ...row, baseURL: 'https://example.com', hasKey: true };
+    if (path.endsWith('/custom/models')) return { models: [{ id: 'first', output: 1024 }, { id: 'second' }, { id: 'keep' }, { id: 'first' }] };
+    if (method === 'PUT') {
+      f.setProviders([{ ...row, revision: 'two' }]);
+      return { providerId: row.id, revision: 'two' };
+    }
+  });
+  const page = f.open({ entity: row.id }); await flush();
+  expect(() => f.find(page, 'settings-provider-export')).toThrow();
+  expect(f.find(page, 'settings-provider-more').props.items.map((item: model.Row) => item.id)).toEqual(['delete', 'export']);
+  f.press(page, 'settings-provider-sync');
+  expect(f.find(page, 'settings-provider-discovery').props.open).toBe(true);
+  await flush();
+  expect(f.nodes(page).filter(n => n.props.testID?.startsWith('provider-discovery-select-'))).toHaveLength(3);
+  expect(f.find(page, 'provider-discovery-select-first').props.accessibilityState.checked).toBe(true);
+  f.change(page, 'provider-discovery-filter', 'second');
+  f.press(page, 'provider-discovery-all');
+  f.change(page, 'provider-discovery-filter', '');
+  expect(f.find(page, 'provider-discovery-select-second').props.accessibilityState.checked).toBe(false);
+  f.change(page, 'provider-discovery-context-first', '12');
+  f.press(page, 'provider-discovery-confirm'); await flush();
+  expect(f.find(page, 'settings-provider-discovery').props.open).toBe(true);
+  expect(f.calls.filter(c => c.method === 'PUT')).toHaveLength(0);
+  f.change(page, 'provider-discovery-context-first', '32768');
+  f.press(page, 'provider-discovery-vision-first');
+  f.press(page, 'provider-discovery-confirm'); await flush();
+  expect(f.find(page, 'settings-provider-discovery').props.open).toBe(false);
+  const writes = f.calls.filter(c => c.method === 'PUT');
+  expect(writes).toHaveLength(1);
+  expect(writes[0].body).not.toHaveProperty('apiKey');
+  expect(writes[0].body.config.models).toMatchObject({
+    keep: { preserve: true }, local: { preserve: true },
+    first: { limit: { context: 32768 }, capabilities: { input: ['text','image'] } },
+  });
+  expect(writes[0].body.config.models).not.toHaveProperty('second');
+});
+
+it('cancels delayed discovery, retries errors and never mutates a draft on dismissal', async () => {
+  const f = fixture({ desktop: true });
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  let attempts = 0;
+  f.setResponse(async path => {
+    if (!path.endsWith('/custom/models')) return;
+    attempts++;
+    if (attempts === 1) { await waiting; return { models: [{ id: 'stale' }] }; }
+    if (attempts === 2) throw new Error('offline');
+    return { models: [{ id: 'fresh' }] };
+  });
+  const page = f.open({ create: true }); await flush();
+  f.change(page, 'settings-provider-url', 'https://example.com');
+  f.press(page, 'settings-provider-sync'); await flush();
+  f.press(page, 'provider-discovery-cancel');
+  f.press(page, 'settings-provider-sync'); await flush();
+  f.press(page, 'provider-discovery-retry'); await flush();
+  release(); await flush();
+  expect(f.find(page, 'provider-discovery-select-fresh')).toBeDefined();
+  expect(() => f.find(page, 'provider-discovery-select-stale')).toThrow();
+  f.press(page, 'provider-discovery-cancel');
+  expect(() => f.find(page, 'settings-provider-draft-fresh')).toThrow();
+  expect(f.calls.some(c => c.method === 'PUT')).toBe(false);
+});
+
+it('icon gallery previews without writing, filters aliases and saves only changed choices', async () => {
+  const f = fixture({ desktop: true });
+  const row = { id: 'fixture', name: 'Example', package: 'openai-completions', revision: 'one', logo: 'openai', models: {} };
+  f.setProviders([row]);
+  const writes: model.Row[] = [];
+  f.setResponse(async (path, method, body) => {
+    if (path.endsWith('/custom/read')) return { ...row, baseURL: 'https://example.com', hasKey: true };
+    if (method !== 'PUT') return;
+    writes.push(body);
+    row.revision += 'x';
+    row.logo = String((body.config as model.Row).logo);
+    f.setProviders([{ ...row }]);
+    return { providerId: row.id, revision: row.revision };
+  });
+  const page = f.open({ entity: row.id }); await flush();
+  const open = () => f.press(page, 'settings-provider-icon');
+  open();
+  expect(f.find(page, 'provider-icon-choice-openai').props.accessibilityState.selected).toBe(true);
+  f.find(page, 'provider-icon-choice-deepseek').props.onMouseEnter();
+  const preview = () => f.nodes(page).find(n => n.type === 'NativeProviderLogo' && n.props.size === 36)?.props.providerID;
+  expect(preview()).toBe('deepseek');
+  f.find(page, 'settings-provider-icons').props.onOpenChange({ open: false });
+  open();
+  expect(preview()).toBe('openai');
+  f.press(page, 'provider-icon-choice-openai');
+  open();
+  f.change(page, 'provider-icon-search', '深度求索');
+  expect(f.nodes(page).filter(n => n.props.testID?.startsWith('provider-icon-choice-'))).toHaveLength(1);
+  expect(writes).toHaveLength(0);
+  f.press(page, 'provider-icon-choice-deepseek'); await flush();
+  expect(f.find(page, 'settings-provider-icons').props.open).toBe(false);
+  open();
+  f.press(page, 'provider-icon-choice-auto'); await flush();
+  expect(writes).toMatchObject([{ config: { logo: 'deepseek' } }, { config: { logo: '' } }]);
 });

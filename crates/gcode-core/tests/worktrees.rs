@@ -250,6 +250,10 @@ fn check_before_repository_initialization() -> io::Result<()> {
         sandbox.call("GET", "check", Value::Null)?,
         json!({"isGitRepository":false})
     );
+    assert_eq!(
+        sandbox.call("GET", "branches", Value::Null)?["isGitRepository"],
+        false
+    );
     assert!(sandbox.call("GET", "primary-root", Value::Null).is_err());
     Ok(())
 }
@@ -292,6 +296,10 @@ fn linked_tree_lifecycle() -> io::Result<()> {
     assert_eq!(
         sandbox.call("GET", "check", Value::Null)?,
         json!({"isGitRepository":true})
+    );
+    assert_eq!(
+        sandbox.call("GET", "branches", Value::Null)?["isGitRepository"],
+        true
     );
     let input = json!({"mode":"new","branchName":"feature/one","worktreeName":"feature-one","startRef":"main"});
     assert_eq!(
@@ -613,5 +621,36 @@ fn managed_trees_follow_storage_switch_and_reopen_across_roots() -> io::Result<(
         assert!(!target.exists());
     }
     assert_eq!(call(&repo, "GET", Value::Null)?.as_array().unwrap().len(), 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要明确授权在独立临时仓库中执行 Git 命令"]
+fn session_deletion_releases_only_exclusive_clean_managed_trees() -> io::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let primary = sandbox.0.join("project");
+    initialize(&primary)?;
+    let app = gcode_core::Application::open(&sandbox.0)?;
+    app.sessions.set_data_dir(&sandbox.0.join("data"))?;
+    let create =
+        |dir: &Path| -> io::Result<String> { Ok(app.sessions.create(dir)?.header().id.clone()) };
+    let delete = |id: &str, dir: &Path| app.delete_session(id, dir, true, |_, _| {});
+    assert_eq!(delete(&create(&primary)?, &primary)?["worktree"], "none");
+    let tree = sandbox.call("POST", "worktrees", create_tree("exclusive"))?;
+    let dir = Path::new(tree["path"].as_str().unwrap());
+    let first = create(dir)?;
+    let second = create(dir)?;
+    app.sessions.archive(&second, true)?;
+    assert_eq!(delete(&first, dir)?["worktree"], "shared");
+    assert!(dir.exists());
+    assert_eq!(delete(&second, dir)?["worktree"], "removed");
+    assert!(!dir.exists());
+    assert!(primary.exists());
+    let tree = sandbox.call("POST", "worktrees", create_tree("dirty"))?;
+    let dir = Path::new(tree["path"].as_str().unwrap());
+    let id = create(dir)?;
+    fs::write(dir.join("keep.txt"), "user edits")?;
+    assert_eq!(delete(&id, dir)?["worktree"], "retained");
+    assert_eq!(fs::read_to_string(dir.join("keep.txt"))?, "user edits");
     Ok(())
 }

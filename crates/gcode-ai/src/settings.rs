@@ -185,22 +185,25 @@ fn unique() -> String {
     )
 }
 fn validate(c: &Connection) -> Result<()> {
-    endpoints(c.protocol, &c.base_url)?;
-    let url = reqwest::Url::parse(c.base_url.trim_end_matches('#')).map_err(|_| Error::Invalid)?;
-    if url.query_pairs().any(|(key, _)| {
-        [
-            "key",
-            "token",
-            "signature",
-            "auth",
-            "secret",
-            "password",
-            "credential",
-        ]
-        .iter()
-        .any(|word| key.to_ascii_lowercase().contains(word))
-    }) {
-        return Err(Error::Invalid);
+    if !c.base_url.is_empty() {
+        endpoints(c.protocol, &c.base_url)?;
+        let url =
+            reqwest::Url::parse(c.base_url.trim_end_matches('#')).map_err(|_| Error::Invalid)?;
+        if url.query_pairs().any(|(key, _)| {
+            [
+                "key",
+                "token",
+                "signature",
+                "auth",
+                "secret",
+                "password",
+                "credential",
+            ]
+            .iter()
+            .any(|word| key.to_ascii_lowercase().contains(word))
+        }) {
+            return Err(Error::Invalid);
+        }
     }
     if c.id.trim().is_empty() || c.name.trim().is_empty() {
         return Err(Error::Invalid);
@@ -455,13 +458,28 @@ impl ModelStore {
         logo: String,
         catalog: Option<&Catalog>,
     ) -> Result<()> {
-        connection.base_url = crate::client::normalize(connection.protocol, &connection.base_url)?;
-        self.draft_client(&connection, credential)?;
+        if connection.base_url.is_empty() {
+            validate(&connection)?;
+            if let Credential::Replace(key) = credential {
+                if key.is_empty()
+                    || key.len() > 16384
+                    || reqwest::header::HeaderValue::from_str(key).is_err()
+                {
+                    return Err(Error::Invalid);
+                }
+            }
+        } else {
+            connection.base_url =
+                crate::client::normalize(connection.protocol, &connection.base_url)?;
+            self.draft_client(&connection, credential)?;
+        }
         let id = connection.id.clone();
         if let Some(previous) = self.entries.get(&id).map(|e| &e.connection) {
-            if crate::client::endpoints(previous.protocol, &previous.base_url)?.0
-                != crate::client::endpoints(connection.protocol, &connection.base_url)?.0
+            if previous.base_url != connection.base_url || previous.protocol != connection.protocol
             {
+                if matches!(credential, Credential::Keep) && self.has_key(&id) {
+                    return Err(Error::Binding);
+                }
                 let saved: HashSet<_> = previous
                     .models
                     .iter()

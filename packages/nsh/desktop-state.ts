@@ -550,7 +550,6 @@ function createDefaultDesktopStateFields(inherited?: PersistedDesktopLayout) {
     renamingSessionId: null as string | null,
     renameDraft: '',
     toast: null as DesktopToastMessage | null,
-    sessionSyncRevision: {} as Record<string, number>,
     pendingFocusMessage: null as { sessionId: string; directory: string; messageID: string; nonce: number } | null,
     pendingComposerFocus: null as { targetKey: string | null; nonce: number } | null,
   };
@@ -1197,7 +1196,6 @@ function createWindowActions(win: DesktopWindowState) {
     schedulePersistDesktopLayout: win.schedulePersistLayout,
     consumeDesktopFirstSendHandoff: bind(consumeDesktopFirstSendHandoff),
     desktopBumpGitStatus: bind(desktopBumpGitStatus),
-    desktopBumpSessionSync: bind(desktopBumpSessionSync),
     desktopClearNavPreviewChat: bind(desktopClearNavPreviewChat),
     desktopClearPendingComposerFocus: bind(desktopClearPendingComposerFocus),
     desktopClearPendingFocusMessage: bind(desktopClearPendingFocusMessage),
@@ -1349,14 +1347,6 @@ export function desktopShowToast(
 
 export function desktopDismissToast() {
   resolveDesktopWindowState().dismissToast();
-}
-
-export function desktopBumpSessionSync(sessionId: string) {
-  setDesktopState('sessionSyncRevision', prev => ({
-    ...prev,
-    [sessionId]: (prev[sessionId] ?? 0) + 1,
-  }));
-  invalidateDesktopQueries(key => key.includes(sessionId));
 }
 
 export function desktopSetZoomFactor(factor: number): number {

@@ -83,7 +83,7 @@ function productionSearchCallbacks(send: (path: string) => Promise<unknown>, os:
   const signal = <T>(initial: T) => { let value = initial; return Object.assign(() => value, { set(next: T) { value = next; } }); };
   const imports: Record<string, unknown> = {
     nsh: { signal, platform: { os }, host: { params: { nativeProjectsSearch: os === 'ios' } }, nativeComponent: (name: string) => name, lifecycle: () => 'active', computed: (work: () => unknown) => work, effect: (work: () => void) => work(), untracked: (work: () => unknown) => work(), cleanup: (work: () => void) => cleanups.push(work), List: 'List', Scroll: 'Scroll', Text: 'Text', View: 'View', safeArea: () => ({ top: 0, left: 0, right: 0, bottom: 0 }), colorScheme: () => 'dark', token: (name: string) => name },
-    'nsh/base': { Button: 'Button', Input: 'Input' }, './navigation-page': { NavPage: 'NavPage', hasFixedNavigationBack: () => false }, './Icon': { Icon: 'Icon' }, './i18n': { language: () => 'en', t: (key: string) => key },
+    'nsh/base': { Button: 'Button', Input: 'Input' }, './navigation-page': { NavPage: 'NavPage', hasFixedNavigationBack: () => false }, './Icon': { Icon: 'Icon' }, './i18n': { language: () => 'en', localTimestamp: (timestamp?: number) => timestamp ? String(timestamp) : '', t: (key: string) => key },
     './shared/lib/search/commandPaletteRank': { rankCommandPaletteResults }, './shared/lib/pathNormalization': { normalizePath }, './shared/lib/workspacePaths': { getWorkspacePaths },
     './shared/lib/worktrees/sessionWorktreeMetadata': { readSessionWorktreeMetadata: () => null },
     // Recent searches have their own store contract (search-recents.test.ts); keep this wire file-search only.
