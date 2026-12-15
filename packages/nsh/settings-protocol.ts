@@ -133,26 +133,28 @@ export async function readSettingsCollection(send: SettingsRequest, domain: Sett
   const rows = await readSettingsAgentCatalog(send, directory);
   const metadata = settingsObject(await send(scoped('/api/config/agents/metadata'), 'POST', { names: rows.map(item => item.name) }));
   const agents = settingsObject(metadata.agents);
-  const disabled = subagentRows(metadata.disabled);
   const names = new Set<string>();
-  for (const item of [...rows, ...disabled]) {
+  for (const item of rows) {
     const name = String(item.name);
     if (names.has(name) || settingsObject(agents[name]).scope !== item.scope) throw new Error('Inconsistent subagent metadata');
     names.add(name);
   }
-  return [...rows, ...disabled];
+  return rows;
 }
 
 const MUTATION_KEYS = {
-  agents: ['description', 'model', 'prompt', 'steps', 'loadProjectAgents', 'hidden', 'disabled', 'color'],
+  agents: ['description', 'model', 'prompt', 'steps', 'loadProjectAgents', 'color'],
   mcp: ['type', 'command', 'url', 'environment', 'headers', 'description', 'timeout', 'enabled'],
 } as const;
 
 /** Only documented domain fields cross the wire; never serialize a whole catalog row. */
 export function settingsMutation(domain: SettingsDomain, name: string, draft: Row, create: boolean, directory?: string) {
   if (domain === 'agents' && subagentScope(draft.scope) === 'builtin' &&
-      (create || typeof draft.loadProjectAgents !== 'boolean' || Object.keys(draft).some(key => key !== 'scope' && key !== 'loadProjectAgents'))) {
-    throw new Error('Built-in subagents are read-only except for project instructions');
+      (create || (draft.model === undefined && draft.loadProjectAgents === undefined) ||
+       (draft.model !== undefined && draft.model !== null && typeof draft.model !== 'string') ||
+       (draft.loadProjectAgents !== undefined && typeof draft.loadProjectAgents !== 'boolean') ||
+       Object.keys(draft).some(key => !['scope', 'model', 'loadProjectAgents'].includes(key)))) {
+    throw new Error('Built-in subagents are read-only except for model and project instructions');
   }
   if (domain === 'skills.installed' && settingsSkillReadOnly(draft)) throw new Error('Built-in skills are read-only');
   const pick = (keys: readonly string[]) => Object.fromEntries(keys.filter(key => draft[key] !== undefined).map(key => [key, draft[key]]));

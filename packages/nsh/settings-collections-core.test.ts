@@ -23,15 +23,15 @@ describe('subagent config uses a single stored prompt and model identifier', () 
   test('read failure rejects rather than allowing an empty prompt overwrite', async () => {
     await expect(nativeAgentEditor(async () => { throw new Error('Offline'); }, { name: 'agent' })).rejects.toThrow('Offline');
   });
-  test('disabled metadata without catalog model can display its stored string without resubmitting it', async () => {
-    const initial = await nativeAgentEditor(async () => ({ scope: 'project', source: 'json', config: { disabled: true, model: 'p/m#stored', prompt: 'Stored disabled prompt', steps: 8, loadProjectAgents: true, hidden: true } }), { name: 'disabled', disabled: true, scope: 'project' }, '/workspace');
-    expect(initial.model).toBe('p/m#stored'); expect(initial.steps).toBe(8); expect(initial.loadProjectAgents).toBe(true); expect(initial.hidden).toBe(true);
-    expect(nativeAgentPatch(nativeCollectionChanges({ ...initial, disabled: false }, initial, { disabled: false }))).toEqual({ disabled: false });
+  test('custom metadata without catalog model can display its stored string without resubmitting it', async () => {
+    const initial = await nativeAgentEditor(async () => ({ scope: 'project', source: 'json', config: { model: 'p/m#stored', prompt: 'Stored custom prompt', steps: 8, loadProjectAgents: true } }), { name: 'custom', scope: 'project' }, '/workspace');
+    expect(initial.model).toBe('p/m#stored'); expect(initial.steps).toBe(8); expect(initial.loadProjectAgents).toBe(true);
+    expect(nativeAgentPatch(nativeCollectionChanges({ ...initial, loadProjectAgents: false }, initial, { loadProjectAgents: false }))).toEqual({ loadProjectAgents: false });
   });
   test('reverting a field omits it; explicit clear is null, not a guessed catalog replacement', () => {
-    const initial = { model: 'p/m#v', prompt: 'Original', description: 'Old', hidden: true };
+    const initial = { model: 'p/m#v', prompt: 'Original', description: 'Old' };
     const edited = { ...initial, prompt: '', description: 'Changed' };
-    expect(nativeAgentPatch(nativeCollectionChanges(edited, initial, { prompt: '', description: 'Changed', model: '', hidden: false }))).toEqual({ prompt: null, description: 'Changed' });
+    expect(nativeAgentPatch(nativeCollectionChanges(edited, initial, { prompt: '', description: 'Changed', model: '' }))).toEqual({ prompt: null, description: 'Changed' });
     expect(nativeAgentPatch({ model: '  ', description: '', prompt: ' New ' })).toEqual({ model: null, description: null, prompt: 'New' });
   });
 });
@@ -61,7 +61,7 @@ describe('native MCP import and user settings', () => {
 });
 
 test('copying a subagent retains the stored native definition without including catalog metadata', async () => {
-  const config = { prompt: 'stored', model: 'p/m#v', hidden: true, steps: 8 };
+  const config = { prompt: 'stored', model: 'p/m#v', steps: 8 };
   const result = await nativeCollectionDraft(async () => ({ scope: 'project', source: 'json', config }), 'agents', { name: 'agent', scope: 'project' }, '/captured');
   expect(result.config).toEqual(config);
   expect(settingsMutation('agents', 'copy', result.editor, true).body).toEqual({ scope: 'project', native: config });

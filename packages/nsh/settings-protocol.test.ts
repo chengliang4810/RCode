@@ -31,10 +31,9 @@ describe('native settings wire contracts', () => {
     await expect(readSettingsCollection(vi.fn().mockResolvedValue({ skills: null }), 'skills.installed')).rejects.toThrow('Invalid settings collection');
     await expect(readSettingsCollection(vi.fn().mockResolvedValue({ skills: [] }), 'skills.installed')).resolves.toEqual([]);
   });
-  it('preserves active and disabled subagent identities and rejects an inconsistent catalog', async () => {
+  it('preserves subagent identities and rejects an inconsistent catalog', async () => {
     const active = { id: 'review', name: 'review', native: true, scope: 'project', model: 'p/m#high' };
-    const disabled = { id: 'worker', name: 'worker', scope: 'user', disabled: true, native: true };
-    const metadata = { agents: { review: { scope: 'project' }, worker: { scope: 'user' } }, disabled: [disabled] };
+    const metadata = { agents: { review: { scope: 'project' } } };
     const calls: unknown[] = [];
     const rows = await readSettingsCollection(async (...args) => {
       calls.push(args);
@@ -44,10 +43,10 @@ describe('native settings wire contracts', () => {
       ['/api/agent?location%5Bdirectory%5D=%2Fproject'],
       ['/api/config/agents/metadata?directory=%2Fproject', 'POST', { names: ['review'] }],
     ]);
-    expect(rows).toEqual([active, disabled]);
+    expect(rows).toEqual([active]);
     await expect(readSettingsCollection(async () => ({ data: [active] }), 'agents')).rejects.toThrow();
     await expect(readSettingsCollection(async () => [{ ...active, id: 'other' }], 'agents')).rejects.toThrow();
-    await expect(readSettingsCollection(async (_, method) => method ? { ...metadata, disabled: [active] } : [active], 'agents')).rejects.toThrow();
+    await expect(readSettingsCollection(async (_, method) => method ? metadata : [active, active], 'agents')).rejects.toThrow();
   });
 });
 
@@ -156,4 +155,12 @@ describe('settings write lifecycle', () => {
     await expect(write('/settings', 'PATCH', {})).resolves.toMatchObject({ requiresManualRestart: true, warning: 'pending' });
     expect(() => settingsObject({ success: false })).toThrow('Settings request failed');
   });
+});
+
+it('writes only the selected built-in preferences', () => {
+  for (const model of ['provider/model#high', null]) {
+    expect(settingsMutation('agents', 'scout', { scope: 'builtin', model }, false).body)
+      .toEqual({ scope: 'builtin', native: { model } });
+  }
+  expect(() => settingsMutation('agents', 'scout', { scope: 'builtin', model: 'p/m', prompt: 'edit' }, false)).toThrow();
 });

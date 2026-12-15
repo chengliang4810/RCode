@@ -26,7 +26,6 @@ export function createHost() {
   let skillContent = 'Original reference';
   let skillFileReads = 0;
   let pluginUpdated = false;
-  const directoryQuery = '?directory=%2Ffixture%2Fproject';
   const locationQuery = '?location%5Bdirectory%5D=%2Ffixture%2Fproject';
   const ok = body => ({ status: 200, body });
   const inventory = () => ({ data: [{ source: { type: 'package', target: 'example-plugin@latest', version: pluginUpdated ? '2.0.0' : '1.0.0', outdated: !pluginUpdated, updating: false }, state: pluginUpdated ? { status: 'active' } : { status: 'failed', error: 'Fixture load failure\nSecond detail\nThird detail', ref: 'fixture-reference' } }] });
@@ -45,59 +44,59 @@ export function createHost() {
     parseFixturePath(path);
     if (path === '/api/config/settings' && method === 'GET')
       return new Promise(resolve => setTimeout(() => resolve(ok({ projects: [{ path: '/fixture/project', label: 'Fixture workspace' }] })), 1500));
-    if (path === '/api/config/catalog/providers' + directoryQuery && method === 'GET') return ok({ schemaVersion: 1, providers: [{ id: 'example', name: 'Example provider', models: { model: { name: 'Example model', variants: { deep: {} }, capabilities: { tools: true, input: ['text'] } } } }] });
-    if (path === '/api/agent' + locationQuery && method === 'GET') return ok([
-      { id: 'review', name: 'review', scope: 'project', native: true, description: agentDescription, model: 'example/model#deep' },
-      { id: 'build', name: 'build', scope: 'project', native: true, steps: 3 },
+    if (path === '/api/config/catalog/providers' && method === 'GET') return ok({ schemaVersion: 1, providers: [{ id: 'example', name: 'Example provider', models: { model: { name: 'Example model', variants: { deep: {} }, capabilities: { tools: true, input: ['text'] } } } }] });
+    if (path === '/api/agent' && method === 'GET') return ok([
+      { id: 'review', name: 'review', scope: 'user', native: true, description: agentDescription, model: 'example/model#deep' },
+      { id: 'build', name: 'build', scope: 'user', native: true, steps: 3 },
       { id: 'scout', name: 'scout', scope: 'builtin', builtin: true, native: true },
     ]);
-    if (path === '/api/config/agents/scout/config' + directoryQuery && method === 'GET') return ok({ source: 'builtin', scope: 'builtin', config: { description: 'Explore', prompt: 'Read the project' } });
-    if (path === '/api/config/agents/scout' + directoryQuery && method === 'PATCH') {
+    if (path === '/api/config/agents/scout/config' && method === 'GET') return ok({ source: 'builtin', scope: 'builtin', config: { description: 'Explore', prompt: 'Read the project' } });
+    if (path === '/api/config/agents/scout' && method === 'PATCH') {
       if (body.scope !== 'builtin' || body.native.loadProjectAgents !== true || Object.keys(body.native).length !== 1) throw new Error('Unexpected built-in agent patch');
       agentWrites++;
       return ok({ ok: true });
     }
-    if (path === '/api/config/agents/build/config' + directoryQuery && method === 'GET') return ok({ source: 'json', scope: 'project', config: { steps: 3 } });
-    if (path === '/api/config/agents/build' + directoryQuery && method === 'PATCH') {
-      if (body.scope !== 'project' || body.native.steps !== null || Object.keys(body.native).length !== 1) throw new Error('Clearing a step limit must preserve other fields');
+    if (path === '/api/config/agents/build/config' && method === 'GET') return ok({ source: 'json', scope: 'user', config: { steps: 3 } });
+    if (path === '/api/config/agents/build' && method === 'PATCH') {
+      if (body.scope !== 'user' || body.native.steps !== null || Object.keys(body.native).length !== 1) throw new Error('Clearing a step limit must preserve other fields');
       agentWrites++;
       return ok({ ok: true });
     }
-    if (path === '/api/config/agents/metadata' + directoryQuery && method === 'POST') return ok({ disabled: [], agents: { review: { scope: 'project' }, build: { scope: 'project' }, scout: { scope: 'builtin', builtin: true, sources: {} } } });
-    if (path === '/api/config/agents/review/config' + directoryQuery && method === 'GET') return ok({ scope: 'project', source: 'json', config: { description: agentDescription, model: 'example/model#deep', prompt: 'Stored fixture prompt' } });
-    if (path === '/api/config/agents/review-copy' + directoryQuery && method === 'POST') {
-      if (body.scope !== 'project' || body.native.prompt !== 'Stored fixture prompt' || body.native.model !== 'example/model#deep' || Object.keys(body).sort().join(',') !== 'native,scope' || 'steps' in body.native) throw new Error('Unexpected copy of an unlimited role');
+    if (path === '/api/config/agents/metadata' && method === 'POST') return ok({ agents: { review: { scope: 'user' }, build: { scope: 'user' }, scout: { scope: 'builtin', builtin: true, sources: {} } } });
+    if (path === '/api/config/agents/review/config' && method === 'GET') return ok({ scope: 'user', source: 'json', config: { description: agentDescription, model: 'example/model#deep', prompt: 'Stored fixture prompt' } });
+    if (path === '/api/config/agents/review-copy' && method === 'POST') {
+      if (body.scope !== 'user' || body.native.prompt !== 'Stored fixture prompt' || body.native.model !== 'example/model#deep' || Object.keys(body).sort().join(',') !== 'native,scope' || 'steps' in body.native) throw new Error('Unexpected copy of an unlimited role');
       agentWrites++;
       return ok({ ok: true });
     }
-    if (path === '/api/config/agents/review' + directoryQuery && method === 'PATCH') {
+    if (path === '/api/config/agents/review' && method === 'PATCH') {
       const keys = Object.keys(body.native);
-      if (keys.length !== 1 || keys[0] !== 'description' || body.scope !== 'project' || !body.native.description.includes('Edited fixture')) throw new Error('Agent patch rewrote untouched fields');
+      if (keys.length !== 1 || keys[0] !== 'description' || body.scope !== 'user' || !body.native.description.includes('Edited fixture')) throw new Error('Agent patch rewrote untouched fields');
       agentWrites++; agentDescription = body.native.description;
       return ok({ ok: true });
     }
-    if (path === '/api/command' + locationQuery && method === 'GET') return ok({ data: [{ name: 'collect-evidence', description: 'Fixture command', template: commandTemplate }] });
-    if (path === '/api/config/commands/collect-evidence' + directoryQuery && method === 'PATCH') {
+    if (path === '/api/command' && method === 'GET') return ok({ data: [{ name: 'collect-evidence', description: 'Fixture command', template: commandTemplate }] });
+    if (path === '/api/config/commands/collect-evidence' && method === 'PATCH') {
       if (JSON.stringify(Object.keys(body)) !== '["template"]' || !body.template.includes('Revised command')) throw new Error('Command patch must retain untouched fields');
       commandTemplate = body.template;
       return ok({ ok: true });
     }
-    if (path === '/api/config/skills?summary=true&directory=%2Ffixture%2Fproject' && method === 'GET')
-      return ok({ skills: [{ name: 'fixture-skill', description: 'Fixture skill', scope: 'project' }] });
-    if (path === '/api/config/skills/fixture-skill' + directoryQuery && method === 'GET')
-      return ok({ sources: { md: { description: 'Fixture skill', instructions: 'Original instructions', path: '/fixture/project/skills/fixture-skill/SKILL.md', supportingFiles: [{ path: 'reference.md' }] } } });
-    if (path === '/api/config/skills/fixture-skill/files/reference.md' + directoryQuery && method === 'GET') {
+    if (path === '/api/config/skills?summary=true' && method === 'GET')
+      return ok({ skills: [{ name: 'fixture-skill', description: 'Fixture skill', scope: 'user' }] });
+    if (path === '/api/config/skills/fixture-skill' && method === 'GET')
+      return ok({ sources: { md: { description: 'Fixture skill', instructions: 'Original instructions', path: '/fixture/home/skills/fixture-skill/SKILL.md', supportingFiles: [{ path: 'reference.md' }] } } });
+    if (path === '/api/config/skills/fixture-skill/files/reference.md' && method === 'GET') {
       if (++skillFileReads === 1) return new Promise(resolve => setTimeout(() => resolve({ status: 503, body: { error: 'Fixture file read failed' } }), 1500));
       return ok({ content: skillContent });
     }
-    if (path === '/api/config/skills/fixture-skill/files/reference.md' + directoryQuery && method === 'PUT') {
+    if (path === '/api/config/skills/fixture-skill/files/reference.md' && method === 'PUT') {
       if (JSON.stringify(Object.keys(body)) !== '["content"]' || !body.content.includes('Revised reference')) throw new Error('Supporting file write must retain the parent draft');
       skillContent = body.content;
       return ok({ ok: true });
     }
     if (path === '/api/location' + locationQuery && method === 'GET') return ok({ project: { id: 'fixture-project' } });
 
-    if (path === '/api/config/mcp/imported' + directoryQuery && method === 'POST') {
+    if (path === '/api/config/mcp/imported' && method === 'POST') {
       if ('oauth' in body || body.description !== 'Team docs' || body.scope !== 'user' || body.type !== 'remote') throw new Error('MCP import lost reviewed options');
       mcpWrites++; return ok({ success: true, reloadFailed: true });
     }

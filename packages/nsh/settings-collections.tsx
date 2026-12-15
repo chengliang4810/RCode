@@ -21,26 +21,24 @@ import { nativeAgentEditor, nativeAgentPatch, nativeCollectionChanges, nativeCol
 import { collectionCopyName, createCollectionRename } from './settings-collection-operations';
 import { SettingsCollectionKV } from './settings-collection-kv';
 import { SettingsCollectionPicker } from './settings-collection-picker';
-import { SettingsCollectionDirectory } from './settings-collection-directory';
 import { NativeSheet } from './native-sheet';
 import { androidNavigationHeaderTopInset } from './navigation-inset';
 import { createSettingsTargetNavigation, prepareCollectionSearchTarget } from './settings-search-core';
 import { confirmDiscardChanges, confirmSettingsAction, createStore, SettingsConfirmButton, SettingsEditorSheetHeader, SettingsFeedback, SettingsField, SettingsGroup, SettingsHeaderIconButton, SettingsInputRow, SettingsPageActions, SettingsRow, SettingsSelect, SettingsSheetLoading, SettingsTextInput, SettingsToggleRow, settingsCanvasStyle, settingsPageContent, settingsPageLifetime, settingsPullToRefresh, settingsSegmentedOption, settingsSegmentedText, settingsSegmentedTrack, useSettingsInvalidation, type SettingsOperation } from './settings-controls';
-import { readSettingsCollection, scopedSettingsPath, settingsMutation, settingsObject, settingsSkillReadOnly, type SettingsDomain } from './settings-protocol';
+import { readSettingsCollection, settingsMutation, settingsObject, settingsSkillReadOnly, type SettingsDomain } from './settings-protocol';
 
 export type SettingsCollectionDraft = { editor: Row; config: Row };
 type CollectionRenameSource = { item: Row; snapshot: SettingsCollectionDraft };
-export type SettingsCollectionNavigation = { leaveProvider?: (next: () => void) => void; blocked: boolean; back: () => void; changeDirectory?: (directory: string | undefined) => void };
+export type SettingsCollectionNavigation = { leaveProvider?: (next: () => void) => void; blocked: boolean; back: () => void };
 export type SettingsCollectionRoute = SettingsRoute & { collectionDraft?: SettingsCollectionDraft };
 export type SettingsCollectionCallbacks = {
+  onInitialSelection?: (entity: string) => void;
   onProviderAction?: (next: () => void) => void;
-  onCollectionDirectory?: (directory: string | undefined, route: SettingsCollectionRoute) => void;
   onCollectionNavigation?: (navigation: SettingsCollectionNavigation) => void;
 };
 type Props = SettingsCallbacks & SettingsCollectionRoute & SettingsCollectionCallbacks & { directory?: string; active?: boolean; selectedEntity?: string };
 
 const CHOICE_LABELS: Record<string, I18nKey> = {
-  user: 'contextSidebar.stats.user', project: 'settings.common.scope.project',
   local: 'settings.mcp.page.transport.local', remote: 'settings.mcp.page.transport.remote',
 };
 const BUILTIN_DESCRIPTIONS = new Map<string, I18nKey>([
@@ -64,11 +62,11 @@ export function SettingsCollection(props: Props) {
     const system = systemCommands.find(item => '/' + item.name === (props.entity ?? props.target));
     if (system) return <SystemCommandEditor {...props} command={system} />;
     const command = commandPromptEntries.find(item => item.entity === (props.entity ?? props.target));
-    if (command) return <MagicPromptsEditor entry={command} />;
+    if (command) return <MagicPromptsEditor entry={command} onCollectionNavigation={props.onCollectionNavigation} onBack={props.onBack} />;
   }
   if (props.page === 'providers') return <SettingsProviders {...props} />;
   const isDesktop = () => platform?.desktop === true;
-  const domain = props.page as SettingsDomain, directory = props.directory;
+  const domain = props.page as SettingsDomain;
   const state = settingsPageLifetime(() => props.active !== false);
   const [s, setS] = createStore({
     rows: [] as Row[], draft: { scope: 'user', name: '', ...(domain === 'mcp' ? { type: 'local', enabled: true } : {}) } as Row,
@@ -80,10 +78,10 @@ export function SettingsCollection(props: Props) {
   let renameSource: CollectionRenameSource | null = null, renameOp: ReturnType<typeof createCollectionRename> | null = null, scroll: ScrollRef | undefined;
   const renameJournals = new Map<string, { operation: ReturnType<typeof createCollectionRename>; source: CollectionRenameSource; nextName: string }>();
   const prepared = prepareCollectionSearchTarget(props.page, props.target), creating = !!props.create || !!prepared?.create, editing = !!props.entity || creating;
-  const current = () => state.current() && (props.directory) === directory;
+  const current = state.current;
   const navigation = createSettingsTargetNavigation(() => scroll, current, () => state.operation()?.current ?? (() => false), androidNavigationHeaderTopInset);
   const targets = new Map<string, ViewRef>();
-  const invalidate = useSettingsInvalidation({ key: ['settings-collection', state.identityKey, domain, directory || ''], enabled: () => !editing, busy: state.busy, current, onRefresh: () => { void load(); } });
+  const invalidate = useSettingsInvalidation({ key: ['settings-collection', state.identityKey, domain], enabled: () => !editing, busy: state.busy, current, onRefresh: () => { void load(); } });
 
   const renamePhase = () => { s.renameRevision(); return renameOp?.phase(); };
   const builtInCommand = (item: Row) => domain === 'commands' && item.isBuiltIn === true;
@@ -96,30 +94,32 @@ export function SettingsCollection(props: Props) {
   const value = (key: string) => typeof s.draft()[key] === 'number' ? String(s.draft()[key]) : text(s.draft()[key]);
   const busy = () => !current() || state.busy() || !state.ready() || s.committed();
   const locked = () => busy() || readOnly();
-  const canEditRules = () => builtInAgent(s.original());
-  const saveLocked = () => busy() || (readOnly() && !canEditRules());
+  const canEditPreferences = () => builtInAgent(s.original());
+  const saveLocked = () => busy() || (readOnly() && !canEditPreferences());
   const changes = () => nativeCollectionChanges(s.draft(), s.initial(), s.changed());
   const dirty = () => editing && !s.committed() && (creating || Object.keys(changes()).length > 0);
 
   const back = async () => { const op = state.operation(); if (!state.busy() && op?.current() && (!dirty() || await confirmDiscardChanges({ current: op.current }))) props.onBack(); };
-  const scopeSwitchLocked = () => state.busy() || s.importing() || s.renameOpen();
   effect(() => {
     const blocked = state.busy() || dirty();
-    const canSwitch = isDesktop() && !scopeSwitchLocked();
-    untracked(() => props.onCollectionNavigation?.({ blocked, back: () => { void back(); }, changeDirectory: canSwitch ? next => { void changeDirectory(next); } : undefined }));
+    untracked(() => props.onCollectionNavigation?.({ blocked, back: () => { void back(); } }));
   });
-  const set = (key: string, val: unknown) => {
-    if (key === 'loadProjectAgents' ? saveLocked() : locked()) return;
+  const set = (key: string, val: unknown, defer = false) => {
+    if ((key === 'loadProjectAgents' || key === 'model') ? saveLocked() : locked()) return;
     setS({ draft: { ...s.draft(), [key]: val }, changed: { ...s.changed(), [key]: val } });
+    if (!defer) saveExisting();
   };
 
+  function saveExisting() {
+    if (!creating && dirty() && !saveLocked()) void save();
+  }
   const draft = s.draft;
   const target = (id: string, content: () => JSX.Element) => <View testID={`settings-target-${id}`} ref={r => { targets.set(id, r); }} onLayout={() => { const ref = targets.get(id); if (props.target === id && ref) void navigation.reveal(ref); }} style={props.target === id ? { backgroundColor: token('accent') } : undefined}>{content()}</View>;
   function input(key: string, title: I18nKey, separated = false, stacked = false) {
-    return <SettingsRow label={t(title)} separated={separated} layout={stacked ? 'stacked' : 'inline'}><SettingsTextInput testID={`settings-${key}`} accessibilityLabel={t(title)} value={value(key)} disabled={locked()} autoCapitalize="none" autoCorrect={false} multiline={stacked} onChange={next => set(key, next)} /></SettingsRow>;
+    return <SettingsRow label={t(title)} separated={separated} layout={stacked ? 'stacked' : 'inline'}><SettingsTextInput testID={`settings-${key}`} accessibilityLabel={t(title)} value={value(key)} disabled={locked()} autoCapitalize="none" autoCorrect={false} multiline={stacked} onBlur={saveExisting} onChange={next => set(key, next, true)} /></SettingsRow>;
   }
   function editor(id: string, key: string, title: I18nKey) {
-    return target(id, () => <SettingsGroup label={t(title)}><SettingsRow layout="flush"><If when={!readOnly()} else={<TextView markdown={value(key)} selectable styles={{ ...nativeCodeTextViewStyles(), root: { color: token('foreground') } }} />}><SettingsTextInput testID={`settings-${key}`} accessibilityLabel={t(title)} value={value(key)} multiline inputStyle={nativeEditorTextStyle()} autoCapitalize="none" autoCorrect={false} disabled={locked()} onChange={n => set(key, n)} /></If></SettingsRow></SettingsGroup>);
+    return target(id, () => <SettingsGroup label={t(title)}><SettingsRow layout="stacked"><If when={!readOnly()} else={<TextView markdown={value(key)} selectable styles={{ ...nativeCodeTextViewStyles(), root: { color: token('foreground') } }} />}><SettingsTextInput testID={`settings-${key}`} accessibilityLabel={t(title)} value={value(key)} multiline inputStyle={nativeEditorTextStyle()} autoCapitalize="none" autoCorrect={false} disabled={locked()} onBlur={saveExisting} onChange={n => set(key, n, true)} /></If></SettingsRow></SettingsGroup>);
   }
   const choice = (key: string, title: I18nKey, values: string[], separated?: boolean) => <SettingsRow label={t(title)} separated={separated}><SettingsSelect label={t(title)} value={value(key)} disabled={locked()} items={values.map(i => ({ value: i, title: CHOICE_LABELS[i] ? t(CHOICE_LABELS[i]) : i }))} onChange={n => set(key, n)} /></SettingsRow>;
   const toggle = (key: string, title: I18nKey, defaultOn = false) => <SettingsToggleRow label={t(title)} checked={defaultOn ? s.draft()[key] !== false : s.draft()[key] === true} disabled={locked()} separated onChange={n => set(key, n)} />;
@@ -130,31 +130,38 @@ export function SettingsCollection(props: Props) {
       if (creating) {
         if (!state.ready()) {
           const next: Row = { ...s.draft(), ...props.collectionDraft?.editor, ...(prepared?.draft || {}) };
-          if (!directory && next.scope === 'project') next.scope = 'user';
+          next.scope = 'user';
           setS({ draft: next, initial: next, changed: {}, commandText: Array.isArray(next.command) ? (next.command as string[]).join('\n') : '' });
         }
         state.ready.set(true); return;
       }
       if (!(op.current() && current())) return;
-      const loaded = await readSettingsCollection(op.request, domain, directory);
+      const loaded = (await readSettingsCollection(op.request, domain)).filter(row => row.scope !== 'project');
       if (!(op.current() && current())) return;
       setS('rows', loaded);
       if (editing && !state.ready()) {
         let item = loaded.find(r => String(r.id || r.name) === props.entity);
         if (!item) throw new Error(t('settings.agents.sidebar.toast.definitionNotFound'));
         if (domain === 'skills.installed') {
-          const detail = settingsObject(await op.request(scopedSettingsPath(`/api/config/skills/${encodeURIComponent(s.name())}`, directory))), src = record(record(detail.sources).md);
+          const detail = settingsObject(await op.request(`/api/config/skills/${encodeURIComponent(s.name())}`)), src = record(record(detail.sources).md);
           item = { ...item, ...detail, description: src.description ?? item.description, instructions: src.instructions, targetPath: src.path, supportingFiles: src.supportingFiles };
         }
         if (domain === 'agents') {
-          item = await nativeAgentEditor(op.request, item, directory);
+          item = await nativeAgentEditor(op.request, item);
           if (builtInAgent(item)) item = { ...item, description: description(item) };
         }
         if (!(op.current() && current())) return;
+        if (item.scope === 'project') throw new Error(t('common.unavailable'));
         const next: Row = domain === 'agents' ? item : { ...item, scope: item.scope || 'user' };
         setS({ original: item, name: text(item.name) || s.name(), draft: next, initial: next, changed: {}, commandText: Array.isArray(next.command) ? (next.command as string[]).join('\n') : '' });
       }
+      const initial = !editing && !state.ready() && props.onInitialSelection;
       state.ready.set(true);
+      if (initial) {
+        const first = collectionGroups()[0]?.items[0];
+        const entity = first && (text(first.id) || text(first.name));
+        if (entity) initial(entity);
+      }
     }, operation);
   }
   void load();
@@ -183,14 +190,15 @@ export function SettingsCollection(props: Props) {
       if ('timeout' in body && body.timeout !== null && body.timeout !== '') body.timeout = parsePosInt(body.timeout);
       if (body.timeout === '') body.timeout = null;
 
-      const mutation = settingsMutation(domain, s.name().trim(), body, creating, directory);
+      const mutation = settingsMutation(domain, s.name().trim(), body, creating);
       if (creating && props.collectionDraft && ['commands', 'skills.installed'].includes(domain)) {
         mutation.body = { ...props.collectionDraft.config, ...edits, ...(domain === 'skills.installed' ? { name: s.name().trim() } : {}), scope: s.draft().scope };
       }
 
       const result = await op.transaction(mutation.path, mutation.method, mutation.body);
       if (!(op.current() && current())) return;
-      setS({ committed: true });
+      if (creating) setS({ committed: true });
+      else setS({ initial: s.draft(), changed: {} });
       invalidate();
       if (domain === 'mcp' && result.reloadFailed === true) {
         state.error.set(t(creating ? 'settings.mcp.page.toast.serverCreatedReloadFailed' : 'settings.mcp.page.toast.savedReloadFailed'));
@@ -200,15 +208,6 @@ export function SettingsCollection(props: Props) {
         : domain === 'mcp' ? 'settings.mcp.page.toast.savedReloading' : 'settings.agents.page.toast.savedNextRequest';
       state.notice.set(t(result.requiresManualRestart ? 'settings.agents.page.toast.savedManualRestart' : success));
     }, operation);
-  }
-
-  async function changeDirectory(next: string | undefined) {
-    const op = state.operation();
-    if (next === directory || !op?.current() || scopeSwitchLocked()) return;
-    if (dirty() && !(await confirmDiscardChanges({ current: op.current }))) return;
-    if (!op.current() || !current() || scopeSwitchLocked()) return;
-    const route: SettingsCollectionRoute = { page: props.page, entity: props.entity, create: props.create, target: props.target, collectionDraft: props.collectionDraft, directory: next };
-    if (props.onCollectionDirectory) props.onCollectionDirectory(next, route); else props.onOpen(route);
   }
 
   const rowMenuItems = (item: Row): NativeActionMenuItem[] => [
@@ -221,12 +220,13 @@ export function SettingsCollection(props: Props) {
     if (!current() || state.busy() || !['agents', 'commands', 'skills.installed'].includes(domain) || !op?.current()) return;
     if (!['rename', 'copy'].includes(action) || (action === 'rename' && builtInAgent(item))) return;
     await state.perform(async lane => {
-      const snapshot = await nativeCollectionDraft(lane.request, domain as 'agents' | 'commands' | 'skills.installed', item, directory);
+      const snapshot = await nativeCollectionDraft(lane.request, domain as 'agents' | 'commands' | 'skills.installed', item);
       if (!lane.current()) return;
+      if (snapshot.editor.scope === 'project') throw new Error(t('common.unavailable'));
       if (action === 'copy') {
         const editor: Row = { ...snapshot.editor, name: collectionCopyName(text(item.name), s.rows()) };
         if (builtInAgent(editor)) editor.scope = 'user';
-        props.onOpen({ page: props.page, directory, create: true, collectionDraft: { ...snapshot, editor } });
+        props.onOpen({ page: props.page, create: true, collectionDraft: { ...snapshot, editor } });
       } else {
         if (builtInAgent(snapshot.editor) || snapshot.editor.isBuiltIn === true || settingsSkillReadOnly(item)) throw new Error(t('settings.agents.sidebar.toast.definitionNotFound'));
         const pending = renameJournals.get(text(item.name));
@@ -245,7 +245,7 @@ export function SettingsCollection(props: Props) {
         const sanitized = s.renameName().trim().replace(/\s+/g, '-'), nextName = domain === 'skills.installed' ? sanitized.toLowerCase() : sanitized;
         if (domain === 'skills.installed' && !SKILL_NAME_RE.test(nextName)) throw new Error(t('settings.skills.page.toast.invalidSkillName'));
         if (!nextName || s.rows().some(r => r.name === nextName)) throw new Error(t('settings.agents.sidebar.toast.agentExists'));
-        renameOp = createCollectionRename({ domain: domain as 'agents' | 'commands' | 'skills.installed', name: text(source.item.name), nextName, config: source.snapshot.config, scope: text(source.snapshot.editor.scope), directory }, lane.request, lane.current);
+        renameOp = createCollectionRename({ domain: domain as 'agents' | 'commands' | 'skills.installed', name: text(source.item.name), nextName, config: source.snapshot.config, scope: text(source.snapshot.editor.scope) }, lane.request, lane.current);
         renameJournals.set(text(source.item.name), { operation: renameOp, source, nextName });
       }
       try { await renameOp.advance(); } finally { setS('renameRevision', s.renameRevision() + 1); }
@@ -261,7 +261,7 @@ export function SettingsCollection(props: Props) {
     if (readOnly()) return;
     const displayName = s.name();
     if (!(await confirmSettingsAction({ title: t('settings.mcp.page.deleteDialog.title', { name: displayName }), cancelLabel: t('settings.common.actions.cancel'), confirmLabel: t('mobile.instances.delete'), confirmId: 'delete', current: () => op.current() && current() }))) return;
-    const mutation = settingsMutation(domain, s.name(), { scope: s.draft().scope }, false, directory);
+    const mutation = settingsMutation(domain, s.name(), { scope: s.draft().scope }, false);
     await op.transaction(mutation.path, 'DELETE', domain === 'agents' ? { scope: s.draft().scope } : undefined);
     if (op.current() && current()) { invalidate(); props.onBack(); }
   });
@@ -271,7 +271,7 @@ export function SettingsCollection(props: Props) {
 
   const entityAction = (reload?: JSX.Element) => {
     const confirm = <>
-      <If when={!s.committed() && (!readOnly() || canEditRules())}><SettingsConfirmButton inNavigationBar={!!props.registerHeader} label={t('sidebarFilesTree.menu.save')} status={state.busy() ? 'saving' : undefined} disabled={!canSaveEntity()} onPress={() => { void save(); }} /></If>
+      <If when={!s.committed() && (creating || (!!state.error() && dirty())) && (!readOnly() || canEditPreferences())}><SettingsConfirmButton inNavigationBar={!!props.registerHeader} label={t(creating ? 'sidebarFilesTree.menu.save' : 'settings.voice.volcengine.retry')} icon={creating ? 'check' : 'refresh'} status={state.busy() ? 'saving' : undefined} disabled={!canSaveEntity()} onPress={() => { void save(); }} /></If>
       <If when={s.committed()}><SettingsConfirmButton inNavigationBar={!!props.registerHeader} label={t('gitView.common.done')} onPress={props.onBack} /></If>
     </>;
     if (creating && !reload) return confirm;
@@ -293,18 +293,16 @@ export function SettingsCollection(props: Props) {
     if (domain === 'mcp' && items.length) return [{ label: t('settings.mcp.sidebar.group.userServers'), items }];
     return cfg ? [{ label: t('settings.commands.sidebar.section.system'), items: system }, { label: t(cfg[0]), items: items.filter(cfg[2]) }, { label: t(cfg[1]), items: items.filter(i => !cfg[2](i)) }].filter(g => g.items.length > 0) : items.length ? [{ label: undefined, items }] : [];
   };
-  const canManageRows = ['agents', 'commands', 'skills.installed'].includes(domain), hasScope = (creating || domain === 'agents');
+  const canManageRows = ['agents', 'commands', 'skills.installed'].includes(domain);
   const nameField = (label: I18nKey) => <SettingsRow label={t(label)}><SettingsTextInput accessibilityLabel={t(label)} value={s.name()} disabled={!creating || locked()} autoCapitalize="none" autoCorrect={false} onChange={n => { if (!locked()) setS('name', n); }} /></SettingsRow>;
-  const scopeField = () => choice('scope', 'settings.agents.page.field.scope', directory ? ['user', 'project'] : ['user'], true);
 
   return <View class="flex-1"><Scroll ref={ref => { scroll = ref ?? undefined; }} onScroll={navigation.onScroll} class="flex-1" contentStyle={settingsPageContent()} onScrollDragEnd={settingsPullToRefresh(() => { if (!dirty()) void load(); })}>
     <If when={editing && state.ready()}><SettingsPageActions register={props.registerHeader}>{entityAction()}</SettingsPageActions></If>
     <SettingsFeedback state={state} />
-    <If when={!isDesktop()}><SettingsCollectionDirectory directory={directory} disabled={state.busy()} selectingDisabled={state.busy()} current={current} onChange={next => { void changeDirectory(next); }} /></If>
     <If when={!editing}>
-      <SettingsPageActions register={props.registerHeader}><SettingsHeaderIconButton testID="settings-collection-new" placement={props.registerHeader ? 'navigation' : 'sheet'} accessibilityLabel={t(NEW_LABELS[domain] ?? 'settings.mcp.sidebar.actions.addServerTitle')} onPress={() => props.onOpen({ page: props.page, directory, create: true })}><Icon name="add" size={isDesktop() ? 15 : 20} /></SettingsHeaderIconButton></SettingsPageActions>
+      <SettingsPageActions register={props.registerHeader}><SettingsHeaderIconButton testID="settings-collection-new" placement={props.registerHeader ? 'navigation' : 'sheet'} accessibilityLabel={t(NEW_LABELS[domain] ?? 'settings.mcp.sidebar.actions.addServerTitle')} onPress={() => props.onOpen({ page: props.page, create: true })}><Icon name="add" size={isDesktop() ? 15 : 20} /></SettingsHeaderIconButton></SettingsPageActions>
         <Each of={collectionGroups()} key={g => g.label || ''}>{g => <SettingsGroup label={g().label}>
-          <Each of={g().items} key={i => text(i.id) || text(i.name)}>{(item, index) => <SettingsRow separated={index() > 0} label={text(item().displayName) || text(item().name) || text(item().spec) || text(item().filename) || text(item().id)} description={description(item()) || (domain === 'mcp' ? '' : text(item().scope))} labelPressed={isDesktop() && props.selectedEntity === (text(item().id) || text(item().name))} onLabelPress={() => props.onOpen({ page: props.page, directory, entity: text(item().id) || text(item().name) })}>
+          <Each of={g().items} key={i => text(i.id) || text(i.name)}>{(item, index) => <SettingsRow separated={index() > 0} label={text(item().displayName) || text(item().name) || text(item().spec) || text(item().filename) || text(item().id)} description={description(item()) || (domain === 'mcp' ? '' : text(item().scope))} labelPressed={isDesktop() && props.selectedEntity === (text(item().id) || text(item().name))} onLabelPress={() => props.onOpen({ page: props.page, entity: text(item().id) || text(item().name) })}>
             <If when={canManageRows && !builtInCommand(item())}><NativeActionMenuButton title={text(item().displayName) || text(item().name)} class={isDesktop() ? 'size-7 rounded-md items-center justify-center hover:bg-accent active:bg-accent disabled:opacity-40' : 'size-11 rounded-full items-center justify-center active:bg-accent disabled:opacity-40'} disabled={state.busy()} items={rowMenuItems(item())} onSelect={action => { void runMenuAction(item(), action); }} accessibilityLabel={text(item().displayName) || text(item().name)}><Icon name="more" size={isDesktop() ? 15 : 20} /></NativeActionMenuButton></If>
           </SettingsRow>}</Each>
         </SettingsGroup>}</Each>
@@ -317,36 +315,35 @@ export function SettingsCollection(props: Props) {
     <If when={editing && state.ready()}>
       <If when={domain === 'agents'}>
         <SettingsGroup label={t('settings.agents.page.section.identityRole')}>
-          {target('agents.name', () => nameField('settings.agents.page.field.agentName'))}{creating && target('agents.scope', scopeField)}
-          {target('agents.description', () => input('description', 'settings.common.field.description', true, true))}
+          {target('agents.name', () => nameField('settings.agents.page.field.agentName'))}
+          {target('agents.description', () => <If when={!readOnly()} else={<SettingsRow label={t('settings.common.field.description')} separated layout="stacked"><Text style={{ color: token('foreground') }}>{value('description')}</Text></SettingsRow>}>{input('description', 'settings.common.field.description', true, true)}</If>)}
         </SettingsGroup>
         <SettingsGroup label={t('settings.agents.page.section.modelParameters')}>
-          {target('agents.model', () => <SettingsCollectionPicker value={value('model')} directory={directory} disabled={locked()} current={current} onChange={n => set('model', n)} />)}
-          {target('agents.steps', () => input('steps', 'settings.agents.page.field.steps', true))}
+          {target('agents.model', () => <SettingsCollectionPicker value={value('model')} disabled={saveLocked()} current={current} onChange={n => set('model', n)} />)}
+          <If when={!readOnly()}>{target('agents.steps', () => input('steps', 'settings.agents.page.field.steps', true))}</If>
           {target('agents.project-rules', () => <SettingsToggleRow testID="settings-load-project-agents" label={t('settings.agents.page.field.loadProjectAgents')} checked={s.draft().loadProjectAgents === true} disabled={saveLocked()} separated onChange={n => set('loadProjectAgents', n)} />)}
-          {toggle('hidden', 'settings.agents.page.field.hidden')}{toggle('disabled', 'settings.agents.page.field.disabled')}
         </SettingsGroup>
         {editor('agents.system-prompt', 'prompt', 'settings.agents.page.section.systemPrompt')}
       </If>
       <If when={domain === 'commands'}>
-        <SettingsGroup label={t('settings.commands.page.section.identity')}>{target('commands.name', () => nameField('settings.commands.page.field.commandName'))}<If when={hasScope}>{scopeField()}</If>{target('commands.description', () => input('description', 'settings.common.field.description', true, true))}</SettingsGroup>
+        <SettingsGroup label={t('settings.commands.page.section.identity')}>{target('commands.name', () => nameField('settings.commands.page.field.commandName'))}{target('commands.description', () => input('description', 'settings.common.field.description', true, true))}</SettingsGroup>
         <SettingsGroup label={t('settings.commands.page.section.executionContext')}>
-          {target('commands.model', () => <SettingsCollectionPicker value={value('model')} directory={directory} disabled={locked()} current={current} onChange={n => set('model', n)} />)}
+          {target('commands.model', () => <SettingsCollectionPicker value={value('model')} disabled={locked()} current={current} onChange={n => set('model', n)} />)}
         </SettingsGroup>
         {editor('commands.template', 'template', 'settings.commands.page.section.template')}
       </If>
       <If when={domain === 'skills.installed'}>
         {target('skills.basic-information', () => <SettingsGroup label={t('settings.skills.page.section.basicInformation')}>
-          {nameField('settings.skills.page.field.skillNameLocation')}<If when={hasScope}>{scopeField()}</If>
+          {nameField('settings.skills.page.field.skillNameLocation')}
           {target('skills.description', () => <If when={readOnly()} else={() => input('description', 'settings.common.field.description', true, true)}><SettingsRow label={t('settings.common.field.description')} description={value('description')} layout="stacked" separated /></If>)}
         </SettingsGroup>)}
         {editor('skills.instructions', 'instructions', 'settings.skills.page.section.instructions')}
-        {target('skills.supporting-files', () => <SettingsSkillFiles name={s.name()} directory={directory} files={Array.isArray(s.draft().supportingFiles) ? s.draft().supportingFiles as Row[] : []} create={creating} readOnly={readOnly()} disabled={state.busy() || s.committed()} onDraft={n => set('supportingFiles', n)} />)}
+        {target('skills.supporting-files', () => <SettingsSkillFiles name={s.name()} files={Array.isArray(s.draft().supportingFiles) ? s.draft().supportingFiles as Row[] : []} create={creating} readOnly={readOnly()} disabled={state.busy() || s.committed()} onDraft={n => set('supportingFiles', n)} />)}
       </If>
       <If when={domain === 'mcp'}>
         {target('mcp.server', () => <SettingsGroup label={t('settings.mcp.page.server.title')}>{nameField('settings.mcp.page.server.name')}{target('mcp.description', () => input('description', 'settings.common.field.description', true, true))}{choice('type', 'settings.mcp.page.server.transportMode', ['local', 'remote'], true)}{toggle('enabled', 'settings.mcp.page.server.enable', true)}</SettingsGroup>)}
         <If when={creating}><SettingsMcpImport name={s.name()} disabled={locked()} onOpenChange={n => setS('importing', n)} onImport={(nextName, fields) => { if (locked()) return; setS({ name: nextName, draft: { ...s.draft(), ...fields }, changed: { ...s.changed(), ...fields }, ...(Array.isArray(fields.command) ? { commandText: (fields.command as string[]).join('\n') } : {}) }); state.notice.set(t('settings.mcp.page.toast.configImported')); }} /></If>
-        <If when={s.draft().type === 'local'}>{target('mcp.command', () => <SettingsGroup label={t('settings.mcp.page.connection.command')}><SettingsRow layout="flush"><SettingsTextInput testID="settings-mcp-command" accessibilityLabel={t('settings.mcp.page.connection.command')} disabled={locked()} multiline value={s.commandText()} autoCapitalize="none" autoCorrect={false} onChange={n => { setS('commandText', n); set('command', n.split('\n').filter(l => l.length > 0)); }} /></SettingsRow></SettingsGroup>)}</If>
+        <If when={s.draft().type === 'local'}>{target('mcp.command', () => <SettingsGroup label={t('settings.mcp.page.connection.command')}><SettingsRow layout="flush"><SettingsTextInput testID="settings-mcp-command" accessibilityLabel={t('settings.mcp.page.connection.command')} disabled={locked()} multiline value={s.commandText()} autoCapitalize="none" autoCorrect={false} onBlur={saveExisting} onChange={n => { setS('commandText', n); set('command', n.split('\n').filter(l => l.length > 0), true); }} /></SettingsRow></SettingsGroup>)}</If>
         <If when={draft().type === 'remote'}>
           <SettingsGroup>{input('url', 'settings.mcp.page.connection.serverUrl')}</SettingsGroup>
           {target('mcp.advanced', () => <SettingsGroup label={t('settings.mcp.page.advanced.title')}>
@@ -354,7 +351,7 @@ export function SettingsCollection(props: Props) {
           </SettingsGroup>)}
         </If>
         <Each of={s.draft().type === 'remote' ? ['environment', 'headers'] : ['environment']} key={k => k}>{k => target(k() === 'environment' ? 'mcp.environment' : 'mcp.headers', () => <SettingsCollectionKV value={record(s.draft()[k()])} headers={k() === 'headers'} disabled={locked()} current={current} onChange={n => set(k(), n)} />)}</Each>
-        <If when={!creating && !s.committed()}><SettingsMcpLive name={s.name()} directory={directory} disabled={state.busy() || Object.keys(s.changed()).length > 0} /></If>
+        <If when={!creating && !s.committed()}><SettingsMcpLive name={s.name()} disabled={state.busy() || Object.keys(s.changed()).length > 0} /></If>
       </If>
     </If>
   </Scroll><If when={state.busy() && !state.ready()}><SettingsSheetLoading active={props.active} /></If></View>;

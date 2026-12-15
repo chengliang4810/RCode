@@ -13,7 +13,7 @@ export function mcpRuntimeDisabled(row?: { enabled?: boolean; status: string; er
 }
 
 export function mcpStatusKey(status: string) {
-  if (status === 'disabled') return 'settings.agents.sidebar.badge.disabled';
+  if (status === 'disabled') return 'settings.mcp.sidebar.badge.disabled';
   if (status === 'disconnected') return 'settings.mcp.page.toast.disconnected';
   if (status === 'connected') return 'settings.mcp.page.status.label.connected';
   return undefined;
@@ -36,6 +36,11 @@ export async function readMcpServerRows(request: SettingsRequest, directory?: st
     statusMap.set(name, { status: text(status.status) || text(row.status), ...(error ? { error } : {}) });
   }
   const seen = new Set<string>();
+  if (!directory) {
+    for (const row of [...configured, ...runtime]) {
+      if (row.scope === 'project') seen.add(text(row.name));
+    }
+  }
   const merged: McpServerRow[] = [];
   for (const row of configured) {
     const name = text(row.name);

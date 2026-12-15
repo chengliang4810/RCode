@@ -10,29 +10,32 @@ function run(steps: string[], platform: 'macos' | 'android' = 'macos') {
     expect(result.status, result.stdout + result.stderr).toBe(0);
 }
 // Prepared only: this file launches NSH. Do not include it in pure Vitest commands.
-test('built-in subagent only allows changing project instruction loading', () => run([
+test('built-in subagent allows model selection and project instructions while protecting its definition', () => run([
   'await app.waitFor("text:Search code and gather context");',
   'await app.press("text:scout");',
-  'await app.waitFor("id:settings-description");',
-  'expect(app.value("id:settings-description")).toBe("Search code and gather context");',
-  'expect(app.enabled("id:settings-description")).toBe(false);',
+  'await app.waitFor("id:features-model-picker");',
+  'expect(app.enabled("id:features-model-picker")).toBe(true);',
+  'expect(app.shows("id:settings-description")).toBe(false);',
+  'expect(app.shows("id:settings-steps")).toBe(false);',
+  'expect(app.shows("text:Hidden")).toBe(false);',
+  'expect(app.shows("text:Disabled")).toBe(false);',
   'expect(app.shows("id:settings-entity-delete")).toBe(false);',
-  'expect(app.enabled("label:Save")).toBe(false);',
+  'expect(app.shows("label:Save")).toBe(false);',
   'await app.press("id:settings-load-project-agents-on");',
-  'await app.waitUntil(() => app.enabled("label:Save")); await app.press("label:Save");',
-  'await app.waitFor("label:Done");',
+
+  'await app.waitFor("id:settings-feedback");',
 ]), 75_000);
 
 test('production subagent editor displays model and variant and stored prompt; patches one field', () => run([
   'await app.waitFor("text:review");', 'await app.press("text:review");',
   'await app.waitFor("id:features-model-picker >> text:Example model");',
-  'await app.waitFor("id:features-model-picker >> text:Deep");',
+  'await app.waitFor("text:Deep");',
   'expect(app.shows("id:features-model-picker >> text:Example model")).toBe(true);',
-  'expect(app.shows("id:features-model-picker >> text:Deep")).toBe(true);',
+  'expect(app.shows("text:Deep")).toBe(true);',
   'await app.waitFor("id:settings-prompt");',
   'expect(app.value("id:settings-prompt")).toBe("Stored fixture prompt");',
-  'await app.waitUntil(() => app.enabled("id:settings-description"));', 'await app.type("id:settings-description", "Edited fixture");', 'await app.waitUntil(() => app.enabled("label:Save"));', 'await app.press("label:Save");',
-  'await app.waitFor("label:Done");', 'await app.press("id:collections-fixture-audit");',
+  'await app.waitUntil(() => app.enabled("id:settings-description"));', 'await app.type("id:settings-description", "Edited fixture");',
+  'await app.type("id:settings-prompt", "");', 'await app.waitFor("id:settings-feedback");', 'await app.press("id:collections-fixture-audit");',
   'await app.waitUntil(() => app.texts().some(text => text.includes("\\"agentWrites\\":1")));',
 ]), 75_000);
 
@@ -49,15 +52,15 @@ test('copying a role without a step limit preserves the stored prompt', () => ru
   'await app.waitUntil(() => app.texts().some(text => text.includes("\\"agentWrites\\":1")));',
 ]), 75_000);
 
-test('clearing the project subagent step limit submits null', () => run([
+test('clearing the global subagent step limit submits null', () => run([
   'await app.waitFor("text:build"); await app.press("text:build");',
   'await app.waitFor("id:settings-steps");',
   'expect(app.value("id:settings-steps")).toBe("3");',
   'expect(app.shows("text:Mode")).toBe(false);',
   'expect(app.shows("text:Permissions")).toBe(false);',
   'await app.clear("id:settings-steps");',
-  'await app.waitUntil(() => app.enabled("label:Save")); await app.press("label:Save");',
-  'await app.waitFor("label:Done"); await app.press("id:collections-fixture-audit");',
+  'await app.type("id:settings-description", "");',
+  'await app.waitFor("id:settings-feedback"); await app.press("id:collections-fixture-audit");',
   'await app.waitUntil(() => app.texts().some(text => text.includes("\\"agentWrites\\":1")));',
 ]), 75_000);
 
@@ -83,30 +86,27 @@ test('production MCP JSON parse/cancel never writes or connects; reviewed import
   ]);
 }, 75_000);
 
-test('production Commands and Skills keep list navigation and distinct save scopes', () => run([
+test('production Commands and Skills keep list navigation and global saves', () => run([
   'await app.press("id:collections-fixture-commands");', 'await app.waitFor("text:collect-evidence");',
   'await app.press("text:collect-evidence");', 'await app.waitFor("id:settings-template");',
   'expect(app.value("id:settings-template")).toBe("Original command template");',
   'expect(app.shows("text:Override Agent")).toBe(false);',
   'expect(app.shows("text:Override Model")).toBe(true);',
-  'await app.type("id:settings-template", "Revised command");', 'await app.waitUntil(() => app.enabled("label:Save"));',
-  'await app.press("label:Save");', 'await app.waitFor("label:Done");', 'await app.press("label:Done");',
+  'await app.type("id:settings-template", "Revised command");',
+  'await app.type("id:settings-description", "");', 'await app.waitFor("id:settings-feedback");', 'await app.back();',
   'await app.waitFor("text:collect-evidence");', 'await app.press("text:collect-evidence");', 'await app.waitFor("id:settings-template");',
   'expect(app.value("id:settings-template")).toContain("Revised command");',
   'await app.press("id:collections-fixture-skills");', 'await app.waitFor("text:fixture-skill");',
-  'await app.press("role:button[Switch project]");',
-  'await app.waitFor("id:settings-sheet-loading");',
-  'await app.waitFor("text:Fixture workspace");', 'await app.press("text:Fixture workspace");',
-  'await app.waitFor("text:Fixture workspace", { state: "gone" });',
+  'expect(app.shows("role:button[Switch project]")).toBe(false);',
   'await app.press("text:fixture-skill");', 'await app.waitFor("id:settings-instructions");',
   'expect(app.value("id:settings-instructions")).toBe("Original instructions");',
   'await app.press("text:reference.md");', 'await app.waitFor("id:settings-skill-file-editor");',
-  'await app.waitFor("id:settings-sheet-loading");', 'expect(app.enabled("id:settings-skill-file-save")).toBe(false);',
+  'await app.waitFor("id:settings-sheet-loading");', 'expect(app.shows("id:settings-skill-file-save")).toBe(false);',
   'await app.waitFor("id:settings-skill-file-retry");', 'await app.press("id:settings-skill-file-retry");',
   'await app.waitFor("id:settings-skill-file-content");',
   'expect(app.value("id:settings-skill-file-content")).toBe("Original reference");',
   'await app.type("id:settings-skill-file-content", "Revised reference");',
-  'await app.press("id:settings-skill-file-save");', 'await app.waitUntil(() => !app.shows("id:settings-skill-file-editor"));',
+  'await app.press("id:settings-skill-file-close");', 'await app.waitUntil(() => !app.shows("id:settings-skill-file-editor"));',
   'expect(app.value("id:settings-instructions")).toBe("Original instructions");',
   'await app.press("text:reference.md");', 'await app.waitFor("id:settings-skill-file-editor");',
   'await app.waitFor("id:settings-skill-file-content");',

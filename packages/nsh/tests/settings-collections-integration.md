@@ -5,7 +5,7 @@
 `settings-collections.tsx` 导出 `SettingsCollectionRoute`、`SettingsCollectionDraft`、`SettingsCollectionCallbacks` 与 `SettingsCollectionNavigation`。
 
 - 保留路由对象上的可选 `collectionDraft: { editor: Row; config: Row; jsonc?: CollectionJSONCSource }`，并将其原样传递给 `SettingsCollection`。它是短暂的本地副本草稿，绝不持久化为导航/设置。`editor.name` 是提议的未使用副本名称；`config` 是完整捕获的源定义。`jsonc.raw` 仅包含所选定义及其注释，不包含配置文档中无关的凭证。打开/取消此路由不得执行 POST/PATCH/DELETE/PUT。
-- 通过 `SettingsPage` 传递 `onCollectionDirectory(directory, route)`。使用所提供的确切 `directory`（包括为 Global 显式传入 `undefined`）替换当前 collection 路由。同时转发其 `entity/create/target/collectionDraft`。collection 归属者在调用前确认脏编辑器变更。不要在此回调上应用普通的继承目录回退。不要选择第一个/最近的项目。行、编辑器、目录请求与项目写入继承此捕获目录；显式全局配置路由在同一捕获 Host 操作上保持全局。
+- 设置集合只使用当前 Host 的全局配置。带项目目录进入时也不向列表、详情与写请求传递目录，不提供项目切换或项目级新建。
 - 传递 `onCollectionNavigation({ blocked, back })`。使用与 `SettingsProjectsPage` 相同的 NavPage `popOnBack={!blocked}`、`popOnSwipe={!blocked}`、`onBackPress` 契约。`back()` 拥有丢弃确认，并仅在接受后调用现有 `onBack`。替换所属路由会释放此注册。
 - 搜索发出现有 `{page, target}` 契约。`SettingsCollection` 自身在加载前调用 `prepareCollectionSearchTarget(page, target)`，打开未保存草稿，并准备 MCP 本地/远程可见性。路由时保留 `target`；不要将其解析为仅页面操作。原生字段定位在布局后使用实测 View/Scroll 坐标。
 
@@ -28,11 +28,11 @@ import * as settingsSearch from './settings-search-core';
 './settings-collection-kv': { SettingsCollectionKV: 'SettingsCollectionKV' },
 './settings-collection-picker': { SettingsCollectionPicker: 'SettingsCollectionPicker' },
 './settings-collection-plugins': { SettingsCollectionPlugins: 'SettingsCollectionPlugins' },
-'./settings-collection-directory': { SettingsCollectionDirectory: 'SettingsCollectionDirectory' },
 './native-sheet': { NativeSheet: 'Sheet' },
 ```
 
-collection 页面没有初始项目列表请求。打开其项目选择器会通过其捕获操作读取 `/api/config/settings`。Models/Agents 是子选择器归属者；惰性 JSX 不得将其作为替换渲染器执行。现有页面保存与作用域断言保持不变。
+集合页面不请求项目列表。测试应验证从项目入口打开后，配置请求仍不含目录参数。
+
 
 ## 验证边界
 
@@ -56,7 +56,7 @@ collection 页面没有初始项目列表请求。打开其项目选择器会通
 
 `settings-collection-jsonc.ts` 在没有新依赖的情况下读取 JSONC 偏移。它接受 BOM、行/块注释、尾随逗号、转义字符串与嵌套未知值。复制的值与附加的前导注释从捕获原件中切片；编辑字段仅替换其值跨度。保存时，它读取最新目标并追加新条目，同时保留原始条目与每个无关字节。源元数据在写入前拒绝介入的 Markdown/JSON 名称冲突。
 
-UI 为用户作用域选择规范的全局 raw 路由。对于项目作用域，当捕获源文件属于该 workspace 时使用它，否则在显式选择的目录中使用 Host 文档化的新项目 JSONC 位置（`config-files.js` `paths.projectPath`：`.opencode/opencode.jsonc`）。dispatch 后，`unknown/confirmed` 重试仅 GET 已保存条目。任何复制/取消操作在 Save 之前都不写入。
+设置页只使用全局配置，不选择项目文件。dispatch 后，`unknown/confirmed` 重试仅 GET 已保存条目。任何复制/取消操作在 Save 之前都不写入。
 
 ### 插件批量回执对账
 

@@ -17,18 +17,18 @@ function admittedHost(host = createHost()) {
   } };
 }
 
-test('scoped catalog recognizes built-in subagents and keeps project overrides editable', async () => {
+test('global catalog recognizes built-in and user subagents', async () => {
   const host = admittedHost();
   const send: SettingsRequest = async (path, method = 'GET', body) => {
     const response = await host.call('runtime.request', { path, method, ...(body === undefined ? {} : { body }) });
     expect(response.status).toBe(200);
     return response.body;
   };
-  const rows = await readSettingsCollection(send, 'agents', '/fixture/project');
+  const rows = await readSettingsCollection(send, 'agents');
   const scout = rows.find(row => row.name === 'scout')!;
   expect(scout).toMatchObject({ builtin: true, scope: 'builtin' });
-  expect(rows.find(row => row.name === 'review')).toMatchObject({ scope: 'project' });
-  const { editor, config } = await nativeCollectionDraft(send, 'agents', scout, '/fixture/project');
+  expect(rows.find(row => row.name === 'review')).toMatchObject({ scope: 'user' });
+  const { editor, config } = await nativeCollectionDraft(send, 'agents', scout);
   expect(editor).toMatchObject({ scope: 'builtin', prompt: 'Read the project' });
   expect(editor).not.toHaveProperty('mode');
   expect(config).toEqual({ prompt: 'Read the project', description: 'Explore' });

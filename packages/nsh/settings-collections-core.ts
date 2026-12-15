@@ -12,7 +12,7 @@ async function readSubagent(send: SettingsRequest, item: Row, directory?: string
   if (detail.source !== (scope === 'builtin' ? 'builtin' : 'json')) throw new Error('Invalid subagent source');
   for (const [key, value] of Object.entries(config)) {
     if (['prompt', 'model', 'description', 'color'].includes(key) && typeof value === 'string') continue;
-    if (['disabled', 'hidden', 'loadProjectAgents'].includes(key) && typeof value === 'boolean') continue;
+    if (key === 'loadProjectAgents' && typeof value === 'boolean') continue;
     if (key === 'steps' && typeof value === 'number' && Number.isSafeInteger(value) && value > 0) continue;
     throw new Error('Invalid subagent configuration');
   }
