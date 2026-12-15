@@ -72,6 +72,8 @@ pub struct SessionSummary {
     pub parent_id: Option<String>,
     pub id: String,
     pub cwd: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_root: Option<PathBuf>,
     pub name: String,
     pub archived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -93,7 +95,7 @@ struct Cached {
     #[serde(default)]
     invalid_usage: bool,
     files: Vec<(PathBuf, u64, SystemTime)>,
-    #[serde(rename = "branch_summary")]
+    #[serde(rename = "bound_branch_summary")]
     summary: SessionSummary,
 }
 
@@ -703,13 +705,14 @@ fn inspect(
             parent_id: None,
             id: id.into(),
             cwd: h.cwd.clone(),
+            project_root: h.project_root.clone(),
             name: String::new(),
             archived: false,
             archived_at: None,
             updated_at: h.timestamp,
             path: path.clone(),
         });
-        if summary.cwd != h.cwd {
+        if summary.cwd != h.cwd || summary.project_root != h.project_root {
             return Err(invalid("project changed across segments"));
         }
         summary.path = path.clone();

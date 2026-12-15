@@ -259,7 +259,7 @@ fn line(writer: &mut impl Write, value: &impl Serialize) -> Result<()> {
     writer.write_all(b"\n")
 }
 
-fn resolved_project(cwd: &Path) -> Result<PathBuf> {
+pub fn resolved_project(cwd: &Path) -> Result<PathBuf> {
     let root = cwd.canonicalize()?;
     #[cfg(windows)]
     if let Some(path) = root.to_str() {

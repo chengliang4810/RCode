@@ -626,6 +626,69 @@ fn managed_trees_follow_storage_switch_and_reopen_across_roots() -> io::Result<(
 
 #[test]
 #[ignore = "需要明确授权在独立临时仓库中执行 Git 命令"]
+fn archived_nested_session_pins_tree_after_alias_redirect_and_restart() -> io::Result<()> {
+    let sandbox = Sandbox::new()?;
+    let primary = sandbox.0.join("project");
+    initialize(&primary)?;
+    let app = gcode_core::Application::open(&sandbox.0)?;
+    app.sessions.set_data_dir(&sandbox.0.join("data"))?;
+    let tree = sandbox.call("POST", "worktrees", create_tree("pinned"))?;
+    let dir = Path::new(tree["path"].as_str().unwrap());
+    let relative = Path::new("nested").join("child");
+    fs::create_dir_all(dir.join(&relative))?;
+    fs::create_dir_all(primary.join(&relative))?;
+    let alias = sandbox.0.join("linked project");
+    let point_at = |target: &Path| -> io::Result<()> {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, &alias)?;
+        #[cfg(windows)]
+        assert!(Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg("New-Item -ItemType Junction -Path $env:GCODE_TEST_LINK -Target $env:GCODE_TEST_SOURCE -ErrorAction Stop | Out-Null")
+            .env("GCODE_TEST_LINK", &alias)
+            .env("GCODE_TEST_SOURCE", gcode_sessions::resolved_project(target)?)
+            .status()?
+            .success());
+        assert_eq!(alias.canonicalize()?, target.canonicalize()?);
+        Ok(())
+    };
+    #[cfg(unix)]
+    let unlink = || fs::remove_file(&alias);
+    #[cfg(windows)]
+    let unlink = || fs::remove_dir(&alias);
+    point_at(dir)?;
+    let display = alias.join(&relative);
+    let archived = app.sessions.create(&display)?.header().id.clone();
+    let direct = app.sessions.create(dir)?.header().id.clone();
+    app.sessions.archive(&archived, true)?;
+    let page = app.sessions.list(None, true, "", 0, 10)?;
+    assert_eq!(page.items[0].id, archived);
+    let original = gcode_sessions::resolved_project(&dir.join(&relative))?;
+    assert_eq!(page.items[0].project_root.as_ref(), Some(&original));
+    drop(app);
+    unlink()?;
+    point_at(&primary)?;
+    let app = gcode_core::Application::open(&sandbox.0)?;
+    assert!(app.sessions.resume(&archived)?.project_root().is_err());
+    let result = app.delete_session(&direct, dir, true, |_, _| {})?;
+    assert_eq!(result["worktree"], "shared");
+    assert!(app.sessions.resolve(&direct).is_err());
+    assert!(dir.exists());
+    unlink()?;
+    point_at(dir)?;
+    assert_eq!(app.sessions.resume(&archived)?.project_root()?, original);
+    app.delete_session(&archived, &display, true, |_, _| {})?;
+    unlink()?;
+    let last = app.sessions.create(dir)?.header().id.clone();
+    let result = app.delete_session(&last, dir, true, |_, _| {})?;
+    assert_eq!(result["worktree"], "removed");
+    assert!(!dir.exists());
+    assert!(primary.exists());
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要明确授权在独立临时仓库中执行 Git 命令"]
 fn session_deletion_releases_only_exclusive_clean_managed_trees() -> io::Result<()> {
     let sandbox = Sandbox::new()?;
     let primary = sandbox.0.join("project");

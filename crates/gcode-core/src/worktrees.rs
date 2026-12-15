@@ -520,9 +520,15 @@ pub(crate) fn release_session_tree(
         .lock()
         .map_err(|_| Error::other("worktree lock unavailable"))?;
     let target = tree.canonicalize()?;
+    let bound_root = gcode_sessions::resolved_project(tree)?;
     repo.with_session_catalog(|sessions| {
         for row in sessions {
             if row.cwd.starts_with(tree)
+                || row
+                    .project_root
+                    .as_ref()
+                    .unwrap_or(&row.cwd)
+                    .starts_with(&bound_root)
                 || row
                     .cwd
                     .canonicalize()
