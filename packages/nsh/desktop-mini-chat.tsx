@@ -1111,7 +1111,6 @@ function MiniChatSessionSwitcher(props: {
 
 function MiniChatContextUsage(props: { usage: () => DesktopContextUsage }) {
   const p = () => desktopPalette();
-  const hovered = signal(false);
   const ring = computed(() =>
     buildMiniChatContextRingSvg({
       percentage: props.usage().percentage,
@@ -1125,17 +1124,13 @@ function MiniChatContextUsage(props: { usage: () => DesktopContextUsage }) {
       testID="desktop-mini-chat-context-usage"
       accessibilityLabel={`${t('contextUsage.aria.label')} ${formatMiniChatContextTokens(props.usage())}`}
       desktop={{ windowDrag: false }}
-      onMouseEnter={() => hovered.set(true)}
-      onMouseLeave={() => hovered.set(false)}
+      tooltip={formatMiniChatContextTokens(props.usage())}
       style={{ height: 28, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center', gap: 5 }}
     >
       <Image src={ring()} fadeDuration={0} style={{ width: 18, height: 18 }} />
       <Text style={{ fontSize: 11.5, fontWeight: '600', color: p().foreground }}>
         {formatMiniChatContextPercent(props.usage(), t('contextUsage.pending'))}
       </Text>
-      <If when={hovered()}>
-        <Text style={{ fontSize: 11.5, color: p().mutedForeground }}>{formatMiniChatContextTokens(props.usage())}</Text>
-      </If>
     </View>
   );
 }

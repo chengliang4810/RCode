@@ -1329,6 +1329,8 @@ export function DesktopAddDeviceDialog(props: {
                     </Text>
                     <Button
                       testID="desktop-add-device-copy-link"
+                      accessibilityLabel={t(st.copied() ? 'settings.remoteInstances.clientAuth.actions.copied' : 'settings.common.actions.copyAll')}
+                      tooltip={st.copied() ? t('settings.remoteInstances.clientAuth.actions.copied') : undefined}
                       style={desktopButtonStyle('secondary', 'sm')}
                       hoverStyle={desktopButtonHoverStyle('secondary')}
                       activeStyle={DESKTOP_BUTTON_ACTIVE_STYLE}
@@ -1340,9 +1342,7 @@ export function DesktopAddDeviceDialog(props: {
                         color={st.copied() ? p().success : p().foreground}
                       />
                       <Text style={{ fontSize: 12, color: p().foreground }}>
-                        {st.copied()
-                          ? t('settings.remoteInstances.clientAuth.actions.copied')
-                          : t('settings.common.actions.copyAll')}
+                        {t('settings.common.actions.copyAll')}
                       </Text>
                     </Button>
                   </View>

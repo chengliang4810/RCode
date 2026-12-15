@@ -7,7 +7,8 @@ import type { ClockMode } from './shared/lib/time-format-core';
 import { deriveMessageRole } from './shared/components/chat/message/messageRole';
 import { t } from './i18n';
 import { Icon } from './Icon';
-import { createKeySet, createStore, createTimeout } from './kit';
+import { NativeToast } from './error-notice';
+import { createKeySet, createStore, createTimeout, createToastSignal } from './kit';
 import { createContextUsageOwner, contextUsageTokens, contextUsageKnownTokens, contextUsageScopeKey, type ContextUsageOwner, type ContextUsageScope, type ContextUsageSnapshot, type ContextUsageEntry } from './context-usage-core';
 import { contextUsageNumber, contextUsageMoney, contextUsageDate, derivePartsLabel, deriveUserSnippet, formatAssistantTokensWithTps } from './context-usage-format';
 import type { ContextUsagePalette } from './context-usage-palette';
@@ -55,14 +56,16 @@ function ContextUsageContent(props: NativeContextUsageProps & { scope: ContextUs
     untracked(() => { try { if (source.kind === 'snapshot') owner.reset(source.value); else if (source.kind === 'patch') owner.patch(source); else if (source.kind === 'loading') owner.loading(); else owner.failed(source.error); } catch (f) { owner.failed(f); } });
   });
   const state = computed(() => { version(); return owner.state(); }), ids = computed(() => { version(); return owner.order(); });
-  return <List testID="context-usage-list" class="flex-1 bg-background" contentClass="px-5 pb-6 gap-1" each={ids()} keyExtractor={id => id}
+  const copyFailure = createToastSignal(() => ui.copyError() ? {
+    kind: 'error', title: t('memoryDebugPanel.streaming.copy.failed'), description: ui.copyError(),
+  } : null);
+  return <View class="flex-1"><List testID="context-usage-list" class="flex-1 bg-background" contentClass="px-5 pb-6 gap-1" each={ids()} keyExtractor={id => id}
     header={<View class="pt-6" style={androidNavigationHeaderTopInset() > 0 ? { paddingTop: 24 + androidNavigationHeaderTopInset() } : undefined}>
       <If when={state().error}><View class="gap-2 pb-3"><Text class="text-xs text-destructive">{t('contextSidebar.error.load')}</Text><Text testID="context-usage-error" class="text-xs text-destructive">{state().error}</Text><Button testID="context-usage-retry" class="min-h-11 bg-secondary rounded-lg px-3 items-center justify-center" onPress={props.onRetry}><Text class="text-foreground">{t('layout.browserProvider.retry')}</Text></Button></View></If>
-      <If when={ui.copyError()}><View><Text class="text-xs text-destructive">{t('memoryDebugPanel.streaming.copy.failed')}</Text><Text class="text-xs text-destructive">{ui.copyError()}</Text></View></If>
       <If when={state().resolved}><ContextUsageSummary owner={owner} revision={version()} showAssistantTps={props.showAssistantTps} locale={props.locale} timeFormat={props.timeFormat} palette={props.palette} /></If>
     </View>}>
     {id => <ContextUsageRawRow owner={owner} id={id()} revision={version()} expanded={expanded.has(id())} copied={ui.copiedID() === id()} onToggle={() => expanded.toggle(id())} onCopy={v => { void copy(id(), v); }} showAssistantTps={props.showAssistantTps} locale={props.locale} timeFormat={props.timeFormat} />}
-  </List>;
+  </List><NativeToast testID="context-usage-copy-error" active={props.active} message={copyFailure()} /></View>;
 }
 
 const Metric = (props: { label: I18nKey; value: string; boxed?: boolean }) =>
