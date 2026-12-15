@@ -14,15 +14,26 @@ pub struct StagedFile {
     path: PathBuf,
     #[cfg(windows)]
     published: bool,
+    #[cfg(windows)]
+    delete_on_close: bool,
 }
 
 impl StagedFile {
     pub fn create(path: &Path) -> Result<Self> {
+        Self::open_new(path, false)
+    }
+
+    pub fn create_upload(path: &Path) -> Result<Self> {
+        Self::open_new(path, true)
+    }
+
+    fn open_new(path: &Path, delete_on_close: bool) -> Result<Self> {
         let mut options = OpenOptions::new();
         options.create_new(true).read(true).write(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
+            let _ = delete_on_close;
             options.mode(0o600);
         }
         #[cfg(windows)]
@@ -30,6 +41,10 @@ impl StagedFile {
             use std::os::windows::fs::OpenOptionsExt;
             const DELETE: u32 = 0x10000;
             const GENERIC_READ_WRITE: u32 = 0xc0000000;
+            const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x04000000;
+            if delete_on_close {
+                options.custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+            }
             options
                 .share_mode(1)
                 .access_mode(GENERIC_READ_WRITE | DELETE);
@@ -41,6 +56,8 @@ impl StagedFile {
             path: path.to_owned(),
             #[cfg(windows)]
             published: false,
+            #[cfg(windows)]
+            delete_on_close,
         })
     }
 
@@ -210,6 +227,9 @@ mod windows {
                     .add(offset_of!(Rename, name))
                     .cast::<u16>();
                 std::ptr::copy_nonoverlapping(name.as_ptr(), dest, name.len());
+                if self.delete_on_close {
+                    clear_delete_on_close(&self.file)?;
+                }
                 SetFileInformationByHandle(self.file.as_raw_handle(), 3, rename.cast(), length)
             };
             if ok == 0 {
@@ -220,14 +240,23 @@ mod windows {
         }
     }
 
+    fn clear_delete_on_close(file: &File) -> Result<()> {
+        const FILE_DISPOSITION_INFO_EX: i32 = 21;
+        const FILE_DISPOSITION_ON_CLOSE: u32 = 8;
+        set_disposition(file, FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_ON_CLOSE)
+    }
+
     pub(super) fn delete(file: &File) -> Result<()> {
-        let mut delete = 1i32;
+        set_disposition(file, 4, 1)
+    }
+
+    fn set_disposition(file: &File, class: i32, mut flags: u32) -> Result<()> {
         let ok = unsafe {
             SetFileInformationByHandle(
                 file.as_raw_handle(),
-                4,
-                (&mut delete as *mut i32).cast(),
-                size_of::<i32>() as u32,
+                class,
+                (&mut flags as *mut u32).cast(),
+                size_of::<u32>() as u32,
             )
         };
         if ok == 0 {

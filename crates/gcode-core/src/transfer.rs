@@ -94,7 +94,7 @@ fn display(path: &Path) -> String {
 }
 fn stage(dir: &Path) -> Result<gcode_tools::StagedFile> {
     let path = dir.join(format!(".gcode-{}.upload", gcode_sessions::new_run_id()?));
-    gcode_tools::StagedFile::create(&path)
+    gcode_tools::StagedFile::create_upload(&path)
 }
 
 fn publish(stage: gcode_tools::StagedFile, target: &Path, expected: &str) -> Result<()> {

@@ -557,3 +557,116 @@ fn concurrent_creation_during_upload_keeps_the_original() -> std::io::Result<()>
     assert_eq!(fs::read_dir(project)?.count(), 1);
     Ok(())
 }
+
+#[cfg(windows)]
+#[test]
+fn terminating_upload_process_discards_partial_file_and_preserves_original() -> std::io::Result<()>
+{
+    use std::io::{self, Write};
+    use std::net::{Ipv4Addr, TcpListener, TcpStream};
+    use std::process::{Child, Command};
+    use std::time::{Duration, Instant};
+
+    const PORT: &str = "GCODE_TRANSFER_TEST_CHILD_PORT";
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    struct Upload {
+        socket: TcpStream,
+        received: usize,
+    }
+    impl Read for Upload {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if self.received == 65536 {
+                self.socket.write_all(b"next")?;
+            }
+            let n = self.socket.read(buffer)?;
+            self.received += n;
+            Ok(n)
+        }
+    }
+    if let Ok(port) = std::env::var(PORT) {
+        let root = std::env::current_dir()?;
+        assert!(root
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("gcode-transfer-"));
+        assert_eq!(
+            root.parent().unwrap().canonicalize()?,
+            std::env::temp_dir().canonicalize()?
+        );
+        let socket = TcpStream::connect_timeout(
+            &(Ipv4Addr::LOCALHOST, port.parse::<u16>().unwrap()).into(),
+            TIMEOUT,
+        )?;
+        socket.set_read_timeout(Some(TIMEOUT))?;
+        socket.set_write_timeout(Some(TIMEOUT))?;
+        let transfer = Transfer::new(&root.join("project"), &root.join("data"))?;
+        transfer.upload(
+            "/api/fs/upload?path=existing.bin",
+            &HashMap::from([("Content-Length".into(), "131072".into())]),
+            Upload {
+                socket,
+                received: 0,
+            },
+        )?;
+        panic!("upload completed without the second chunk");
+    }
+
+    struct Worker(Child);
+    impl Drop for Worker {
+        fn drop(&mut self) {
+            if matches!(self.0.try_wait(), Ok(None)) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+    }
+    let (root, _) = setup();
+    let project = root.0.join("project");
+    let destination = project.join("existing.bin");
+    fs::write(&destination, b"original")?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    listener.set_nonblocking(true)?;
+    let mut worker = Worker(
+        Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "terminating_upload_process_discards_partial_file_and_preserves_original",
+            ])
+            .current_dir(&root.0)
+            .env(PORT, listener.local_addr()?.port().to_string())
+            .spawn()?,
+    );
+    let deadline = Instant::now() + TIMEOUT;
+    let mut sender = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                assert!(
+                    worker.0.try_wait()?.is_none(),
+                    "upload child exited before connecting"
+                );
+                assert!(
+                    Instant::now() < deadline,
+                    "upload child connection timed out"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    sender.set_nonblocking(false)?;
+    sender.set_write_timeout(Some(TIMEOUT))?;
+    sender.set_read_timeout(Some(TIMEOUT))?;
+    sender.write_all(&vec![42; 65536])?;
+    let mut progress = [0; 4];
+    sender.read_exact(&mut progress)?;
+    assert_eq!(&progress, b"next");
+    assert_eq!(fs::read(&destination)?, b"original");
+    worker.0.kill()?;
+    assert!(!worker.0.wait()?.success());
+    assert_eq!(fs::read(destination)?, b"original");
+    assert_eq!(fs::read_dir(project)?.count(), 1);
+    Ok(())
+}
