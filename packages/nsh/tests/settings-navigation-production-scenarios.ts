@@ -123,32 +123,32 @@ export async function scopedSettingsScenario(app: App, audit: () => SettingsNavi
   verifySettingsHomeContent(app, check);
 
   await app.press('text:Subagents');
-  await app.waitFor('text:Actual worktree agent');
-  await app.press('text:Actual worktree agent');
-  await app.waitUntil(() => app.value('id:settings-description') === 'Actual worktree agent');
+  await app.waitFor('text:global-agent');
+  await app.press('text:global-agent');
+  await app.waitUntil(() => app.value('id:settings-description') === 'Unscoped user agent');
   await app.clear('id:settings-description');
-  await app.type('id:settings-description', 'Saved in actual worktree');
-  await app.waitUntil(() => app.enabled('label:Save'));
-  await app.press('label:Save');
-  await app.waitFor('label:Done');
+  await app.type('id:settings-description', 'Saved globally');
+  check(audit().writes).toHaveLength(0);
+  await app.type('id:settings-steps', '');
+  await app.waitUntil(() => audit().writes.length === 1);
   await app.waitFor('id:settings-feedback', { state: 'gone' });
-  await app.press('label:Done');
+  await app.back();
   await app.back();
   await app.waitFor('id:settings-search');
 
   for (let step = 0; step < 3 && !app.shows('id:composer'); step++) await app.back();
   await app.waitFor('id:composer');
   check(app.value('id:composer')).toBe('Unsaved actual worktree draft');
-  await app.waitFor('text:scope-skill');
-  await app.press('text:scope-skill');
-  await app.waitUntil(() => app.value('id:settings-instructions') === 'Original worktree instructions');
+  await app.waitFor('text:global-skill');
+  await app.press('text:global-skill');
+  await app.waitUntil(() => app.value('id:settings-instructions') === 'Global instructions');
   await app.clear('id:settings-instructions');
-  await app.type('id:settings-instructions', 'Actual worktree instructions edited');
-  await app.waitUntil(() => app.enabled('label:Save'));
-  await app.press('label:Save');
-  await app.waitFor('label:Done');
+  await app.type('id:settings-instructions', 'Global instructions edited');
+  check(audit().writes).toHaveLength(1);
+  await app.type('id:settings-description', '');
+  await app.waitUntil(() => audit().writes.length === 2);
   await app.waitFor('id:settings-feedback', { state: 'gone' });
-  await app.press('label:Done');
+  await app.back();
   await app.waitFor('id:composer');
   check(app.value('id:composer')).toBe('Unsaved actual worktree draft');
   await app.keyboard.press('mod+p');
@@ -158,15 +158,15 @@ export async function scopedSettingsScenario(app: App, audit: () => SettingsNavi
   await app.press('id:projects-search-command:open-settings');
   await app.waitFor('id:settings-search');
   await app.press('text:MCP');
-  await app.waitFor('text:scope-mcp');
-  await app.press('text:scope-mcp');
-  await app.waitUntil(() => app.value('id:settings-url') === 'https://mcp.example.invalid/original');
+  await app.waitFor('text:global-mcp');
+  await app.press('text:global-mcp');
+  await app.waitUntil(() => app.value('id:settings-url') === 'https://mcp.example.invalid/global');
   await typeSettingsURL(app, check);
-  await app.waitUntil(() => app.enabled('label:Save'));
-  await app.press('label:Save');
-  await app.waitFor('label:Done');
+  check(audit().writes).toHaveLength(2);
+  await app.type('id:settings-timeout', '');
+  await app.waitUntil(() => audit().writes.length === 3);
   await app.waitFor('id:settings-feedback', { state: 'gone' });
-  await app.press('label:Done');
+  await app.back();
   await app.back();
   await app.waitFor('id:settings-search');
   verifySettingsHomeContent(app, check);
@@ -174,10 +174,10 @@ export async function scopedSettingsScenario(app: App, audit: () => SettingsNavi
   await app.waitFor('id:composer');
   check(app.value('id:composer')).toBe('Unsaved actual worktree draft');
   const value = audit();
-  check(value.writes.map(row => [row.path, row.directory])).toEqual([
-    ['/api/config/agents/build', '/fixture/second/.worktrees/topic'],
-    ['/api/config/skills/scope-skill', '/fixture/second/.worktrees/topic'],
-    ['/api/config/mcp/scope-mcp', '/fixture/second/.worktrees/topic'],
+  check(value.writes).toEqual([
+    { path: '/api/config/agents/global-agent', body: { native: { description: 'Saved globally' }, scope: 'user' } },
+    { path: '/api/config/skills/global-skill', body: { instructions: 'Global instructions edited', targetPath: '/fixture/home/.agents/skills/global-skill/SKILL.md' } },
+    { path: '/api/config/mcp/global-mcp', body: { url: 'https://mcp.example.invalid/edited', scope: 'user' } },
   ]);
   check(value.rejected).toEqual([]);
   check(value.requests.some(row => row.path === '/api/fs/find' && row.resource.includes('location%5Bdirectory%5D=%2Ffixture%2Fsecond%2F.worktrees%2Ftopic'))).toBe(true);

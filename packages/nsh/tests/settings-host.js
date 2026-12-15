@@ -51,8 +51,8 @@ export function createHost() {
       else if (input.method !== 'GET') throw new Error('Unexpected command mutation');
       return { status: 200, body: { text: instructions.get(id) ?? 'Default ' + id, overridden: instructions.has(id) } };
     }
-    if (input.path === '/api/command?location%5Bdirectory%5D=%2Fnative%2Fproject' && input.method === 'GET') return { status: 200, body: { data: [{ name: 'plan', isBuiltIn: true }, { name: 'goal', isBuiltIn: true }, { name: 'review', description: attempts ? `Read-back save attempts: ${attempts}` : 'Review a change', template: savedTemplate }] } };
-    if (input.path === '/api/config/commands/review?directory=%2Fnative%2Fproject' && input.method === 'PATCH') {
+    if (input.path === '/api/command' && input.method === 'GET') return { status: 200, body: { data: [{ name: 'plan', isBuiltIn: true }, { name: 'goal', isBuiltIn: true }, { name: 'review', description: attempts ? `Read-back save attempts: ${attempts}` : 'Review a change', template: savedTemplate }] } };
+    if (input.path === '/api/config/commands/review' && input.method === 'PATCH') {
       if (Object.keys(input.body).join(',') !== 'template' || typeof input.body.template !== 'string' || !input.body.template.includes('Native edited review')) throw new Error('Command editor did not send its native draft');
       attempts++;
       if (attempts === 1) { firstBody = JSON.stringify(input.body); return { status: 409, body: { error: 'Settings revision conflict' } }; }

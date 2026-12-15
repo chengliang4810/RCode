@@ -150,9 +150,9 @@ export function createHost({ nativePicker = false } = {}) {
       return { status: 200, body: { providerId: body.providerId, modelId: body.modelId } };
     }
     if (path === '/api/integration/fixture?location%5Bdirectory%5D=%2Ffixture%2Fproject') return { status: 200, body: { data: { id: 'fixture', methods: [], connections: [] } } };
-    if (path === '/api/config/skills?summary=true&directory=%2Ffixture%2Fproject') return { status: 200, body: { skills: [{ name: 'builtin-fixture', description: 'Built-in fixture skill', path: '<built-in>' }] } };
-    if (path === '/api/config/skills/builtin-fixture?directory=%2Ffixture%2Fproject') return { status: 200, body: { name: 'builtin-fixture', path: '<built-in>', sources: { md: { path: '<built-in>', instructions: 'Read only fixture instructions', description: 'Built-in fixture skill', supportingFiles: [{ path: 'reference.md' }] } } } };
-    if (path === '/api/config/skills/builtin-fixture/files/reference.md?directory=%2Ffixture%2Fproject' && method === 'GET') return { status: 200, body: { content: 'Read only supporting file' } };
+    if (path === '/api/config/skills?summary=true') return { status: 200, body: { skills: [{ name: 'builtin-fixture', description: 'Built-in fixture skill', path: '<built-in>' }] } };
+    if (path === '/api/config/skills/builtin-fixture') return { status: 200, body: { name: 'builtin-fixture', path: '<built-in>', sources: { md: { path: '<built-in>', instructions: 'Read only fixture instructions', description: 'Built-in fixture skill', supportingFiles: [{ path: 'reference.md' }] } } } };
+    if (path === '/api/config/skills/builtin-fixture/files/reference.md' && method === 'GET') return { status: 200, body: { content: 'Read only supporting file' } };
     throw new Error('Unexpected outer settings request: ' + method + ' ' + path);
   } };
 }

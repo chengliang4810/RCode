@@ -20,21 +20,22 @@ function fixture(create: typeof outerHost) {
 
 it('Agent list response and metadata hydrate the actual production editor with stored prompt and model identifier', async () => {
   const f = fixture(collectionsHost);
-  const rows = await readSettingsCollection(f.send, 'agents', '/fixture/project');
+  expect(() => f.host.call('runtime.request', { path: '/api/agent?location%5Bdirectory%5D=%2Ffixture%2Fproject', method: 'GET', expectedHost: f.scope })).toThrow('Unexpected collections fixture request');
+  const rows = await readSettingsCollection(f.send, 'agents');
   expect(rows).toMatchObject([
-    { name: 'review', scope: 'project' },
+    { name: 'review', scope: 'user' },
     { name: 'build', steps: 3 },
     { name: 'scout', scope: 'builtin', builtin: true },
   ]);
-  expect(await nativeAgentEditor(f.send, rows[0], '/fixture/project')).toMatchObject({ name: 'review', model: 'example/model#deep', prompt: 'Stored fixture prompt' });
+  expect(await nativeAgentEditor(f.send, rows[0])).toMatchObject({ name: 'review', model: 'example/model#deep', prompt: 'Stored fixture prompt' });
   expect(() => f.host.call('collections.fixture.audit', { expectedHost: f.scope })).toThrow('audit payload');
   expect(() => f.host.call('settings.fixture.scopeAudit', { expectedHost: f.scope })).toThrow('audit payload');
   expect(h.call.mock.calls.filter(([name]) => name === 'runtime.request').map(([, input]) => [input.path, input.method, input.body])).toEqual([
-    ['/api/agent?location%5Bdirectory%5D=%2Ffixture%2Fproject', 'GET', undefined],
-    ['/api/config/agents/metadata?directory=%2Ffixture%2Fproject', 'POST', { names: ['review', 'build', 'scout'] }],
-    ['/api/config/agents/review/config?directory=%2Ffixture%2Fproject', 'GET', undefined],
+    ['/api/agent', 'GET', undefined],
+    ['/api/config/agents/metadata', 'POST', { names: ['review', 'build', 'scout'] }],
+    ['/api/config/agents/review/config', 'GET', undefined],
   ]);
-  expect((await readSettingsCollection(f.send, 'providers', '/fixture/project'))[0]).toMatchObject({ id: 'example', models: { model: { variants: { deep: {} } } } });
+  expect((await readSettingsCollection(f.send, 'providers'))[0]).toMatchObject({ id: 'example', models: { model: { variants: { deep: {} } } } });
 });
 
 it('command picker catalogs and preferences load through real controllers without writing commands or preferences', async () => {
@@ -83,12 +84,18 @@ it('notification audit uses a captured runtime scope; native status/configure re
 
 it('command audit counts exactly two actual PATCHes, rejects the first and round-trips the unchanged retried draft', async () => {
   const f = fixture(commandHost), body = { template: 'Native edited review' };
-  const route = '/api/config/commands/review?directory=%2Fnative%2Fproject';
+  const route = '/api/config/commands/review';
+  for (const request of [
+    { path: '/api/command?location%5Bdirectory%5D=%2Fnative%2Fproject', method: 'GET' },
+    { path: route + '?directory=%2Fnative%2Fproject', method: 'PATCH', body },
+  ]) {
+    expect(() => f.host.call('runtime.request', { ...request, expectedHost: f.scope })).toThrow('Unexpected settings request');
+  }
   await expect(f.transaction(route, 'PATCH', body)).rejects.toThrow('HTTP 409: Settings revision conflict');
-  expect((await readSettingsCollection(f.send, 'commands', '/native/project')).find(row => row.name === 'review')?.template).toBe('Original review template');
+  expect((await readSettingsCollection(f.send, 'commands')).find(row => row.name === 'review')?.template).toBe('Original review template');
   await f.transaction(route, 'PATCH', body);
   expect(await f.send('/fixture/commands/audit')).toEqual({ attempts: 2 });
-  expect((await readSettingsCollection(f.send, 'commands', '/native/project')).find(row => row.name === 'review')).toMatchObject({ template: body.template, description: 'Read-back save attempts: 2' });
+  expect((await readSettingsCollection(f.send, 'commands')).find(row => row.name === 'review')).toMatchObject({ template: body.template, description: 'Read-back save attempts: 2' });
   expect(h.call.mock.calls.filter(([name, input]) => name === 'runtime.request' && input.method === 'PATCH')).toHaveLength(2);
   for (const request of [{ path: '/fixture/commands/audit?directory=%2Fother', method: 'GET' }, { path: '/fixture/commands/audit', method: 'POST' }, { path: '/fixture/commands/audit', method: 'GET', body: {} }]) {
     expect(() => f.host.call('runtime.request', { ...request, expectedHost: f.scope })).toThrow();

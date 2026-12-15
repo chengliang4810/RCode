@@ -71,9 +71,9 @@ function loadKit(root: string, nsh: Record<string, unknown>, state: unknown, ext
 }
 
 const scenarios = [
-  ['commands', uiHost, '/api/command?location%5Bdirectory%5D=%2Fnative%2Fproject'],
+  ['commands', uiHost, '/api/command'],
   ['outer', outerHost, '/api/config/settings'],
-  ['collections', collectionsHost, '/api/agent?location%5Bdirectory%5D=%2Ffixture%2Fproject'],
+  ['collections', collectionsHost, '/api/agent'],
   ['providers', providersHost, '/api/config/catalog/providers?directory=%2Ffixture%2Fproject'],
   ['schedules', schedulesHost, '/api/gcode/scheduled-tasks'],
   ['assistants', assistantsHost, '/api/gcode/assistants/capability'],
@@ -169,6 +169,7 @@ it('actual scheduled catalog/history wait for fixture admission, retain snapshot
   }
   modules['./page-operations'] = evaluate('page-operations.ts');
   modules['./read-swr'] = evaluate('read-swr.ts');
+  modules['./shared/lib/time-format-core'] = await import('./shared/lib/time-format-core');
   const schedules = evaluate<typeof import('./schedules-state')>('schedules-state.ts');
   let catalog!: ReturnType<typeof schedules.createScheduledCatalog>, history!: ReturnType<typeof schedules.createScheduledHistory>;
   nsh.effect(() => { if (boot.mounted()) nsh.untracked(() => {
