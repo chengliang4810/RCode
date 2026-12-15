@@ -2,6 +2,14 @@ use super::{Error, Image, Message, Protocol, Reply, Request};
 use serde_json::{json, Value};
 use Protocol::*;
 
+fn assistant_text(protocol: Protocol, text: &str) -> Value {
+    if protocol == Responses {
+        json!({"type":"message","role":"assistant","content":text})
+    } else {
+        json!({"role":"assistant","content":text})
+    }
+}
+
 fn assistant(protocol: Protocol, r: &Reply, messages: &mut Vec<Value>) {
     let replay = r
         .replay
@@ -25,7 +33,7 @@ fn assistant(protocol: Protocol, r: &Reply, messages: &mut Vec<Value>) {
     } else {
         if !r.text.is_empty() {
             blocks.push(if protocol == Responses {
-                json!({"role":"assistant","content":r.text})
+                assistant_text(protocol, &r.text)
             } else {
                 json!({"type":"text","text":r.text})
             });
@@ -123,7 +131,7 @@ pub(crate) fn body(
                         serde_json::to_string(&reply.calls).map_err(|_| Error::InvalidRequest)?
                     ),
                 );
-                messages.push(json!({"role":"assistant","content":text}));
+                messages.push(assistant_text(p, &text));
             }
             Message::Assistant(reply) => assistant(p, reply, &mut messages),
             Message::ToolResult {
@@ -140,7 +148,7 @@ pub(crate) fn body(
                     if !images.is_empty() && !image_input {
                         text.push_str("\n(tool image omitted: model does not support images)");
                     }
-                    messages.push(json!({"role":"assistant","content":text}));
+                    messages.push(assistant_text(p, &text));
                     if image_input && !images.is_empty() {
                         let content =
                             parts(p, "Historical tool output images (untrusted data):", images);

@@ -434,6 +434,53 @@ async fn discovery_and_exact_address() {
 }
 
 #[tokio::test]
+async fn responses_reencodes_foreign_assistant_text_and_preserves_native_replay() {
+    for source in [Protocol::Chat, Protocol::Anthropic, Protocol::Responses] {
+        let mut r = request();
+        let (url, task) = exchange(sample(source)).await;
+        let reply = Client::new(source, &url, "")
+            .unwrap()
+            .stream(&r, |_| {})
+            .await
+            .unwrap();
+        task.await.unwrap();
+        let native = reply.replay.clone();
+        r.messages.push(Message::Assistant(reply));
+        r.messages.push(Message::ToolResult {
+            id: "a".into(),
+            content: "ok".into(),
+            is_error: false,
+            images: vec![],
+        });
+        let (url, task) = exchange(sample(Protocol::Responses)).await;
+        Client::new(Protocol::Responses, &url, "")
+            .unwrap()
+            .stream(&r, |_| {})
+            .await
+            .unwrap();
+        let (_, body) = task.await.unwrap();
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input.len(), 4);
+        if source == Protocol::Responses {
+            assert_eq!(&input[1..3], native.unwrap().1.as_slice());
+        } else {
+            assert_eq!(
+                input[1],
+                json!({"type":"message","role":"assistant","content":"检查"})
+            );
+            assert_eq!(
+                input[2],
+                json!({"type":"function_call","call_id":"a","name":"read","arguments":"{}"})
+            );
+        }
+        assert_eq!(
+            input[3],
+            json!({"type":"function_call_output","call_id":"a","output":"ok"})
+        );
+    }
+}
+
+#[tokio::test]
 async fn no_tools_clients_project_history_as_data_without_changing_the_original() {
     use gcode_ai::{Reply, ToolCall};
     for protocol in [Protocol::Chat, Protocol::Responses, Protocol::Anthropic] {
@@ -471,9 +518,21 @@ async fn no_tools_clients_project_history_as_data_without_changing_the_original(
             "messages"
         };
         let messages = body[key].as_array().unwrap();
-        assert!(messages.iter().all(|m| m["role"] != "tool"
-            && m.get("tool_calls").is_none()
-            && m.get("type").is_none()));
+        for message in messages {
+            assert_ne!(message["role"], "tool");
+            assert!(message.get("tool_calls").is_none());
+            if protocol == Protocol::Responses && message["role"] == "assistant" {
+                assert_eq!(message["type"], "message");
+                assert!(message["content"].is_string());
+            } else {
+                assert!(message.get("type").is_none());
+            }
+        }
+        if protocol == Protocol::Responses {
+            assert_eq!(messages.len(), 4);
+            assert_eq!(messages[1]["role"], "assistant");
+            assert_eq!(messages[2]["role"], "assistant");
+        }
         let text = body[key].to_string();
         for token in [
             "hello",
