@@ -741,7 +741,7 @@ impl ConnectionStore {
     }
 }
 
-static DRAFT_WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static DRAFT_WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Clone)]
 pub struct DraftFileStore {
@@ -749,9 +749,24 @@ pub struct DraftFileStore {
 }
 
 impl DraftFileStore {
-    pub(crate) fn register_retention(self, app: &gcode_core::Application) -> std::io::Result<()> {
+    #[cfg(test)]
+    pub(crate) fn for_test(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    pub(crate) fn register_retention(
+        self,
+        app: &gcode_core::Application,
+        devices: crate::pairing::DeviceDrafts,
+    ) -> std::io::Result<()> {
+        if let Err(e) = devices.load(app.sessions.config_dir()) {
+            log::warn!(
+                "Device draft protection unavailable, retention suspended: {:?}",
+                e.kind()
+            );
+        }
         app.register_retention_drafts(&DRAFT_WRITES, move |id, directory| {
-            self.has_local_draft(id, directory).unwrap_or(true)
+            devices.protects(id) || self.has_local_draft(id, directory).unwrap_or(true)
         })
     }
 
@@ -1028,7 +1043,7 @@ mod tests {
                 .unwrap();
             drop(app);
             let app = Application::open(&home)?;
-            store.clone().register_retention(&app)?;
+            store.clone().register_retention(&app, Default::default())?;
             let request = |route: &str, body: Value| {
                 app.retention_request(
                     "POST",

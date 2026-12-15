@@ -122,7 +122,8 @@ impl Network {
     pub async fn start(host: Arc<CoreHost>, data: &Path) -> io::Result<Self> {
         let marker = nonce()?;
         let secret = nonce()?;
-        let (listener, pairing) = listener::open(data).await?;
+        let (listener, mut pairing) = listener::open(data).await?;
+        pairing.attach_drafts(host.device_drafts.clone())?;
         let port = listener.local_addr()?.port();
         let relay =
             crate::native_relay::Host::start(data, port, marker.clone()).unwrap_or_else(|error| {
@@ -386,6 +387,22 @@ async fn handle(
     } else {
         return json_reply(400, Value::Null);
     };
+    if path.split('?').next() == Some("/api/session/retention/drafts") {
+        if owner {
+            return json_reply(403, json!({"code":"paired_device_only"}));
+        }
+        if path.contains('?') {
+            return json_reply(400, json!({"code":"invalid_drafts"}));
+        }
+        return match tokio::task::spawn_blocking(move || {
+            access.pairing.device_drafts(&device, relay, &method, data)
+        })
+        .await
+        {
+            Ok((status, body)) => json_reply(status, body),
+            Err(_) => json_reply(500, json!({"code":"drafts_unavailable"})),
+        };
+    }
     if !owner && method == "POST" && path.split('?').next() == Some("/api/system/probe-url") {
         return crate::native_terminal::probe(&data).await;
     }

@@ -323,7 +323,7 @@ export function openNativeNewSession(options: DraftLocation & { sessionMetadata?
           const submission = durable.pendingSend();
           if (!submission || submission.id !== value.inputID || !submission.references) throw new Error('new-session-snapshot-missing');
           await verifySelection(value.target, value.selection, captured, createdInfo); assertCurrent(captured);
-          const destination = openDraft(hostID, value.target, draftOptions);
+          const destination = openDraft(hostID, value.target, { ...draftOptions, mobileAuthorization: connection.authorizationID });
           try {
             await destination.ready; assertCurrent(captured);
             const references = relocate(submission.references, destination.scope), transferred: Submission = { ...submission, ...(value.selection.model ? { sendModel: value.selection.model } : {}), files: submission.files.map(f => ({ ...f })), references }, pending = destination.pendingSend();

@@ -1,5 +1,6 @@
 import { batch, effect, signal, untracked, type Signal } from 'nsh';
 import { draftStorage } from './draft-storage';
+import { createMobileDraftRetention } from './mobile-draft-retention';
 import { record, text, type Attachment, type ChatTarget, type CompiledSubmission, type QueueEdit, type Submission } from './model';
 import { attachmentFrom, discardLocalAttachments, sameAttachmentValue, type AttachmentOwner } from './attachments';
 import { insertAttachmentCitations, reconcileAttachmentCitations, removeAttachmentCitation } from './composer-attachments';
@@ -165,8 +166,25 @@ function decode(raw: string | null, scope: ReferenceScope, owner: AttachmentOwne
   return { launches: launchesFrom(v.launches), stopRecovery: recoveryFrom(v.stopRecovery), version: 1, revision: Number(v.revision), draft: v.draft as string, references: referencesFrom(v.references, v.draft as string), attachments: filesFrom(v.attachments, owner), pendingSend: submissionFrom(v.pendingSend, scope, owner), queueEdit: queueEditFrom(v.queueEdit, owner) };
 }
 
+function protectsSession(value: DraftRecord) {
+  return !!(value.draft || value.references.length || value.attachments.length || value.pendingSend || value.queueEdit
+    || value.launches?.length || (value.stopRecovery && !(value.stopRecovery.admitted && value.stopRecovery.applied)));
+}
+
+export const mobileDraftRetention = createMobileDraftRetention(draftStorage, async (hostID, entry) => {
+  const target = { kind: 'session' as const, id: entry.id, directory: entry.directory, title: '' };
+  const key = draftKey(hostID, target);
+  const raw = await draftStorage.getItem(key);
+  if (raw === null) throw new Error('missing_retention_draft');
+  const saved = decode(raw, { host: hostID, draft: key, directory: entry.directory }, { hostID, target });
+  if (saved.revision < entry.revision && !protectsSession(saved)) throw new Error('unconfirmed_retention_draft');
+  return protectsSession(saved);
+});
+
 /** One native durable draft partition. Setters do no JSON, Storage or network work. */
-export function openDraft(hostID: string, target: ChatTarget, options: { forkAuthority?: () => string | null; persistChatDraft?: boolean | (() => boolean | null); discardLocalAttachment?: (uri: string) => Promise<unknown> } = {}) {
+export function openDraft(hostID: string, target: ChatTarget, options: { mobileAuthorization?: string; forkAuthority?: () => string | null; persistChatDraft?: boolean | (() => boolean | null); discardLocalAttachment?: (uri: string) => Promise<unknown> } = {}) {
+  const retain = target.kind === 'session' && options.mobileAuthorization
+    ? mobileDraftRetention.capture(hostID, options.mobileAuthorization, target.id, target.directory) : undefined;
   const key = draftKey(hostID, target), owner = ++nextOwner, scope: ReferenceScope = { host: hostID, draft: key, directory: target.directory };
   const attachmentOwner: AttachmentOwner = { hostID, target: { kind: target.kind, id: target.id } }, existing = lanes.get(key);
   // Reserve the previous visible page's last write before this page's read.
@@ -262,6 +280,7 @@ export function openDraft(hostID: string, target: ChatTarget, options: { forkAut
   const restore = () => (restoreFlight = enqueue(async () => {
     try {
       const saved = decode(await draftStorage.getItem(key), scope, attachmentOwner);
+      if (retain && protectsSession(saved)) await retain(saved.revision);
       baseline = saved; storedRevision = saved.revision;
       if (typeof persistencePreference === 'function') applyPersistence(persistencePreference());
       // Separate field CAS: typing during restore cannot erase a pending receipt.
@@ -314,7 +333,9 @@ export function openDraft(hostID: string, target: ChatTarget, options: { forkAut
         };
         const json = JSON.stringify(snapshot);
         assert(json.length <= 750_000, '草稿超过本机存储容量限制');
-        await draftStorage.setItem(key, json);
+        if (retain && protectsSession(saved) !== protectsSession(snapshot)) {
+          await retain(snapshot.revision, () => draftStorage.setItem(key, json));
+        } else await draftStorage.setItem(key, json);
         if (options.discardLocalAttachment && lane.owner === owner && operationDirty) {
           const retained = new Set([...snapshot.attachments, ...(snapshot.pendingSend?.files ?? []), ...untracked(attachments), ...(untracked(pendingSend)?.files ?? [])].flatMap(f => f.kind === 'contact' ? [] : [f.uri]));
           discardLocalAttachments([...saved.attachments, ...(saved.pendingSend?.files ?? [])].filter(f => f.kind !== 'contact' && !retained.has(f.uri)), options.discardLocalAttachment);

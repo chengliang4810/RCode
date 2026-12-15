@@ -22,6 +22,7 @@ import { language, t } from './i18n';
 import { installIosLiveActivity } from './ios-live-activity';
 import { createScopeLane, createStore, createTimeout } from './kit';
 import { createRetentionProtection } from './settings-retention-protection';
+import { mobileDraftRetention } from './drafts';
 import { MobileConnectionWelcome, StartupConnectionSplash } from './mobile-welcome';
 import { connectionLabel, nameOf, record, text, type Connection } from './model';
 import { NativeTabBar } from './native-tab-bar';
@@ -132,6 +133,13 @@ function NativeRetentionRoot(props: { hostID: string; generation: number }) {
   const active = () => current() && lifecycle() === 'active';
   const protectedIDs = () => new Set(nav.routes().map(displayedRoute).flatMap(route => route?.kind === 'chat' && route.target.kind === 'session' ? [route.target.id] : []));
   const protection = createRetentionProtection(), scope = createScopeLane({ requireLifecycleActive: false });
+  effect(() => {
+    const lane = scope.lane(), authorization = app.connection()?.authorizationID;
+    if (current() && lane && authorization) {
+      const disconnect = mobileDraftRetention.connect(props.hostID, authorization, lane);
+      cleanup(disconnect);
+    }
+  });
   effect(() => {
     const lane = scope.lane(), ids = active() ? protectedIDs() : new Set<string>();
     untracked(() => protection.update(lane, ids));

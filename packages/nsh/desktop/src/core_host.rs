@@ -50,6 +50,7 @@ struct Background {
 }
 
 pub struct CoreHost {
+    pub(crate) device_drafts: crate::pairing::DeviceDrafts,
     pub(crate) notifications: crate::notifications::Feed,
     network: OnceCell<crate::native_http::Network>,
     events: tokio::sync::broadcast::Sender<(String, Arc<Value>)>,
@@ -64,6 +65,7 @@ impl CoreHost {
         INSTANCE
             .get_or_init(|| {
                 let host = Arc::new(Self {
+                    device_drafts: Default::default(),
                     network: OnceCell::new(),
                     files: Arc::default(),
                     events: tokio::sync::broadcast::channel(1024).0,
@@ -104,7 +106,8 @@ impl CoreHost {
     pub(crate) async fn open(&self) -> std::io::Result<&Arc<Desktop>> {
         self.desktop
             .get_or_try_init(|| async {
-                let desktop = tokio::task::spawn_blocking(|| {
+                let drafts = self.device_drafts.clone();
+                let desktop = tokio::task::spawn_blocking(move || {
                     let home = if crate::os::is_dev_mode()
                         || std::env::var_os("GCODE_NSH_DATA_DIR").is_some()
                     {
@@ -114,7 +117,7 @@ impl CoreHost {
                             .ok_or_else(|| std::io::Error::other("missing home directory"))?
                     };
                     let desktop = Desktop::open(&home)?;
-                    crate::store::DraftFileStore::new().register_retention(&desktop.app)?;
+                    crate::store::DraftFileStore::new().register_retention(&desktop.app, drafts)?;
                     Ok::<_, std::io::Error>(desktop)
                 })
                 .await??;
@@ -2002,6 +2005,7 @@ mod tests {
 
     fn test_host(desktop: Arc<Desktop>) -> Arc<CoreHost> {
         Arc::new(CoreHost {
+            device_drafts: Default::default(),
             network: OnceCell::new(),
             files: Arc::default(),
             events: tokio::sync::broadcast::channel(1024).0,
@@ -2010,6 +2014,139 @@ mod tests {
             desktop: OnceCell::new_with(Some(desktop)),
             background: std::sync::Mutex::new(None),
         })
+    }
+
+    #[tokio::test]
+    async fn paired_draft_protection_survives_offline_restart_and_revocation() -> io::Result<()> {
+        const PATH: &str = "/api/session/retention/drafts";
+        async fn pair(port: u16, owner: &str) -> io::Result<(String, String)> {
+            let (status, created) = send(
+                port,
+                "POST",
+                "/api/client-auth/pairing/sessions",
+                owner,
+                json!({"includeDirect":true,"includeRelay":false}),
+            )
+            .await?;
+            assert_eq!(status, 201);
+            let (status, paired)=send(port,"POST","/api/client-auth/pairing/redeem","",json!({"pairingId":created["pairing"]["id"],"secret":created["pairing"]["secret"],"clientKind":"mobile"})).await?;
+            assert_eq!(status, 200);
+            Ok((
+                paired["clientToken"].as_str().unwrap().into(),
+                format!(
+                    "/api/client-auth/clients/{}",
+                    paired["client"]["id"].as_str().unwrap()
+                ),
+            ))
+        }
+        let dir = std::env::temp_dir().join(crate::os::random_uuid());
+        std::fs::create_dir(&dir)?;
+        let home = dir.join(".gcode");
+        let initial = Desktop::open(&dir)?;
+        let session = initial.app.sessions.create(&dir)?;
+        let id = session.header().id.clone();
+        let path = session.path().to_owned();
+        drop(session);
+        let mut header: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        header["timestamp"] = json!("2020-01-01T00:00:00.000Z");
+        std::fs::write(path, format!("{header}\n"))?;
+        for _ in 0..5 {
+            initial.app.sessions.create(&dir)?;
+        }
+        drop(initial);
+        let open = || -> io::Result<Arc<CoreHost>> {
+            let desktop = Arc::new(Desktop::open(&dir)?);
+            let host = test_host(desktop.clone());
+            crate::store::DraftFileStore::for_test(dir.join("drafts"))
+                .register_retention(&desktop.app, host.device_drafts.clone())?;
+            Ok(host)
+        };
+        let preview = |host: &CoreHost| {
+            host.desktop.get().unwrap().app.retention_request(
+                "POST",
+                "/api/session/retention/preview",
+                &json!({"protectedIDs":[]}),
+                |_, _| {},
+            )
+        };
+        let host = open()?;
+        let plan = preview(&host)?;
+        assert_eq!(plan["count"], 1);
+        let network = crate::native_http::Network::start(host.clone(), &home).await?;
+        let (_, port, owner) = network.local();
+        assert!(host.network.set(network).is_ok());
+        let (a, revoke) = pair(port, &owner).await?;
+        let (b, _) = pair(port, &owner).await?;
+        let empty = json!({"revision":0,"protectedIDs":[]});
+        let draft = json!({"revision":0,"protectedIDs":[id]});
+        let saved = json!({"revision":1,"protectedIDs":[id]});
+        assert_eq!(send(port, "GET", PATH, &owner, Value::Null).await?.0, 403);
+        assert_eq!(send(port, "PUT", PATH, "", draft.clone()).await?.0, 401);
+        for bad in [
+            json!({"revision":0,"protectedIDs":[],"ownerID":"other"}),
+            json!({"revision":0,"protectedIDs":(0..4097).map(|n|n.to_string()).collect::<Vec<_>>()}),
+            json!({"revision":0,"protectedIDs":[""]}),
+        ] {
+            assert_eq!(send(port, "PUT", PATH, &a, bad).await?.0, 400);
+        }
+        assert_eq!(
+            send(port, "PUT", PATH, &a, draft.clone()).await?,
+            (200, saved.clone())
+        );
+        assert_eq!(send(port, "PUT", PATH, &a, empty.clone()).await?.0, 409);
+        assert_eq!(
+            send(port, "GET", PATH, &b, Value::Null).await?,
+            (200, empty)
+        );
+        let (_, list) = send(port, "GET", "/api/client-auth/clients", &owner, Value::Null).await?;
+        assert!(!list.to_string().contains(&id));
+        let result = host.desktop.get().unwrap().app.retention_request(
+            "POST",
+            "/api/session/retention/run",
+            &json!({"planID":plan["planID"],"protectedIDs":[]}),
+            |_, _| {},
+        )?;
+        assert_eq!(result["results"][0]["status"], "skipped");
+        host.network.get().unwrap().stop();
+        drop(host);
+        tokio::task::yield_now().await;
+        let host = open()?;
+        assert_eq!(preview(&host)?["count"], 0);
+        let network = crate::native_http::Network::start(host.clone(), &home).await?;
+        let (_, port, owner) = network.local();
+        assert!(host.network.set(network).is_ok());
+        assert_eq!(
+            send(port, "GET", PATH, &a, Value::Null).await?,
+            (200, saved.clone())
+        );
+        assert_eq!(send(port, "PUT", PATH, &b, draft).await?, (200, saved));
+        assert_eq!(
+            send(port, "DELETE", &revoke, &owner, Value::Null).await?.0,
+            200
+        );
+        assert_eq!(send(port, "GET", PATH, &a, Value::Null).await?.0, 401);
+        assert_eq!(preview(&host)?["count"], 0);
+        assert_eq!(
+            send(
+                port,
+                "PUT",
+                PATH,
+                &b,
+                json!({"revision":1,"protectedIDs":[]})
+            )
+            .await?,
+            (200, json!({"revision":2,"protectedIDs":[]}))
+        );
+        assert_eq!(preview(&host)?["count"], 1);
+        host.network.get().unwrap().stop();
+        drop(host);
+        tokio::task::yield_now().await;
+        assert_eq!(preview(open()?.as_ref())?["count"], 1);
+        let file = home.join("paired-devices.json");
+        std::fs::write(&file, b"invalid")?;
+        assert_eq!(preview(open()?.as_ref())?["count"], 0);
+        assert_eq!(std::fs::read(file)?, b"invalid");
+        std::fs::remove_dir_all(dir)
     }
 
     #[tokio::test]

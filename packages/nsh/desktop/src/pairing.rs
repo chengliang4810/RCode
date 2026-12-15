@@ -8,10 +8,10 @@ use ring::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 use tokio::sync::watch;
 
@@ -24,6 +24,56 @@ struct Client {
     tag: Vec<u8>,
     public: Value,
     written: i64,
+    #[serde(default)]
+    drafts: DraftSnapshot,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct DraftSnapshot {
+    revision: u64,
+    #[serde(rename = "protectedIDs")]
+    ids: Vec<String>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct DeviceDrafts(Arc<Mutex<Option<HashSet<String>>>>);
+
+impl DeviceDrafts {
+    pub fn load(&self, data: &Path) -> io::Result<()> {
+        match fs::read(data.join("paired-devices.json")) {
+            Ok(bytes) => self.refresh(&serde_json::from_slice(&bytes)?),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                *self
+                    .0
+                    .lock()
+                    .map_err(|_| io::Error::other("draft index unavailable"))? =
+                    Some(HashSet::new());
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn refresh(&self, registry: &Registry) -> io::Result<()> {
+        let ids = registry
+            .clients
+            .iter()
+            .filter(|client| client.public["revokedAt"].is_null())
+            .flat_map(|client| client.drafts.ids.iter().cloned())
+            .collect();
+        *self
+            .0
+            .lock()
+            .map_err(|_| io::Error::other("draft index unavailable"))? = Some(ids);
+        Ok(())
+    }
+
+    pub fn protects(&self, id: &str) -> bool {
+        self.0
+            .lock()
+            .map_or(true, |ids| ids.as_ref().is_none_or(|ids| ids.contains(id)))
+    }
 }
 
 struct Session {
@@ -97,6 +147,7 @@ pub struct Pairing {
     id: String,
     label: String,
     state: Mutex<State>,
+    drafts: DeviceDrafts,
 }
 
 fn secret() -> Result<String, Response> {
@@ -157,6 +208,7 @@ impl Pairing {
             file,
             id: registry.id.clone(),
             label,
+            drafts: DeviceDrafts::default(),
             state: Mutex::new(State {
                 registry,
                 pending: vec![],
@@ -249,6 +301,92 @@ impl Pairing {
         })
     }
 
+    pub(crate) fn attach_drafts(&mut self, drafts: DeviceDrafts) -> io::Result<()> {
+        drafts.refresh(
+            &self
+                .state
+                .get_mut()
+                .map_err(|_| io::Error::other("pairing unavailable"))?
+                .registry,
+        )?;
+        self.drafts = drafts;
+        Ok(())
+    }
+
+    pub(crate) fn device_drafts(
+        &self,
+        id: &str,
+        relay: bool,
+        method: &str,
+        body: Value,
+    ) -> Response {
+        let update = match method {
+            "GET" if body.is_null() => None,
+            "GET" => return error(400, "invalid_drafts"),
+            "PUT" => {
+                let Ok(snapshot) = serde_json::from_value::<DraftSnapshot>(body) else {
+                    return error(400, "invalid_drafts");
+                };
+                let mut seen = HashSet::new();
+                if snapshot.ids.len() > 4096
+                    || snapshot.ids.iter().any(|v| {
+                        v.is_empty()
+                            || v.trim() != v
+                            || v.len() > 256
+                            || v.contains(char::is_control)
+                            || !seen.insert(v)
+                    })
+                {
+                    return error(400, "invalid_drafts");
+                }
+                Some(snapshot)
+            }
+            _ => return error(405, "method_not_allowed"),
+        };
+        let Ok(_writes) = update
+            .as_ref()
+            .map(|_| crate::store::DRAFT_WRITES.lock())
+            .transpose()
+        else {
+            return error(500, "drafts_unavailable");
+        };
+        let Ok(mut state) = self.state.lock() else {
+            return error(500, "store_unavailable");
+        };
+        if !state.paired(id, relay) {
+            return (401, json!({"code":"unauthorized"}));
+        }
+        let Some(index) = state
+            .registry
+            .clients
+            .iter()
+            .position(|c| c.public["id"] == id)
+        else {
+            return error(401, "unauthorized");
+        };
+        let current = &state.registry.clients[index].drafts;
+        let Some(mut snapshot) = update else {
+            return (200, json!(current));
+        };
+        if snapshot.revision != current.revision {
+            return error(409, "drafts_changed");
+        }
+        if snapshot.revision >= 9_007_199_254_740_991 {
+            return error(500, "revision_exhausted");
+        }
+        snapshot.revision += 1;
+        let mut next = state.registry.clone();
+        next.clients[index].drafts = snapshot;
+        if save(&self.file, &next).is_err() {
+            return error(500, "save_failed");
+        }
+        state.registry = next;
+        if self.drafts.refresh(&state.registry).is_err() {
+            return error(500, "drafts_unavailable");
+        }
+        (200, json!(state.registry.clients[index].drafts))
+    }
+
     pub fn client_id(&self, token: &str, relay: bool) -> Option<String> {
         if token.len() != 56 || !token.starts_with("gcode_client_") {
             return None;
@@ -295,6 +433,12 @@ impl Pairing {
         relay: Option<&Value>,
     ) -> Option<Response> {
         let path = path.split('?').next()?.strip_prefix(PREFIX)?;
+        let Ok(_writes) = (method == "DELETE" && path.starts_with("clients/"))
+            .then(|| crate::store::DRAFT_WRITES.lock())
+            .transpose()
+        else {
+            return Some(error(500, "drafts_unavailable"));
+        };
         let Ok(mut state) = self.state.lock() else {
             return Some(error(500, "store_unavailable"));
         };
@@ -404,6 +548,7 @@ impl Pairing {
                     if method == "DELETE" {
                         client.public["revokedAt"] = json!(now.to_rfc3339());
                         client.tag.clear();
+                        client.drafts = DraftSnapshot::default();
                         json!({"revoked":true})
                     } else {
                         let name = label(text(body, "label"));
@@ -422,6 +567,9 @@ impl Pairing {
                     && let Some(id) = path.strip_prefix("clients/")
                 {
                     state.devices.remove(id);
+                    if self.drafts.refresh(&state.registry).is_err() {
+                        return Some(error(500, "drafts_unavailable"));
+                    }
                 }
                 (200, response)
             }
@@ -469,6 +617,7 @@ impl Pairing {
             tag: tag(&token, &client_id),
             public: public.clone(),
             written: now.timestamp(),
+            drafts: DraftSnapshot::default(),
         });
         if save(&self.file, &next).is_err() {
             return error(500, "save_failed");
@@ -528,6 +677,24 @@ mod tests {
         let direct = store.watch_device(relay.id(), false).unwrap();
         let other = store.pair_test_device(false);
         assert!(store.watch_device(other.id(), true).is_none());
+        let updated = store.device_drafts(
+            relay.id(),
+            true,
+            "PUT",
+            json!({"revision":0,"protectedIDs":["session"]}),
+        );
+        assert_eq!(
+            updated,
+            (200, json!({"revision":1,"protectedIDs":["session"]}))
+        );
+        assert_eq!(
+            store.device_drafts(direct.id(), false, "GET", Value::Null),
+            updated
+        );
+        assert_eq!(
+            store.device_drafts(other.id(), true, "GET", Value::Null).0,
+            401
+        );
         let pending =
             tokio::spawn(async move { direct.while_paired(std::future::pending::<()>()).await });
         tokio::task::yield_now().await;

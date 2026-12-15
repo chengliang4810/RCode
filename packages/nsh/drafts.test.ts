@@ -28,6 +28,30 @@ afterEach(async () => { await Promise.allSettled(stores.map(store => store.close
 async function open(host = 'host', chat = target, forkAuthority = () => 'scope') { const { openDraft } = await import('./drafts'); const store = openDraft(host, chat, { forkAuthority }); stores.push(store); return store; }
 
 describe('native durable draft storage boundary', () => {
+  it('journals protection transitions only, including offline handoff and later admission', async () => {
+    const { openDraft } = await import('./drafts');
+    const draft = openDraft('host', target, { mobileAuthorization: 'paired' });
+    stores.push(draft);
+    await draft.ready;
+    const key = 'nsh:chat-draft:v1:retention:' + encodeURIComponent(JSON.stringify(['host', 'paired']));
+    const journal = () => readFile(pathFor(key), 'utf8');
+    for (let i = 0; i < 200; i++) draft.setDraftText('local draft ' + i);
+    await expect(journal()).rejects.toMatchObject({ code: 'ENOENT' });
+    await draft.flush();
+    const protectedRecord = await journal();
+    expect(protectedRecord).not.toContain('local draft');
+    expect(JSON.parse(protectedRecord)).toMatchObject([{ id: target.id, directory: target.directory, revision: 1 }]);
+    draft.setDraftText('later');
+    await draft.flush();
+    draft.pendingSend.set({ id: 'msg_1', text: 'later', files: [], delivery: 'steer', uncertain: true });
+    draft.setDraftText('');
+    await draft.flush();
+    expect(await journal()).toEqual(protectedRecord);
+    draft.pendingSend.set(null);
+    await draft.flush();
+    expect(JSON.parse(await journal())).toMatchObject([{ id: target.id, revision: 4 }]);
+  });
+
   it('hydrates fork images only for the new host and session, without staging a send or persisting inline bytes', async () => {
     const { openForkDraft } = await import('./drafts');
     const files = [{ name: 'image-1.png', mime: 'image/png', uri: 'data:image/png;base64,YWJj' }];

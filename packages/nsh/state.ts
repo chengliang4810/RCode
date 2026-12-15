@@ -1191,6 +1191,7 @@ export function createChat(target: ChatTarget, dependencies: {
   let initialFill: InitialHistoryFill | undefined;
   const durable = openDraft(connectionID, target, {
     forkAuthority,
+    mobileAuthorization: boundRuntime ? undefined : chatConnection()?.authorizationID,
     ...(dependencies.deviceChatPreferences ? { persistChatDraft: detached ? dependencies.deviceChatPreferences()?.persistChatDraft ?? false : () => dependencies.deviceChatPreferences!()?.persistChatDraft ?? null } : {}),
     discardLocalAttachment: async uri => { const lane = operationLane; if (laneCurrent(lane) && lane.scope) await native('runtime.discardStagedAttachment', { uri, expectedHost: lane.scope }); },
   });
