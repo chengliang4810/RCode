@@ -103,6 +103,80 @@ async fn interrupt_during_mcp_discovery_closes_the_connection_before_model_dispa
 }
 
 #[tokio::test]
+async fn shutdown_releases_http_sessions_even_with_unresponsive_peer() -> io::Result<()> {
+    use std::time::Duration;
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+        net::TcpListener,
+        time::timeout,
+    };
+    let (_dir, app, _model) = Project::open()?;
+    let mut peers = Vec::new();
+    for name in ["slow", "normal"] {
+        let server = TcpListener::bind("127.0.0.1:0").await?;
+        let config = json!({"type":"remote","url":format!("http://{}/mcp",server.local_addr()?),"scope":"user","timeout":30000});
+        peers.push(tokio::spawn(async move {
+            for method in ["initialize", "notifications/initialized", "DELETE"] {
+                let (socket, _) = server.accept().await?;
+                let mut reader = BufReader::new(socket);
+                let mut header = String::new();
+                while !header.ends_with("\r\n\r\n") {
+                    assert_ne!(reader.read_line(&mut header).await?, 0);
+                }
+                let header = header.to_ascii_lowercase();
+                if method == "DELETE" {
+                    assert!(header.starts_with("delete /mcp "));
+                    assert!(header.contains(&format!("mcp-session-id: session-{name}\r\n")));
+                    if name == "slow" {
+                        let _ = reader.read(&mut [0]).await;
+                    } else {
+                        reader.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").await?;
+                    }
+                    continue;
+                }
+                let size = header.lines().find_map(|line|line.strip_prefix("content-length: ")).unwrap().parse::<usize>().unwrap();
+                let mut data = vec![0;size];
+                reader.read_exact(&mut data).await?;
+                let request:Value=serde_json::from_slice(&data)?;
+                assert_eq!(request["method"],method);
+                let (status,body) = if method=="initialize" {
+                    ("200 OK",json!({"jsonrpc":"2.0","id":request["id"],"result":{"protocolVersion":"2025-11-25","capabilities":{}}}).to_string())
+                } else {
+                    ("202 Accepted",String::new())
+                };
+                reader.write_all(format!("HTTP/1.1 {status}\r\nMcp-Session-Id: session-{name}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await?;
+            }
+            Ok::<_,io::Error>(())
+        }));
+        let path = format!("/api/config/mcp/{name}");
+        let saved = app
+            .mcp
+            .route("POST", &path, &config)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved["reloadFailed"], false);
+    }
+    let error = timeout(Duration::from_secs(5), app.mcp.shutdown())
+        .await?
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    for peer in peers {
+        timeout(Duration::from_secs(2), peer).await???;
+    }
+    assert_eq!(
+        app.mcp
+            .route("POST", "/api/config/mcp/after", &json!({}))
+            .await
+            .unwrap()
+            .unwrap_err()
+            .code,
+        "MCP_SHUTDOWN"
+    );
+    app.mcp.shutdown().await
+}
+
+#[tokio::test]
 async fn expired_remote_session_reconnects_only_on_next_request() -> io::Result<()> {
     use std::{io::Write, net::TcpListener};
     let (_dir, app, _model) = Project::open()?;

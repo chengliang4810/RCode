@@ -18,6 +18,7 @@ pub(crate) enum Wire {
     Closed,
 }
 pub(crate) struct Pipe {
+    group: Option<super::process::Group>,
     child: Child,
     reader: BufReader<ChildStdout>,
 }
@@ -291,17 +292,21 @@ impl Wire {
         match config {
             Transport::Http { url, headers } => Ok(Self::Http(Box::new(Http::new(url, headers)?))),
             Transport::Stdio { command, args, env } => {
-                let mut child = Command::new(command)
-                    .args(args)
-                    .envs(env)
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .kill_on_drop(true)
-                    .spawn()
-                    .map_err(|_| Error::Connect)?;
+                let (group, mut child) = super::process::spawn(
+                    Command::new(command)
+                        .args(args)
+                        .envs(env)
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::null())
+                        .kill_on_drop(true),
+                )?;
                 let reader = BufReader::new(child.stdout.take().ok_or(Error::Closed)?);
-                Ok(Self::Process(Box::new(Pipe { child, reader })))
+                Ok(Self::Process(Box::new(Pipe {
+                    group: Some(group),
+                    child,
+                    reader,
+                })))
             }
         }
     }
@@ -348,7 +353,10 @@ impl Wire {
         let wire = std::mem::replace(self, Self::Closed);
         timeout(deadline, async move {
             match wire {
-                Self::Process(mut p) => p.child.kill().await.map_err(|_| Error::Closed),
+                Self::Process(mut p) => {
+                    drop(p.group.take());
+                    p.child.wait().await.map(|_| ()).map_err(|_| Error::Closed)
+                }
                 Self::Http(h) => h.close().await,
                 Self::Closed => Ok(()),
             }

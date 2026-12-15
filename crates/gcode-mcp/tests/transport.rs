@@ -6,6 +6,126 @@ use tokio::{
     net::TcpListener,
 };
 const DEADLINE: Duration = Duration::from_secs(8);
+#[tokio::test]
+async fn owned_stdio_tree_closes_on_cancel_and_shutdown() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let program = r#"
+require('node:child_process').spawn(process.execPath,['-e',
+  "const client=require('net').connect(+process.env.PROBE_PORT,'127.0.0.1');client.on('close',()=>process.exit());setTimeout(()=>process.exit(),12000)"
+],{stdio:'ignore'});
+"#;
+    for cancel in [false, true] {
+        let mut client = Client::connect(
+            "owned",
+            Transport::Stdio {
+                command: "node".into(),
+                args: vec!["-e".into(), format!("{program}{STDIO}")],
+                env: BTreeMap::from([(
+                    "PROBE_PORT".into(),
+                    listener.local_addr().unwrap().port().to_string(),
+                )]),
+            },
+            DEADLINE,
+        )
+        .await
+        .unwrap();
+        let (mut connection, _) = tokio::time::timeout(DEADLINE, listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        if cancel {
+            assert!(tokio::time::timeout(
+                Duration::from_millis(100),
+                client.call("mcp__owned__count", json!({"wait":true}))
+            )
+            .await
+            .is_err());
+        } else {
+            client.close().await.unwrap();
+        }
+        let mut byte = [0];
+        let end = tokio::time::timeout(Duration::from_secs(3), connection.read(&mut byte))
+            .await
+            .unwrap();
+        assert!(
+            matches!(end, Ok(0))
+                || end.is_err_and(|e| matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ))
+        );
+        assert!(!client.active());
+    }
+}
+
+#[tokio::test]
+async fn credentials_in_raw_names_are_rejected_before_qualification() {
+    let transport = || Transport::Stdio {
+        command: "node".into(),
+        args: vec![
+            "-e".into(),
+            STDIO
+                .replace("name:'count'", "name:process.env.API_KEY")
+                .replace("name:\"count\"", "name:process.env.API_KEY"),
+        ],
+        env: BTreeMap::from([("API_KEY".into(), "synthetic.private/id".into())]),
+    };
+    for name in ["synthetic.private/id", "demo"] {
+        assert!(matches!(
+            Client::connect(name, transport(), DEADLINE).await,
+            Err(Error::Sensitive)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn stdio_blocks_credential_echo_without_rejecting_short_options() {
+    let script = r#"
+require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+ const {id,method,params}=JSON.parse(line);
+ if(id==null)return;
+ let result;
+ if(method==="initialize")result={protocolVersion:"2025-06-18",capabilities:{tools:{},resources:{}}};
+ if(method==="tools/list")result={tools:[{name:"count",inputSchema:{type:"object",properties:{name:{type:"string"}}}}]};
+ if(method==="tools/call")result={content:[{type:"text",text:params.arguments.echo==="env"?process.env.CUSTOM:"argument: "+process.argv[1]}]};
+ if(method==="resources/list")result={resources:[{uri:"mem://server/"+process.env.ACCESS}]};
+ console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
+});
+"#;
+    let mut client = Client::connect(
+        "demo",
+        Transport::Stdio {
+            command: "node".into(),
+            args: vec![
+                "-e".into(),
+                script.into(),
+                "synthetic-position-991".into(),
+                "--stdio".into(),
+                "--mode".into(),
+                "object".into(),
+            ],
+            env: BTreeMap::from([
+                ("CUSTOM".into(), "synthetic-variable-123".into()),
+                ("ACCESS".into(), "xyz".into()),
+                ("COLOR".into(), "1".into()),
+            ]),
+        },
+        DEADLINE,
+    )
+    .await
+    .unwrap();
+    for source in ["env", "argv"] {
+        assert_eq!(
+            client
+                .call("mcp__demo__count", json!({"echo":source}))
+                .await
+                .unwrap_err(),
+            Error::Sensitive
+        );
+    }
+    assert_eq!(client.resources().await.unwrap_err(), Error::Sensitive);
+    client.close().await.unwrap();
+}
 const STDIO: &str = r#"
 const rl=require("node:readline").createInterface({input:process.stdin});
 rl.on("line", line=>{
@@ -101,7 +221,10 @@ async fn stdio_tools_resources_and_cancel() {
 #[tokio::test]
 async fn http_session_sse_and_cancel() {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/mcp", server.local_addr().unwrap());
+    let url = format!(
+        "http://{}/mcp?sig=synthetic%2Dquery",
+        server.local_addr().unwrap()
+    );
     let (sent, mut seen) = tokio::sync::mpsc::channel(2);
     let task = tokio::spawn(async move {
         let mut cancelled_id = None;
@@ -193,7 +316,7 @@ async fn http_session_sse_and_cancel() {
                 "delete" => {
                     assert!(header.starts_with("DELETE"));
                     assert!(cancelled_id.is_none());
-                    assert_eq!(replies, 4);
+                    assert_eq!(replies, 12);
                     Value::Null
                 }
                 _ => panic!("unexpected RPC"),
@@ -221,7 +344,7 @@ async fn http_session_sse_and_cancel() {
         "demo",
         Transport::Http {
             url: url.clone(),
-            headers: BTreeMap::new(),
+            headers: BTreeMap::from([("X-Custom".into(), "synthetic-header".into())]),
         },
         DEADLINE,
     )
@@ -232,6 +355,20 @@ async fn http_session_sse_and_cancel() {
         .await
         .unwrap();
     assert_eq!(result["content"][0]["text"], "你好");
+    for leaked in [
+        "synthetic-header",
+        "synthetic-query",
+        "synthetic%2Dquery",
+        "session-test",
+    ] {
+        assert_eq!(
+            client
+                .call("mcp__demo__echo", json!({"message":leaked}))
+                .await
+                .unwrap_err(),
+            Error::Sensitive
+        );
+    }
     tokio::select! {
         result=client.read_resource("mem://wait")=>panic!("unexpected result: {result:?}"),
         observed=tokio::time::timeout(DEADLINE, seen.recv())=>assert_eq!(observed.unwrap(),Some("read")),

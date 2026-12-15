@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     time::Duration,
 };
+mod process;
 mod transport;
 use std::sync::Arc;
 use tokio::sync::{watch, Mutex};
@@ -58,7 +59,7 @@ pub struct Client {
     tools: Vec<Tool>,
     names: BTreeMap<String, String>,
     capabilities: Value,
-    secrets: Vec<String>,
+    secrets: Secrets,
 }
 
 fn qualify(name: &str) -> String {
@@ -75,75 +76,169 @@ fn qualify(name: &str) -> String {
 fn identifier(s: &str) -> bool {
     !s.is_empty() && s.chars().any(|c| c.is_ascii_alphanumeric())
 }
-fn includes_secret(value: &Value, secrets: &[String]) -> bool {
-    match value {
-        Value::Object(obj) => obj
-            .iter()
-            .any(|(k, v)| secrets.iter().any(|s| k.contains(s)) || includes_secret(v, secrets)),
-        Value::Array(a) => a.iter().any(|v| includes_secret(v, secrets)),
-        Value::String(s) => secrets.iter().any(|secret| s.contains(secret)),
-        _ => false,
+#[derive(Clone, Default)]
+struct Secrets(Vec<(String, bool)>);
+
+impl Secrets {
+    fn add(&mut self, value: &str, credential: bool) {
+        if !value.is_empty() {
+            self.0.push((value.to_owned(), credential));
+        }
+    }
+
+    fn contains(&self, text: &str, identifier: bool) -> bool {
+        self.0.iter().any(|(value, credential)| {
+            if value.len() >= 8 || (*credential && identifier) {
+                return text.contains(value);
+            }
+            if !credential {
+                return text == value;
+            }
+            text.match_indices(value).any(|(at, _)| {
+                !text[..at].ends_with(char::is_alphanumeric)
+                    && !text[at + value.len()..].starts_with(char::is_alphanumeric)
+            })
+        })
+    }
+
+    fn leaked(&self, value: &Value, field: &str) -> bool {
+        match value {
+            Value::Object(obj) => obj.iter().any(|(k, v)| {
+                let structural = matches!(
+                    k.as_str(),
+                    "type"
+                        | "properties"
+                        | "required"
+                        | "inputSchema"
+                        | "name"
+                        | "description"
+                        | "tools"
+                        | "resources"
+                        | "content"
+                        | "contents"
+                        | "text"
+                        | "uri"
+                        | "blob"
+                        | "capabilities"
+                        | "protocolVersion"
+                        | "serverInfo"
+                        | "version"
+                );
+                ((!structural || field == "properties") && self.contains(k, true))
+                    || self.leaked(v, k)
+            }),
+            Value::Array(items) => items.iter().any(|item| self.leaked(item, field)),
+            Value::String(s)
+                if field == "type"
+                    && matches!(
+                        s.as_str(),
+                        "string"
+                            | "integer"
+                            | "number"
+                            | "object"
+                            | "boolean"
+                            | "array"
+                            | "null"
+                            | "text"
+                            | "image"
+                            | "audio"
+                            | "resource"
+                            | "resource_link"
+                    ) =>
+            {
+                false
+            }
+            Value::String(s) => self.contains(s, matches!(field, "name" | "uri")),
+            _ => false,
+        }
     }
 }
-fn collect_secrets(transport: &Transport) -> Vec<String> {
-    let mut secrets = Vec::new();
-    let sensitive = |key: &str| {
-        [
-            "key",
-            "auth",
-            "token",
-            "secret",
-            "pass",
-            "cookie",
-            "credential",
-            "signature",
-        ]
-        .iter()
-        .any(|s| key.to_lowercase().contains(s))
-    };
-    let vars = match transport {
-        Transport::Stdio { args, env, .. } => {
-            let mut private = false;
-            for arg in args {
-                let (key, value) = arg.split_once('=').unwrap_or((arg, ""));
-                if private {
-                    secrets.push(arg.clone())
-                }
-                private = arg.starts_with('-') && sensitive(key) && value.is_empty();
-                if sensitive(key) {
-                    secrets.push(value.to_owned())
-                }
-            }
-            env
-        }
-        Transport::Http { url, headers } => {
-            if let Ok(u) = reqwest::Url::parse(url) {
-                for (k, v) in u.query_pairs() {
-                    if sensitive(&k) {
-                        secrets.push(v.to_string())
+
+impl Transport {
+    fn secrets(&self) -> Secrets {
+        let mut secrets = Secrets::default();
+        let sensitive = |key: &str| {
+            let key = key.to_ascii_lowercase();
+            [
+                "key",
+                "auth",
+                "token",
+                "secret",
+                "pass",
+                "cookie",
+                "credential",
+                "signature",
+                "session",
+                "access",
+                "bearer",
+                "private",
+            ]
+            .iter()
+            .any(|s| key.contains(s))
+                || key == "sig"
+        };
+        let vars = match self {
+            Transport::Stdio { args, env, .. } => {
+                let mut private = false;
+                for arg in args {
+                    if private {
+                        secrets.add(arg, true);
+                        private = false;
+                    } else if let Some((key, value)) = arg.split_once('=') {
+                        secrets.add(value, sensitive(key));
+                        if !arg.starts_with('-') {
+                            secrets.add(arg, false);
+                        }
+                    } else if arg.starts_with('-') {
+                        private = sensitive(arg);
+                    } else {
+                        secrets.add(arg, false);
                     }
                 }
+                env
             }
-            headers
-        }
-    };
-    for (k, v) in vars {
-        if sensitive(k) {
-            secrets.push(v.clone());
-            if let Some((_, token)) = v.split_once(' ') {
-                secrets.push(token.to_owned())
+            Transport::Http { url, headers } => {
+                if let Ok(url) = reqwest::Url::parse(url) {
+                    for (_, value) in url.query_pairs() {
+                        secrets.add(&value, true);
+                    }
+                    for pair in url.query().unwrap_or_default().split('&') {
+                        if let Some((_, value)) = pair.split_once('=') {
+                            secrets.add(value, true);
+                        }
+                    }
+                }
+                headers
+            }
+        };
+        for (key, value) in vars {
+            let private = sensitive(key) || matches!(self, Transport::Http { .. });
+            secrets.add(value, private);
+            if private {
+                if let Some((_, token)) = value.split_once(' ') {
+                    secrets.add(token.trim(), true);
+                }
             }
         }
+        secrets
     }
-    secrets.retain(|s| !s.is_empty());
-    secrets
+
+    pub fn validate_server_name(&self, name: &str) -> Result<()> {
+        if self.secrets().contains(name, true) {
+            return Err(Error::Sensitive);
+        }
+        Ok(())
+    }
 }
 impl Client {
     pub async fn connect(name: &str, transport: Transport, timeout: Duration) -> Result<Self> {
         if !identifier(name) || timeout.is_zero() {
             return Err(Error::Config);
         }
-        let secrets = collect_secrets(&transport);
+        let secrets = transport.secrets();
+        if secrets.contains(name, true) {
+            return Err(Error::Sensitive);
+        }
         let wire = Wire::open(transport)?;
         let mut client = Self {
             server: name.into(),
@@ -254,10 +349,10 @@ impl Client {
         };
         if method == "initialize" {
             if let Some(session) = session.wire.session() {
-                self.secrets.push(session.to_owned());
+                self.secrets.add(session, true);
             }
         }
-        if includes_secret(&result, &self.secrets) {
+        if self.secrets.leaked(&result, "") {
             return Err(Error::Sensitive);
         }
         Ok(result)

@@ -7,7 +7,10 @@ use std::{
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 use tokio::sync::{watch, Mutex, RwLock};
@@ -30,6 +33,7 @@ fn failed(e: gcode_mcp::Error) -> NativeError {
         Timeout => error(504, "MCP_TIMEOUT"),
         Connect | Closed | Status(_) => error(502, "MCP_CONNECTION_FAILED"),
         ToolName => error(422, "MCP_TOOL_NAME"),
+        Sensitive => error(422, "MCP_SENSITIVE_RESULT"),
         Unsupported => error(422, "MCP_UNSUPPORTED"),
         Config => invalid(),
         _ => error(502, "MCP_PROTOCOL_FAILED"),
@@ -87,6 +91,9 @@ fn transport(v: &Value) -> Result<(Transport, Duration)> {
         }
         _ => return Err(invalid()),
     };
+    transport
+        .validate_server_name(v["name"].as_str().ok_or_else(invalid)?)
+        .map_err(failed)?;
     Ok((transport, Duration::from_millis(ms)))
 }
 fn visible(config: &Value) -> Value {
@@ -241,6 +248,7 @@ type Services = BTreeMap<String, Arc<Service>>;
 pub struct Manager {
     root: PathBuf,
     services: RwLock<Services>,
+    shutting_down: AtomicBool,
 }
 impl Manager {
     pub fn open(root: &Path) -> io::Result<Self> {
@@ -273,7 +281,29 @@ impl Manager {
         Ok(Self {
             root: root.into(),
             services: RwLock::new(services),
+            shutting_down: AtomicBool::new(false),
         })
+    }
+    pub async fn shutdown(&self) -> io::Result<()> {
+        self.shutting_down.store(true, Ordering::Release);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let services = std::mem::take(&mut *self.services.write().await);
+            let mut closing = tokio::task::JoinSet::new();
+            for service in services.into_values() {
+                service.disabled.send_replace(true);
+                closing.spawn(async move { service.stop().await });
+            }
+            let mut failed = false;
+            while let Some(result) = closing.join_next().await {
+                failed |= !matches!(result, Ok(Ok(())));
+            }
+            if failed {
+                return Err(io::Error::other("MCP shutdown failed"));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| io::ErrorKind::TimedOut)?
     }
     pub async fn clients(
         &self,
@@ -352,6 +382,9 @@ impl Manager {
     async fn edit(&self, name: &str, method: &str, body: &Value) -> Result<Value> {
         validate_name(name)?;
         let mut services = self.services.write().await;
+        if self.shutting_down.load(Ordering::Acquire) {
+            return Err(error(503, "MCP_SHUTDOWN"));
+        }
         let old = services.get(name).cloned();
         if method == "POST" && old.is_some() {
             return Err(error(409, "MCP_EXISTS"));
@@ -427,19 +460,20 @@ impl Manager {
         Ok(json!({"success":true,"reloadFailed":failed}))
     }
     async fn action(&self, name: &str, action: &str, body: &Value) -> Result<Value> {
-        let s = self
-            .services
-            .read()
-            .await
+        let services = self.services.read().await;
+        let s = services
             .get(name)
             .cloned()
             .ok_or(error(404, "MCP_NOT_FOUND"))?;
+        if action == "connect" {
+            if s.config["enabled"] != true {
+                return Err(error(409, "MCP_DISABLED"));
+            }
+            s.disabled.send_if_modified(std::mem::take);
+        }
+        drop(services);
         match action {
             "connect" => {
-                if s.config["enabled"] != true {
-                    return Err(error(409, "MCP_DISABLED"));
-                }
-                s.disabled.send_if_modified(std::mem::take);
                 s.connect().await?;
                 Ok(json!({"success":true}))
             }

@@ -224,6 +224,11 @@ impl CoreHost {
         if let Some(network) = host.network.get() {
             network.stop();
         }
+        if let Some(desktop) = host.desktop.get()
+            && let Err(error) = desktop.app.mcp.shutdown().await
+        {
+            log::warn!("MCP shutdown failed: {:?}", error.kind());
+        }
         let background = host
             .background
             .lock()
