@@ -50,7 +50,7 @@ function fixture() {
     './error-notice': { NativeToast: 'NativeToast' },
     './navigation-actions': { navigationIconActionClass: () => 'size-10 bg-secondary shrink-0 items-center justify-center rounded-full p-0 active:bg-accent disabled:opacity-40' },
     './native-sheet': { NativeSheet: 'NativeSheet' }, './sheet-search': { NativeSheetSearch: 'Search' }, './Icon': { Icon: 'Icon' },
-    './i18n': { t: (key: string) => key, language: () => 'en' },
+    './i18n': { t: (key: string) => key, effectiveLocale: () => 'en', systemClockMode: () => '24h' },
     './appearance': { nativeChatTextStyle: () => ({}), nativeDensity: () => ({ select: { content: { padding: 16 }, header: {} }, forms: { quiet: {}, action: {}, session: {} } }) },
     './chat-timeline-owner': { createNativeTimelineOwner }, './chat-timeline-model': { ...timelineModel, nativeTimelineEntries: projections }, './transcript-actions-core': { createTranscriptActions },
   };

@@ -199,7 +199,7 @@ test('production transcript uses forward reading order with initialScrollAtEnd a
   expect(page.slice(page.indexOf('export function Chat('), page.indexOf('testID="transcript"')).includes('<If when={chat.more()}>')).toBe(false);
 });
 
-test('production transcript protects an unsent draft across edit cancellation, revert and redo (fixture headless only)', () => {
+test('production transcript protects an unsent draft across edit cancellation (fixture headless only)', () => {
   run([
     'await app.type("id:composer", "Original unsent draft");',
     'await app.press("id:history-edit-history-user");',
@@ -210,33 +210,24 @@ test('production transcript protects an unsent draft across edit cancellation, r
     'expect(app.shows("id:history-revert-indicator")).toBe(false);',
     'await app.press("id:history-edit-cancel-history-user");',
     'await app.waitUntil(() => app.value("id:composer") === "Original unsent draft");',
-    'await app.press("id:history-revert-history-user");',
-    'await app.waitFor("id:history-revert-indicator");',
-    'await app.waitUntil(() => !app.shows("id:history-edit-history-user"));',
-    'expect(app.value("id:composer")).toBe("Original unsent draft");',
-    'expect(app.texts()).not.toContain("upload.txt");',
-    'await app.press("id:history-redo");',
-    'await app.waitFor("text:Historical answer");',
-    'expect(app.shows("id:history-revert-indicator")).toBe(false);',
-    'expect(app.value("id:composer")).toBe("Original unsent draft");',
+    'expect(app.shows("id:history-revert-history-user")).toBe(false);',
+    'expect(app.shows("id:history-fork-history-user")).toBe(false);',
+    'expect(app.shows("id:history-fork-history-final-answer")).toBe(true);',
   ]);
 }, 75_000);
 
-test('production transcript keeps redo outside the removed history and preserves draft attachments for recovery (fixture headless only)', () => {
+test('production transcript restores an empty draft after cancelling an edit with attachments (fixture headless only)', () => {
   run([
     'expect(app.value("id:composer")).toBe("");',
-    'await app.press("id:history-revert-history-user");',
-    'await app.waitFor("id:history-revert-indicator");',
-    'await app.waitUntil(() => !app.shows("id:history-edit-history-user"));',
-    'expect(app.shows("text:Historical answer")).toBe(false);',
+    'const attachmentCount = () => app.texts().filter(text => text === "upload.txt").length;',
+    'const originalCount = attachmentCount();',
+    'await app.press("id:history-edit-history-user");',
+    'await app.waitFor("id:history-edit-staged-history-user");',
     'await app.waitUntil(() => app.value("id:composer") === "Editable historical input");',
     'expect(app.texts()).toContain("upload.txt");',
-    'await app.press("id:history-redo");',
-    'await app.waitFor("id:history-edit-history-user");',
-    'await app.waitFor("text:Historical answer");',
-    'expect(app.shows("id:history-revert-indicator")).toBe(false);',
-    'expect(app.value("id:composer")).toBe("Editable historical input");',
-    'expect(app.texts()).toContain("upload.txt");',
+    'await app.press("id:history-edit-cancel-history-user");',
+    'await app.waitUntil(() => app.value("id:composer") === "");',
+    'await app.waitUntil(() => attachmentCount() === originalCount);',
   ]);
 }, 75_000);
 
