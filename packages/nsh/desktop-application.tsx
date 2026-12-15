@@ -187,7 +187,6 @@ import {
   setDesktopWindowSessionRestoring,
   setFocusedDesktopWindowId,
   useDesktopWindowState,
-  type DesktopContextUsage,
   useDesktopWindowActions,
 } from './desktop-state';
 import { archiveDesktopSessions } from './desktop-session-mutations';
@@ -737,7 +736,6 @@ function GCodeDesktopShell(props: {
   });
   const [shell, setShell] = createStore({
     liveTitleOverride: null as { key: string; title: string } | null,
-    contextUsage: null as DesktopContextUsage | null,
     workbenchMounted: untracked(() => desktopState.contextPanelOpen()),
     settingsMounted: untracked(() => desktopState.settingsOpen()),
     paletteMounted: untracked(() => desktopState.commandPaletteOpen()),
@@ -1670,7 +1668,6 @@ function GCodeDesktopShell(props: {
         retainedChats.set(EMPTY_DESKTOP_RETAINED_CHAT_POOL);
         setShell({
           liveTitleOverride: null,
-          contextUsage: null,
         });
       });
     }
@@ -1682,7 +1679,7 @@ function GCodeDesktopShell(props: {
   effect(() => {
     activeChatKey();
     untracked(() => {
-      setShell({ liveTitleOverride: null, contextUsage: null });
+      setShell({ liveTitleOverride: null });
     });
   });
 
@@ -1736,7 +1733,6 @@ function GCodeDesktopShell(props: {
   const workspaceHeader = () => (
     <DesktopHeader
       sessionTitle={liveTitle()}
-      contextUsage={shell.contextUsage()}
       onRefresh={() => { void run(refresh); }}
     />
   );
@@ -2129,11 +2125,6 @@ function GCodeDesktopShell(props: {
                                         onTitleChange={title => {
                                           if (title && untracked(activeChatKey) === targetKey) {
                                             setShell('liveTitleOverride', { key: targetKey, title });
-                                          }
-                                        }}
-                                        onContextUsageChange={usage => {
-                                          if (untracked(activeChatKey) === targetKey) {
-                                            setShell('contextUsage', usage);
                                           }
                                         }}
                                         onOpenFile={(path, dir) =>

@@ -3225,7 +3225,6 @@ const TAB_KIND_ICON = {
 
 export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
   const newTabMenu = signal(false);
-  const toolbarWidth = signal(0);
   const {
     runInWindow,
     desktopCloseContextTab,
@@ -3399,7 +3398,6 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
       >
         <View
           testID="desktop-workbench-toolbar"
-          onLayout={e => toolbarWidth.set(e.bounds.size.width)}
           desktop={{ windowDrag: true }}
           style={{
             height: windows ? DESKTOP_GEOMETRY.headerHeight : 36,
@@ -3526,54 +3524,6 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
           <View style={{ flex: 1 }} />
 
           <View desktop={{ windowDrag: false }} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            <View
-              style={{
-                // Files and Git remain available in the new-tab menu on narrow panels.
-                display: toolbarWidth() - rightPanelControlsInset() < 198 ? 'none' : 'flex',
-                height: 26,
-                borderRadius: 8,
-                padding: 2,
-                gap: 2,
-                backgroundColor: desktopGlassInsetFill(),
-                flexDirection: 'row',
-                alignItems: 'center',
-              }}
-            >
-              {(
-                [
-                  ['git', 'git-branch', t('layout.rightSidebar.git')],
-                  ['files', 'list-unordered', t('layout.rightSidebar.files')],
-                ] as const
-              ).map(([tabId, icon, label]) => {
-                const active = () => showRightRail() && desktopState.rightSidebarTab() === tabId;
-                return (
-                  <Button
-                    testID={`desktop-right-rail-${tabId}`}
-                    accessibilityLabel={label}
-                    accessibilityState={{ selected: active() }}
-                    style={{
-                      width: 26,
-                      height: 22,
-                      borderRadius: 6,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      backgroundColor: active() ? p().selection : 'transparent',
-                      ...DESKTOP_BTN_TRANSITION,
-                    }}
-                    hoverStyle={{ backgroundColor: p().hover }}
-                    activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
-                    onPress={() => desktopOpenRightSidebar(tabId)}
-                  >
-                    <Icon
-                      name={icon}
-                      size={14}
-                      color={active() ? p().foreground : p().mutedForeground}
-                    />
-                  </Button>
-                );
-              })}
-            </View>
-
             <WorkbenchIconButton
               testID="desktop-workbench-expand"
               size={26}

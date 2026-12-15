@@ -834,7 +834,8 @@ describe('GCode NSH Desktop PC client', () => {
       await app.waitFor('Welcome to GCode Desktop NSH');
       await app.press('id:desktop-header-files-button');
       await app.waitFor('index.ts');
-      await app.press('id:desktop-right-rail-git');
+      await app.press("id:desktop-workbench-new-tab");
+      await app.press("id:desktop-workbench-new-git");
       await app.waitFor('id:changes-working-index.ts');
       for (const [mode, background, ink] of [['dark','#1a1a1aff','#dededeff'], ['light','#ffffffff','#212121ff'], ['dark','#1a1a1aff','#dededeff']]) {
         await app.press('id:desktop-footer-settings');
@@ -1157,7 +1158,8 @@ describe('GCode NSH Desktop PC client', () => {
 
       // The composer and the right rail both offer access to pending changes.
       await app.waitFor("id:desktop-composer-changes");
-      await app.press("id:desktop-right-rail-git");
+      await app.press("id:desktop-workbench-new-tab");
+      await app.press("id:desktop-workbench-new-git");
       await app.waitFor("id:desktop-git-sidebar");
       await app.press("id:changes-working-index.ts");
       await app.waitFor("id:desktop-diff-pane");
@@ -1669,7 +1671,9 @@ describe('GCode NSH Desktop PC client', () => {
         expect(toolbar.x + toolbar.width).toBe(1280);
         expect(app.layout(toggle).x).toBe(initial.x);
         expect(app.layout(toggle).y).toBe(initial.y);
-        for (const id of ["desktop-header-right-panel-button", "desktop-workbench-expand", "desktop-right-rail-files"]) {
+        expect(app.shows("id:desktop-right-rail-files")).toBe(false);
+        expect(app.shows("id:desktop-right-rail-git")).toBe(false);
+        for (const id of ["desktop-header-right-panel-button", "desktop-workbench-expand"]) {
           checkCaption(id);
           const button = app.layout("id:" + id);
           expect(button.x).toBeGreaterThanOrEqual(panel.x);
@@ -2482,7 +2486,7 @@ describe('GCode NSH Desktop PC client', () => {
       await app.waitFor("index.ts");
       await app.press("index.ts");
       await app.waitFor("id:desktop-file-editor-pane");
-      await app.press("id:desktop-right-rail-files");
+      await app.press("id:desktop-header-files-button");
       await app.waitFor("id:desktop-files-tree", { state: "gone" });
       await app.waitUntil(() => {
         const raw = app.storage()["gcode.nsh.desktop.layout.v1"];
@@ -2510,7 +2514,8 @@ describe('GCode NSH Desktop PC client', () => {
       expect(editorLayout.height).toBeGreaterThan(200);
 
       // 3. Switch to Git rail only (close file tab, open Git rail), persist, and restart again.
-      await restartedDoc.press("id:desktop-right-rail-git");
+      await restartedDoc.press("id:desktop-workbench-new-tab");
+      await restartedDoc.press("id:desktop-workbench-new-git");
       await restartedDoc.waitFor("id:desktop-git-sidebar");
       await restartedDoc.waitFor("id:changes-working-index.ts");
       await restartedDoc.keyboard.press("mod+w");
