@@ -19,17 +19,29 @@ import { runSettingsEngineFixture } from './tests/settings-engine-fixture-runner
 const root = path.dirname(fileURLToPath(import.meta.url));
 it.each([
   ['settings-outer.test.ts', 18, 35_000, 45_000],
-  ['schedules-ui.test.ts', 11, 60_000, 75_000],
+  ['schedules-ui.test.ts', 14, 60_000, 75_000],
   ['assistants-ui.test.ts', 1, 60_000, 90_000],
   ['assistants-settings-ui.test.ts', 2, 60_000, 75_000],
 ] as const)('%s scenarios produce syntactically valid driver steps with their original engine timeout', (file, count, engineTimeout, testTimeout) => {
   const filename = path.join(root, file), scenarios: Array<{ name: string; run: () => void; timeout: number }> = [];
   let selected = '', inspected = 0;
+  const scheduleCases = new Map<string, { host: string; recipient: string; edit: boolean }>();
+  if (file === 'schedules-ui.test.ts') {
+    for (const page of ['detail', 'editor']) {
+      for (const [host, recipient] of [['schedules-host', 'pinned'], ['schedules-bound-host', 'recent']]) {
+        scheduleCases.set(`schedule ${page} using ${host} sends the existing task identity to ${recipient}`, { host, recipient, edit: page === 'editor' });
+      }
+    }
+  }
   const source = readFileSync(filename, 'utf8').replace('import.meta.url', JSON.stringify(pathToFileURL(filename).href));
   const register = (name: string, run: () => void, timeout: number) => scenarios.push({ name, run, timeout });
   const collect = Object.assign(register, {
-    each: (values: readonly string[]) => (title: string, run: (value: string) => void, timeout: number) => {
-      for (const value of values) register(title.replace('%s', value), () => run(value), timeout);
+    each: (values: readonly (string | readonly string[])[]) => (title: string, run: (...args: string[]) => void, timeout: number) => {
+      for (const value of values) {
+        const args = typeof value === 'string' ? [value] : value;
+        let index = 0;
+        register(title.replace(/%s/g, () => args[index++]), () => run(...args), timeout);
+      }
     },
   });
   const modules: Record<string, unknown> = {
@@ -38,6 +50,17 @@ it.each([
     './shared/lib/i18n/messages/en': { dict: english },
     './tests/settings-engine-fixture-runner.mjs': { runSettingsEngineFixture: (_root: string, entry: string, host: string, steps: string[], timeout: number, capabilities: string[], platform: string) => {
       expect(timeout).toBe(engineTimeout);
+      const schedule = scheduleCases.get(selected);
+      if (schedule) {
+        expect(entry).toBe('schedules-test-app.tsx');
+        expect(host).toBe(`tests/${schedule.host}.js`);
+        expect(platform).toBe('ios');
+        expect(steps).toContain('await app.press("text:Native daily schedule");');
+        expect(steps.includes('await app.press("id:scheduled-task-edit");')).toBe(schedule.edit);
+        expect(steps).toContain('await app.press("id:scheduled-script-ai-submit");');
+        expect(steps.at(-1)).toBe(`await app.waitFor("text:${schedule.recipient}");`);
+        scheduleCases.delete(selected);
+      }
       if (file === 'settings-outer.test.ts') {
         expect(entry).toBe('settings-outer-test-app.tsx');
         expect(host).toBe('tests/settings-outer-native-host.js');
@@ -71,6 +94,7 @@ it.each([
     expect(inspected - before, scenario.name).toBe(1);
   }
   expect(inspected).toBe(count);
+  expect([...scheduleCases.keys()]).toEqual([]);
 });
 it.each([
   ['settings-test-app.tsx', 'tests/settings-host.js', 45_000, []],
