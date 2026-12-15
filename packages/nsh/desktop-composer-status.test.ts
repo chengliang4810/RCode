@@ -73,7 +73,7 @@ test('desktop composer status leaves no row once tasks finish and the tree is cl
   ]);
 }, 75_000);
 
-test('desktop composer status re-reads Git after a settled turn, a diff tab write and a Changes sheet write', () => {
+test('desktop composer refreshes after changes and lets the user choose the repository to commit', () => {
   run([
     'await app.waitFor("id:desktop-composer-changes >> text:2 files");',
     'await app.press("id:fixture-add-file");',
@@ -87,7 +87,11 @@ test('desktop composer status re-reads Git after a settled turn, a diff tab writ
     'await app.waitFor("id:desktop-composer-changes >> text:4 files");',
     'await app.press("id:desktop-composer-changes");',
     'await app.press("id:desktop-composer-changes-commit");',
-    'await app.waitFor("id:native-changes-sheet");',
+    'await app.waitFor("id:desktop-composer-commit-repo-/root/two");',
+    'await app.press("id:desktop-composer-commit-repo-/root/two");',
+    'await app.waitFor("text:tabs:working-diff:/root/two");',
+    'expect(app.shows("id:native-changes-sheet")).toBe(false);',
+    'await app.press("id:fixture-git-sidebar");',
     'await app.waitUntil(() => app.shows("id:changes-stage-same.ts") && app.enabled("id:changes-stage-same.ts"));',
     'await app.press("id:changes-stage-same.ts");',
     'await app.waitFor("id:desktop-composer-changes >> text:5 files");',

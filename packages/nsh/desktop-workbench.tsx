@@ -60,7 +60,7 @@ import { NativeMessageText } from './message-text';
 import { id as generateId, nameOf, record, text, unwrap } from './model';
 import { NativeContentImage } from './native-image-preview';
 import { createChangesOwner, matchGitRelevantRuntimeEvent } from './chat-changes-owner';
-import { NativeWorkspaceChanges } from './chat-changes-workspace';
+import { NativeWorkspaceChanges, type WorkspaceDiffControls } from './chat-changes-workspace';
 import { resolveResourceLink } from './resources';
 import { type ResourceContent } from './resources-model';
 import {
@@ -281,6 +281,7 @@ function desktopGitPollIntervalMs(): number {
 }
 
 export function DesktopGitDirectoryChanges(props: {
+  workingTab?: () => DesktopDiffContextTab;
   directory: string;
   visible?: () => boolean;
 }) {
@@ -374,7 +375,7 @@ export function DesktopGitDirectoryChanges(props: {
   );
 
   return (
-    <View style={{ flex: 1 }}>
+    <View testID={props.workingTab ? 'desktop-working-changes' : undefined} style={{ flex: 1, minHeight: 0 }}>
       {/* The panel captures its reader, so a replaced reader needs a fresh panel. */}
       <Each of={[owner.reader]} key={reader => reader}>
         {current => {
@@ -386,6 +387,9 @@ export function DesktopGitDirectoryChanges(props: {
           return (
             <NativeWorkspaceChanges
               owner={owner}
+              renderDiff={props.workingTab ? controls => (
+                <DesktopDiffTabContent tab={props.workingTab!()} active={isVisible} workspace={{ owner, controls }} />
+              ) : undefined}
               active={isVisible()}
               compact
               bottomInset={12}
@@ -1825,10 +1829,11 @@ function DesktopFileDiffActionsPill(props: {
   filePath: string;
   staged: boolean;
   busyAction: 'stage' | 'unstage' | 'discard' | null;
+  disabled?: boolean;
   onAction: (action: 'stage' | 'unstage' | 'discard') => void;
 }) {
   const p = () => desktopPalette();
-  const disabled = () => props.busyAction !== null;
+  const disabled = () => props.disabled || props.busyAction !== null;
   return (
     <View
       testID="desktop-diff-file-actions"
@@ -1923,7 +1928,12 @@ function sameDiffBodyResult(
   return next.kind === 'ok' && sameHistoricalDiff(prev.data, next.data);
 }
 
-function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () => boolean }) {
+function DesktopDiffTabContent(props: {
+  tab: DesktopDiffContextTab;
+  active: () => boolean;
+  workspace?: { owner: ReturnType<typeof createChangesOwner>; controls: WorkspaceDiffControls };
+}) {
+  const workspace = props.workspace;
   const {
     desktopBumpGitStatus,
     desktopCurrentDirectory,
@@ -1983,7 +1993,7 @@ function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () =
 
   const statusQuery = createQuery<ChangesSnapshot | null>({
     lane,
-    key: () => (props.tab.directory ? ['desktop-git-status', props.tab.directory] : null),
+    key: () => (!workspace && props.tab.directory ? ['desktop-git-status', props.tab.directory] : null),
     keepPreviousData: true,
     staleTime: 10_000,
     queryFn: async ({ request, previous }) => {
@@ -2009,7 +2019,7 @@ function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () =
 
   // Build working / staged / turn file lists and counts (aligned with Electron DiffView.tsx).
   const gitFilesFor = (staged: boolean): DesktopDiffFileItem[] => {
-    const snap = statusQuery.data();
+    const snap = workspace ? workspace.owner.snapshot() : statusQuery.data();
     if (!snap) return [];
     const group = changeGroups(snap).find(g => g.staged === staged);
     const stats = snap.diffStats ?? {};
@@ -2138,7 +2148,7 @@ function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () =
   let silentChecking = false;
 
   const silentRevalidateDiff = async () => {
-    if (silentChecking || !props.tab.directory || untracked(activeScope) === 'turn') return;
+    if (workspace || silentChecking || !props.tab.directory || untracked(activeScope) === 'turn') return;
     const curLane = untracked(lane.lane);
     if (!curLane?.current()) return;
     silentChecking = true;
@@ -2181,7 +2191,7 @@ function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () =
       pendingGitRefresh = false;
       pendingGitRevalidate = false;
       untracked(() => {
-        void statusQuery.refetch(true);
+        if (!workspace) void statusQuery.refetch(true);
         if (props.tab.directory) {
           queryClient.invalidateQueries([lane.identityKey, 'desktop-diff-body', 'git', props.tab.directory]);
         }
@@ -2210,7 +2220,7 @@ function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () =
     {
       key: 'global',
       debounceMs: 200,
-      active: () => Boolean(props.tab.directory) && activeScope() !== 'turn',
+      active: () => !workspace && Boolean(props.tab.directory) && activeScope() !== 'turn',
       match: event =>
         Boolean(props.tab.directory) &&
         matchGitRelevantRuntimeEvent(event, [props.tab.directory], props.tab.directory).matched,
@@ -2223,7 +2233,7 @@ function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () =
 
   // Only poll from the Diff tab when the Git sidebar isn't already polling this directory.
   const shouldDiffPoll = () => {
-    if (!props.active() || activeScope() === 'turn' || !props.tab.directory) return false;
+    if (workspace || !props.active() || activeScope() === 'turn' || !props.tab.directory) return false;
     if (!desktopWindow.windowFocused() || lifecycle() !== 'active') return false;
     const sidebarPollingSameDir =
       desktopState.contextPanelOpen() &&
@@ -2286,7 +2296,7 @@ function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () =
   };
 
   async function handleFileAction(item: DesktopDiffFileItem, action: 'stage' | 'unstage' | 'discard') {
-    if (fileActionMutation.isPending() || activeScope() === 'turn') return;
+    if (workspace?.controls.disabled() || fileActionMutation.isPending() || activeScope() === 'turn') return;
     if (action === 'discard') {
       const confirmed = await showNativeConfirm({
         title: t('gitView.changes.revertAllDialogTitle'),
@@ -2298,6 +2308,19 @@ function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () =
       });
       if (!lane.current() || confirmed.action !== 'revert') return;
     }
+    if (workspace) {
+      const paths = [item.path];
+      if (action === 'discard') {
+        await workspace.controls.actions.revert(paths, true, 'working');
+      } else {
+        const scope = activeScope();
+        const moved = await workspace.controls.actions.move(paths, action === 'unstage');
+        if (moved && props.active() && activeScope() === scope && !scopedFiles().length) {
+          desktopUpdateDiffTabScope(props.tab.id, action === 'stage' ? 'staged' : 'working');
+        }
+      }
+      return;
+    }
     fileActionMutation.mutate({ item, action });
   }
 
@@ -2305,6 +2328,8 @@ function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () =
   const refreshActive = () => {
     if (activeScope() === 'turn') {
       void turnQuery.refetch(true);
+    } else if (workspace) {
+      void workspace.owner.reader.refresh();
     } else {
       void statusQuery.refetch(true);
     }
@@ -2325,7 +2350,8 @@ function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () =
     return `${t('diffView.scope.changed')}: ${workingFiles().length}`;
   };
 
-  const isAnyLoading = () => statusQuery.isFetching() || turnQuery.isFetching() || bodyQuery.isFetching();
+  const statusLoading = () => workspace ? workspace.owner.state().loading : statusQuery.isFetching();
+  const isAnyLoading = () => statusLoading() || turnQuery.isFetching() || bodyQuery.isFetching();
 
   const resolvedDiff = (): HistoricalChange | undefined => {
     const inline = inlineTurnDiff();
@@ -2401,6 +2427,7 @@ function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () =
           <DesktopFileDiffActionsPill
             filePath={itemAccessor().path}
             staged={scope() === 'staged'}
+            disabled={workspace?.controls.disabled()}
             busyAction={busyFileAction()}
             onAction={action => { void handleFileAction(itemAccessor(), action); }}
           />
@@ -2492,7 +2519,7 @@ function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () =
     };
   });
 
-  const DIFF_SCOPES: readonly DesktopDiffScope[] = ['working', 'staged', 'turn'];
+  const DIFF_SCOPES: readonly DesktopDiffScope[] = workspace ? ['working', 'staged'] : ['working', 'staged', 'turn'];
   const scopeActiveIndex = signal(0);
 
   effect(() => {
@@ -2600,7 +2627,7 @@ function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () =
                   ['staged', t('diffView.scope.staged'), () => stagedFiles().length],
                   ['turn', t('diffView.scope.lastTurn'), () => turnFiles().length],
                 ] as const
-              ).map(([scopeId, label, countOf], idx) => {
+              ).filter(([scopeId]) => DIFF_SCOPES.includes(scopeId)).map(([scopeId, label, countOf], idx) => {
                 const selected = () => activeScope() === scopeId;
                 const focused = () => scopeActiveIndex() === idx;
                 return (
@@ -2772,11 +2799,25 @@ function DesktopDiffTabContent(props: { tab: DesktopDiffContextTab; active: () =
       {/* Main diff body */}
       <If when={scopedFiles().length === 0}>
         <If
-          when={statusQuery.isFetching() || turnQuery.isFetching()}
+          when={statusLoading() || turnQuery.isFetching()}
           else={() => (
             <If
               when={activeScope() === 'turn'}
-              else={() => <DesktopGitCleanEmpty testID="desktop-diff-clean-empty" />}
+              else={() => (
+                <If when={!!workspace?.owner.state().error} else={() => (
+                  <If when={!!workspace && (workingFiles().length > 0 || stagedFiles().length > 0)}
+                    else={() => <DesktopGitCleanEmpty testID="desktop-diff-clean-empty" />}>
+                    <WorkbenchCenterState padding={20} text={currentScopeLabel()} />
+                  </If>
+                )}>
+                  <DesktopFilePreviewError
+                    testID="desktop-working-status-error"
+                    message={t('gitView.toast.refreshRepositoryFailed')}
+                    retryLabel={t('diffView.actions.retry')}
+                    onRetry={refreshActive}
+                  />
+                </If>
+              )}
             >
               <WorkbenchCenterState padding={20} text={t('diffView.state.noLastTurnChanges')} />
             </If>
@@ -3637,7 +3678,14 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
                             active={selected}
                           />
                         </If>
-                        <If when={tab().kind === 'diff'}>
+                        <If when={tab().kind === 'diff' && tab().id.startsWith('working-diff:')}>
+                          <DesktopGitDirectoryChanges
+                            directory={(tab() as DesktopDiffContextTab).directory}
+                            workingTab={() => tab() as DesktopDiffContextTab}
+                            visible={selected}
+                          />
+                        </If>
+                        <If when={tab().kind === 'diff' && !tab().id.startsWith('working-diff:')}>
                           <DesktopDiffTabContent
                             tab={tab() as Extract<DesktopContextTab, { kind: 'diff' }>}
                             active={selected}

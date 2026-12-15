@@ -15,6 +15,18 @@ test('mutations need workspace authority, exact paths and explicit destructive c
   expect(calls).toEqual([['/api/git/stage?directory=%2Ffixture', 'POST', { paths: ['new.ts'] }]]);
 });
 
+test('diff discard targets only working changes and rejects staged-only paths', async () => {
+  const calls: unknown[] = [];
+  const reader = createChangesReader({ kind: 'workspace', directory: '/fixture' }, async () => ({
+    ...snapshot, files: [...snapshot.files, { path: 'staged.ts', index: 'M', working_dir: ' ' }],
+  }));
+  await reader.refresh();
+  const actions = createChangesActions(reader, async (...args) => { calls.push(args); return { success: true }; });
+  expect(await actions.revert(['staged.ts'], true, 'working')).toBe(false);
+  expect(await actions.revert(['both.ts'], true, 'working')).toBe(true);
+  expect(calls).toEqual([['/api/git/revert?directory=%2Ffixture', 'POST', { path: 'both.ts', scope: 'working' }]]);
+});
+
 test('partial revert isolates failures and retries only the explicit failed paths', async () => {
   let fail = true; const called: string[] = [];
   const reader = createChangesReader({ kind: 'workspace', directory: '/fixture' }, async () => snapshot); await reader.refresh();

@@ -97,12 +97,12 @@ export function createChangesActions(reader: ChangesReader, call: Call, current:
   return {
     state: () => ({ ...state, unknown: journal.unknown, needsRefresh: needsRefresh(), pending: state.pending || journal.pending || journal.ready === false }),
     move: (paths: string[], staged: boolean) => !ready() || !allowed(paths, staged) ? Promise.resolve(false) : run(async valid => { await write(staged ? 'unstage' : 'stage', { paths: unique(paths) }, valid); }),
-    revert: (paths: string[], confirmed: boolean) => !confirmed || !ready() || !allowed(paths) ? Promise.resolve(false) : run(async valid => {
+    revert: (paths: string[], confirmed: boolean, scope?: 'working') => !confirmed || !ready() || !allowed(paths, scope === 'working' ? false : undefined) ? Promise.resolve(false) : run(async valid => {
       const failed: string[] = [], errors: string[] = [];
       // Bound write fanout and stop dispatching when the owner/Host goes away.
       for (const path of new Set(paths)) {
         if (!valid()) return;
-        try { await write('revert', { path }, valid); } catch (cause) { if (journal.unknown) throw cause; failed.push(path); errors.push(`${path}: ${errMsg(cause)}`); }
+        try { await write('revert', scope ? { path, scope } : { path }, valid); } catch (cause) { if (journal.unknown) throw cause; failed.push(path); errors.push(`${path}: ${errMsg(cause)}`); }
       }
       if (valid() && failed.length) { update({ failedPaths: failed }); throw new Error(errors.join('\n')); }
     }),

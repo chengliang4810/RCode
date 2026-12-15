@@ -117,11 +117,11 @@ function ChangeStats(props: { insertions: number; deletions: number }) {
 }
 
 function DesktopComposerStatusScope(context: { options: Props; directory: string; directories: readonly string[] }) {
-  const { desktopOpenFileDiff, desktopOpenRightSidebar, desktopState } = useDesktopWindowActions();
+  const { desktopOpenFileDiff, desktopOpenWorkingDiff, desktopState } = useDesktopWindowActions();
   const props = context.options;
   const p = () => desktopPalette();
   const popovers = props.popovers;
-  const [ui, setUi] = createStore({ sheet: null as Extract<ChangesSource, { kind: 'workspace' }> | null, width: 0 });
+  const [ui, setUi] = createStore({ pickingRepository: false, sheet: null as Extract<ChangesSource, { kind: 'workspace' }> | null, width: 0 });
   const changesOpen = () => popovers.opened() === 'changes' && props.active;
   const tasksOpen = () => popovers.opened() === 'tasks' && props.active;
   const changes = createDesktopComposerChanges({
@@ -176,15 +176,27 @@ function DesktopComposerStatusScope(context: { options: Props; directory: string
     openSheet(file.directory);
     void changes.workspace.owners.get(file.directory)?.reader.select(file.path, file.staged);
   };
-  // The Git sidebar follows the active local directory; other scopes commit through the Changes sheet.
+  const changedDirectories = computed(() => [...new Set(changes.files().map(file => file.directory))]);
+  effect(() => { if (!changesOpen()) setUi('pickingRepository', false); });
+  const openRepository = (directory: string) => {
+    if (!props.active) return;
+    const files = changes.files().filter(file => file.directory === directory);
+    if (!files.length) return;
+    const label = changes.labels?.get(directory);
+    const title = t('chat.workStatus.compact.changes');
+    popovers.close();
+    desktopOpenWorkingDiff(directory, label ? `${title} · ${label}` : title, files.every(file => file.staged));
+  };
   const openCommit = () => {
     if (!props.active) return;
-    popovers.close();
-    if (props.miniChat || changes.directories.length > 1) {
+    if (props.miniChat) {
+      popovers.close();
       openSheet(context.directory);
       return;
     }
-    desktopOpenRightSidebar('git', { toggle: false });
+    const directories = changedDirectories();
+    if (ui.pickingRepository() || directories.length > 1) setUi('pickingRepository', !ui.pickingRepository());
+    else if (directories.length === 1) openRepository(directories[0]);
   };
 
   return (
@@ -240,13 +252,13 @@ function DesktopComposerStatusScope(context: { options: Props; directory: string
                     <View style={{ flex: 1 }} />
                     <Button
                       testID="desktop-composer-changes-commit"
-                      accessibilityLabel={t('chat.workStatus.action.openGit')}
+                      accessibilityLabel={t(ui.pickingRepository() ? 'header.actions.backAria' : 'gitView.commit.commit')}
                       style={{ height: 24, paddingHorizontal: 8, borderRadius: 6, flexDirection: 'row', alignItems: 'center', gap: 4, ...DESKTOP_BTN_TRANSITION }}
                       hoverStyle={{ backgroundColor: desktopGlassHoverFill() }}
                       onPress={openCommit}
                     >
-                      <Icon name="git-commit" size={13} color={p().mutedForeground} />
-                      <Text style={{ fontSize: 12, color: p().foreground }}>{t('gitView.commit.commit')}</Text>
+                      <Icon name={ui.pickingRepository() ? 'arrow-left' : 'git-commit'} size={13} color={p().mutedForeground} />
+                      <Text style={{ fontSize: 12, color: p().foreground }}>{t(ui.pickingRepository() ? 'header.actions.backAria' : 'gitView.commit.commit')}</Text>
                     </Button>
                   </View>
                   <If when={changes.failed().length > 0}>
@@ -266,6 +278,31 @@ function DesktopComposerStatusScope(context: { options: Props; directory: string
                       </Button>
                     </View>
                   </If>
+                  <If when={ui.pickingRepository()}>
+                    <List
+                      testID="desktop-composer-commit-repositories"
+                      each={changedDirectories()}
+                      keyExtractor={directory => directory}
+                      style={{ height: Math.min(FILE_LIST_MAX_HEIGHT, changedDirectories().length * FILE_ROW_HEIGHT) }}
+                    >
+                      {directory => (
+                        <Button
+                          testID={`desktop-composer-commit-repo-${directory()}`}
+                          tooltip={directory()}
+                          style={{ height: FILE_ROW_HEIGHT, paddingHorizontal: 8, borderRadius: 6, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+                          hoverStyle={{ backgroundColor: desktopGlassHoverFill() }}
+                          onPress={() => openRepository(directory())}
+                        >
+                          <Icon name="folder" size={14} color={p().mutedForeground} />
+                          <Text style={{ flex: 1, minWidth: 0, fontSize: 12, color: p().foreground, numberOfLines: 1, textOverflow: 'ellipsis-middle' }}>
+                            {changes.labels?.get(directory()) ?? directory()}
+                          </Text>
+                          <Icon name="arrow-right-s" size={14} color={p().mutedForeground} />
+                        </Button>
+                      )}
+                    </List>
+                  </If>
+                  <If when={!ui.pickingRepository()}>
                   <List
                     testID="desktop-composer-changes-list"
                     each={fileKeys()}
@@ -290,6 +327,7 @@ function DesktopComposerStatusScope(context: { options: Props; directory: string
                       );
                     }}
                   </List>
+                  </If>
                 </View>
               </StatusPopover>
             </If>

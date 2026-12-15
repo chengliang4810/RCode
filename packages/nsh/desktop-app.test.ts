@@ -34,6 +34,7 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
       const createdSessions = [];
       const createdMessagesBySession = {};
       let createdSessionSeq = 0;
+      let staged = false, committed = false;
       let savedContent = 'export const answer = 42;\\n';
       const markdownGuide = '# Relay Guide\\n\\nMigration steps';
       const savedDownloads = [];
@@ -528,7 +529,16 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
           } else if (p.startsWith('/api/git/status')) {
             body = pinnedSessions && p.includes('directory=%2Fworkspace%2Ftools')
               ? { isGitRepository: false }
-              : { isGitRepository: true, current: 'main', isClean: false, files: [{ path: 'index.ts', index: ' ', working_dir: 'M' }] };
+              : { isGitRepository: true, current: 'main', isClean: committed, files: committed ? [] : [{ path: 'index.ts', index: staged ? 'M' : ' ', working_dir: staged ? ' ' : 'M' }] };
+          } else if (p.startsWith('/api/git/stage?') || p.startsWith('/api/git/unstage?')) {
+            if (input.method !== 'POST' || JSON.stringify(input.body.paths) !== '["index.ts"]') throw new Error('Unexpected stage request');
+            staged = p.startsWith('/api/git/stage?');
+            body = { success: true };
+          } else if (p.startsWith('/api/git/commit?')) {
+            if (input.method !== 'POST' || !staged || committed || input.body.message !== 'Review fixture' ||
+                JSON.stringify(input.body.files) !== '["index.ts"]' || input.body.stageFiles.length !== 0) throw new Error('Unexpected commit');
+            committed = true;
+            body = { success: true };
           } else if (p.startsWith('/api/git/file-diff')) {
             body = { original: 'export const answer = 41;\\n', modified: 'export const answer = 42;\\n', isBinary: false };
           } else if (p.startsWith('/api/git/diff')) {
@@ -1731,7 +1741,7 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'windows' });
   }, 60_000);
 
-  test('opens pending changes above the composer into the diff tab and the Git sidebar', () => {
+  test('opens pending changes above the composer into the working diff tab with a fixed commit dock', () => {
     runDesktopSmoke(`
       await app.setViewport(1280, 800);
       await app.waitFor("Desktop smoke session");
@@ -1754,8 +1764,31 @@ describe('GCode NSH Desktop PC client', () => {
       }
       await app.press("id:desktop-composer-changes");
       await app.press("id:desktop-composer-changes-commit");
-      await app.waitFor("id:desktop-git-sidebar");
-      await app.waitUntil(() => app.shows("id:changes-stage-index.ts") && app.enabled("id:changes-stage-index.ts"));
+      await app.waitFor("id:desktop-working-changes >> id:changes-commit-message");
+      expect(app.shows("id:desktop-git-sidebar")).toBe(false);
+      await app.waitFor("id:desktop-working-changes >> id:desktop-diff-action-stage");
+      const pane = app.layout("id:desktop-working-changes >> id:desktop-diff-pane");
+      const dock = app.layout("id:desktop-working-changes >> id:changes-commit-message");
+      if (!pane || !dock) throw new Error("Invalid geometry " + JSON.stringify({pane,dock}));
+      expect(dock.y).toBeGreaterThanOrEqual(pane.y + pane.height - 1);
+      await app.type("id:desktop-working-changes >> id:changes-commit-message", "Review fixture");
+      expect(app.enabled("id:desktop-working-changes >> id:changes-commit")).toBe(false);
+      await app.press("id:desktop-working-changes >> id:desktop-diff-action-stage");
+      await app.waitUntil(() => app.enabled("id:desktop-working-changes >> id:changes-commit"));
+      await app.waitFor("id:desktop-working-changes >> id:desktop-diff-action-unstage");
+      await app.press("id:desktop-working-changes >> id:desktop-diff-action-unstage");
+      await app.waitFor("id:desktop-working-changes >> id:desktop-diff-action-stage");
+      expect(app.enabled("id:desktop-working-changes >> id:changes-commit")).toBe(false);
+      await app.press("id:desktop-working-changes >> id:desktop-diff-action-stage");
+      await app.waitUntil(() => app.enabled("id:desktop-working-changes >> id:changes-commit"));
+      await app.press("id:desktop-header-work-status-toggle");
+      await app.waitFor("id:desktop-work-status-changes");
+      await app.press("id:desktop-work-status-changes");
+      await app.waitFor("id:desktop-working-changes >> id:desktop-diff-action-unstage");
+      expect(app.value("id:desktop-working-changes >> id:changes-commit-message")).toBe("Review fixture");
+      await app.press("id:desktop-working-changes >> id:changes-commit");
+      await app.waitFor("id:desktop-working-changes >> id:changes-commit-message", { state: "gone" });
+      await app.waitFor("id:desktop-working-changes >> id:desktop-diff-clean-empty");
     `);
   }, 60_000);
 
@@ -2326,7 +2359,6 @@ describe('GCode NSH Desktop PC client', () => {
 
   test('session overview opens one working diff tab alongside the file tree', () => {
     runDesktopSmoke(`
-      await app.setViewport(1280, 800);
       await app.waitFor("GCode Workspace");
       await app.press("Desktop smoke session");
       await app.waitFor("id:desktop-composer-card");
@@ -2392,6 +2424,7 @@ describe('GCode NSH Desktop PC client', () => {
       await app.waitUntil(() => Math.abs(app.layout("id:desktop-new-session-composer").width - 912) <= 2);
 
       // Open existing session at 1280px: 800 - 48 = 752px composer, no inline WorkStatus
+      await app.setViewport(1280, 800);
       await app.press("Desktop smoke session");
       await app.waitFor("Welcome to GCode Desktop NSH");
       await app.waitFor("id:desktop-composer-card");
