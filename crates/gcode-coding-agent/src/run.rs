@@ -296,6 +296,9 @@ impl<'a> Run<'a> {
         };
         let mut received_input = false;
         let mut previous_hooks = None;
+        let mut recovered_overflow = false;
+        let mut retrying = false;
+        let mut continuation = None;
         loop {
             check()?;
             let final_step = remaining == Some(1);
@@ -326,7 +329,8 @@ impl<'a> Run<'a> {
                 .any(|t| matches!(t.name.as_str(), "read" | "bash"));
             if previous_skills != Some(skills) || refresh_memory {
                 context = if self.control.is_child() {
-                    self.context.child_prompt(self.control.load_project_agents, skills)
+                    self.context
+                        .child_prompt(self.control.load_project_agents, skills)
                 } else if refresh_memory || previous_skills.is_some() {
                     let (prompt, diagnostics) = self.context.refreshed_prompt_for(skills).await?;
                     for issue in diagnostics {
@@ -348,23 +352,25 @@ impl<'a> Run<'a> {
             if let Some((tasks, sid)) = &self.control.shell {
                 req.system.push_str(&tasks.prompt(sid));
             }
-            if self
-                .control
-                .compact_context(
-                    self.session,
-                    self.client,
-                    &req,
-                    self.pricing,
-                    Compaction::Automatic {
-                        turn: &turn,
-                        context_window: self.context_window,
-                    },
-                    &mut emit,
-                )
-                .await?
+            if !retrying
+                && self
+                    .control
+                    .compact_context(
+                        self.session,
+                        self.client,
+                        &req,
+                        self.pricing,
+                        Compaction::Automatic {
+                            turn: &turn,
+                            context_window: self.context_window,
+                        },
+                        &mut emit,
+                    )
+                    .await?
             {
                 events.push(HookEvent::Restored);
                 req.messages = history(self.session)?;
+                req.messages.extend(continuation.clone());
             }
             let prompt = req
                 .messages
@@ -406,6 +412,7 @@ impl<'a> Run<'a> {
                 take_steering(self.session, &turn)?
             };
             if let Some(item) = late {
+                continuation = None;
                 req.messages
                     .push(item.deliver(self.session, objective, &mut emit)?);
                 check()?;
@@ -461,10 +468,12 @@ impl<'a> Run<'a> {
                 .with_retry(tokio::time::sleep)
                 .track_interrupted_usage();
             let mut partial = String::new();
+            let mut streamed = false;
             let mut edited = false;
             let response = {
                 let sink = Mutex::new(&mut emit);
                 let stream = inference.stream(&req, |delta| {
+                    streamed = true;
                     if let gcode_ai::Delta::Text(text) = &delta {
                         partial.push_str(text);
                     }
@@ -502,9 +511,46 @@ impl<'a> Run<'a> {
                         self.pricing,
                         &mut emit,
                     )?;
+                    if !streamed
+                        && !recovered_overflow
+                        && !edited
+                        && matches!(
+                            error
+                                .get_ref()
+                                .and_then(|e| e.downcast_ref::<gcode_ai::Error>()),
+                            Some(gcode_ai::Error::ContextOverflow)
+                        )
+                        && self
+                            .control
+                            .compact_context(
+                                self.session,
+                                self.client,
+                                &req,
+                                self.pricing,
+                                Compaction::Overflow {
+                                    turn: &turn,
+                                    context_window: self.context_window,
+                                },
+                                &mut emit,
+                            )
+                            .await?
+                    {
+                        req.messages = history(self.session)?;
+                        req.messages.extend(continuation.clone());
+                        if let Some(tools) = saved_tools {
+                            req.tools = tools;
+                        }
+                        previous_hooks = Some(hooks);
+                        events.push(HookEvent::Restored);
+                        recovered_overflow = true;
+                        retrying = true;
+                        continue;
+                    }
                     return Err(error);
                 }
             };
+            retrying = false;
+            continuation = None;
             if let Some(tools) = saved_tools {
                 req.tools = tools;
             }
@@ -774,7 +820,10 @@ impl<'a> Run<'a> {
                                 self.client,
                                 &req,
                                 self.pricing,
-                                Compaction::Manual(id),
+                                Compaction::Manual {
+                                    id,
+                                    context_window: self.context_window,
+                                },
                                 &mut emit,
                             )
                             .await
@@ -795,6 +844,7 @@ impl<'a> Run<'a> {
                 let message = item.deliver(self.session, objective, &mut emit)?;
                 if checkpoint == Checkpoint::LoopFinished {
                     remaining = self.control.step_limit;
+                    recovered_overflow = false;
                     if let Some(next) = follow_up.take() {
                         self.profile = next.profile;
                         self.client = next.client;
@@ -816,10 +866,11 @@ impl<'a> Run<'a> {
                 } else {
                     "Continue the active goal. Verify progress or report a concrete blocker using goal with action update."
                 };
-                req.messages.push(Message::User {
+                continuation = Some(Message::User {
                     text: text.into(),
                     images: vec![],
                 });
+                req.messages.extend(continuation.clone());
             } else if finished {
                 return Ok(text);
             }

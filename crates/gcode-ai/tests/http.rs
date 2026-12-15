@@ -1020,3 +1020,36 @@ async fn claude_budget_does_not_override_adaptive_or_openai_requests() {
         assert!(body["thinking"].get("budget_tokens").is_none());
     }
 }
+
+#[tokio::test]
+async fn truncated_or_unbounded_rejections_preserve_the_http_status() {
+    for timed in [false, true] {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        let mut client = Client::new(Protocol::Chat, &url, "").unwrap();
+        if timed {
+            client = client.with_retry(tokio::time::sleep);
+        }
+        let request = request();
+        let inference = tokio::spawn(async move { client.stream(&request, |_| {}).await });
+        let (mut stream, _) = server.accept().await.unwrap();
+        let mut buf = [0; 4096];
+        assert!(stream.read(&mut buf).await.unwrap() > 0);
+        stream
+            .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 300\r\n\r\n")
+            .await
+            .unwrap();
+        if timed {
+            stream
+                .write_all(br#"{"error":{"code":"context_length_exceeded"}}"#)
+                .await
+                .unwrap();
+            stream.shutdown().await.unwrap();
+        }
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), inference)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.unwrap_err(), Error::Status(400));
+    }
+}

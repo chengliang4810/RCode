@@ -1518,6 +1518,11 @@ fn navigate_native_tree_restores_branch_state_and_rejects_partial_tools() -> Res
         "revert/stage",
         json!({"messageID":edited,"files":false}),
     )?;
+    assert_eq!(
+        switch(&original).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    send("DELETE", "revert", json!({"expectedMessageID":edited}))?;
     let restored = switch(&original)?;
     assert!(restored["revert"].is_null());
     assert_eq!(restored["model"]["id"], "original");
@@ -2080,6 +2085,26 @@ fn stale_windows_cannot_commit_clear_or_restore_another_revert() -> Result<()> {
     assert_eq!(stage(&first, initial.clone())?["messageID"], two);
     assert_eq!(stage(&other, to_one.clone())?["messageID"], one);
     let before = fs::read(&path)?;
+    let branch = |body| {
+        first
+            .route_with_events(
+                "POST",
+                &format!("/api/session/{sid}/branch"),
+                &body,
+                |_, event| events.borrow_mut().push(event),
+            )
+            .unwrap()
+    };
+    let change = json!({"leafID":reply, "expectedLeafID":tail});
+    for body in [
+        change.clone(),
+        json!({"entryID":two}),
+        json!({"entryID":null}),
+    ] {
+        let error = branch(body).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::WouldBlock);
+        assert_eq!(error.to_string(), "session revert pending");
+    }
     for result in [
         send(&first, "POST", "/commit", stale.clone()),
         send(&first, "DELETE", "", stale.clone()),
@@ -2121,6 +2146,13 @@ fn stale_windows_cannot_commit_clear_or_restore_another_revert() -> Result<()> {
     );
     assert_eq!(events.borrow().len(), 5);
     assert_eq!(events.borrow()[4]["properties"]["to"], two);
+    assert_eq!(
+        branch(json!({"leafID":tail,"expectedLeafID":reply}))?["leafID"],
+        tail
+    );
+    stage(&first, json!({"messageID":one,"expectedMessageID":null}))?;
+    send(&other, "DELETE", "", json!({"expectedMessageID":one}))?;
+    assert_eq!(branch(change)?["leafID"], reply);
     Ok(())
 }
 

@@ -1187,6 +1187,18 @@ mod tests {
             marker
         );
         assert_eq!(
+            send(
+                port,
+                "POST",
+                &route("branch"),
+                token,
+                json!({"leafID":null,"expectedLeafID":answer}),
+            )
+            .await?
+            .0,
+            409
+        );
+        assert_eq!(
             send(port, "DELETE", &route("revert"), token, Value::Null)
                 .await?
                 .0,

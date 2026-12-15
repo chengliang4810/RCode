@@ -132,7 +132,10 @@ impl Application {
                     &client,
                     &request,
                     config.metadata.pricing.as_ref(),
-                    gcode_coding_agent::Compaction::Manual(id),
+                    gcode_coding_agent::Compaction::Manual {
+                        id,
+                        context_window: config.metadata.context_window,
+                    },
                     |e| emit(sid.clone(), e),
                 )
                 .await;

@@ -430,3 +430,339 @@ async fn split_turn_compaction_prices_each_request_before_summing() -> io::Resul
     assert!((report["summary"]["costUsd"].as_f64().unwrap() - 0.00008).abs() < 1e-12);
     Ok(())
 }
+
+fn wire(mut stream: std::net::TcpStream, status: &str, body: &str) -> io::Result<()> {
+    use std::io::Write;
+    let mime = if status == "200 OK" {
+        "text/event-stream"
+    } else {
+        "application/json"
+    };
+    write!(stream,"HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len())
+}
+
+fn answer(stream: std::net::TcpStream, protocol: gcode_ai::Protocol, text: &str) -> io::Result<()> {
+    use gcode_ai::Protocol::*;
+    let events = match protocol {
+        Chat => return respond(stream, json!({"content":text})),
+        Responses => vec![
+            json!({"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":text}]}],"usage":{"input_tokens":10,"output_tokens":5}}}),
+        ],
+        Anthropic => vec![
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":text}}),
+            json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":10,"output_tokens":5}}),
+            json!({"type":"message_stop"}),
+        ],
+    };
+    let body: String = events
+        .into_iter()
+        .map(|event| format!("data: {event}\n\n"))
+        .collect();
+    wire(stream, "200 OK", &body)
+}
+
+fn configured(
+    protocol: gcode_ai::Protocol,
+    window: u64,
+) -> io::Result<(Project, Arc<Application>, std::net::TcpListener, String)> {
+    let (project, app, listener) = Project::open()?;
+    let mut config = app.models()?.connections().next().unwrap().clone();
+    config.protocol = protocol;
+    config.models[0].metadata.context_window = window;
+    app.models()?
+        .save(config, gcode_ai::settings::Credential::Clear)
+        .map_err(io::Error::other)?;
+    let mut s = app.sessions.create(&project.0)?;
+    let id = s.header().id.clone();
+    record(
+        &mut s,
+        &Message::User {
+            text: format!("{EARLY}{}", "a".repeat(9600)),
+            images: vec![],
+        },
+    )?;
+    Ok((project, Arc::new(app), listener, id))
+}
+
+async fn submit(app: &Arc<Application>, id: &str) -> io::Result<()> {
+    app.prompt(
+        "POST",
+        &format!("/api/session/{id}/prompt"),
+        &json!({"id":"msg_overflow","text":"unique-active-input"}),
+        |_, _| {},
+    )
+    .await
+    .unwrap()?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn small_context_compacts_automatically_and_manually() -> io::Result<()> {
+    for manual in [false, true] {
+        let (_project, app, listener, id) = configured(gcode_ai::Protocol::Chat, 8192)?;
+        let mut s = app.sessions.resume(&id)?;
+        record(
+            &mut s,
+            &Message::User {
+                text: format!("retain-me{}", "b".repeat(8750)),
+                images: vec![],
+            },
+        )?;
+        drop(s);
+        if manual {
+            compact(&app, &id, "queue").await?;
+        } else {
+            submit(&app, &id).await?;
+        }
+        let (stream, request) = receive(&listener)?;
+        let input = request.to_string();
+        assert!(input.contains(EARLY) && !input.contains("retain-me"));
+        respond(stream, json!({"content":SUMMARY}))?;
+        if !manual {
+            let (stream, request) = receive(&listener)?;
+            let input = request.to_string();
+            assert!(
+                input.contains(SUMMARY) && input.contains("retain-me") && !input.contains(EARLY)
+            );
+            respond(stream, json!({"content":"done"}))?;
+        }
+        wait_idle(&app, &id).await?;
+        assert!(history(&app.sessions.snapshot(&id)?)?
+            .iter()
+            .any(|m| matches!(m,Message::User{text,..} if text.contains(SUMMARY))));
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn precise_overflow_retries_the_inference_once_across_protocols() -> io::Result<()> {
+    use gcode_ai::Protocol::*;
+    for protocol in [Chat, Responses, Anthropic] {
+        let (project, app, listener, id) = configured(protocol, 65536)?;
+        if protocol == Responses {
+            fs::write(
+                project.0.join(".gcode/hooks.json"),
+                json!({"hooks":[
+                    {"name":"submission","events":["submitted"],"command":"echo ONE_SUBMISSION"},
+                    {"name":"restoration","events":["restored"],"command":"echo ONE_RESTORATION"}
+                ]})
+                .to_string(),
+            )?;
+        }
+        submit(&app, &id).await?;
+        let (mut stream, request) = receive(&listener)?;
+        assert!(request.to_string().contains(EARLY));
+        if protocol == Chat {
+            let args = json!({"path":"once.txt","content":"once"});
+            respond(
+                stream,
+                json!({"tool_calls":[{"index":0,"id":"only_once","type":"function","function":{"name":"write","arguments":args.to_string()}}]}),
+            )?;
+            let next = receive(&listener)?;
+            stream = next.0;
+            assert!(next.1.to_string().contains("only_once"));
+            assert_eq!(fs::read_to_string(project.0.join("once.txt"))?, "once");
+            fs::write(project.0.join("once.txt"), "external edit")?;
+        }
+        match protocol {
+            Chat => wire(stream,"400 Bad Request",r#"{"error":{"code":"context_length_exceeded"}}"#)?,
+            Responses => wire(stream,"200 OK","event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\"},\"usage\":{\"input_tokens\":17,\"output_tokens\":0}}}\n\n")?,
+            Anthropic => wire(stream,"400 Bad Request",r#"{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 9500 tokens > 8192 maximum"}}"#)?,
+        }
+        let (stream, summary) = receive(&listener)?;
+        let input = summary.to_string();
+        assert!(input.contains(EARLY) && !input.contains("unique-active-input"));
+        answer(stream, protocol, SUMMARY)?;
+        let (stream, retry) = receive(&listener)?;
+        let input = retry.to_string();
+        assert!(input.contains(SUMMARY) && !input.contains(EARLY));
+        assert_eq!(input.matches("unique-active-input").count(), 1);
+        if protocol == Responses {
+            assert_eq!(input.matches("ONE_SUBMISSION").count(), 1);
+            assert_eq!(input.matches("ONE_RESTORATION").count(), 1);
+        }
+        if protocol == Chat {
+            assert!(input.contains("only_once"));
+            assert_eq!(
+                fs::read_to_string(project.0.join("once.txt"))?,
+                "external edit"
+            );
+        }
+        answer(stream, protocol, "recovered")?;
+        wait_idle(&app, &id).await?;
+        let session = app.sessions.snapshot(&id)?;
+        let messages = history(&session)?;
+        assert!(
+            matches!(messages.last(),Some(Message::Assistant(reply)) if reply.text=="recovered")
+        );
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|m| matches!(m,Message::User{text,..} if text=="unique-active-input"))
+                .count(),
+            1
+        );
+        if protocol == Responses {
+            let report = app
+                .usage_request("GET", "/api/usage/analytics?range=all")
+                .unwrap()?;
+            assert_eq!(report["summary"]["totalTokens"], 47);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn invalid_input_partial_stream_and_repeated_overflow_do_not_loop() -> io::Result<()> {
+    use gcode_ai::Protocol::*;
+    let overflow = r#"{"error":{"code":"context_length_exceeded"}}"#;
+    for (protocol,status,body) in [
+        (Chat,"400 Bad Request",r#"{"error":{"code":"invalid_request_error","message":"context_length_exceeded"}}"#),
+        (Anthropic,"400 Bad Request",r#"{"error":{"type":"invalid_request_error","message":"prompt is too long: 1 tokens > 8192 maximum"}}"#),
+        (Chat,"200 OK","data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\ndata: {\"error\":{\"code\":\"context_length_exceeded\"}}\n\n"),
+        (Chat,"400 Bad Request",overflow),
+    ] {
+        let (_project,app,listener,id)=configured(protocol,65536)?;
+        submit(&app,&id).await?;
+        let (stream,_)=receive(&listener)?;
+        wire(stream,status,body)?;
+        if body==overflow {
+            let (stream,_)=receive(&listener)?;
+            respond(stream,json!({"content":SUMMARY}))?;
+            let (stream,_)=receive(&listener)?;
+            wire(stream,status,body)?;
+        }
+        wait_idle(&app,&id).await?;
+        assert_eq!(listener.accept().unwrap_err().kind(),io::ErrorKind::WouldBlock);
+        let session=app.sessions.snapshot(&id)?;
+        assert_eq!(session.branch().iter().filter(|e| matches!(e.body,gcode_sessions::Body::Compaction{..})).count(),usize::from(body==overflow));
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rolling_summaries_are_bounded_cancellable_and_commit_only_on_success() -> io::Result<()> {
+    for cancel in [false, true] {
+        let (_project, app, listener, id) = configured(gcode_ai::Protocol::Chat, 8192)?;
+        let mut session = app.sessions.resume(&id)?;
+        for marker in ["chunk-b", "chunk-c", "recent-only"] {
+            record(
+                &mut session,
+                &Message::User {
+                    text: format!("{marker}{}", "x".repeat(13000)),
+                    images: vec![],
+                },
+            )?;
+        }
+        drop(session);
+        let (_, mut events) = compact(&app, &id, "steer").await?;
+        for (i, marker) in [EARLY, "chunk-b", "chunk-c"].into_iter().enumerate() {
+            let (stream, request) = receive(&listener)?;
+            let input = request["messages"].to_string();
+            assert!(input.contains(marker) && !input.contains("recent-only"));
+            assert_eq!(request["max_completion_tokens"], 1024);
+            assert!(input.len().div_ceil(4) + 1024 < 8192);
+            if i > 0 {
+                assert!(!input.contains(EARLY));
+                assert!(input.contains(&format!("carried-{}", i - 1)));
+            }
+            if cancel && i == 1 {
+                app.running(&id)?.unwrap().stop();
+                wait_idle(&app, &id).await?;
+                break;
+            }
+            respond(stream, json!({"content":format!("carried-{i}")}))?;
+        }
+        wait_idle(&app, &id).await?;
+        let s = app.sessions.snapshot(&id)?;
+        let saved = s
+            .branch()
+            .into_iter()
+            .filter(|e| matches!(e.body, gcode_sessions::Body::Compaction { .. }))
+            .count();
+        assert_eq!(saved, usize::from(!cancel));
+        let rows = history(&s)?;
+        assert!(
+            matches!(&rows[0],Message::User{text,..} if text.contains(if cancel {EARLY} else {"carried-2"}))
+        );
+        let mut usage = 0;
+        while let Ok(event) = events.try_recv() {
+            if let Event::Usage(tokens, _) = event {
+                usage += tokens.input.unwrap_or_default();
+            }
+        }
+        assert_eq!(usage, if cancel { 10 } else { 30 });
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_single_oversize_message_fails_before_sending_and_preserves_history() -> io::Result<()> {
+    let (_project, app, listener, id) = configured(gcode_ai::Protocol::Chat, 8192)?;
+    let mut session = app.sessions.resume(&id)?;
+    for n in [40000, 9000] {
+        record(
+            &mut session,
+            &Message::User {
+                text: "x".repeat(n),
+                images: vec![],
+            },
+        )?;
+    }
+    let leaf = session.leaf().unwrap().id.clone();
+    drop(session);
+    listener.set_nonblocking(true)?;
+    let (_, mut events) = compact(&app, &id, "queue").await?;
+    wait_idle(&app, &id).await?;
+    let mut failed = false;
+    while let Ok(event) = events.try_recv() {
+        if let Event::CompactFailed(_, error) = event {
+            assert!(error.contains("single message exceeds compaction input budget"));
+            failed = true;
+        }
+    }
+    assert!(failed);
+    assert_eq!(app.sessions.snapshot(&id)?.leaf().unwrap().id, leaf);
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn overflow_error_body_is_size_and_time_bounded() -> io::Result<()> {
+    use std::io::Write;
+    let (_project, app, listener, id) = configured(gcode_ai::Protocol::Chat, 65536)?;
+    submit(&app, &id).await?;
+    let (mut stream, _) = receive(&listener)?;
+    write!(
+        stream,
+        "HTTP/1.1 400 Bad Request\r\nContent-Length: 300\r\n\r\n"
+    )?;
+    wait_idle(&app, &id).await?;
+    drop(stream);
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    let (_project, app, listener, id) = configured(gcode_ai::Protocol::Chat, 65536)?;
+    submit(&app, &id).await?;
+    let (stream, _) = receive(&listener)?;
+    wire(
+        stream,
+        "400 Bad Request",
+        &json!({"error":{"code":"context_length_exceeded","message":"x".repeat(17000)}})
+            .to_string(),
+    )?;
+    wait_idle(&app, &id).await?;
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}

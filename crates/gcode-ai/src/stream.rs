@@ -3,6 +3,36 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+pub(crate) fn context_overflow(protocol: Protocol, payload: &Value) -> bool {
+    let error = if protocol == Protocol::Responses && payload["type"] == "response.failed" {
+        &payload["response"]["error"]
+    } else if protocol == Protocol::Responses
+        && payload["type"] == "error"
+        && payload["error"].is_null()
+    {
+        payload
+    } else {
+        &payload["error"]
+    };
+    match protocol {
+        Protocol::Chat | Protocol::Responses => error["code"] == "context_length_exceeded",
+        Protocol::Anthropic => {
+            if error["type"] != "invalid_request_error" {
+                return false;
+            }
+            let Some((used, limit)) = error["message"]
+                .as_str()
+                .and_then(|s| s.strip_prefix("prompt is too long: "))
+                .and_then(|s| s.strip_suffix(" maximum"))
+                .and_then(|s| s.split_once(" tokens > "))
+            else {
+                return false;
+            };
+            matches!((used.parse::<u64>(), limit.parse::<u64>()), (Ok(n),Ok(max)) if n>max && max>0)
+        }
+    }
+}
+
 pub(crate) struct Stream {
     interrupted: Option<Arc<Mutex<Vec<Usage>>>>,
     protocol: Protocol,
@@ -87,6 +117,13 @@ impl Stream {
             if self.protocol == Protocol::Anthropic && v["type"] == "message_start" {
                 self.reply.usage.output = None;
             }
+        }
+        if (failed
+            || !v["error"].is_null()
+            || matches!(v["type"].as_str(), Some("error" | "response.failed")))
+            && context_overflow(self.protocol, &v)
+        {
+            return Err(Error::ContextOverflow);
         }
         if failed || !v["error"].is_null() || v["type"] == "error" {
             return Err(Error::Provider);

@@ -91,6 +91,7 @@ pub enum Error {
     Transport,
     Timeout,
     Status(u16),
+    ContextOverflow,
     TooLarge,
     Malformed,
     Interrupted,

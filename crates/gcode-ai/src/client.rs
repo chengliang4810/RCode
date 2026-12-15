@@ -17,6 +17,44 @@ type Sleep = Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> + 
 const RETRY_DELAYS: [u64; 3] = [2, 4, 8];
 const MAX_MODEL_PAGES: usize = 100;
 
+async fn inference_error(
+    protocol: Protocol,
+    mut response: Response,
+    sleep: Option<&Sleep>,
+) -> Error {
+    let status = response.status().as_u16();
+    if matches!(status, 400 | 422) {
+        let Some(sleep) = sleep else {
+            return Error::Status(status);
+        };
+        let mut timer = sleep(Duration::from_secs(3));
+        let mut bytes = Vec::new();
+        loop {
+            let mut read = std::pin::pin!(response.chunk());
+            let next = std::future::poll_fn(|cx| {
+                if timer.as_mut().poll(cx).is_ready() {
+                    return std::task::Poll::Ready(None);
+                }
+                read.as_mut().poll(cx).map(Some)
+            })
+            .await;
+            match next {
+                Some(Ok(Some(chunk))) if bytes.len() + chunk.len() <= 16 * 1024 => {
+                    bytes.extend_from_slice(&chunk)
+                }
+                Some(Ok(None)) => break,
+                _ => return Error::Status(status),
+            }
+        }
+        if serde_json::from_slice(&bytes)
+            .is_ok_and(|v| super::stream::context_overflow(protocol, &v))
+        {
+            return Error::ContextOverflow;
+        }
+    }
+    Error::Status(status)
+}
+
 #[derive(serde::Deserialize)]
 struct CatalogPage {
     data: Vec<Option<Model>>,
@@ -338,7 +376,7 @@ impl Client {
             let result = match response {
                 Ok(response) if !response.status().is_success() => {
                     delay = delay.and_then(|d| retry_delay(&response, d));
-                    Err(Error::Status(response.status().as_u16()))
+                    Err(inference_error(self.protocol, response, self.sleep.as_ref()).await)
                 }
                 Ok(response) => {
                     self.read_stream(response, |delta| {

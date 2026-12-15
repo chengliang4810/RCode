@@ -155,6 +155,9 @@ impl Session {
     }
 
     pub(super) fn navigate(&mut self, body: &Value) -> Result<Value> {
+        if self.tree.staged.is_some() {
+            return Err(Error::new(ErrorKind::WouldBlock, "session revert pending"));
+        }
         let exact = body.get("leafID");
         if exact.is_some() == body.get("entryID").is_some() {
             return Err(bad_request("expected exactly one of leafID or entryID"));

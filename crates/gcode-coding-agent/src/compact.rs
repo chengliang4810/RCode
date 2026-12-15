@@ -2,14 +2,15 @@ use crate::{billing, Control, Event};
 use gcode_ai::{Client, Request};
 use gcode_catalog::Pricing;
 use gcode_sessions::{
-    compaction::{compact_prepared_tracked, prepare, Settings, Trigger},
+    compaction::{compact_prepared_tracked, prepare_for_window, Trigger},
     Body, Session,
 };
 use std::io::{Error, ErrorKind, Result};
 
 pub enum Compaction<'a> {
-    Manual(String),
+    Manual { id: String, context_window: u64 },
     Automatic { turn: &'a str, context_window: u64 },
+    Overflow { turn: &'a str, context_window: u64 },
 }
 
 impl Control {
@@ -23,10 +24,10 @@ impl Control {
         mut emit: impl FnMut(Event),
     ) -> Result<bool> {
         let (id, turn, plan) = match mode {
-            Compaction::Manual(id) => {
+            Compaction::Manual { id, context_window } => {
                 emit(Event::Delivered(id.clone()));
                 emit(Event::CompactStarted(id.clone()));
-                let plan = prepare(session, request, Trigger::Manual, Settings::default())
+                let plan = prepare_for_window(session, request, Trigger::Manual, context_window)
                     .and_then(|value| {
                         value.ok_or_else(|| Error::other("no earlier messages to compact"))
                     });
@@ -35,13 +36,18 @@ impl Control {
             Compaction::Automatic {
                 turn,
                 context_window,
+            }
+            | Compaction::Overflow {
+                turn,
+                context_window,
             } => {
-                let Some(plan) = prepare(
-                    session,
-                    request,
-                    Trigger::Automatic { context_window },
-                    Settings::default(),
-                )?
+                let trigger = if matches!(mode, Compaction::Overflow { .. }) {
+                    Trigger::Overflow
+                } else {
+                    Trigger::Automatic { context_window }
+                };
+                let Some(plan) =
+                    prepare_for_window(session, request, trigger, context_window).transpose()
                 else {
                     return Ok(false);
                 };
@@ -51,7 +57,7 @@ impl Control {
                     .map_err(|_| Error::other("queue unavailable"))?
                     .compacting = true;
                 emit(Event::AutoCompactStarted(id.clone()));
-                (id, Some(turn), Ok(plan))
+                (id, Some(turn), plan)
             }
         };
         let result: Result<String> = async {
