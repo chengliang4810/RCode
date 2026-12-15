@@ -53,7 +53,6 @@ fn tool_limits_belong_only_to_the_default_instructions() {
         "Custom instructions",
         "",
         "Project context",
-        None,
         ["read"],
     );
     assert_eq!(

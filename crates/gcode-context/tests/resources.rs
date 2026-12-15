@@ -350,17 +350,27 @@ impl Drop for Project {
 fn instruction_sources_are_ordered_and_scoped_to_the_open_directory() {
     let p = Project::new();
     p.write(".gcode/AGENTS.md", "\u{feff}User\n");
-    p.write(".gcode/APPEND_SYSTEM.md", "Ignored");
     p.write("repo/AGENTS.md", "Ignored");
-    p.write("repo/project/.agents/APPEND_SYSTEM.md", "Supplement");
     let path = p.write("repo/project/AGENTS.md", "Project");
     let prompt = p.load(true).prompt();
-    assert!(prompt.starts_with("<addendum>\nUser\n\nSupplement\n</addendum>\n\n<project_context>"));
+    assert!(prompt.starts_with("<addendum>\nUser\n</addendum>\n\n<project_context>"));
     assert!(prompt.contains(&format!(
         "<project_instructions path=\"{}\">\nProject\n",
         std::path::absolute(path).unwrap().display()
     )));
     assert!(!prompt.contains("Ignored"));
+    p.write("repo/project/AGENTS.override.md", "OverrideOnly");
+    let catalog = p.load(true);
+    for prompt in [catalog.prompt(), catalog.child_prompt(true, true)] {
+        assert!(prompt.contains("OverrideOnly"));
+        assert!(!prompt.contains("AGENTS.md\""));
+        assert!(prompt.contains("User"));
+    }
+    let child = catalog.child_prompt(false, true);
+    assert!(child.contains("User"));
+    assert!(!child.contains("<memory>") && !child.contains("<project_context>"));
+    p.write("repo/project/AGENTS.override.md", "  ");
+    assert!(!p.load(true).prompt().contains("<project_context>"));
     let same = p.0.join(".gcode");
     assert_eq!(
         Catalog::load(&p.0, &same, true)

@@ -62,7 +62,7 @@ fn patch(config: &mut Object, fields: &Object) -> Result<()> {
         let key = key.as_str();
         let valid = match key {
             "description" | "color" | "prompt" => value.is_string(),
-            "disabled" | "hidden" => value.is_boolean(),
+            "disabled" | "hidden" | "loadProjectAgents" => value.is_boolean(),
             "steps" => value.as_u64().is_some_and(|n| n > 0),
             "model" => value.as_str().is_some_and(|model| {
                 let (id, variant) = model.split_once('#').unwrap_or((model, "default"));
@@ -176,6 +176,16 @@ impl Catalog {
             return Ok(json!({"scope":"project","source":"json","config":config}));
         }
         if let Some(config) = self.user.rows.get(name) {
+            if let Some(role) = builtin(name) {
+                if config
+                    .as_object()
+                    .is_some_and(|obj| obj.len() == 1 && obj.contains_key("loadProjectAgents"))
+                {
+                    let mut detail = role.detail();
+                    detail["config"]["loadProjectAgents"] = config["loadProjectAgents"].clone();
+                    return Ok(detail);
+                }
+            }
             return Ok(json!({"scope":"user","source":"json","config":config}));
         }
         builtin(name).map(|role| role.detail()).ok_or_else(missing)
@@ -284,6 +294,7 @@ pub(crate) fn child(
             .into(),
         model: config["model"].as_str().map(str::to_owned),
         steps: config["steps"].as_u64(),
+        load_project_agents: config["loadProjectAgents"] == true,
         tools: builtin(name)
             .and_then(|role| role.tools)
             .map(|tools| tools.iter().map(|s| (*s).to_owned()).collect()),
@@ -339,6 +350,30 @@ impl Application {
             }
             let name = decode(tail)?;
             let mut fields = body.as_object().ok_or_else(invalid)?.clone();
+            if body["scope"] == "builtin" {
+                let enabled = body["native"]["loadProjectAgents"]
+                    .as_bool()
+                    .ok_or_else(invalid)?;
+                if method != "PATCH"
+                    || *body != json!({"scope":"builtin","native":{"loadProjectAgents":enabled}})
+                    || catalog.detail(&name)?["scope"] != "builtin"
+                {
+                    return Err(invalid());
+                }
+                // Persist just this preference, never a copy of the built-in prompt.
+                let exists = catalog.user.rows.contains_key(&name);
+                if !enabled {
+                    return if exists {
+                        catalog.user.write("DELETE", &name, Object::new())
+                    } else {
+                        Ok(json!({"success":true}))
+                    };
+                }
+                fields.remove("scope");
+                return catalog
+                    .user
+                    .write(if exists { "PATCH" } else { "POST" }, &name, fields);
+            }
             let store = match fields.remove("scope").as_ref().and_then(Value::as_str) {
                 Some("user") => &mut catalog.user,
                 Some("project") => catalog.project.as_mut().ok_or_else(invalid)?,

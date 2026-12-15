@@ -355,7 +355,7 @@ async fn queued_turn_with_delegation(tools: bool) -> io::Result<()> {
     let (inherited, req) = receive(&selected)?;
     assert!(req.get("tools").is_some());
     let system = req["messages"][0]["content"].as_str().unwrap();
-    assert!(system.contains("(provider: reviewer)."));
+    assert!(!system.contains("<model>") && !system.contains("(provider: "));
     assert!(!system.contains("- subagent:"));
     assert_eq!(req["reasoning_effort"], "high");
     assert!(req["messages"].to_string().contains("inherited-review"));
@@ -369,7 +369,7 @@ async fn queued_turn_with_delegation(tools: bool) -> io::Result<()> {
         tools
     );
     let system = req["messages"][0]["content"].as_str().unwrap();
-    assert!(system.contains("(provider: connection)."));
+    assert!(!system.contains("<model>") && !system.contains("(provider: "));
     assert!(!system.contains("- subagent:"));
     assert!(req.get("reasoning_effort").is_none());
     assert!(req["messages"].to_string().contains("separate-review"));
@@ -381,8 +381,7 @@ async fn queued_turn_with_delegation(tools: bool) -> io::Result<()> {
     respond(finish, json!({"content":"Reviewed"}))?;
     let (second, next) = receive(&default)?;
     let system = next["messages"][0]["content"].as_str().unwrap();
-    assert!(system.contains("(provider: connection)."));
-    assert!(!system.contains("(provider: reviewer)."));
+    assert!(!system.contains("<model>") && !system.contains("(provider: "));
     assert_eq!(system.contains("- subagent:"), tools);
     assert_eq!(next.get("tools").is_some(), tools);
     if !tools {

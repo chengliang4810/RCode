@@ -38,7 +38,6 @@ pub fn system_prompt_for(cwd: &Path, enabled: impl Fn(&str) -> bool) -> String {
         "",
         "",
         "",
-        None,
         TOOLS.iter().map(|t| t.0).filter(|name| enabled(name)),
     )
 }
@@ -55,7 +54,6 @@ pub fn request_prompt<'a>(
     custom: &str,
     role: &str,
     context: &str,
-    model: Option<(&str, Option<&str>)>,
     names: impl IntoIterator<Item = &'a str>,
 ) -> String {
     let mut prompt = if custom.is_empty() {
@@ -68,15 +66,6 @@ pub fn request_prompt<'a>(
             prompt.push_str("\n\n");
             prompt.push_str(section);
         }
-    }
-    if let Some((name, provider)) = model {
-        let name = crate::xml(name);
-        let source = provider
-            .map(|id| format!(" (provider: {})", crate::xml(id)))
-            .unwrap_or_default();
-        prompt.push_str(&format!(
-            "\n\n<model>\nYou are powered by the model {name}{source}.\n</model>"
-        ));
     }
     let cwd = crate::xml(&cwd.to_string_lossy().replace('\\', "/"));
     prompt.push_str(&format!("\n\n<cwd>\n{cwd}\n</cwd>"));

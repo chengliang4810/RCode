@@ -246,8 +246,7 @@ impl MemoryStore {
         let mut prompt = String::from(
             "<memory>\nMaintain durable user preferences in the global index and project-specific \
              decisions in the project index. Use the entries below to answer questions about saved \
-             preferences and decisions. Index paths are files for read, edit or write. When delegating \
-             memory work, omit directory so the child inherits this workspace. \
+             preferences and decisions. Index paths are files for read, edit or write. \
              Read existing files before editing. Use only available \
              tools. Do not store secrets, credentials, or private user data."
         );

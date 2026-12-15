@@ -165,6 +165,23 @@ async fn agent_written_memories_survive_restart_without_crossing_project_boundar
     let other = dir.0.join("项目乙");
     std::fs::create_dir(&project)?;
     std::fs::create_dir(&other)?;
+    std::fs::write(dir.0.join(".gcode/AGENTS.md"), "GLOBAL_RULE")?;
+    std::fs::write(project.join("AGENTS.md"), "PROJECT_RULE")?;
+    std::fs::write(other.join("AGENTS.md"), "IGNORED_RULE")?;
+    std::fs::write(other.join("AGENTS.override.md"), "OTHER_RULE")?;
+    app.role_request(
+        "POST",
+        "/api/config/agents/with-rules",
+        &json!({"scope":"user","native":{"loadProjectAgents":true}}),
+    )
+    .unwrap()?;
+    app.role_request(
+        "POST",
+        "/api/config/agents/without-rules",
+        &json!({"scope":"user","native":{"loadProjectAgents":false}}),
+    )
+    .unwrap()?;
+    let alternate = other.clone();
     let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
         let (stream, req) = receive(&listener)?;
         let system = req["messages"][0]["content"].as_str().unwrap();
@@ -200,33 +217,57 @@ async fn agent_written_memories_survive_restart_without_crossing_project_boundar
                 .count(),
             2
         );
-        let tasks = json!({"tasks":[{"prompt":"检查项目决策"}]});
-        respond(
-            stream,
-            json!({"tool_calls":[{"index":0,"id":"review","type":"function",
-            "function":{"name":"subagent","arguments":tasks.to_string()}}]}),
-        )?;
-        let (child, request) = receive(&listener)?;
-        assert_eq!(request["messages"].as_array().unwrap().len(), 2);
-        let system = request["messages"][0]["content"].as_str().unwrap();
-        assert!(system.contains("语言偏好中文"));
-        assert!(system.contains("项目甲使用离线构建"));
-        let path = system
+        assert!(refreshed.contains("GLOBAL_RULE") && refreshed.contains("PROJECT_RULE"));
+        let path = refreshed
             .lines()
             .find_map(|line| line.strip_prefix("Project index: "))
             .unwrap();
         let edit = json!({"path":path,"edits":[{"oldText":"项目甲使用离线构建","newText":"项目甲使用离线构建并校验"}]});
         respond(
-            child,
+            stream,
             json!({"tool_calls":[{"index":0,"id":"revise","type":"function",
             "function":{"name":"edit","arguments":edit.to_string()}}]}),
         )?;
-        let (child, revised) = receive(&listener)?;
+        let (stream, revised) = receive(&listener)?;
         assert!(revised["messages"][0]["content"]
             .as_str()
             .unwrap()
             .contains("项目甲使用离线构建并校验"));
-        respond(child, json!({"content":"已核对"}))?;
+        assert!(!revised["tools"].to_string().contains("load_project_agents"));
+        assert!(!revised["tools"].to_string().contains("loadProjectAgents"));
+        let tasks = json!({"tasks":[
+            {"prompt":"default"},
+            {"prompt":"local","agent":"with-rules"},
+            {"prompt":"other","directory":alternate,"agent":"with-rules"},
+            {"prompt":"other-off","directory":alternate,"agent":"without-rules"}
+        ]});
+        respond(
+            stream,
+            json!({"tool_calls":[{"index":0,"id":"review","type":"function",
+            "function":{"name":"subagent","arguments":tasks.to_string()}}]}),
+        )?;
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..4 {
+            let (child, request) = receive(&listener)?;
+            assert_eq!(request["messages"].as_array().unwrap().len(), 2);
+            let task = request["messages"][1]["content"][0]["text"]
+                .as_str()
+                .unwrap();
+            assert!(seen.insert(task.to_owned()));
+            let system = request["messages"][0]["content"].as_str().unwrap();
+            assert!(system.contains("GLOBAL_RULE"));
+            assert_eq!(system.contains("PROJECT_RULE"), task == "local");
+            assert_eq!(system.contains("OTHER_RULE"), task == "other");
+            for forbidden in [
+                "IGNORED_RULE",
+                "<memory>",
+                "语言偏好中文",
+                "项目甲使用离线构建",
+            ] {
+                assert!(!system.contains(forbidden));
+            }
+            respond(child, json!({"content":"已核对"}))?;
+        }
         let (stream, parent) = receive(&listener)?;
         let updated = parent["messages"][0]["content"].as_str().unwrap();
         assert!(updated.contains("项目甲使用离线构建并校验"));
@@ -699,8 +740,9 @@ async fn interrupt_only_the_selected_child_session() -> io::Result<()> {
         )?;
         let (_pending, request) = receive(&listener)?;
         let system = request["messages"][0]["content"].as_str().unwrap();
-        assert!(system.contains("shared-preference"));
-        assert!(system.contains("secondary-decision"));
+        assert!(!system.contains("<memory>"));
+        assert!(!system.contains("shared-preference"));
+        assert!(!system.contains("secondary-decision"));
         assert!(!system.contains("primary-decision"));
         ready.send(()).unwrap();
         let (stream, req) = receive(&listener)?;

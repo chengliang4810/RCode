@@ -430,3 +430,39 @@ fn unknown_disk_fields_are_rejected_without_rewriting() -> Result<()> {
     assert_eq!(fs::read(file)?, raw);
     Ok(())
 }
+
+#[test]
+fn builtin_project_rules_persist_without_unlocking_the_role() -> Result<()> {
+    let (home, app) = Home::open()?;
+    let path = "/api/config/agents/scout";
+    let get = |app: &Application| {
+        app.role_request("GET", &format!("{path}/config"), &Value::Null)
+            .unwrap()
+    };
+    let original = get(&app)?;
+    let patch = |app: &Application, enabled: bool| {
+        app.role_request(
+            "PATCH",
+            path,
+            &json!({"scope":"builtin","native":{"loadProjectAgents":enabled}}),
+        )
+        .unwrap()
+    };
+    patch(&app, true)?;
+    drop(app);
+    let reopened = Application::open(&home.0)?;
+    let mut expected = original.clone();
+    expected["config"]["loadProjectAgents"] = true.into();
+    assert_eq!(get(&reopened)?, expected);
+    assert!(reopened
+        .role_request(
+            "PATCH",
+            path,
+            &json!({"scope":"builtin","native":{"loadProjectAgents":true,"prompt":"changed"}})
+        )
+        .unwrap()
+        .is_err());
+    patch(&reopened, false)?;
+    assert_eq!(get(&reopened)?, original);
+    Ok(())
+}

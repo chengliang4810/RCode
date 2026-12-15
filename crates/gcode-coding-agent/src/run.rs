@@ -197,7 +197,7 @@ impl<'a> Run<'a> {
             return Err(Error::other("invalid request"));
         }
         let base_system = std::mem::take(&mut self.system);
-        let mut refresh_memory = self.control.is_child();
+        let mut refresh_memory = false;
         let mut req = Request {
             model: self.profile.model.clone(),
             effort: self.profile.effort.clone(),
@@ -322,7 +322,9 @@ impl<'a> Run<'a> {
                 .iter()
                 .any(|t| matches!(t.name.as_str(), "read" | "bash"));
             if previous_skills != Some(skills) || refresh_memory {
-                context = if refresh_memory || previous_skills.is_some() {
+                context = if self.control.is_child() {
+                    self.context.child_prompt(self.control.load_project_agents, skills)
+                } else if refresh_memory || previous_skills.is_some() {
                     let (prompt, diagnostics) = self.context.refreshed_prompt_for(skills).await?;
                     for issue in diagnostics {
                         emit(Event::HookError(format!("memory: {}", issue.error)));
@@ -338,12 +340,14 @@ impl<'a> Run<'a> {
                 &base_system,
                 &self.control.role_prompt,
                 &context,
-                Some((&req.model, self.client.connection_id())),
                 req.tools.iter().map(|tool| tool.name.as_str()),
             );
             if self
                 .control
                 .compact_context(
+            if let Some((tasks, sid)) = &self.control.shell {
+                req.system.push_str(&tasks.prompt(sid));
+            }
                     self.session,
                     self.client,
                     &req,

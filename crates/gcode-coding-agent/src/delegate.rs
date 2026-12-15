@@ -46,6 +46,7 @@ pub struct ChildModel {
 }
 
 pub struct ChildRole {
+    pub load_project_agents: bool,
     pub system: String,
     pub model: Option<String>,
     pub steps: Option<u64>,
@@ -191,7 +192,7 @@ pub(crate) fn definition(control: &Control, profile: &Profile, client: &Client) 
     let models = &control.delegation.models;
     let mut properties = json!({
         "prompt":{"type":"string","minLength":1,"description":"Self-contained task, including any tool restrictions."},
-        "directory":{"type":"string","description":"Omit to inherit the current project and its memory. Set only to switch projects or worktrees. A file's containing folder, including a memory index folder, is not a project override."},
+        "directory":{"type":"string","description":"Omit to inherit the current project. Set only to switch projects or worktrees."},
         "effort":{"type":"string","description":"Omit to inherit reasoning effort. Set only for an explicit override."}
     });
     if control.delegation.resolve_role.is_some() {
@@ -411,7 +412,12 @@ impl Environment<'_> {
                     .home
                     .as_ref()
                     .ok_or_else(|| Error::other("Missing settings for alternate project"))?;
-                own_context = Catalog::load(home, &child.profile.directory, *load)?;
+                own_context = Catalog::load_child(
+                    home,
+                    &child.profile.directory,
+                    *load,
+                    control.load_project_agents,
+                )?;
                 &own_context
             };
             let mut progress = Progress::default();
@@ -529,9 +535,12 @@ pub async fn execute(
         }
         for id in &ids {
             let mut control = Control::new(Inbox::new(Delivery::Steer));
-            control.hook_failure.clone_from(&parent.control.hook_failure);
+            control
+                .hook_failure
+                .clone_from(&parent.control.hook_failure);
             control.parent_turn = Some(parent.turn.to_owned());
             if let Some((name, role)) = roles.remove(id) {
+                control.load_project_agents = role.load_project_agents;
                 control.agent = name;
                 control.step_limit = role.steps;
                 control.role_tools = role.tools;

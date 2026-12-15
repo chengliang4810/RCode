@@ -37,6 +37,7 @@ pub struct Catalog {
     pub hooks: HookRegistry,
     pub memory: String,
     pub instructions: String,
+    global_instructions: String,
     pub skills: BTreeMap<String, Skill>,
     pub templates: BTreeMap<String, Template>,
     pub diagnostics: Vec<Diagnostic>,
@@ -50,43 +51,45 @@ fn xml(text: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-fn instructions(user: &Path, project: &Path) -> io::Result<String> {
-    let mut seen = HashSet::new();
-    let mut supplements = Vec::new();
-    let mut project_section = None;
-    for (path, primary) in [
-        (user.join("AGENTS.md"), false),
-        (project.join(".agents/APPEND_SYSTEM.md"), false),
-        (project.join("AGENTS.md"), true),
-    ] {
-        if !path.try_exists()? || !seen.insert(fs::canonicalize(&path)?) {
-            continue;
-        }
-        let text = read_text(&path)?;
+fn instructions(
+    user: &Path,
+    project: &Path,
+    include_project: bool,
+) -> io::Result<(String, String)> {
+    let global_path = user.join("AGENTS.md");
+    let mut global = String::new();
+    if global_path.try_exists()? {
+        let text = read_text(&global_path)?;
         let text = text.trim();
-        if text.is_empty() {
-            continue;
-        }
-        if primary {
-            let path = xml(&path.to_string_lossy());
-            project_section = Some(format!(
-                "<project_context>\nProject-specific instructions and guidelines:\n\n\
-                 <project_instructions path=\"{path}\">\n{text}\n</project_instructions>\n\
-                 </project_context>"
-            ));
-        } else {
-            supplements.push(text.to_owned());
+        if !text.is_empty() {
+            global = format!("<addendum>\n{text}\n</addendum>");
         }
     }
-    let mut sections = Vec::new();
-    if !supplements.is_empty() {
-        sections.push(format!(
-            "<addendum>\n{}\n</addendum>",
-            supplements.join("\n\n")
-        ));
+    let mut full = global.clone();
+    if include_project {
+        let mut path = project.join("AGENTS.override.md");
+        if !path.try_exists()? {
+            path = project.join("AGENTS.md");
+        }
+        if path.try_exists()?
+            && (global.is_empty() || fs::canonicalize(&path)? != fs::canonicalize(global_path)?)
+        {
+            let text = read_text(&path)?;
+            let text = text.trim();
+            if !text.is_empty() {
+                if !full.is_empty() {
+                    full.push_str("\n\n");
+                }
+                let path = xml(&path.to_string_lossy());
+                full.push_str(&format!(
+                    "<project_context>\nProject-specific instructions and guidelines:\n\n\
+                     <project_instructions path=\"{path}\">\n{text}\n</project_instructions>\n\
+                     </project_context>"
+                ));
+            }
+        }
     }
-    sections.extend(project_section);
-    Ok(sections.join("\n\n"))
+    Ok((global, full))
 }
 
 impl Skill {
@@ -112,7 +115,23 @@ impl Skill {
 }
 
 impl Catalog {
+    /// Global ~/.gcode/AGENTS.md applies to every role. In the project root,
+    /// AGENTS.override.md replaces AGENTS.md even when the override is empty.
     pub fn load(home: &Path, project: &Path, load_user_agents: bool) -> io::Result<Self> {
+        let mut catalog = Self::load_child(home, project, load_user_agents, true)?;
+        let memory = MemoryStore::open(home, project)?;
+        catalog.memory = memory.prompt(&mut catalog.diagnostics);
+        catalog.memory_store = Some(memory);
+        Ok(catalog)
+    }
+
+    /// Child contexts always load global instructions and never open memory indexes.
+    pub fn load_child(
+        home: &Path,
+        project: &Path,
+        load_user_agents: bool,
+        include_project: bool,
+    ) -> io::Result<Self> {
         if project.as_os_str().is_empty() || home.as_os_str().is_empty() {
             return Err(invalid("home and project are required"));
         }
@@ -122,8 +141,10 @@ impl Catalog {
         }
         let home = absolute(home)?;
         let user = home.join(".gcode");
+        let (global_instructions, instructions) = instructions(&user, &project, include_project)?;
         let mut catalog = Self {
-            instructions: instructions(&user, &project)?,
+            global_instructions,
+            instructions,
             ..Self::default()
         };
         catalog.hooks = catalog
@@ -132,9 +153,6 @@ impl Catalog {
                 HookRegistry::load(&home, &project),
             )
             .unwrap_or_else(HookRegistry::invalid_config);
-        let memory = MemoryStore::open(&home, &project)?;
-        catalog.memory = memory.prompt(&mut catalog.diagnostics);
-        catalog.memory_store = Some(memory);
         catalog.discover(&home, Some(&project), load_user_agents);
         Ok(catalog)
     }
@@ -192,7 +210,22 @@ impl Catalog {
     }
 
     fn prompt_with_memory(&self, memory: &str, include_skills: bool) -> String {
-        let mut result = self.instructions.clone();
+        self.render(&self.instructions, memory, include_skills)
+    }
+
+    /// Same-directory children share the catalog but never inherit memory.
+    /// Only the saved role setting can opt a child into project rules.
+    pub fn child_prompt(&self, include_project: bool, include_skills: bool) -> String {
+        let rules = if include_project {
+            &self.instructions
+        } else {
+            &self.global_instructions
+        };
+        self.render(rules, "", include_skills)
+    }
+
+    fn render(&self, instructions: &str, memory: &str, include_skills: bool) -> String {
+        let mut result = instructions.to_owned();
         if !memory.is_empty() {
             if !result.is_empty() {
                 result.push_str("\n\n");
