@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ESLint } from 'eslint';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ruleNames, uiConfig } from '../../scripts/eslint-plugin-gcode/index.mjs';
 import { prune, validateBaseline } from '../../scripts/eslint-plugin-gcode/baseline.mjs';
@@ -63,6 +64,37 @@ describe('UI Lint', () => {
     const result = await lint('<Icon size="18" color="#fff"/>', { fix: true });
     expect(result.output).toBe('<Icon size={18} color="#fff"/>');
     expect(result.messages.map(m => m.ruleId)).toEqual(['gcode/no-hardcoded-colors']);
+  });
+
+  for (const [name, before, after] of [['LF to CRLF', '\n', '\r\n'], ['CRLF to LF', '\r\n', '\n']]) {
+    it('preserves historical occurrences across ' + name + ' but rejects edits and copies', async () => {
+      const inventory = {};
+      const lines = ['<Text>', '  编辑项目', '</Text>;'];
+      const rule = ['gcode/no-hardcoded-text'];
+      const original = await lint(lines.join(before), { inventory });
+      expect(original.messages.map(m => m.ruleId)).toEqual(rule);
+      const source = lines.join(after);
+      expect((await lint(source, { baseline: inventory })).messages).toEqual([]);
+      for (const changed of [source.replace('编辑项目', '删除项目'), source + source]) {
+        expect((await lint(changed, { baseline: inventory })).messages.map(m => m.ruleId)).toEqual(rule);
+      }
+    });
+  }
+
+  it('retains the matching historical key during pruning and never stacks LF and CRLF allowances', async () => {
+    const key = 'packages/nsh/settings-example.tsx:no-hardcoded-text';
+    const hash = text => createHash('sha256').update('\n' + text).digest('hex').slice(0, 20);
+    const lf = '\n  编辑项目\n', crlf = lf.replaceAll('\n', '\r\n');
+    const source = '<Text>' + lf + '</Text>;', copy = '<Text>' + crlf + '</Text>;';
+    const historical = { [key]: { [hash(crlf)]: 1 } };
+    const inventory = {};
+    expect((await lint(source, { baseline: historical, inventory })).messages).toEqual([]);
+    expect(prune(historical, inventory)).toEqual(historical);
+    const both = { [key]: { [hash(lf)]: 1, [hash(crlf)]: 1 } };
+    for (const baseline of [historical, both]) {
+      const result = await lint(source + copy, { baseline });
+      expect(result.messages.map(m => m.ruleId)).toEqual(['gcode/no-hardcoded-text']);
+    }
   });
 
   it('does not let same-count replacements, copies or file moves inherit a historical exception', async () => {

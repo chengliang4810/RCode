@@ -195,7 +195,7 @@ export const ruleNames = Object.keys(checks);
 
 // Scope existing findings to their module, owning declaration, rule and syntax.
 // Identical occurrences are counted, so copying a grandfathered violation fails.
-function fingerprint(source, node) {
+function fingerprint(source, node, entries) {
   let anchor, owner = '';
   for (let p = node; p; p = p.parent) {
     if (p.type === 'JSXOpeningElement' || p.type === 'Property' || p.type === 'JSXAttribute') {
@@ -206,7 +206,13 @@ function fingerprint(source, node) {
       break;
     }
   }
-  return createHash('sha256').update(owner + '\n' + source.getText(anchor ?? node)).digest('hex').slice(0, 20);
+  const text = source.getText(anchor ?? node).replaceAll('\r\n', '\n');
+  const digest = value => createHash('sha256').update(owner + '\n' + value).digest('hex').slice(0, 20);
+  const hash = digest(text);
+  if (!entries || entries[hash] || !text.includes('\n')) return hash;
+  // Keep counts and pruning on the original key for baselines captured with CRLF.
+  const crlf = digest(text.replaceAll('\n', '\r\n'));
+  return entries[crlf] ? crlf : hash;
 }
 
 export const uiFiles = ['packages/nsh/**/*.tsx', 'packages/nsh/**/*-{style,styles,theme,palette,colors}.ts'];
@@ -219,7 +225,7 @@ export function uiConfig({ baseline = {}, inventory } = {}) {
       const key = file + ':' + name;
       const seen = new Map();
       return listen((node, fix) => {
-        const hash = fingerprint(context.sourceCode, node);
+        const hash = fingerprint(context.sourceCode, node, baseline[key]);
         const count = (seen.get(hash) ?? 0) + 1;
         seen.set(hash, count);
         if (inventory) (inventory[key] ??= {})[hash] = count;
