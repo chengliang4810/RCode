@@ -4,7 +4,7 @@ import { createHost as createDraftHost } from '../new-session-host.js';
 export function createHost(player) {
   const base = createTranscriptHost();
   const draft = createDraftHost(base.call('connection.list', {}).runtimeScope);
-  let capture, sent, contact, settingsReads = 0;
+  let capture, sent, contact, draftID, settingsReads = 0;
   return { call(name, input) {
     if (name === 'runtime.request' && input.path === '/api/voice/settings') {
       if (++settingsReads === 1) return { status: 503, body: {} };
@@ -22,19 +22,31 @@ export function createHost(player) {
       return { text: '先总结今天的改动。' };
     }
     if (name === 'voiceRecognition.cancel') { if (capture?.owner === input.owner) capture = undefined; return true; }
-    if (name === 'runtime.request' && input.path.startsWith('/api/session/ses_draft_1/prompt?')) {
+    if (name === 'runtime.request' && input.path === '/api/session' && input.method === 'POST') {
+      const created = draft.call(name, input);
+      const id = created.body?.data?.id;
+      if (!id || id !== input.body.id || (draftID && draftID !== id)) throw new Error('unexpected voice session ID');
+      draftID = id;
+      return created;
+    }
+    const route = name === 'runtime.request' && draftID ? input.path.split('?')[0] : '';
+    const session = draftID && `/api/session/${encodeURIComponent(draftID)}`;
+    if (session && route === `${session}/prompt`) {
       const { prompts } = draft.call('runtime.request', { path: '/__fixture/new-session/stats', method: 'GET' }).body;
       if (prompts.length || input.body.text !== '先总结今天的改动。') throw new Error('unexpected first voice prompt');
       return draft.call(name, input);
     }
-    if (name === 'runtime.request' && input.path.startsWith('/api/session/ses_draft_1/message?')) {
+    if (session && route === `${session}/message`) {
+      const page = draft.call(name, input);
       const { prompts } = draft.call('runtime.request', { path: '/__fixture/new-session/stats', method: 'GET' }).body;
-      if (prompts.length) return { status: 200, body: { data: [
+      if (!prompts.length) return page;
+      if (prompts.length !== 1 || prompts[0].sessionID !== draftID) throw new Error('unexpected voice prompt owner');
+      return { status: 200, body: { data: [
         { id: 'new-voice-ack', parentID: prompts[0].id, type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'First voice prompt accepted' }] },
         { id: prompts[0].id, type: 'user', content: [{ type: 'text', text: prompts[0].text }] },
       ], cursor: { next: null } } };
     }
-    if (name === 'runtime.request' && ((input.path === '/api/session' && input.method === 'POST') || input.path.startsWith('/api/session/ses_draft_1'))) return draft.call(name, input);
+    if (session && (route === session || route.startsWith(`${session}/`))) return draft.call(name, input);
     if (name === 'runtime.request' && input.path.startsWith('/api/session/ses_1/prompt?')) {
       if (sent || input.body.text !== '先总结今天的改动。') throw new Error('unexpected fixture prompt');
       sent = { id: input.body.id, type: 'user', time: { created: Date.now() }, content: [{ type: 'text', text: input.body.text }] };
