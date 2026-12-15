@@ -69,10 +69,10 @@ impl Record {
 }
 
 fn conflict(path: &Path) -> io::Error {
-    io::Error::other(format!(
-        "file changed outside this turn: {}",
-        path.display()
-    ))
+    io::Error::new(
+        io::ErrorKind::WouldBlock,
+        format!("file changed outside this turn: {}", path.display()),
+    )
 }
 
 fn require_contents(path: &Path, expected: Option<&str>) -> io::Result<()> {

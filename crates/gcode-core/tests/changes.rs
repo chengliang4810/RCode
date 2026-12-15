@@ -73,10 +73,10 @@ fn undo_across_data_roots_uses_original_snapshots_and_protects_external_edits() 
     assert_eq!(diff(&first)?[0]["before"], "original");
     assert_eq!(diff(&second)?[0]["before"], "one");
     assert_eq!(undo(&empty).unwrap_err().kind(), io::ErrorKind::NotFound);
-    assert!(undo(&first).is_err());
+    assert_eq!(undo(&first).unwrap_err().kind(), io::ErrorKind::WouldBlock);
     assert_eq!(fs::read_to_string(&file)?, "two");
     fs::write(&file, "external")?;
-    assert!(undo(&second).is_err());
+    assert_eq!(undo(&second).unwrap_err().kind(), io::ErrorKind::WouldBlock);
     assert_eq!(fs::read_to_string(&file)?, "external");
     fs::write(&file, "two")?;
     undo(&second)?;
@@ -216,7 +216,11 @@ fn undo_one_turn_preserves_history_and_other_turns() -> io::Result<()> {
         io::ErrorKind::PermissionDenied
     );
     fs::write(&beta, "external edit")?;
-    assert!(undo(&first).is_err());
+    let conflict = undo(&first).unwrap_err();
+    assert_eq!(conflict.kind(), io::ErrorKind::WouldBlock);
+    assert!(conflict
+        .to_string()
+        .contains("file changed outside this turn:"));
     assert_eq!(fs::read_to_string(&alpha)?, first);
     assert_eq!(fs::read_to_string(&beta)?, "external edit");
     assert!(pending.try_recv().is_err());
