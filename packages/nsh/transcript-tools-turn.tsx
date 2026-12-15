@@ -1,3 +1,5 @@
+import { RunningToolIcon } from './transcript-tools';
+import { toolIconSpec } from './shared/components/chat/message/parts/toolIconModel';
 import { batch, cleanup, computed, createMotion, effect, lifecycle, locale, platform, reduceMotion, signal, Text, untracked, View, type JSX } from 'nsh';
 import { token } from './appearance-colors';
 import { Button } from 'nsh/base';
@@ -147,7 +149,7 @@ export function createNativeReplyStatusPresentation(read: () => NativeReplyStatu
   };
   // Subscribe to presentation facts only. Token deltas with the same label
   // cannot restart a timer, publish to the List, or touch the animation.
-  const facts = computed(() => { const s = read(); return s ? JSON.stringify([s.turnID, s.label, !!s.generic, s.turnStartedAt, !!s.waiting, !!s.retry, s.retry?.attempt, s.retry?.next]) : null; });
+  const facts = computed(() => { const s = read(); return s ? JSON.stringify([s.turnID, s.label, s.activeToolName, !!s.generic, s.turnStartedAt, !!s.waiting, !!s.retry, s.retry?.attempt, s.retry?.next]) : null; });
   effect(() => {
     const factKey = facts(), allowAnimation = animate();
     untracked(() => batch(() => {
@@ -177,6 +179,7 @@ export function createNativeReplyStatusPresentation(read: () => NativeReplyStatu
 export function NativeSessionReplyStatus(props: {
   presentation: ReturnType<typeof createNativeReplyStatusPresentation>;
   current: () => boolean;
+  inline?: boolean;
   abortPrompt?: () => boolean;
 }) {
   const desktop = isDesktop(), palette = nativeToolPaletteTokens, rowHeight = desktop ? 24 : 20;
@@ -193,12 +196,12 @@ export function NativeSessionReplyStatus(props: {
     const multiline = !!retryLabel();
     return { ...statusStyle(), ...(multiline ? {} : { height: lineBoxHeight() }), numberOfLines: multiline ? undefined : 1 };
   };
-  const elapsedStyle = () => ({ ...statusStyle(), height: lineBoxHeight(), width: Math.ceil(bodyStyle().fontSize * 5), numberOfLines: 1, opacity: .7, fontVariant: ['tabular-nums' as const], flexShrink: 0 });
+  const elapsedStyle = () => ({ ...statusStyle(), height: lineBoxHeight(), width: Math.ceil(bodyStyle().fontSize * (props.inline ? 3.6 : 5)), numberOfLines: 1, opacity: .7, fontVariant: ['tabular-nums' as const], flexShrink: 0 });
   // With the preceding block's 4pt, the 20pt mobile status and 24pt footer both occupy 38pt; desktop matches Web's 24px (h-6) row with 14px (w-3.5) orb slot.
   return (
     <>
       <If when={abortPromptActive()}>
-        <View class={desktop ? 'pt-1 pb-3' : 'pt-0.5 pb-3'}>
+        <View class={props.inline ? 'min-w-0 shrink' : desktop ? 'pt-1 pb-3' : 'pt-0.5 pb-3'}>
           <View
             testID="session-reply-abort-prompt"
             class={desktop ? 'min-h-6 flex-row items-center gap-1.5' : 'min-h-5 flex-row items-center gap-1.5'}
@@ -226,8 +229,10 @@ export function NativeSessionReplyStatus(props: {
         </View>
       </If>
       <If when={!abortPromptActive()}>
-        <View class={desktop ? 'pt-1 pb-3' : 'pt-0.5 pb-3'}><View testID="session-reply-status" class={desktop ? 'min-h-6 flex-row items-center gap-1.5' : 'min-h-5 flex-row items-center gap-1.5'} style={retryLabel() ? { minHeight: lineBoxHeight() } : { height: lineBoxHeight() }} accessibilityLiveRegion={status()?.waiting ? 'assertive' : 'polite'} accessibilityLabel={retryLabel() || status()?.label} accessible>
-          <View class="items-center justify-center" style={{ width: desktop ? 14 : 16, height: lineBoxHeight() }} accessibilityElementsHidden><NativeReplyOrb current={props.current} color={palette()?.mutedForeground} /></View>
+        <View class={props.inline ? 'min-w-0 shrink' : desktop ? 'pt-1 pb-3' : 'pt-0.5 pb-3'}><View testID="session-reply-status" class={desktop ? 'min-h-6 flex-row items-center gap-1.5' : 'min-h-5 flex-row items-center gap-1.5'} style={retryLabel() ? { minHeight: lineBoxHeight() } : { height: lineBoxHeight() }} accessibilityLiveRegion={status()?.waiting ? 'assertive' : 'polite'} accessibilityLabel={retryLabel() || status()?.label} accessible>
+          <View class="items-center justify-center" style={{ width: desktop ? 14 : 16, height: lineBoxHeight() }} accessibilityElementsHidden><If when={props.inline && !!status()?.activeToolName} else={<NativeReplyOrb current={props.current} color={palette()?.mutedForeground} />}>
+            <RunningToolIcon name={toolIconSpec(status()?.activeToolName ?? '').name} current={props.current} color={palette()?.mutedForeground} />
+          </If></View>
           <View class="min-w-0 shrink flex-row items-center gap-1.5" style={{ ...(retryLabel() ? { minHeight: lineBoxHeight() } : { height: lineBoxHeight(), overflow: 'hidden' as const }), opacity: props.presentation.opacity }}>
             <NativeShimmerText class="shrink min-w-0 text-muted-foreground" testID="session-reply-status-label" active={!retryLabel()} text={retryLabel() || props.presentation.paintedLabel()} shimmerBaseColor={palette()?.mutedForeground} highlightColor={palette()?.foreground} style={labelStyle()} current={props.current} />
             <If when={!!elapsed()}><Text testID="session-reply-status-elapsed" class="text-muted-foreground" style={elapsedStyle()}>{elapsed()}</Text></If>

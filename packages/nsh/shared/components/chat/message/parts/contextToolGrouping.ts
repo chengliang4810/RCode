@@ -9,8 +9,8 @@ export const CONTEXT_TOOL_COUNT_ORDER: readonly ContextToolCountKey[] = ['search
 export function contextToolCountKey(toolName: unknown): ContextToolCountKey | null {
     const name = normalizeContextToolName(toolName);
     if (name === 'read') return 'read';
-    if (name === 'glob' || name === 'grep') return 'search';
-    if (name === 'list') return 'list';
+    if (name === 'glob' || name === 'grep' || name === 'find') return 'search';
+    if (name === 'list' || name === 'ls') return 'list';
     return null;
 }
 

@@ -57,6 +57,7 @@ import {
   type ContextTokenRecord,
 } from './shared/sync/context-token-baseline';
 import { nativeAppearance } from './appearance';
+import { DesktopTurnStatistics } from './desktop-turn-statistics';
 import { createLazyComponent } from './lazy-component';
 
 const LazyAssistantAvatar = createLazyComponent<
@@ -295,7 +296,7 @@ import {
   createNativeRetainedState,
   NativeTranscriptBody,
 } from './transcript-body';
-import { nativeMessageEntry, nativeMessageRole, type NativeBodyRow } from './transcript-body-model';
+import { desktopStatusGroup, nativeMessageEntry, nativeMessageRole, type NativeBodyRow } from './transcript-body-model';
 import { NativeTurnChangesCard } from './transcript-changes';
 import {
   needsTurnChangesRead,
@@ -310,16 +311,13 @@ import {
   createNativeReplyStatusPresentation,
   createNativeTurnModelNames,
   NativeSessionReplyStatus,
-  NativeTurnHeader,
   NativeTurnError,
   NativeTurnInterruption,
 } from './transcript-tools-turn';
 import {
-  createNativePendingHeaders,
   isEmptyInitialAssistantRow,
   nativeRowTurnPresentation,
   nativeSessionReplyStatus,
-  nativeTurnHeaderMessage,
   nativeUserActionsVisible,
 } from './transcript-tools-turn-model';
 
@@ -1101,16 +1099,6 @@ export function DesktopChat(props: DesktopChatProps) {
       },
     },
   );
-
-  function turnHeader(row: NativeBodyRow) {
-    const info = meta.modelInfo();
-    const chosen = { providerId: info.providerId, modelId: info.modelId };
-    return nativeTurnHeaderMessage(row, {
-      active: row.isLastTurn && (chat.busy() || row.turn?.completionDisposition === 'active'),
-      composer: chosen,
-      session: chosen,
-    });
-  }
 
   // Real NSH transcript row grouping + virtualized list projection.
   // Align local windowing to an authored-user turn boundary so we never slice a turn in half.
@@ -2092,10 +2080,10 @@ export function DesktopChat(props: DesktopChatProps) {
     markReadMutation.mutate({ botID, tip, readKey });
   });
 
-  const projectPendingHeaders = createNativePendingHeaders();
   const replyStatus = computed(() =>
     session && statusCurrent() && !chat.forms().length && !failedMessageID()
       ? nativeSessionReplyStatus(bodyRows().at(-1), {
+          preferCommandDescription: true,
           sending: chat.sending() || firstSendPending(),
           pendingID: sendDispatch()?.message.id,
           establishing:
@@ -2111,20 +2099,16 @@ export function DesktopChat(props: DesktopChatProps) {
       : null,
   );
   const replyStatusPresentation = session ? createNativeReplyStatusPresentation(replyStatus, statusCurrent) : undefined;
-  const statusBelowRows = () => !!latestRowKey() && !!replyStatusPresentation?.displayed();
-  const statusInListFooter = () => !latestIsReply() && !!replyStatusPresentation?.displayed();
-  const pendingHeaders = computed(() =>
-    projectPendingHeaders(
-      bodyRows(),
-      chat.busy() || (!!sendDispatch() && !!replyStatus()?.label),
-      chat.streamingMessageIDs().size > 0,
-    ),
-  );
-  const pendingTailHeader = computed(() => {
-    const row = bodyRows().at(-1);
-    return row && pendingHeaders().has(row.head.id) ? row : undefined;
+  const appearance = nativeAppearance.desktop?.();
+  const transcriptMode = computed(() => appearance?.preferences().compactTranscript === true ? 'compact' as const : 'normal' as const);
+  const statusGroup = computed(() => {
+    const status = replyStatusPresentation?.displayed();
+    if (!status || !chat.busy() || status.retry || status.waiting || assistantSurface()) return undefined;
+    return desktopStatusGroup(bodyRows(), status.turnID, transcriptMode(), nativeAppearance.showReasoningTraces());
   });
-  const suppressTailGap = computed(() => statusBelowRows() && statusInListFooter() && !pendingTailHeader());
+  const statusBelowRows = () => !!latestRowKey() && !!replyStatusPresentation?.displayed() && !statusGroup();
+  const statusInListFooter = () => !latestIsReply() && statusBelowRows();
+  const suppressTailGap = computed(() => statusBelowRows() && statusInListFooter());
 
   effect(() => {
     const d = sendDispatch();
@@ -3010,7 +2994,7 @@ export function DesktopChat(props: DesktopChatProps) {
   });
 
   const showTranscriptAbortPrompt = () =>
-    session && !assistantSurface() && abortPromptActive() && statusBelowRows() && !scroll.showJumpToBottom();
+    session && !assistantSurface() && abortPromptActive() && !!replyStatusPresentation?.displayed() && !scroll.showJumpToBottom();
   const showComposerAbortPrompt = () =>
     !assistantSurface() && abortPromptActive() && !showTranscriptAbortPrompt();
   const composerTrayOpen = () =>
@@ -4193,9 +4177,9 @@ export function DesktopChat(props: DesktopChatProps) {
                           <SessionReplyMotionTail
                             motion={replyMotion}
                             enabled={ui.listRevealed() && (!latestIsReply() || enteringSessionReplyKey === latestRowKey())}
-                            gap={pendingTailHeader() || (statusInListFooter() && statusBelowRows()) ? 32 : 0}
+                            gap={statusInListFooter() ? 32 : 0}
                           >
-                            <If when={!!pendingTailHeader() || (statusInListFooter() && statusBelowRows())}>
+                            <If when={statusInListFooter()}>
                               <View
                                 style={{
                                   opacity: sendFlight.hidesPostFlightChrome() ? 0 : 1,
@@ -4205,22 +4189,11 @@ export function DesktopChat(props: DesktopChatProps) {
                                 }}
                                 accessibilityElementsHidden={sendFlight.hidesPostFlightChrome()}
                               >
-                                <If when={pendingTailHeader()}>
-                                  {row => (
-                                    <NativeTurnHeader
-                                      message={turnHeader(row())}
-                                      modelName={turnModelName(turnHeader(row()))}
-                                      identityKey={row().turn?.turnId}
-                                    />
-                                  )}
-                                </If>
-                                <If when={statusInListFooter()}>
-                                  <NativeSessionReplyStatus
-                                    presentation={replyStatusPresentation!}
-                                    current={() => statusCurrent() && !sendFlight.hidesPostFlightChrome()}
-                                    abortPrompt={showTranscriptAbortPrompt}
-                                  />
-                                </If>
+                                <NativeSessionReplyStatus
+                                  presentation={replyStatusPresentation!}
+                                  current={() => statusCurrent() && !sendFlight.hidesPostFlightChrome()}
+                                  abortPrompt={showTranscriptAbortPrompt}
+                                />
                               </View>
                             </If>
                           </SessionReplyMotionTail>
@@ -4264,11 +4237,13 @@ export function DesktopChat(props: DesktopChatProps) {
                           const presentation = computed(() =>
                             session ? nativeRowTurnPresentation(row(), working()) : undefined,
                           );
-                          const hasTurnHeader = () =>
-                            row().head.role === 'assistant' && presentation()?.header === true;
-                          const hasPendingHeader = () =>
-                            session && latestRowKey() !== row().key && pendingHeaders().has(row().head.id);
-                          const hasReplyFooter = () => session && presentation()?.footer === true;
+                          const hasReplyFooter = () => {
+                            if (!session) return false;
+                            if (presentation()?.footer) return true;
+                            const turn = row().turn;
+                            return !working() && turn?.completionDisposition === 'abnormal' &&
+                              turn.assistantMessageIds.at(-1) === item().id;
+                          };
                           const followedByStatus = () => latestRowKey() === row().key && statusBelowRows();
                           const cardTurn = () =>
                             session &&
@@ -4360,8 +4335,9 @@ export function DesktopChat(props: DesktopChatProps) {
                               desktop
                               history={rowHistory}
                               message={item}
-                              tps={presentation()?.tps}
-                              duration={presentation()?.duration}
+                              footerMetrics={footer && row().turn ? () => <DesktopTurnStatistics turn={row().turn!} hovered={rowHovered()} /> : undefined}
+                              tps={row().turn ? undefined : presentation()?.tps}
+                              duration={row().turn ? undefined : presentation()?.duration}
                               timestamp={footer ? formatAssistantFooterTimestamp(item().time, effectiveLocale(), systemClockMode()) : undefined}
                               timestampVisible={footer ? rowHovered() : undefined}
                               provisional={provisionalActions()}
@@ -4439,14 +4415,6 @@ export function DesktopChat(props: DesktopChatProps) {
                                         minWidth: 0,
                                       }}
                                     >
-                                      <If when={hasTurnHeader()}>
-                                        <NativeTurnHeader
-                                          message={turnHeader(row())}
-                                          modelName={turnModelName(turnHeader(row()))}
-                                          identityKey={row().turn?.turnId}
-                                        />
-                                      </If>
-
                                       {(() => {
                                         const body = (
                                           <NativeTranscriptBody
@@ -4461,6 +4429,10 @@ export function DesktopChat(props: DesktopChatProps) {
                                             sessions={() => app.sessions()}
                                             contactBot={assistantSurface() ? resolvedContactBot() : undefined}
                                             live={working()}
+                                            desktopMode={session && !assistantSurface() ? transcriptMode() : undefined}
+                                            autoExpandTools={appearance?.preferences().expandRunningTools === true}
+                                            statusGroup={working() ? statusGroup() : undefined}
+                                            renderGroupStatus={() => <NativeSessionReplyStatus inline presentation={replyStatusPresentation!} current={statusCurrent} abortPrompt={showTranscriptAbortPrompt} />}
                                             streaming={streaming()}
                                             activityMaterialization={chat.activityMaterialization}
                                             collapsibleUserMessages={deviceChatPreferences()?.collapsibleUserMessages ?? null}
@@ -4476,7 +4448,6 @@ export function DesktopChat(props: DesktopChatProps) {
                                             }
                                             target={props.target}
                                             current={statusCurrent}
-                                            hasTurnHeader={hasTurnHeader()}
                                             trailingReplyChrome={
                                               session &&
                                               row().head.role === 'assistant' &&
@@ -4578,16 +4549,6 @@ export function DesktopChat(props: DesktopChatProps) {
                                         onEdit={editFailedSend}
                                       />
                                     </If>
-                                  </If>
-
-                                  <If when={hasPendingHeader()}>
-                                    <View style={{ marginTop: 28 }}>
-                                      <NativeTurnHeader
-                                        message={turnHeader(row())}
-                                        modelName={turnModelName(turnHeader(row()))}
-                                        identityKey={row().turn?.turnId}
-                                      />
-                                    </View>
                                   </If>
 
                                   <If

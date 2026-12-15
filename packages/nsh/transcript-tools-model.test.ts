@@ -96,7 +96,7 @@ describe('production native tool projection', () => {
     expect(nativeToolDetails({ tool: 'todowrite', state: { input: { todos: [{ content: 'Verify', status: 'in_progress' }] } } }).todos).toEqual([{ content: 'Verify', status: 'in_progress' }]);
   });
   it('uses the Web artwork choices, native sizes and tool-specific description without changing navigation paths', () => {
-    for (const [name, icon, size] of [['edit', 'pencil', 13], ['write', 'file-edit', 13], ['read', 'file-text', 14], ['shell', 'terminal-box', 14], ['grep', 'menu-search', 14], ['glob', 'file-search', 14], ['skill', 'book', 14], ['task', 'ai-agent', 14], ['webfetch', 'global', 14], ['lsp', 'tools', 14], ['unknown-plugin', 'tools', 14]] as const) expect(toolIconSpec(name)).toMatchObject({ name: icon, size });
+    for (const [name, icon, size] of [['edit', 'pencil', 13], ['write', 'file-edit', 13], ['read', 'file-text', 14], ['shell', 'terminal-window', 14], ['task_output', 'terminal-window', 14], ['task_stop', 'terminal-window', 14], ['find', 'file-search', 14], ['todo', 'list-check-2', 14], ['goal', 'target', 14], ['schedule_task', 'calendar', 14], ['ls', 'folder-6', 14], ['grep', 'menu-search', 14], ['glob', 'file-search', 14], ['skill', 'book', 14], ['task', 'ai-agent', 14], ['webfetch', 'global', 14], ['lsp', 'tools', 14], ['unknown-plugin', 'tools', 14]] as const) expect(toolIconSpec(name)).toMatchObject({ name: icon, size });
     const edit = nativeToolDetails({ name: 'functions.patch', state: { metadata: { files: [{ filePath: '/fixture/a.ts', additions: 2, deletions: 1 }] } } });
     expect(edit.name).toBe('apply_patch');
     expect(nativeToolDescription(edit, '/fixture')).toBe('a.ts');

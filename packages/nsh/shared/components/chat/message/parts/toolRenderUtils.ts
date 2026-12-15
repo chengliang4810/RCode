@@ -8,7 +8,7 @@ const STATIC_TOOL_NAMES = new Set<string>(['read', 'skill']);
 // Plugin `task` and native runtime `subagent` share the standalone task-row path.
 const STANDALONE_TOOL_NAMES = new Set<string>(['task', 'subagent']);
 
-const CONTEXT_GROUP_TOOL_NAMES = new Set<string>(['read', 'glob', 'grep', 'list']);
+const CONTEXT_GROUP_TOOL_NAMES = new Set<string>(['read', 'glob', 'grep', 'list', 'find', 'ls']);
 
 const SETTLED_TOOL_STATUSES = new Set<string>([
     'completed',

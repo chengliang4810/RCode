@@ -11,7 +11,7 @@ const nshRoot = path.dirname(fileURLToPath(import.meta.url));
 mkdirSync(path.join(nshRoot, '.nsh', 'test'), { recursive: true });
 const cli = resolveNshBinSync();
 
-function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; modelDelayMs?: number; emptyCatalog?: boolean; assistantDefaultsDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; failLaunch?: 'create' | 'model' | 'mismatch'; commandStarter?: boolean; auditGitStatus?: boolean; auditMiniRetention?: boolean }) {
+function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; runningTools?: boolean; platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; modelDelayMs?: number; emptyCatalog?: boolean; assistantDefaultsDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; failLaunch?: 'create' | 'model' | 'mismatch'; commandStarter?: boolean; auditGitStatus?: boolean; auditMiniRetention?: boolean }) {
   const temp = mkdtempSync(path.join(tmpdir(), 'gcode-nsh-desktop-smoke-'));
   const hostPath = path.join(temp, 'desktop-host.js');
   const imagePath = path.join(temp, 'shot.png');
@@ -253,6 +253,7 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
             body = { run: { ...scheduleRun(id), logs: 'Log for ' + id, trace: [] } };
           } else if (p === '/api/session/active') {
             body = { data: {
+              ...(${options?.runningTools === true} ? { ses_desk_1: { type: 'running' } } : {}),
               ses_desk_run: { type: 'running' },
               ...(pinnedSessions ? { ses_pin_gcode: { type: 'running' } } : {}),
             } };
@@ -274,7 +275,27 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
               );
             }
             body = {
-              data: [
+              data: ${options?.settledTools === true} ? [
+                { id: 'idle', type: 'idle', outcome: 'succeeded' },
+                { id: 'final', type: 'assistant', parentID: 'prompt', finish: 'stop', modelID: 'fixture-model', providerID: 'fixture',
+                  time: { created: 20500, completed: 21000 }, content: [{ type: 'text', text: 'Inspection complete' }] },
+                { id: 'answer', type: 'assistant', parentID: 'prompt', finish: 'tool-calls', modelID: 'fixture-model', providerID: 'fixture',
+                  time: { created: 15000, completed: 20000, requestMs: 4200, firstTokenMs: 200 },
+                  tokens: { input: 900, output: 90, reasoning: 10, cache: { read: 100, write: 0 } },
+                  content: [
+                    ...Array.from({ length: 8 }, (_, i) => ({ type: 'tool', id: 'read' + i, name: 'read', state: { status: 'completed', input: { filePath: '/workspace/gcode/file' + i }, output: 'ok' } })),
+                  ] },
+                { id: 'prompt', type: 'user', text: 'Inspect files', time: { created: 1000 } },
+              ] : ${options?.runningTools === true} ? [
+                { id: 'msg_1', type: 'assistant', parentID: 'msg_user_1', time: { created: Date.now() - 18500 }, content: [
+                  { type: 'text', text: 'I will inspect the layout and run the desktop tests.' },
+                  ...['desktop-chat.tsx', 'desktop-motion.tsx', 'desktop-app.test.ts'].map((file, i) => ({
+                    type: 'tool', id: 'read' + i, name: 'read', state: { status: 'completed', input: { filePath: '/workspace/gcode/' + file }, output: 'ok' },
+                  })),
+                  { type: 'tool', id: 'shell', name: 'bash', state: { status: 'running', time: { start: Date.now() - 10500 }, input: { description: 'Running desktop tests', command: 'bun run test:desktop' } } },
+                ] },
+                { id: 'msg_user_1', type: 'user', text: 'Check the layout.', time: { created: Date.now() - 19000 } },
+              ] : [
                 ...sentSessionUsers,
                 { id: 'turn_idle_1', type: 'idle', outcome: 'succeeded' },
                 {
@@ -421,7 +442,7 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
             };
           } else if (p === '/api/session/ses_desk_1' || p.startsWith('/api/session/ses_desk_1?')) {
             if (input.method === 'PATCH' && input.body?.title) sessionTitle = input.body.title;
-            body = { data: { id: 'ses_desk_1', title: sessionTitle, location: { directory: '/workspace/gcode' }, execution: { type: 'idle' }, model: sessionModel, contextUsage: { percentage: 24, totalTokens: 48000, contextLimit: 200000 } } };
+            body = { data: { id: 'ses_desk_1', title: sessionTitle, location: { directory: '/workspace/gcode' }, execution: { type: ${options?.runningTools === true} ? 'running' : 'idle' }, model: sessionModel, contextUsage: { percentage: 24, totalTokens: 48000, contextLimit: 200000 } } };
           } else if (p.startsWith('/api/config/providers/sources')) {
             providerSettingsVisits++;
             body = { providers: [] };
@@ -854,6 +875,75 @@ test("steps", async () => {
 }
 
 describe('GCode NSH Desktop PC client', () => {
+  test('settled tools keep the last branch stable and show per-turn metrics', () => {
+    runDesktopSmoke(`
+      await app.waitFor('id:desktop-session-row-ses_desk_1');
+      await app.press('id:desktop-session-row-ses_desk_1');
+      const group = 'id:body-process:answer:read0';
+      await app.waitFor(group);
+      await app.waitFor('id:history-actions-final-assistant');
+      await app.hover('id:history-actions-final-assistant');
+      await app.waitFor('id:turn-usage-prompt');
+      expect(app.shows('id:turn-header-answer')).toBe(false);
+      expect(app.shows('text:fixture-model')).toBe(false);
+      await app.hover('id:turn-usage-prompt');
+      await app.waitFor('id:turn-panel-usage');
+      await app.waitFor('text:10.0%');
+      await app.keyboard.press('Escape');
+      await app.waitFor('id:turn-panel-usage', { state: 'gone' });
+      await app.press('id:turn-elapsed-prompt');
+      await app.waitFor('text:25 Token/s');
+      await app.keyboard.press('Escape');
+      await app.waitFor('id:turn-panel-elapsed', { state: 'gone' });
+      for (let pass = 0; pass < 3; pass++) {
+        await app.press(group);
+        const last = 'id:tool-expand-read7', close = 'id:collapse-tools-process:answer:read0';
+        await app.waitFor(close);
+        const gap = () => app.layout(close).y - app.layout(last).y - app.layout(last).height;
+        const before = gap();
+        for (const delay of [32, 80, 120]) {
+          await app.wait(delay);
+          expect(Math.abs(gap() - before) <= 1).toBe(true);
+        }
+        await app.press(close);
+        await app.waitFor(last, { state: 'gone' });
+      }
+    `, { platform: 'windows', settledTools: true });
+  }, 90000);
+
+  test('running tool groups share the reply clock and respect desktop display preferences', () => {
+    runDesktopSmoke(`
+      const group = 'id:body-process:msg_1:read0';
+      const activity = 'id:body-activity-msg_1';
+      const toggle = async (id, label) => {
+        await app.press('id:desktop-footer-settings');
+        await app.waitFor('id:settings-general-' + id);
+        await app.press('text:' + label);
+        await app.wait(300);
+        await app.press('id:desktop-settings-close');
+        await app.waitFor('id:desktop-settings-window', { state: 'gone' });
+      };
+      await app.waitFor('id:desktop-session-row-ses_desk_1');
+      await app.press('id:desktop-session-row-ses_desk_1');
+      await app.waitFor(group + ' >> id:session-reply-status-elapsed');
+      expect(app.shows(group + ' >> text:Running desktop tests')).toBe(true);
+      expect(app.shows('id:session-reply-status >> nth=1')).toBe(false);
+      expect(app.shows('id:tool-expand-shell')).toBe(false);
+      await toggle('expand-running-tools', 'Auto-expand running tool groups in normal mode');
+      await app.waitFor('id:tool-expand-shell');
+      await app.press(group);
+      await app.waitFor('id:tool-expand-shell', { state: 'gone' });
+      await toggle('compact-transcript', 'Compact mode');
+      await app.waitFor(activity + ' >> id:session-reply-status-elapsed');
+      expect(app.shows(group)).toBe(false);
+      await app.press(activity);
+      await app.waitFor('id:tool-expand-shell');
+      expect(app.shows(group)).toBe(false);
+      await app.press(activity);
+      await app.waitFor('id:tool-expand-shell', { state: 'gone' });
+    `, { platform: 'windows', runningTools: true });
+  }, 90000);
+
   test('assistant sidebar keeps the conversation and the info draft across task tabs', () => {
     runDesktopSmoke(`
       await app.waitFor('Desktop smoke session');
@@ -2545,6 +2635,7 @@ describe('GCode NSH Desktop PC client', () => {
       await app.clock.runFor(520);
       expect(app.shows("id:session-send-flight")).toBe(false);
       await app.waitFor("id:session-user-text-bubble");
+      expect(app.shows("id:desktop-new-session-send-preview >> text:Claude 4")).toBe(false);
       const previewBubble = app.layout("id:session-user-text-bubble");
       expect(previewBubble.y).toBeLessThan(120);
       expect(previewBubble.x).toBeGreaterThanOrEqual(welcomeBounds.x);

@@ -235,6 +235,9 @@ function formatUnknownToolDisplayName(toolName: string): string {
 }
 
 const BUILT_IN_TOOL_ALIASES: Record<string, string> = {
+  find: 'glob',
+  ls: 'list',
+  todo: 'todowrite',
   shell: 'bash',
   cmd: 'bash',
   terminal: 'bash',
@@ -254,6 +257,8 @@ const BUILT_IN_TOOL_DISPLAY_KEYS = {
   edit: 'chat.tools.display.edit',
   apply_patch: 'chat.tools.display.apply_patch',
   bash: 'chat.tools.display.bash',
+  task_output: 'chat.tools.display.taskOutput',
+  task_stop: 'chat.tools.display.taskStop',
   grep: 'chat.tools.display.grep',
   glob: 'chat.tools.display.glob',
   list: 'chat.tools.display.list',

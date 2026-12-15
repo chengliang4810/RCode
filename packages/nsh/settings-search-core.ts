@@ -76,6 +76,8 @@ export const settingsSearchItems: readonly SettingsSearchItem[] = [
     ['general', 'appearance.editor-font-size', 'settings.gcode.visual.field.editorFontSize', 'editor font size 编辑器 字号 字体'],
     ['general', 'appearance.spacing-density', 'settings.gcode.visual.field.spacingDensity', 'spacing density padding 间距 密度'],
     ['general', 'chat.follow-up-behavior', 'settings.gcode.visual.field.followUpBehavior', 'follow up queue steer chat 追问 排队 引导 发送', 'settings.gcode.visual.field.followUpBehaviorDescription'],
+    ['general', 'chat.compact-transcript', 'settings.gcode.visual.field.compactTranscript', 'compact transcript 紧凑模式 过程 工具组'],
+    ['general', 'chat.expand-running-tools', 'settings.gcode.visual.field.expandRunningTools', 'auto expand running tools 自动展开工具组'],
     ['general', 'chat.reasoning-traces', 'settings.gcode.visual.field.showReasoningTraces', 'thinking reasoning traces 思考 推理', 'settings.gcode.visual.field.showReasoningTracesHint'],
     ['general', 'chat.subagent-read-only-banner', 'settings.gcode.visual.field.allowPromptingSubagentSessions', 'subagent child session read only prompt 子智能体 会话 发消息'],
     ['notifications', 'notifications.nativeNotificationsEnabled', 'settings.page.notifications.title', 'notifications alerts push 通知 提醒 推送'],

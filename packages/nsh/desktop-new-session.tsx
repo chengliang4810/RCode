@@ -84,7 +84,6 @@ import { nativeBodyRows, type NativeBodyRow } from './transcript-body-model';
 import {
   createNativeReplyStatusPresentation,
   NativeSessionReplyStatus,
-  NativeTurnHeader,
 } from './transcript-tools-turn';
 import { nativeSessionReplyStatus } from './transcript-tools-turn-model';
 import { catalogHydrationRevision, stableCatalogScope } from './catalog-persistence';
@@ -4593,15 +4592,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                 )}
               />
               <View style={{ marginTop: DESKTOP_CHAT_FIRST_TURN_HEADER_GAP, ...previewStatusMotion.style }}>
-                <NativeTurnHeader
-                  message={preview().row.head}
-                  modelName={resolveModelDisplayName(
-                    preview().handoff.model?.providerID,
-                    preview().handoff.model?.id,
-                    catalog.models(),
-                  )}
-                  identityKey={preview().row.turn?.turnId}
-                />
                 <NativeSessionReplyStatus
                   presentation={previewStatusPresentation}
                   current={alive}

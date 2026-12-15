@@ -17,9 +17,9 @@ import { createParsedStatus, type AssistantRetryInfo } from './shared/components
 
 export type NativeTurnPresentation = { header: boolean; footer: boolean; tps: string; duration: string; startedAt?: number; changes?: true };
 export type NativeHeaderFallback = { active?: boolean; composer?: { providerId?: string; modelId?: string }; session?: { providerId?: string; modelId?: string }; agent?: string };
-export type NativeReplyStatus = { turnID?: string; label: string; generic: boolean; turnStartedAt?: number; retry?: Pick<AssistantRetryInfo, 'attempt' | 'next'>; waiting?: true };
+export type NativeReplyStatus = { activeToolName?: string; turnID?: string; label: string; generic: boolean; turnStartedAt?: number; retry?: Pick<AssistantRetryInfo, 'attempt' | 'next'>; waiting?: true };
 type NativeReplyStatusInput = {
-  sending: boolean; pendingID?: string; live: boolean; sessionID: string; translate: Parameters<typeof createParsedStatus>[2]; retry?: Row | null; executionFailed?: boolean;
+  preferCommandDescription?: boolean; sending: boolean; pendingID?: string; live: boolean; sessionID: string; translate: Parameters<typeof createParsedStatus>[2]; retry?: Row | null; executionFailed?: boolean;
   /** The pending send is a new session's first message; it keeps the draft page's label until the reply starts. */ establishing?: boolean;
 };
 
@@ -100,7 +100,7 @@ export function nativeSessionReplyStatus(row: NativeBodyRow | undefined, state: 
   const checkpoint = row && nativeMessageRole(row.tail) === 'compaction' ? getSessionCompactionCard(nativeMessageEntry(row.tail).parts) : undefined;
   const startedAt = checkpoint?.reason === 'manual' ? row?.tail.time?.created : turn?.startedAt, turnStartedAt = typeof startedAt === 'number' && Number.isFinite(startedAt) && startedAt > 0 ? startedAt : undefined;
   const turnID = turn?.turnId ?? row?.key, t = state.translate, specific = (key: Parameters<typeof t>[0]): NativeReplyStatus => ({ turnID, turnStartedAt, label: t(key), generic: false });
-  const parsed = () => { const p = createParsedStatus(assistant?.parts ?? [], `${state.sessionID}:${assistant?.info.id ?? ''}`, t); return { turnID, turnStartedAt, label: p.statusText, generic: p.isGenericStatus }; };
+  const parsed = () => { const p = createParsedStatus(assistant?.parts ?? [], `${state.sessionID}:${assistant?.info.id ?? ''}`, t); return { turnID, turnStartedAt, ...(p.activeToolName ? { activeToolName: p.activeToolName } : {}), label: state.preferCommandDescription && p.commandDescription || p.statusText, generic: p.isGenericStatus }; };
   if (turn?.hasConfirmedFinalBody || turn?.turnIdleOutcome || checkpoint?.status === 'failed' || checkpoint?.reason === 'manual' && checkpoint.status === 'completed') return null;
   if (state.sending && !state.pendingID && !state.live) return specific('chat.assistantStatus.sendingMessage');
   if (state.live && state.retry) { const { attempt, at, next } = state.retry, dl = at ?? next; return { ...specific('chat.assistantStatus.retrying'), retry: { attempt: typeof attempt === 'number' && Number.isFinite(attempt) ? attempt : undefined, next: typeof dl === 'number' && Number.isFinite(dl) ? dl : undefined } }; }

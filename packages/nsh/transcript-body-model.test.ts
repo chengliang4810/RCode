@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { messageFrom, type Message, type Row } from './model';
-import { nativeBodyPlan, nativeBodyRows, nativeMessageRole, type NativeBodyNode } from './transcript-body-model';
+import { desktopStatusGroup, nativeBodyPlan, nativeBodyRows, nativeMessageRole, type NativeBodyNode } from './transcript-body-model';
 
 const txt = (id: string, value = id): Row => ({ id, type: 'text', text: value });
 const tool = (id: string, status = 'completed', name = 'bash'): Row => ({ id, type: 'tool', name, state: { status, input: { command: 'printf fixture' }, output: 'fixture output' } });
@@ -253,5 +253,37 @@ describe('native original-order turn body', () => {
 
     const repeatedRestart = nativeBodyRows([user, first, restart1, resumed, restart2], mergedAfterResume);
     expect(repeatedRestart.map(row => row.head.id)).toEqual(['u1', 'a1', 'r2']);
+  });
+});
+
+describe('desktop transcript modes', () => {
+  it('keeps adjacent calls together across steps and only lends the clock to the latest group', () => {
+    const rows = nativeBodyRows([
+      msg('first', [txt('intro'), tool('a')], { finish: 'tool-calls' }),
+      msg('second', [tool('b'), txt('progress'), tool('c', 'running')], { finish: undefined }),
+    ]);
+    const row = rows.at(-1)!;
+    const normal = nativeBodyPlan(row, { mode: 'normal', live: true });
+    expect(normal.inline.map(node => node.kind)).toEqual(['part', 'process', 'part', 'process']);
+    expect(desktopStatusGroup(rows, row.turn?.turnId, 'normal', false)).toBe('process:second:c');
+    expect(desktopStatusGroup(rows, 'previous', 'normal', false)).toBeUndefined();
+    expect(desktopStatusGroup(rows, row.turn?.turnId, 'compact', false)).toBe(row.key);
+    const compact = nativeBodyPlan(row, { mode: 'compact', live: true });
+    expect(compact.locked).toBe(false);
+    expect(compact.defaultExpanded).toBe(false);
+    expect(compact.activity.every(n => n.kind === 'part')).toBe(true);
+    expect(order(compact.activity)).toEqual(['intro', 'a', 'b', 'progress', 'c']);
+  });
+
+  it('leaves the answer outside the collapsed activity and never takes the clock for text alone', () => {
+    const row = nativeBodyRows([msg('step', [txt('progress'), tool('read')], { finish: 'tool-calls' }), msg('final', [txt('answer')])])[0]!;
+    const compact = nativeBodyPlan(row, { mode: 'compact' });
+    expect(order(compact.inline)).toEqual(['answer']);
+    expect(order(compact.activity)).toEqual(['progress', 'read']);
+    expect(compact.defaultExpanded).toBe(false);
+    const text = nativeBodyRows([msg('text', [txt('hello')])]);
+    expect(desktopStatusGroup(text, text[0]?.turn?.turnId, 'normal', true)).toBeUndefined();
+    const hidden = nativeBodyRows([msg('hidden', [{ type: 'reasoning', text: 'trace' }], { finish: undefined })]);
+    expect(desktopStatusGroup(hidden, hidden[0]?.turn?.turnId, 'compact', false)).toBeUndefined();
   });
 });

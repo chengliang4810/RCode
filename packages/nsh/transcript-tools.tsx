@@ -73,6 +73,24 @@ const isToolDesktop = () => {
 };
 const isToolForeground = () => isToolDesktop() ? lifecycle() !== 'background' : lifecycle() === 'active';
 
+export function RunningToolIcon(props: { name: ReturnType<typeof toolIconSpec>['name']; current: () => boolean; color?: string }) {
+  const motion = createMotion();
+  effect(() => {
+    const writing = props.name === 'pencil' || props.name === 'file-edit';
+    motion.stop();
+    motion.reset();
+    if (!props.current() || !isToolForeground() || reduceMotion() || androidMotionInFlight()) return;
+    void motion.play({
+      keyframes: writing
+        ? [{ translateX: -1.5, translateY: 0 }, { translateX: -1, translateY: -1.5 }, { translateX: 0, translateY: 0 }, { translateX: 1, translateY: -1 }, { translateX: 2, translateY: 0 }, { translateX: -1.5, translateY: 0 }]
+        : [{ opacity: 1 }, { opacity: .45 }, { opacity: 1 }],
+      duration: writing ? 1050 : 1450, iterations: 'infinite', easing: 'easeInOut',
+    });
+  });
+  cleanup(() => motion.stop());
+  return <View style={motion.style}><Icon name={props.name} size={14} color={props.color} /></View>;
+}
+
 export function NativeToolOrb(props: { current: () => boolean; color?: string; size?: number }) {
   const size = () => props.size ?? (isToolDesktop() ? 14 : 12);
   const scale = () => size() / 28;
@@ -221,7 +239,7 @@ export function NativeToolRow(props: NativeToolRowProps) {
     <View class="gap-1">
       <View class="flex-row items-center gap-1">
         <Button testID={details().task && details().sessionID ? `tool-session-${details().sessionID}` : `tool-expand-${toolID()}`} class={multi().length > 0 ? 'min-h-6 w-full min-w-0 flex-row flex-wrap flex-1 items-center rounded-lg py-0.5' : 'min-h-6 min-w-0 flex-row flex-1 items-center gap-1.5 rounded-lg py-0.5'} activeStyle={{ backgroundColor: `color-mix(in srgb, ${token('foreground')} 5%, transparent)` }} style={multi().length > 0 ? { columnGap: 8, rowGap: 2 } : undefined} hitSlop={8} disabled={!current()} onPress={mainPress} accessibilityLabel={title()}>
-          <View class="items-center justify-center" style={{ width: desktop ? 14 : 16, height: desktop ? 24 : 16 }}><If when={details().task && !!(details().agent || details().sessionID)} else={<If when={active()} else={<If when={isTodo() && details().todos.length > 0} else={<Icon name={icon().name} size={icon().size} color={failed() ? palette()?.error : palette()?.icon} />}><NativeTaskProgress completed={todoDone()} total={details().todos.length} active={current()} size={14} color={palette()?.icon} /></If>}><NativeToolOrb current={current} color={palette()?.icon} /></If>}><NativeAgentAvatar name={details().sessionID || details().agent} size={14} /></If></View>
+          <View class="items-center justify-center" style={{ width: desktop ? 14 : 16, height: desktop ? 24 : 16 }}><If when={details().task && !!(details().agent || details().sessionID)} else={<If when={active()} else={<If when={isTodo() && details().todos.length > 0} else={<Icon name={icon().name} size={icon().size} color={failed() ? palette()?.error : palette()?.icon} />}><NativeTaskProgress completed={todoDone()} total={details().todos.length} active={current()} size={14} color={palette()?.icon} /></If>}><If when={desktop} else={<NativeToolOrb current={current} color={palette()?.icon} />}><RunningToolIcon current={current} name={icon().name} color={palette()?.icon} /></If></If>}><NativeAgentAvatar name={details().sessionID || details().agent} size={14} /></If></View>
           <If when={active() || taskBusy()} else={<NativeCharacterFadeText class={failed() ? 'text-destructive font-medium' : 'text-muted-foreground font-medium'} style={titleStyle()} text={title()} current={current} />}><NativeShimmerText testID={details().task && details().sessionID ? `tool-session-working-${details().sessionID}` : undefined} class="text-muted-foreground font-medium" active text={title()} shimmerBaseColor={titleColor()} highlightColor={palette()?.foreground} style={titleStyle()} current={current} /></If>
           <If when={multi().length > 0} else={
             <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
