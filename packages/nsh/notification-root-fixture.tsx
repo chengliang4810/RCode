@@ -10,7 +10,7 @@ import type { NotificationRecoveryRecord } from './notification-global-recovery'
 language.set('en');
 function Fixture() {
   const scope = signal<NotificationScope>({ hostID: 'fixture-host', generation: 1 });
-  const sends = signal(0), opens = signal(0), acks = signal(0), reads = signal(0);
+  const sends = signal<string[]>([]), opens = signal(0), acks = signal(0), reads = signal(0);
   let pending: NotificationRecoveryRecord | null = null;
   const receipt = '12345678-1234-1234-1234-123456789abc';
   const values = (['completion', 'subtask', 'error', 'question', 'goal', 'assistant', 'schedule'] as const).map(kind => {
@@ -22,8 +22,9 @@ function Fixture() {
   const call: NotificationCall = async (name, body) => {
     if (name === 'notification.configure') return { lease: `lease-${scope().generation}` };
     if (name === 'notification.live') {
-      if (!notificationAdmission(body?.admission)) throw new Error('fixture_invalid_proof');
-      sends.set(sends() + 1); return { result: 'suppressed' };
+      const admission = notificationAdmission(body?.admission);
+      if (!admission) throw new Error('fixture_invalid_proof');
+      sends.set([...sends(), admission.kind].sort()); return { result: 'suppressed' };
     }
     if (name === 'notification.launch.peek') return { record: pending };
     if (name === 'notification.launch.claim') return { record: pending, route: { hostID: scope().hostID, lease: `lease-${scope().generation}`, target: pending?.admission.target } };
@@ -42,8 +43,9 @@ function Fixture() {
     open: (_value, valid) => { if (!valid()) return false; opens.set(opens() + 1); return true; },
   });
   return <View class="flex-1 p-5 gap-4">
-    <Text testID="notification-root-fixture-state">{`sends=${sends()} opens=${opens()} acks=${acks()} reads=${reads()} ready=${root.state().ready}`}</Text>
-    <Button testID="notification-root-fixture-admit" onPress={() => { for (const admission of values) root.onEvent({ key: 'global', type: 'gcode:notification-admitted', body: admission, directory: '' }, scope()); }}><Text>Admit eight synthetic proofs</Text></Button>
+    <Text testID="notification-root-fixture-state">{`sends=${sends().length} opens=${opens()} acks=${acks()} reads=${reads()} ready=${root.state().ready}`}</Text>
+    <Text testID="notification-root-fixture-kinds">{sends().join(",")}</Text>
+    <Button testID="notification-root-fixture-admit" onPress={() => { for (const admission of values) root.onEvent({ key: 'global', type: 'gcode:notification-admitted', body: admission, directory: '' }, scope()); }}><Text>Admit seven synthetic proofs</Text></Button>
     <Button testID="notification-root-fixture-raw" onPress={() => { for (let n = 0; n < 500; n++) root.onEvent({ key: 'global', type: 'session.execution.succeeded', body: { sessionID: 'session' }, id: `raw-${n}`, directory: '/fixture' }, scope()); }}><Text>Ignore raw events</Text></Button>
     <Button testID="notification-root-fixture-cold" onPress={() => {
       pending = { v: 1, receipt, revision: 1, connectionID: scope().hostID, authorizationID: 'fixture-authorization', admission: values.at(-1)!, createdAt: 1, expiresAt: 1000 };
