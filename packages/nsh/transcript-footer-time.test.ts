@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import ts from 'typescript';
+import * as toolIconModel from './shared/components/chat/message/parts/toolIconModel';
 import { describe, expect, it } from 'vitest';
 import { formatAbsoluteMessageTimestamp as sharedFormatAbsoluteMessageTimestamp } from './shared/lib/time-format-core';
 import { formatAbsoluteMessageTimestamp, formatAssistantFooterTimestamp } from './transcript-time-core';
@@ -15,8 +16,8 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 type Node = { type: unknown; props: Record<string, unknown>; children: unknown[] };
 
 function loadTurnMetrics() {
-  const code = ts.transpileModule(readFileSync(path.join(root, 'transcript-tools-turn.tsx'), 'utf8'), {
-    fileName: 'transcript-tools-turn.tsx',
+  const source = readFileSync(path.join(root, 'transcript-tools-turn.tsx'), 'utf8');
+  const compile = (sourceText: string) => ts.transpileModule(sourceText, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
       target: ts.ScriptTarget.ES2023,
@@ -28,13 +29,25 @@ function loadTurnMetrics() {
 
   const jsx = (type: unknown, props: Node['props'], ...children: unknown[]): Node => ({ type, props: props ?? {}, children });
   const exports = {} as typeof import('./transcript-tools-turn');
-  vm.runInNewContext(code, {
+  vm.runInNewContext(compile(source), {
     exports,
     jsx,
     Fragment: 'Fragment',
     If: 'If',
     Each: 'Each',
-    require(id: string) {
+    require: function load(id: string): unknown {
+      if (id === './shared/components/chat/message/parts/toolIconModel') return toolIconModel;
+      if (id === './transcript-tools') {
+        const tools = readFileSync(path.join(root, 'transcript-tools.tsx'), 'utf8');
+        const start = tools.indexOf('const isToolDesktop =');
+        const end = tools.indexOf('export function NativeToolOrb', start);
+        if (start < 0 || end <= start) throw new Error('Missing RunningToolIcon source');
+        const component = tools.slice(0, tools.indexOf('export type NativeToolRowProps')) + tools.slice(start, end);
+        const icons: Record<string, unknown> = {};
+        vm.runInNewContext(compile(component), { exports: icons, require: load, jsx });
+        if (typeof icons.RunningToolIcon !== 'function') throw new Error('Missing RunningToolIcon export');
+        return icons;
+      }
       if (id === 'nsh' || id === './appearance-colors') {
         return {
           batch: (fn: () => void) => fn(),

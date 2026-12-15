@@ -162,7 +162,8 @@ describe('desktop-new-session-transition geometry & handoff', () => {
     // and attaches composerEntryMotion ONLY on the composer card wrapper while actively animating (never above DesktopTraySlide/Queue).
     expect(chatSrc).toContain('listRevealed: Boolean(initialFirstSend)');
     expect(chatSrc).toContain('duration: DESKTOP_CHAT_SEND_FLIGHT_DURATION_MS');
-    expect(chatSrc).toContain('gap={pendingTailHeader() || (statusInListFooter() && statusBelowRows()) ? 32 : 0}');
+    expect(chatSrc).toContain('const statusInListFooter = () => !latestIsReply() && statusBelowRows()');
+    expect(chatSrc).toContain('gap={statusInListFooter() ? 32 : 0}');
     expect(chatSrc).not.toContain('paddingTop: 24, opacity: sendFlight.pending()');
     expect(chatSrc).toContain('...(composerEntryAnimating() ? ensureComposerEntryMotion().style : {})');
     expect(chatSrc).not.toContain('...composerEntryMotion.style');

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import ts from 'typescript';
+import * as toolIconModel from './shared/components/chat/message/parts/toolIconModel';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultNativeToolThemeTokens, nativeTypographyStyle } from './appearance-core';
 
@@ -62,8 +63,9 @@ function loadTurnModule(options: { desktop: boolean; scheme?: 'light' | 'dark' }
     return [node, ...node.children.flatMap(collect)];
   };
 
-  const source = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'transcript-tools-turn.tsx'), 'utf8');
-  const code = ts.transpileModule(source, {
+  const root = path.dirname(fileURLToPath(import.meta.url));
+  const source = readFileSync(path.join(root, 'transcript-tools-turn.tsx'), 'utf8');
+  const compile = (sourceText: string) => ts.transpileModule(sourceText, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
       jsx: ts.JsxEmit.React,
@@ -74,13 +76,25 @@ function loadTurnModule(options: { desktop: boolean; scheme?: 'light' | 'dark' }
   }).outputText;
 
   const exports: Record<string, unknown> = {};
-  vm.runInNewContext(code, {
+  vm.runInNewContext(compile(source), {
     exports,
     h,
     Fragment,
     If,
     Each,
-    require(id: string) {
+    require: function load(id: string): unknown {
+      if (id === './shared/components/chat/message/parts/toolIconModel') return toolIconModel;
+      if (id === './transcript-tools') {
+        const tools = readFileSync(path.join(root, 'transcript-tools.tsx'), 'utf8');
+        const start = tools.indexOf('const isToolDesktop =');
+        const end = tools.indexOf('export function NativeToolOrb', start);
+        if (start < 0 || end <= start) throw new Error('Missing RunningToolIcon source');
+        const component = tools.slice(0, tools.indexOf('export type NativeToolRowProps')) + tools.slice(start, end);
+        const icons: Record<string, unknown> = {};
+        vm.runInNewContext(compile(component), { exports: icons, require: load, h });
+        if (typeof icons.RunningToolIcon !== 'function') throw new Error('Missing RunningToolIcon export');
+        return icons;
+      }
       if (id === 'nsh' || id === './appearance-colors') {
         return {
           batch: (fn: () => void) => fn(),

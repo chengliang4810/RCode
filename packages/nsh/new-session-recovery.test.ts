@@ -66,7 +66,16 @@ beforeEach(() => {
   reactive.batch(() => { root.connection.set({ id: 'A', url: 'https://a.example', authorizationID: 'auth-a' }); root.epoch.set(1); root.scope.set({ hostID: 'A', lease: 'same-lease' }); root.lifecycle.set('active'); root.ready.set(true); });
   reactive.get.mockReset().mockImplementation(async (key: string) => reactive.storage.get(key) ?? null);
   reactive.set.mockReset().mockImplementation(async (key: string, value: string) => { reactive.storage.set(key, value); });
-  root.respond.mockReset().mockImplementation(async (path: string, method: string) => path === '/api/session' && method === 'POST' ? { id: 'created', location: { directory: '/repo' } } : path.startsWith('/api/session/created?') ? { id: 'created', location: { directory: '/repo' } } : []);
+  const sessions = new Map<string, { id: string; model?: unknown; location: { directory: string } }>();
+  root.respond.mockReset().mockImplementation(async (path: string, method: string, body: { id: string; model?: unknown }) => {
+    if (path === '/api/session' && method === 'POST') {
+      if (!sessions.has(body.id)) sessions.set(body.id, { id: body.id, model: body.model, location: { directory: '/repo' } });
+      return sessions.get(body.id);
+    }
+    const match = method === 'GET' && /^\/api\/session\/([^/?]+)(?:\?|$)/.exec(path);
+    if (match) return sessions.get(match[1]) ?? [];
+    return [];
+  });
 });
 afterEach(async () => { await Promise.allSettled(owners.splice(0).map(owner => owner.close())); reactive.dispose(); vi.useRealTimers(); });
 async function open() {
@@ -100,41 +109,43 @@ describe('retained new-session production owners with dependency-tracked lifecyc
     const gate = deferred<void>(), persist = reactive.set.getMockImplementation()!; let delayed = false;
     reactive.set.mockImplementation(async (key: string, raw: string) => { if (!delayed && key.startsWith('nsh:chat-draft:')) { delayed = true; await gate.promise; } return persist(key, raw); });
     const flight = owner.submit(); await flush(); fresh(); gate.resolve(); await expect(flight).rejects.toThrow('scope-changed');
-    let model: unknown;
-    root.respond.mockImplementation(async (path: string, method: string, body: any) => {
-      if (path === '/api/session' && method === 'POST') model = body.model;
-      return path === '/api/session' || path.startsWith('/api/session/created?') ? { id: 'created', model } : [];
-    });
-    const handoff = await owner.submit(); expect(handoff?.target.id).toBe('created');
+    expect(root.requests).toEqual([]);
+    const handoff = await owner.submit(); expect(handoff?.target.id).toBe(root.requests[0].body.id);
+    expect(root.requests[0].body.model).toMatchObject({ providerID: 'p', id: 'm' });
     expect(root.requests.filter(item => item.method === 'POST').map(item => item.path)).toEqual(['/api/session']);
   });
 
-  it('an interrupted create keeps its client session ID and resumes by reading it on the replacement operation', async () => {
+  it('a lost create response preserves an editable draft and reuses its session ID only on explicit resubmission', async () => {
     const owner = await open(); owner.setDraftText('frozen'); owner.setAttachments([file]);
-    const gate = deferred<unknown>(); root.respond.mockImplementation((path: string) => path === '/api/session' ? gate.promise : []);
+    const gate = deferred<void>(), create = root.respond.getMockImplementation()!;
+    root.respond.mockImplementationOnce(async (...args) => { const created = await create(...args); await gate.promise; return created; });
     const flight = owner.submit(); await flush();
     const sessionID = root.requests[0]?.body.id as string, inputID = owner.inputID();
     expect(sessionID).toMatch(/^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
-    fresh(); gate.resolve({ id: sessionID });
+    fresh(); gate.resolve();
     await expect(flight).rejects.toThrow('scope-changed');
-    expect(owner.phase()).toBe('creating'); expect(owner.durable.pendingSend()?.id).toBe(inputID);
+    expect(owner.phase()).toBe('draft'); expect(owner.durable.pendingSend()).toBeNull();
     expect(owner.durable.attachments()).toEqual([file]); expect(owner.durable.draft()).toBe('frozen');
-    root.respond.mockImplementation(async (path: string) => path.startsWith(`/api/session/${sessionID}?`) ? { id: sessionID, location: { directory: '/repo' } } : []);
+    owner.setDraftText('updated');
+    await flush();
+    expect(root.requests).toHaveLength(1);
     const handoff = await owner.submit();
-    expect(handoff).toMatchObject({ inputID, target: { id: sessionID, directory: '/repo' } });
-    expect(root.requests.map(item => [item.path.split('?')[0], item.method, item.generation])).toEqual([['/api/session', 'POST', 1], [`/api/session/${sessionID}`, 'GET', 2]]);
+    expect(handoff).toMatchObject({ target: { id: sessionID, directory: '/repo' } });
+    expect(handoff?.inputID).not.toBe(inputID);
+    expect(owner.durable.pendingSend()).toMatchObject({ id: handoff?.inputID, text: 'updated', files: [file] });
+    expect(root.requests.map(item => [item.path, item.method, item.generation, item.body.id])).toEqual([
+      ['/api/session', 'POST', 1, sessionID], ['/api/session', 'POST', 2, sessionID],
+    ]);
   });
 
   it('an interrupted create the Host never received is created once more under the same client ID', async () => {
     const owner = await open(); owner.setDraftText('frozen');
-    root.respond.mockImplementation(async () => { fresh(); throw new Error('suspended'); });
+    root.respond.mockImplementationOnce(async () => { fresh(); throw new Error('suspended'); });
     await expect(owner.submit()).rejects.toThrow();
     const sessionID = root.requests[0]?.body.id as string;
-    expect(owner.phase()).toBe('creating');
-    root.respond.mockImplementation(async (path: string, method: string, body: any) => {
-      if (path.startsWith(`/api/session/${sessionID}?`)) throw Object.assign(new Error('missing'), { status: 404 });
-      return path === '/api/session' && method === 'POST' ? { id: body.id, location: { directory: '/repo' } } : [];
-    });
+    await flush();
+    expect(owner.phase()).toBe('draft'); expect(owner.durable.pendingSend()).toBeNull();
+    expect(owner.durable.draft()).toBe('frozen'); expect(root.requests).toHaveLength(1);
     expect((await owner.submit())?.target.id).toBe(sessionID);
     const creates = root.requests.filter(item => item.path === '/api/session' && item.method === 'POST');
     expect(creates.map(item => item.body.id)).toEqual([sessionID, sessionID]);
@@ -142,13 +153,10 @@ describe('retained new-session production owners with dependency-tracked lifecyc
 
   it('does not replay unknown model configuration under a replacement operation', async () => {
     const owner = await open(); owner.setDraftText('frozen'); await owner.select({ model: { providerID: 'p', id: 'm' } });
-    let model: unknown;
-    root.respond.mockImplementation((path: string, method: string, body: any) => {
-      if (path === '/api/session' && method === 'POST') { model = body.model; return { id: 'created' }; }
-      return path === '/api/session' || path.startsWith('/api/session/created?') ? { id: 'created', model } : [];
-    });
+    const create = root.respond.getMockImplementation()!;
+    root.respond.mockImplementationOnce(async (...args) => ({ id: (await create(...args)).id }));
     await expect(owner.submit()).rejects.toThrow('selection-not-confirmed'); const inputID = owner.inputID(); fresh();
-    expect((await owner.submit())?.target.id).toBe('created');
+    expect((await owner.submit())?.target.id).toBe(root.requests[0].body.id);
     expect(owner.selection()).toEqual({ model: { providerID: 'p', id: 'm' } }); expect(owner.inputID()).toBe(inputID);
     expect(root.requests.filter(item => item.method === 'POST').map(item => item.path)).toEqual(['/api/session']);
     expect(root.requests.filter(item => item.generation === 2).every(item => item.method === 'GET')).toBe(true);
@@ -156,9 +164,8 @@ describe('retained new-session production owners with dependency-tracked lifecyc
 
   it('a reopened created receipt only verifies configuration, and never modifies the session', async () => {
     const owner = await open(); owner.setDraftText('frozen'); await owner.select({ model: { providerID: 'p', id: 'm' } });
-    root.respond.mockImplementation(async (path: string, method: string, body: any) => {
-      return { id: 'created' };
-    });
+    const create = root.respond.getMockImplementation()!;
+    root.respond.mockImplementationOnce((path: string, method: string, body: { id: string }) => create(path, method, { id: body.id }));
     await expect(owner.submit()).rejects.toThrow('selection-not-confirmed'); const inputID = owner.inputID(); await owner.close();
     const reopened = await open(), before = root.requests.length;
     await expect(reopened.submit()).rejects.toThrow('selection-not-confirmed');
