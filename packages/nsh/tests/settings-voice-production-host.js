@@ -9,7 +9,7 @@ const patches = [
   { apiKey: 'fixture-voice-key' }, { apiKey: 'fixture-old-key' }, { apiKey: 'fixture-new-key' },
   { apiKey: 'fixture-unknown-key' }, { asrResourceId: 'fixture-resource' }, { sttLocalModel: 'whisper-base-int8' },
 ];
-const readPaths = ['/api/config/settings', '/api/config/themes', '/api/gcode/session-index', '/api/gcode/assistants/snapshot', '/api/gcode/scheduled-tasks', '/api/session/active', '/api/debug/location', '/api/form', '/api/permission/request', '/api/session-folders/order', '/api/gcode/message-queue/worktrees/order', '/api/git/worktrees', '/api/session', '/api/gcode/content-search'];
+const readPaths = ['/api/config/settings', '/api/config/themes', '/api/gcode/session-index', '/api/gcode/assistants/snapshot', '/api/gcode/scheduled-tasks', '/api/session/active', '/api/debug/location', '/api/form', '/api/session-folders/order', '/api/gcode/message-queue/worktrees/order', '/api/git/worktrees', '/api/session', '/api/gcode/content-search'];
 
 /** In-memory native/HTTP protocol fake only: no audio, microphone, OS, sockets,
  * model, credentials, filesystem, fetch, timers or production callbacks. */
@@ -174,6 +174,28 @@ export function createHost(provider = 'local') {
         route.expect('GET', ['provider'], ['provider']); if (params.get('provider') !== 'local') throw new Error('Unexpected Voice model provider');
         requests.push(row); const model = id => ({ id, installed: true, downloading: false, downloadProgress: null, downloadError: null });
         return ok({ provider: 'local', models: ['parakeet-tdt-0.6b-v2-int8', 'parakeet-tdt-0.6b-v3-int8', 'whisper-base-int8', 'whisper-tiny-int8'].map(model) });
+      }
+      if (path === '/api/usage/analytics') {
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        admit(input.expectedHost);
+        if (method !== 'GET' || input.path !== '/api/usage/analytics?range=today&groupBy=provider&tzOffsetMinutes=' + today.getTimezoneOffset()) {
+          throw new Error('Unexpected Voice navigation usage request');
+        }
+        const response = base.call(name, { path: input.path, method });
+        requests.push(row);
+        return response;
+      }
+      if (input.path === '/api/gcode/session-unread' && method === 'GET') {
+        const response = base.call(name, { path: input.path, method });
+        requests.push(row);
+        return response;
+      }
+      if (input.path === '/api/config/settings' && method === 'PUT') {
+        keys(input.body, ['recentSearches']);
+        if (JSON.stringify(input.body.recentSearches) !== '["Open Settings"]') throw new Error('Unexpected Voice navigation search');
+        requests.push({ ...row, body: copy(input.body) });
+        return ok(copy(input.body));
       }
       // Only explicitly enumerated read-only production root/search routes pass
       // through. Retention bootstrap reads preferences; all cleanup writes fail.

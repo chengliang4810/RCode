@@ -74,7 +74,12 @@ export function checkVoiceNoExternalWork(app: App, audit: Audit, check: Check) {
   check(result.requests.filter(row => row.path === '/api/gcode/history-import/job')).toHaveLength(0);
   check(result.requests.filter(row => row.path.startsWith('/api/gcode/history-import/')).every(row => row.path === '/api/gcode/history-import/jobs' && row.resource === row.path && row.method === 'GET' && row.expectedHost?.hostID === row.hostID)).toBe(true);
   check(app.audio()).toEqual([]); check(app.picks()).toEqual([]); check(app.host.posts()).toEqual([]);
-  check(result.requests.filter(row => row.method !== 'GET').every(row => row.path === '/api/voice/settings' && row.method === 'PUT' && row.resource === row.path)).toBe(true);
+  for (const row of result.requests.filter(row => row.method !== 'GET')) {
+    check(row.method).toBe('PUT');
+    check(row.resource).toBe(row.path);
+    if (row.path === '/api/config/settings') check(row.body).toEqual({ recentSearches: ['Open Settings'] });
+    else check(row.path).toBe('/api/voice/settings');
+  }
   check(result.requests.filter(row => row.method !== 'GET').every(row => row.expectedHost?.hostID === row.hostID && typeof row.expectedHost.lease === 'string' && /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(row.expectedHost.lease))).toBe(true);
   check(result.native.filter(row => row.name === 'voiceRecognition.start').every(row => (row.input.expectedHost as { hostID?: string } | undefined)?.hostID === row.hostID && Object.keys(row.input).sort().join(',') === 'expectedHost,owner,provider,revision')).toBe(true);
   check(result.requests.filter(row => row.path.startsWith('/api/dictation/')).every(row => row.method === 'GET' && row.resource === '/api/dictation/status?provider=local')).toBe(true);
@@ -197,12 +202,12 @@ export async function voiceLifecycleFence(app: App, audit: Audit, check: Check, 
 }
 
 export async function switchProductionVoiceHost(app: App, audit: Audit, check: Check) {
-  await app.host.send('connection.link', { url: 'synthetic-voice-cover-only' });
-  await app.waitUntil(() => app.enabled('id:welcome-open-history'));
+  await app.host.send('navigation.link', { url: 'gcode://settings/instances' });
+  const target = 'id:connection-switch-voice-production-secondary';
+  await app.waitFor(target);
+  await app.waitUntil(() => app.enabled(target));
   check(app.shows('id:settings-voice-asr-dialog')).toBe(false);
-  await app.press('id:welcome-open-history');
-  await app.waitUntil(() => app.enabled('id:welcome-history-row-voice-production-secondary'));
-  await app.press('id:welcome-history-row-voice-production-secondary');
+  await app.press(target);
   await app.waitUntil(() => audit().selected === 'voice-production-secondary' && app.shows('id:projects-open-search'));
   check(audit().nativeCounts['connection.connect'] ?? 0).toBe(0);
 }

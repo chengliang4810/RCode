@@ -167,10 +167,21 @@ describe('Voice production strict synthetic Host (pure VM, not engine navigation
     expect(audit().settings[secondary].sttProvider).toBe('openai-compatible'); expect(audit().writes).toEqual([]);
   });
 
-  it('root bootstrap allows only read-only preferences/diagnostics, and unknown/malformed/scoped calls stay rejected', async () => {
+  it('root bootstrap accepts exact unread and search history requests and rejects unrelated mutations', async () => {
     const { host, send, audit } = isolatedHost(); await send('/api/config/settings');
+    await send('/api/gcode/session-unread');
+    await send('/api/config/settings', 'PUT', { recentSearches: ['Open Settings'] });
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const usage = '/api/usage/analytics?range=today&groupBy=provider&tzOffsetMinutes=' + today.getTimezoneOffset();
+    await send(usage);
     expect(host.call('native.diagnostics.status', {})).toMatchObject({ schemaVersion: 2, enabled: false, recordingLease: null });
     const invalid = [
+      ['/api/gcode/session-unread?directory=other', 'GET'], ['/api/gcode/session-unread', 'PUT', {}],
+      [usage, 'POST', {}], [usage + '&refresh=1', 'GET'], [usage.replace('today', '7d'), 'GET'],
+      ['/api/config/settings', 'PUT', { recentSearches: ['Other'] }],
+      ['/api/config/settings', 'PUT', { recentSearches: ['Open Settings'], extra: true }],
+      ['/api/config/settings?directory=other', 'PUT', { recentSearches: ['Open Settings'] }],
       ['/api/voice/settings?directory=%2Ffixture%2Fsecond', 'GET'], ['/api/voice/settings?', 'GET'], ['/api/voice/settings#fragment', 'GET'],
       ['https://external.example.invalid/api/voice/settings', 'GET'], ['/api/voice/settings', 'GET', {}], ['/api/voice/settings', 'POST', {}],
       ['/api/voice/settings', 'PUT', { sttProvider: 'invalid' }], ['/api/voice/settings', 'PUT', { apiKey: '********' }],
