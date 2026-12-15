@@ -1,4 +1,5 @@
 use super::{lock, settings, Application};
+use gcode_automation::{Scheduler, SessionPolicy, Status};
 use gcode_sessions::retention::{Action, Plan, Policy};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -154,12 +155,29 @@ impl Application {
         stored(&settings::read(&self.home.join(".gcode/settings.json"))?)
     }
 
-    fn protected<T>(&self, supplied: &Ids, work: impl FnOnce(&Ids) -> Result<T>) -> Result<T> {
+    fn protected<T>(
+        &self,
+        scheduler: &Scheduler,
+        supplied: &Ids,
+        work: impl FnOnce(&Ids) -> Result<T>,
+    ) -> Result<T> {
         let active = lock(&self.active)?;
         let drafts = lock(&self.drafts)?;
         let mut clients = lock(&self.retention.clients)?;
         clients.retain(|_, (at, _)| at.elapsed() < CLIENT_TTL);
         let mut protected = supplied.clone();
+        for job in scheduler.jobs().values() {
+            if let SessionPolicy::Continue(id) = &job.task.session {
+                protected.insert(id.clone());
+            }
+        }
+        protected.extend(
+            scheduler
+                .runs()
+                .iter()
+                .filter(|run| matches!(run.status, Status::Running | Status::Stopping))
+                .filter_map(|run| run.session_id.clone()),
+        );
         protected.extend(active.keys().cloned());
         for run in active.values() {
             protected.extend(run.children.keys().cloned());
@@ -182,7 +200,8 @@ impl Application {
         selected: Option<Ids>,
         supplied: &Ids,
     ) -> Result<Preview> {
-        let protected = self.protected(supplied, |all| Ok(all.clone()))?;
+        let protected =
+            self.protected(&*lock(&self.scheduler)?, supplied, |all| Ok(all.clone()))?;
         let root = self.sessions.data_dir();
         let plan = self
             .sessions
@@ -387,9 +406,10 @@ impl Application {
         for (item, row) in candidates().zip(rows.iter_mut()) {
             let op = operation(&preview.id, &item.id);
             let receipt = {
+                let scheduler = lock(&self.scheduler)?;
                 let _settings = lock(&settings::WRITES)?;
                 self.ensure_policy(&preview)?;
-                self.protected(supplied, |protected| {
+                self.protected(&scheduler, supplied, |protected| {
                     self.sessions
                         .apply_retention(&op, &preview.plan, item, millis()?, protected)
                 })

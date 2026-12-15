@@ -157,6 +157,79 @@ fn prefs() -> Value {
 }
 
 #[test]
+fn retention_rechecks_scheduled_bindings_during_each_batch() -> io::Result<()> {
+    use gcode_automation::{Schedule, SessionPolicy, Status, Task};
+    for action in ["archive", "delete"] {
+        let home = Home::new()?;
+        let app = home.open()?;
+        app.settings("PUT", &json!({"autoDeleteEnabled":true,"sessionRetentionAction":action,"expectedRetention":prefs()}))?;
+        recent(&app, &home)?;
+        let paused = old(&app, &home, 4)?;
+        let ordinary = old(&app, &home, 3)?;
+        let late = old(&app, &home, 2)?;
+        let during = old(&app, &home, 1)?;
+        let task = |app: &Application, sid: &str, enabled| -> io::Result<Task> {
+            let session = app.sessions.snapshot(sid)?;
+            Ok(Task {
+                id: sid.to_owned(),
+                name: "定期检查".into(),
+                project: session.header().cwd.clone(),
+                model: "provider/model".into(),
+                effort: None,
+                prompt: "检查".into(),
+                timezone: "UTC".into(),
+                schedule: Schedule::Interval(60),
+                session: SessionPolicy::Continue(sid.to_owned()),
+                enabled,
+            })
+        };
+        let bind = |app: &Application, sid: &str, enabled| {
+            app.schedule(|s| s.save(task(app, sid, enabled)?, 1_700_000_000))
+        };
+        bind(&app, &paused, false)?;
+        drop(app);
+        let app = home.open()?;
+        let plan = preview(&app)?;
+        assert_eq!(plan["count"], 3);
+        bind(&app, &late, true)?;
+        let report = app.retention_request(
+            "POST",
+            "/api/session/retention/run",
+            &json!({"planID":plan["planID"],"protectedIDs":[]}),
+            |_, event| {
+                assert_eq!(event["properties"]["sessionID"], ordinary);
+                bind(&app, &during, true).unwrap();
+            },
+        )?;
+        let rows = report["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        for id in [&late, &during] {
+            assert!(rows
+                .iter()
+                .any(|row| row["id"] == *id && row["status"] == "skipped"));
+        }
+        let current = ids(&app, false)?;
+        assert!(!current.contains(&ordinary));
+        for id in [&paused, &late, &during] {
+            assert!(current.contains(id));
+        }
+        assert_eq!(preview(&app)?["count"], 0);
+        app.schedule(|s| s.remove(&paused))?;
+        app.schedule(|s| s.enqueue_adhoc(task(&app, &paused, true)?, 1_700_000_000, Value::Null))?;
+        assert_eq!(preview(&app)?["count"], 0);
+        let run = app.schedule(|s| Ok(s.claim_due(1_700_000_000)?.unwrap().run))?;
+        assert!(run.adhoc);
+        app.stop_task(&run.task_id, &run.id)?;
+        assert_eq!(preview(&app)?["count"], 0);
+        app.schedule(|s| s.finish(&run.task_id, &run.id, Status::Stopped, 1_700_000_001))?;
+        completed(&app.check_retention(|_, _| {})?.unwrap(), &paused, action);
+        let current = ids(&app, false)?;
+        assert!(current.contains(&late) && current.contains(&during));
+    }
+    Ok(())
+}
+
+#[test]
 fn settings_conflict_restart_and_delete_obey_exact_preview_scope() -> io::Result<()> {
     let home = Home::new()?;
     let app = home.open()?;
