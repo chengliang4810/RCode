@@ -54,6 +54,8 @@ const FIELDS: &[&str] = &[
     "projects",
     "promptNavigatorEnabled",
     "providerOrder",
+    "hiddenProviders",
+    "providerModelOrder",
     "recentModels",
     "recentSearches",
     "sessionGoalEnabled",
@@ -369,6 +371,23 @@ impl Application {
                     let mut rows = projects(value)?;
                     project_icons::retain_metadata(data.get("projects"), &mut rows)?;
                     data.insert(key.clone(), rows);
+                }
+                "hiddenProviders" | "providerOrder"
+                    if !value
+                        .as_array()
+                        .is_some_and(|ids| ids.iter().all(Value::is_string)) =>
+                {
+                    return Err(invalid())
+                }
+                "providerModelOrder"
+                    if !value.as_object().is_some_and(|groups| {
+                        groups.values().all(|ids| {
+                            ids.as_array()
+                                .is_some_and(|ids| ids.iter().all(Value::is_string))
+                        })
+                    }) =>
+                {
+                    return Err(invalid())
                 }
                 "hiddenModels" if !value.is_array() => return Err(invalid()),
                 _ => {

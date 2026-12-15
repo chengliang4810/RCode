@@ -364,6 +364,7 @@ async fn handle(
     if method == "POST" && route == "/api/stt/transcribe" {
         return crate::native_dictation::transcribe(&host, req).await;
     }
+    let local_provider_edit = owner && method == "PUT" && route == "/api/config/providers/custom";
     let limit = if redeem { 16384 } else { 16 * 1024 * 1024 };
     let bytes = match tokio::time::timeout(
         Duration::from_secs(30),
@@ -403,7 +404,12 @@ async fn handle(
         let (status, body) = access.pairing.redeem_relay(&data);
         return json_reply(status, body);
     }
-    let Some(mut response) = host.request(&method, &path, &data).await else {
+    let response = if local_provider_edit {
+        host.local_request(&method, &path, &data).await
+    } else {
+        host.request(&method, &path, &data).await
+    };
+    let Some(mut response) = response else {
         return json_reply(404, json!({"code":"route_unavailable"}));
     };
     if !owner
