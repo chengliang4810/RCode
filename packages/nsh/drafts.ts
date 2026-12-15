@@ -7,7 +7,8 @@ import { rememberComposerSnapshot } from './composer-clipboard';
 import { editNativeReferences, insertNativeReference, sameReferenceScope, validateNativeReferences, type NativeReference, type ReferenceCandidate, type ReferenceKind, type ReferenceScope, type ScopedReferenceDocument } from './composer-references';
 
 type StopRecovery = { runID: string; recoveryID: string; applied: boolean; outgoingID?: string; admitted?: boolean };
-type DraftRecord = { stopRecovery?: StopRecovery; version: 1; revision: number; draft: string; references: NativeReference[]; attachments: Attachment[]; pendingSend: Submission | null; queueEdit: QueueEdit | null };
+type SessionLaunch = { key: string; sessionID: string; messageID: string };
+type DraftRecord = { launches?: SessionLaunch[]; stopRecovery?: StopRecovery; version: 1; revision: number; draft: string; references: NativeReference[]; attachments: Attachment[]; pendingSend: Submission | null; queueEdit: QueueEdit | null };
 type Lane = { tail: Promise<unknown>; owner: number; flush?: () => Promise<void> };
 // These lanes serialize actual Storage operations; they are not the draft data store.
 const lanes = new Map<string, Lane>();
@@ -126,6 +127,16 @@ function queueEditFrom(value: unknown, owner: AttachmentOwner): QueueEdit | null
   const references = referencesFrom(r.references, r.text as string);
   return { id: r.id as string, text: r.text as string, files: filesFrom(r.files, owner), ...(references.length ? { references } : {}) };
 }
+function launchesFrom(value: unknown): SessionLaunch[] | undefined {
+  if (value === undefined) return;
+  if (!Array.isArray(value)) throw new Error('Invalid session launches');
+  return value.map(item => {
+    const { key, sessionID, messageID } = record(item);
+    if (typeof key !== 'string' || !key || typeof sessionID !== 'string' || !/^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/.test(sessionID) ||
+        typeof messageID !== 'string' || !/^msg_[0-9a-z]+$/.test(messageID)) throw new Error('Invalid session launch');
+    return { key, sessionID, messageID };
+  });
+}
 function recoveryFrom(value: unknown): StopRecovery | undefined {
   if (value === undefined) return;
   const { runID, recoveryID, applied, outgoingID, admitted } = record(value);
@@ -136,7 +147,7 @@ function decode(raw: string | null, scope: ReferenceScope, owner: AttachmentOwne
   if (raw === null) return { version: 1, revision: 0, draft: '', references: [], attachments: [], pendingSend: null, queueEdit: null };
   const v = record(JSON.parse(raw));
   assert(v.version === 1 && Number.isSafeInteger(v.revision) && Number(v.revision) >= 0 && typeof v.draft === 'string' && Array.isArray(v.references), 'Invalid saved draft version');
-  return { stopRecovery: recoveryFrom(v.stopRecovery), version: 1, revision: Number(v.revision), draft: v.draft as string, references: referencesFrom(v.references, v.draft as string), attachments: filesFrom(v.attachments, owner), pendingSend: submissionFrom(v.pendingSend, scope, owner), queueEdit: queueEditFrom(v.queueEdit, owner) };
+  return { launches: launchesFrom(v.launches), stopRecovery: recoveryFrom(v.stopRecovery), version: 1, revision: Number(v.revision), draft: v.draft as string, references: referencesFrom(v.references, v.draft as string), attachments: filesFrom(v.attachments, owner), pendingSend: submissionFrom(v.pendingSend, scope, owner), queueEdit: queueEditFrom(v.queueEdit, owner) };
 }
 
 /** One native durable draft partition. Setters do no JSON, Storage or network work. */
@@ -150,7 +161,7 @@ export function openDraft(hostID: string, target: ChatTarget, options: { forkAut
   let revision = 0, storedRevision = 0, dirty = false, hydrated = false, closed = false, persistence: boolean | null = typeof persistencePreference === 'function' ? null : persistencePreference ?? true;
   let ordinaryResolved = false, declinedRestore = persistence === false, policyDirty = false, operationDirty = false;
   let baseline: DraftRecord | undefined, restoreFlight: Promise<void>, timer: ReturnType<typeof setTimeout> | undefined;
-  const versions = { draft: 0, references: 0, attachments: 0, pendingSend: 0, queueEdit: 0, stopRecovery: 0 };
+  const versions = { draft: 0, references: 0, attachments: 0, pendingSend: 0, queueEdit: 0, launches: 0, stopRecovery: 0 };
   const enqueue = <T>(work: () => Promise<T>): Promise<T> => (lane.tail = lane.tail.catch(() => {}).then(work)) as Promise<T>;
   const scheduleFlush = () => { if (!timer) timer = setTimeout(() => { timer = undefined; void flush().catch(() => {}); }, 300); };
 
@@ -163,6 +174,7 @@ export function openDraft(hostID: string, target: ChatTarget, options: { forkAut
     return { value, restore: source.set.bind(source) };
   };
   const draftField = tracked('draft', ''), filesField = tracked<Attachment[]>('attachments', []), referenceField = tracked<NativeReference[]>('references', []);
+  const launches = tracked<SessionLaunch[] | undefined>('launches', undefined);
   const stopField = tracked<StopRecovery | undefined>('stopRecovery', undefined);
   const pendingField = tracked<Submission | null>('pendingSend', null), editField = tracked<QueueEdit | null>('queueEdit', null);
   const references = () => referenceField.value(), document = (): ScopedReferenceDocument => ({ text: draftField.value(), references: references(), scope: { ...scope } });
@@ -243,6 +255,7 @@ export function openDraft(hostID: string, target: ChatTarget, options: { forkAut
       if (!versions.attachments) filesField.restore(saved.attachments);
       syncClipboardSnapshot();
       if (!versions.pendingSend) pendingField.restore(saved.pendingSend);
+      if (!versions.launches) launches.restore(saved.launches);
       if (!versions.stopRecovery) stopField.restore(saved.stopRecovery);
       if (!versions.queueEdit) editField.restore(saved.queueEdit);
       const fork = forkDrafts.get(key);
@@ -279,6 +292,7 @@ export function openDraft(hostID: string, target: ChatTarget, options: { forkAut
         const ordinaryRefs = saveText ? referencesFrom(untracked(references), ordinaryText) : writtenPers === false ? [] : saved.references;
         const livePending = untracked(pendingSend), persistablePending = livePending && (livePending.files.some(isDataUriFile) || livePending.compiled?.files?.some(isDataUriFile)) ? null : livePending;
         const snapshot: DraftRecord = {
+          launches: untracked(launches.value),
           stopRecovery: memoryOnly ? { ...recovery, applied: false } : recovery, version: 1, revision: storedRevision + 1, draft: ordinaryText, references: ordinaryRefs,
           attachments: filesFrom(untracked(attachments).filter(f => !isDataUriFile(f) && !(memoryOnly && restoredAttachments.has(f))), attachmentOwner),
           pendingSend: submissionFrom(persistablePending, scope, attachmentOwner), queueEdit: queueEditFrom(untracked(queueEdit), attachmentOwner),
@@ -306,7 +320,7 @@ export function openDraft(hostID: string, target: ChatTarget, options: { forkAut
     persistenceReady: () => persistence !== null,
     recoverySaved: (id: string) => baseline?.stopRecovery?.recoveryID === id && baseline.stopRecovery.applied && (baseline.stopRecovery.admitted || (persistence === true && !dirty)),
     key, scope: { ...scope }, draft, references, document, setDocument, setDraftText, insertReference, applyPastedContent,
-    attachments, addPickedAttachments, removeAttachment, editAttachmentCitations, pendingSend, queueEdit, stopRecovery: stopField.value, ownsDraft: () => !closed && lane.owner === owner, status, error, ready, whenReady: () => restoreFlight, restore,
+    attachments, addPickedAttachments, removeAttachment, editAttachmentCitations, pendingSend, queueEdit, launches: launches.value, stopRecovery: stopField.value, ownsDraft: () => !closed && lane.owner === owner, status, error, ready, whenReady: () => restoreFlight, restore,
     async retry() { if (!hydrated) await restore(); await flush(); }, flush,
     close() {
       const finished = flush(); closed = true;

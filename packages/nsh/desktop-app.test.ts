@@ -11,7 +11,7 @@ const nshRoot = path.dirname(fileURLToPath(import.meta.url));
 mkdirSync(path.join(nshRoot, '.nsh', 'test'), { recursive: true });
 const cli = resolveNshBinSync();
 
-function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; commandStarter?: boolean; auditGitStatus?: boolean; auditMiniRetention?: boolean }) {
+function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; failLaunch?: 'create' | 'model' | 'mismatch'; commandStarter?: boolean; auditGitStatus?: boolean; auditMiniRetention?: boolean }) {
   const temp = mkdtempSync(path.join(tmpdir(), 'gcode-nsh-desktop-smoke-'));
   const hostPath = path.join(temp, 'desktop-host.js');
   const imagePath = path.join(temp, 'shot.png');
@@ -35,6 +35,7 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
       const createdMessagesBySession = {};
       let rejectSkillWrite = ${options?.failFirstSkillWrite === true};
       let createdSessionSeq = 0;
+      let failLaunch = ${JSON.stringify(options?.failLaunch ?? '')};
       let staged = false, committed = false;
       let savedContent = 'export const answer = 42;\\n';
       const markdownGuide = '# Relay Guide\\n\\nMigration steps';
@@ -414,19 +415,29 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
             body = { data: [] };
           } else if (p === '/api/session' && (input.method || 'GET') === 'POST') {
             createdSessionSeq += 1;
-            const id = 'ses_desk_new_' + createdSessionSeq;
-            const title = 'Created desktop session ' + createdSessionSeq;
+            const id = input.body.id;
+            console.log('desktop-test-create:' + id);
+            const existing = createdSessions.find(s => s.id === id);
+            const title = existing?.title ?? ('Created desktop session ' + (createdSessions.length + 1));
             const dir = input.body?.location?.directory || '/workspace/gcode';
             const now = Date.now();
-            createdSessions.unshift({ id, title, time: { created: now, updated: now } });
-            createdMessagesBySession[id] = [];
+            if (!existing) {
+              createdSessions.unshift({ id, title, time: { created: now, updated: now } });
+              createdMessagesBySession[id] = [];
+            }
+            if (failLaunch === 'mismatch') return { status: 200, body: { data: { id: 'ses_desk_1', title, location: { directory: dir } } } };
+            if (failLaunch === 'create') {
+              failLaunch = '';
+              throw new Error('lost session response');
+            }
             const res = { status: 200, body: { data: { id, title, location: { directory: dir }, time: { created: now, updated: now } } } };
             if (${createSessionDelayMs} > 0) {
               return new Promise(resolve => setTimeout(() => resolve(res), ${createSessionDelayMs}));
             }
             return res;
-          } else if (/^\\/api\\/session\\/ses_desk_new_\\d+\\/prompt/.test(p) && (input.method || 'GET') === 'POST') {
+          } else if (/^\\/api\\/session\\/ses_[0-9a-f]{12}[0-9A-Za-z]{14}\\/prompt/.test(p) && (input.method || 'GET') === 'POST') {
             const sid = p.split('/')[3];
+            console.log('desktop-test-prompt:' + sid + ':' + input.body.id);
             createdMessagesBySession[sid] = createdMessagesBySession[sid] || [];
             if (${options?.commandStarter === true}) {
               const valid = !input.body.text.includes('private unsent') && !input.body.files?.length && !input.body.skills?.length;
@@ -439,14 +450,18 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
             createdMessagesBySession[sid].unshift({ id: input.body.id, type: 'user', text: input.body.text });
             if (${options?.commandStarter === true}) createdMessagesBySession[sid].push({ id: 'starter-confirmed', type: 'assistant', text: 'Starter accepted' });
             body = { id: input.body.id, sessionID: sid, type: 'user', payload: { text: input.body.text } };
-          } else if (/^\\/api\\/session\\/ses_desk_new_\\d+\\/model/.test(p) && (input.method || 'GET') === 'POST') {
+          } else if (/^\\/api\\/session\\/ses_[0-9a-f]{12}[0-9A-Za-z]{14}\\/model/.test(p) && (input.method || 'GET') === 'POST') {
+            if (failLaunch === 'model') {
+              failLaunch = '';
+              throw new Error('model unavailable');
+            }
             body = { ok: true };
-          } else if (/^\\/api\\/session\\/ses_desk_new_\\d+\\/message/.test(p)) {
+          } else if (/^\\/api\\/session\\/ses_[0-9a-f]{12}[0-9A-Za-z]{14}\\/message/.test(p)) {
             const sid = p.split('/')[3];
             body = { data: createdMessagesBySession[sid] || [] };
-          } else if (/^\\/api\\/session\\/ses_desk_new_\\d+\\/inbox/.test(p)) {
+          } else if (/^\\/api\\/session\\/ses_[0-9a-f]{12}[0-9A-Za-z]{14}\\/inbox/.test(p)) {
             body = { data: [] };
-          } else if (/^\\/api\\/session\\/ses_desk_new_\\d+(\\?|$)/.test(p)) {
+          } else if (/^\\/api\\/session\\/ses_[0-9a-f]{12}[0-9A-Za-z]{14}(\\?|$)/.test(p)) {
             const sid = p.split('/')[3].split('?')[0];
             const found = createdSessions.find(s => s.id === sid);
             body = { data: { id: sid, title: found?.title || sid, execution: { type: 'idle' }, model: sessionModel } };
@@ -779,6 +794,11 @@ test("steps", async () => {
     const trace = result.stdout + result.stderr;
     expect(trace).not.toContain('desktop-test-unexpected-account-request');
     if (options?.commandStarter) expect(trace.match(/desktop-command-starter-request:\w+/g)).toEqual(['desktop-command-starter-request:true']);
+    if (options?.failLaunch === 'create' || options?.failLaunch === 'model' || options?.failFirstSkillWrite) {
+      const ids = [...trace.matchAll(/desktop-test-create:(ses_[0-9a-f]{12}[0-9A-Za-z]{14})/g)].map(match => match[1]);
+      expect(ids).toHaveLength(2);
+      expect(ids[1]).toBe(ids[0]);
+    }
     if (options?.failFirstSkillWrite) {
       expect(trace).toContain('desktop-test-denied-first-skill-write');
       expect(trace).not.toContain('desktop-test-stale-skill-handoff');
@@ -1783,7 +1803,7 @@ describe('GCode NSH Desktop PC client', () => {
     }
     const windows = [...owners.values()].filter(rows => rows[0]?.includes('ses_desk_1'));
     expect(windows).toHaveLength(2);
-    expect(windows).toContainEqual([['ses_desk_1'], ['ses_desk_run'], [], ['ses_desk_new_1'], []]);
+    expect(windows).toContainEqual([['ses_desk_1'], ['ses_desk_run'], [], [expect.stringMatching(/^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/)], []]);
   }, 60_000);
 
   test('keeps Windows setup and mini chat actions clear of the caption and closes each child independently', () => {
@@ -2184,7 +2204,7 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'windows', skillStarter: true });
   }, 60_000);
 
-  test('preserves the desktop skill starter draft on failed handoff and retries only once', () => {
+  test.each(['create', 'model', 'handoff'] as const)('preserves the desktop skill starter draft on failed %s and retries only once', stage => {
     const draftDir = mkdtempSync(path.join(tmpdir(), 'gcode-skill-retry-'));
     try {
       runDesktopSmoke(`
@@ -2195,8 +2215,38 @@ describe('GCode NSH Desktop PC client', () => {
         await app.waitFor("Operation failed");
         await app.waitUntil(() => app.value("id:desktop-new-session-input") === "check @literal now");
         await app.press("id:desktop-starter-audit-docs");
-        await app.waitUntil(() => app.texts().filter(text => text === "Created desktop session 2").length >= 2, { timeout: 5000 });
-      `, { platform: 'windows', skillStarter: true, failFirstSkillWrite: true, draftDir, createSessionDelayMs: 500 });
+        await app.waitUntil(() => app.texts().filter(text => text === "Created desktop session 1").length >= 2, { timeout: 5000 });
+      `, { platform: 'windows', skillStarter: true, failFirstSkillWrite: stage === 'handoff', failLaunch: stage === 'handoff' ? undefined : stage, draftDir, createSessionDelayMs: 500 });
+    } finally {
+      rmSync(draftDir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test('rejects a mismatched session response and recovers both IDs across desktop restarts', () => {
+    const draftDir = mkdtempSync(path.join(tmpdir(), 'gcode-launch-restart-'));
+    try {
+      const failed = runDesktopSmoke(`
+        await app.waitFor("GCode Workspace");
+        await app.waitFor("id:desktop-new-session-input");
+        await app.type("id:desktop-new-session-input", "Launch after restart");
+        await app.press("id:desktop-new-session-send-button");
+        await app.waitFor("Operation failed");
+      `, { platform: 'windows', draftDir, failLaunch: 'mismatch' });
+      expect(failed).not.toContain('desktop-test-prompt:');
+      const sessionID = failed.match(/desktop-test-create:(ses_[0-9a-zA-Z]+)/)?.[1];
+      expect(sessionID).toBeTruthy();
+      const write = failed.split(/\r?\n/).filter(line => line.startsWith('desktop-test-drafts:')).at(-1)!;
+      const saved = JSON.parse(write.slice('desktop-test-drafts:'.length)) as [string, string][];
+      const launch = saved.flatMap(([, data]) => JSON.parse(data).launches ?? []).find(item => item.sessionID === sessionID);
+      expect(launch?.messageID).toMatch(/^msg_/);
+      const recovered = runDesktopSmoke(`
+        await app.waitFor("GCode Workspace");
+        await app.waitUntil(() => app.value("id:desktop-new-session-input") === "Launch after restart");
+        await app.press("id:desktop-new-session-send-button");
+        await app.waitUntil(() => app.texts().filter(text => text === "Created desktop session 1").length >= 2, { timeout: 5000 });
+      `, { platform: 'windows', draftDir });
+      expect(recovered.match(/desktop-test-create:\w+/g)).toEqual(['desktop-test-create:' + sessionID]);
+      expect(recovered.match(/desktop-test-prompt:\w+:\w+/g)).toEqual(['desktop-test-prompt:' + sessionID + ':' + launch.messageID]);
     } finally {
       rmSync(draftDir, { recursive: true, force: true });
     }

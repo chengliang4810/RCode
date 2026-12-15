@@ -175,6 +175,40 @@ describe('desktop-new-session-draft', () => {
     expect(fallback?.target.id).toBe('new-session:default');
   });
 
+  it('reopens a reserved session and first message only in the same draft, host, authorization and directory', async () => {
+    const open = async (host: string, project: string) => {
+      const { createDesktopNewSessionDraft, resolveDesktopNewSessionDraftScope } = await import('./desktop-new-session-draft');
+      const draft = createDesktopNewSessionDraft({
+        scope: () => resolveDesktopNewSessionDraftScope({ connectionId: host, projectId: project, directory: '/repo' }),
+        persistChatDraft: () => true,
+      });
+      await draft.ready();
+      return draft;
+    };
+    const key = JSON.stringify(['local:a', '/repo', null]);
+    const first = await open('local', 'project');
+    first.setText('first');
+    const reserved = await first.reserveLaunch('local', key, 'msg_first');
+    runtime.disposeAll();
+    vi.resetModules();
+    const reopened = await open('local', 'project');
+    expect(reopened.text()).toBe('first');
+    const retry = await reopened.reserveLaunch('local', key, 'msg_retry');
+    expect(retry.sessionID).toBe(reserved.sessionID);
+    expect(retry.messageID).toBe('msg_first');
+    expect(reopened.launchFor(JSON.stringify(['local:b', '/repo', null]))).toBeUndefined();
+    expect(reopened.launchFor(JSON.stringify(['local:a', '/tree', null]))).toBeUndefined();
+    expect((await open('remote', 'project')).launchFor(key)).toBeUndefined();
+    expect((await open('local', 'other')).launchFor(key)).toBeUndefined();
+    await retry.complete(false);
+    runtime.disposeAll();
+    vi.resetModules();
+    const next = await open('local', 'project');
+    expect(next.text()).toBe('');
+    expect(next.launchFor(key)).toBeUndefined();
+    expect((await next.reserveLaunch('local', key, 'msg_next')).sessionID).not.toBe(retry.sessionID);
+  });
+
   it('preserves text and attachments across project switches, conversation switches, and simulated app restarts', async () => {
     const { createDesktopNewSessionDraft, resolveDesktopNewSessionDraftScope } = await import(
       './desktop-new-session-draft'

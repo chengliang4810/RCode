@@ -2028,7 +2028,8 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     const needsPostClearMeasure = pendingFiles.length > 0 || pendingQuotes.length > 0 || (draftEditorHeight ?? 0) > 46;
 
     const sel = draft.selection();
-    const messageID = generateId();
+    const launchKey = JSON.stringify([hostScope(), targetDir, standaloneCommand ? starter.ref.name : null]);
+    const messageID = newSessionDraft.launchFor(launchKey)?.messageID ?? generateId();
     const createdAt = Date.now();
     const activeQuotes = pendingQuotes.length > 0 && !parsedCommand && !rawPrompt.startsWith('/') ? [...pendingQuotes] : [];
     let handoff: DesktopFirstSendHandoff = {
@@ -2289,8 +2290,12 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
               name: draftProjectLabel() || nameOf(targetDir),
               path: targetDir,
             };
-        const created = await (targetHost ? targetHost.createSession(sessionTarget) : createSession(sessionTarget));
-        if (!isStillCurrent()) return;
+        const launch = await newSessionDraft.reserveLaunch(hostID, launchKey, messageID);
+        if (!isStillCurrent() || !launch.owns()) return;
+        if (launch.messageID !== messageID) handoff = { ...handoff, messageID: launch.messageID };
+        const created = await (targetHost ? targetHost.createSession(sessionTarget, launch.sessionID) : createSession(sessionTarget, launch.sessionID));
+        if (!isStillCurrent() || !launch.owns()) return;
+        if (created.id !== launch.sessionID) throw new Error('Session ID mismatch');
 
         if (sel.model) {
           await req(
@@ -2304,7 +2309,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
               },
             },
           );
-          if (!isStillCurrent()) return;
+          if (!isStillCurrent() || !launch.owns()) return;
         }
 
         // Persist the unsent first message (including staged `local-attachment:` files) directly into the
@@ -2314,9 +2319,9 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
         });
         try {
           await targetDraft.ready;
-          if (!isStillCurrent()) return;
+          if (!isStillCurrent() || !launch.owns() || !targetDraft.ownsDraft()) return;
           const submission: Submission = {
-            id: messageID,
+            id: launch.messageID,
             text: sourceText,
             files: pendingFiles.map(f => ({ ...f })),
             ...(sel.model ? { sendModel: sel.model } : {}),
@@ -2340,12 +2345,14 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
             ...(activeQuotes.length > 0 ? { quotes: activeQuotes } : {}),
             ...(parsedCommand ? { command: parsedCommand } : {}),
           };
-          targetDraft.pendingSend.set(submission);
+          const pending = targetDraft.pendingSend();
+          if (pending && pending.id !== submission.id) throw new Error('Session already has a pending message');
+          if (!pending) targetDraft.pendingSend.set(submission);
           try {
-            await targetDraft.flush();
+            await targetDraft.checkpoint();
           } catch (error) {
             // close() retries dirty writes. Keep an unconfirmed first send out of that retry.
-            targetDraft.pendingSend.set(null);
+            if (!pending) targetDraft.pendingSend.set(null);
             throw error;
           }
         } finally {
@@ -2358,7 +2365,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
             retainedLocalUris.add(att.uri);
           }
         }
-        if (!standaloneCommand) await newSessionDraft.clear();
+        await launch.complete(standaloneCommand);
         setDraft({
           userManuallyPickedModel: false,
         });

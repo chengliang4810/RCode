@@ -14,7 +14,7 @@ import {
   type ScopedReferenceDocument,
 } from './composer-references';
 import { openDraft, sameAttachment } from './drafts';
-import type { Attachment, ChatTarget } from './model';
+import { newSessionID, type Attachment, type ChatTarget } from './model';
 
 export type DesktopNewSessionDraftScope = Readonly<{
   hostID: string;
@@ -291,12 +291,43 @@ export function createDesktopNewSessionDraft(options: DesktopNewSessionDraftOpti
     return edited;
   };
 
+  const launchFor = (key: string) => untracked(active)?.launches()?.find(entry => entry.key === key);
+  const reserveLaunch = async (hostID: string, key: string, messageID: string) => {
+    const current = untracked(active);
+    if (!current || current.scope.host !== hostID) throw new Error('Connection changed');
+    await current.whenReady();
+    const owns = () => current === untracked(active) && current.ownsDraft();
+    if (!owns()) throw new Error('Draft changed');
+    const existing = launchFor(key);
+    const launch = existing ?? { key, sessionID: newSessionID(), messageID };
+    if (!existing) current.launches.set([...(current.launches() ?? []), launch]);
+    await current.checkpoint();
+    if (!owns()) throw new Error('Draft changed');
+    return {
+      ...launch,
+      owns,
+      async complete(keepDraft: boolean) {
+        if (!owns()) return;
+        const pending = current.launches()?.filter(entry => entry !== launch);
+        batch(() => {
+          current.launches.set(pending?.length ? pending : undefined);
+          if (!keepDraft) {
+            current.setDraftText('');
+            current.attachments.set([]);
+          }
+        });
+        await current.flush();
+      },
+    };
+  };
+
   const clear = async (): Promise<void> => {
     const current = untracked(active);
     if (current) {
       batch(() => {
         current.setDraftText('');
         current.attachments.set([]);
+        current.launches.set(undefined);
       });
       await current.flush().catch(() => {});
     } else {
@@ -340,6 +371,8 @@ export function createDesktopNewSessionDraft(options: DesktopNewSessionDraftOpti
     addPickedAttachments,
     removeAttachment,
     editAttachmentCitations,
+    launchFor,
+    reserveLaunch,
     clear,
     flush,
     retry,
