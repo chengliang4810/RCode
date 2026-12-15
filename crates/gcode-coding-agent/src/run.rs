@@ -481,9 +481,18 @@ impl<'a> Run<'a> {
             let mut partial = String::new();
             let mut streamed = false;
             let mut edited = false;
+            let request_started = std::time::Instant::now();
+            let mut first_token = None;
             let response = {
                 let sink = Mutex::new(&mut emit);
                 let stream = inference.stream(&req, |delta| {
+                    let fragment = match &delta {
+                        gcode_ai::Delta::Text(s) | gcode_ai::Delta::Thinking(s) => s,
+                        gcode_ai::Delta::Arguments { fragment, .. } => fragment,
+                    };
+                    if !fragment.is_empty() {
+                        first_token.get_or_insert_with(|| request_started.elapsed());
+                    }
                     streamed = true;
                     if let gcode_ai::Delta::Text(text) = &delta {
                         partial.push_str(text);
@@ -502,6 +511,7 @@ impl<'a> Run<'a> {
                     }
                 }
             };
+            let request_time = request_started.elapsed();
             let reply = match response {
                 Ok(reply) => reply,
                 Err(error) => {
@@ -566,8 +576,14 @@ impl<'a> Run<'a> {
             let truncated = reply.truncated;
             let usage = reply.usage.clone();
             let assistant = Message::Assistant(reply);
-            let entry =
-                gcode_sessions::history::record_with_id(self.session, &assistant, &assistant_id)?;
+            let entry = gcode_sessions::history::record_timed_reply(
+                self.session,
+                &assistant,
+                &assistant_id,
+                request_time,
+                first_token,
+                None,
+            )?;
             ledger.interrupted(self.session, &turn, &entry, &mut emit)?;
             let cost = ledger.record(self.session, &turn, &entry, &usage)?;
             emit(Event::Usage(usage, cost));

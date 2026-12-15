@@ -41,7 +41,7 @@ pub fn record_with_parts(
     id: &str,
     parts: Option<&Value>,
 ) -> Result<String> {
-    record_message(session, message, id, parts, None, None)
+    record_message(session, message, id, parts, None, None, None)
 }
 
 pub fn record_delivery(
@@ -52,7 +52,7 @@ pub fn record_delivery(
     turn: &str,
     source: Option<&PromptSource>,
 ) -> Result<String> {
-    record_message(session, input, id, parts, Some(turn), source)
+    record_message(session, input, id, parts, Some(turn), source, None)
 }
 
 pub fn record_submission(
@@ -72,6 +72,23 @@ pub fn record_submission(
     record_delivery(session, input, id, parts, id, source)
 }
 
+/// Measured with a monotonic clock. History timestamps otherwise only tell
+/// us when the completed response was appended, after generation.
+pub fn record_timed_reply(
+    session: &mut Session,
+    message: &Message,
+    id: &str,
+    elapsed: std::time::Duration,
+    first_token: Option<std::time::Duration>,
+    parts: Option<&Value>,
+) -> Result<String> {
+    let timing = json!({
+        "requestMs": elapsed.as_millis(),
+        "firstTokenMs": first_token.map(|d| d.as_millis()),
+    });
+    record_message(session, message, id, parts, None, None, Some(timing))
+}
+
 fn record_message(
     session: &mut Session,
     message: &Message,
@@ -79,6 +96,7 @@ fn record_message(
     parts: Option<&Value>,
     turn: Option<&str>,
     source: Option<&PromptSource>,
+    timing: Option<Value>,
 ) -> Result<String> {
     if id.len() > 256
         || !id
@@ -136,6 +154,9 @@ fn record_message(
             json!({"role":"toolResult","toolCallId":id,"content":blocks(content,images),"isError":is_error})
         }
     };
+    if let Some(timing) = timing {
+        value["gcodeTiming"] = timing;
+    }
     value["timestamp"] = chrono::Utc::now().timestamp_millis().into();
     if let Some(parts) = parts {
         value["contactParts"] = parts.clone();
