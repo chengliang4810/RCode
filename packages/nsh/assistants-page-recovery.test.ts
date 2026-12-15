@@ -71,29 +71,40 @@ function harness() {
 describe('retained assistant production page callbacks', () => {
   for (const [file, name, observations] of [
     ['assistants-settings.tsx', 'AssistantSettings', 'load, loading, error'],
-    ['assistants-details.tsx', 'AssistantDetails', 'load'],
+    ['assistants-details.tsx', 'AssistantDetails', 'tasksQuery'],
   ]) {
     it(`${name} resumes GET on the new lease and permanently retires after Host switch`, async () => {
       const h = harness();
       const owner = production(file, name, h, observations)({ bot: { id: 'bot' }, get active() { return h.visible(); }, onDone() {}, onClose() {} });
+      const reload = name === 'AssistantDetails' ? owner.tasksQuery.refetch : owner.load;
       await flush(); const count = h.calls.length;
-      h.suspend(); await owner.load(); expect(h.calls).toHaveLength(count);
+      expect(count).toBeGreaterThan(0);
+      h.suspend(); await reload(); expect(h.calls).toHaveLength(count);
       h.resume(); await flush(); expect(h.calls.length).toBeGreaterThan(count);
+      if (name === 'AssistantDetails') {
+        expect(h.calls.slice(count)).toEqual([{ path: '/api/gcode/assistants/bot/scheduled-tasks', method: 'GET', body: undefined, generation: 2 }]);
+        expect(owner.tasksQuery.status()).toBe('success');
+      }
       h.reconnect(); await flush(); const next = h.calls.length;
-      await owner.load(); await flush(); expect(h.calls.length).toBeGreaterThan(next);
+      await reload(); await flush(); expect(h.calls.length).toBeGreaterThan(next);
+      expect(h.calls.slice(next).every(call => call.generation === 3)).toBe(true);
       h.visible.set(false); h.tick(); const hidden = h.calls.length;
-      await owner.load(); expect(h.calls).toHaveLength(hidden);
+      await reload(); expect(h.calls).toHaveLength(hidden);
       h.visible.set(true); h.tick(); await flush(); expect(h.calls.length).toBeGreaterThan(hidden);
-      h.switchHost('B'); h.switchHost('A'); const retired = h.calls.length;
-      await owner.load(); expect(h.calls).toHaveLength(retired); h.dispose();
+      const retired = h.calls.length;
+      h.switchHost('B'); h.switchHost('A'); await reload(); await flush();
+      expect(h.calls).toHaveLength(retired); h.dispose();
     });
     it(`${name} permanently fences full authorization retirement`, async () => {
       const h = harness();
       const owner = production(file, name, h, observations)({ bot: { id: 'bot' }, onDone() {}, onClose() {} });
+      const reload = name === 'AssistantDetails' ? owner.tasksQuery.refetch : owner.load;
       await flush(); const original = h.app.connection();
+      const count = h.calls.length;
+      expect(count).toBeGreaterThan(0);
       h.app.connection.set({ ...original, authorizationID: 'new-auth' }); h.tick();
-      h.app.connection.set(original); h.tick(); const count = h.calls.length;
-      await owner.load(); expect(h.calls).toHaveLength(count); h.dispose();
+      h.app.connection.set(original); h.tick(); await reload(); await flush();
+      expect(h.calls).toHaveLength(count); h.dispose();
     });
   }
   it('settings capability continuation cannot borrow the replacement sender', async () => {
