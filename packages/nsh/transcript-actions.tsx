@@ -149,7 +149,7 @@ function HistoryActionButton(p: {
 }
 
 /** Keep mounted with the chat (not inside the hidden reverted tail) to retain redo. */
-export function NativeMessageActions(props: { history: ReturnType<typeof createNativeTranscriptHistory>; message: () => Message; tps?: string; duration?: string; startedAt?: number; timestamp?: string; timestampVisible?: boolean; backgroundCount?: number; current?: () => boolean; provisional?: boolean; concealed?: boolean; desktop?: boolean; class?: string; style?: ViewStyle }) {
+export function NativeMessageActions(props: { footerMetrics?: () => import('nsh').JSX.Element; history: ReturnType<typeof createNativeTranscriptHistory>; message: () => Message; tps?: string; duration?: string; startedAt?: number; timestamp?: string; timestampVisible?: boolean; backgroundCount?: number; current?: () => boolean; provisional?: boolean; concealed?: boolean; desktop?: boolean; class?: string; style?: ViewStyle }) {
   const binding = computed(() => { const options = props.history.props(props.message); return { options, scope: options.scope, actions: createTranscriptActions(options) }; });
   const options = () => binding().options, message = () => props.message(), pending = signal(false), pendingAction = signal<'copy' | 'edit' | 'fork' | null>(null), copied = signal(false), alive = createActive(() => true, false);
   const footerColor = () => token('muted-foreground');
@@ -213,6 +213,7 @@ export function NativeMessageActions(props: { history: ReturnType<typeof createN
             onPress={() => { const reply = message().text; if (hasVisibleText(reply)) void perform('copy', async c => { await Clipboard.writeText(reply); if (c.scope.current()) copied.set(true); }); }}
           />
         </If>
+        <If when={!isUser() && !!props.footerMetrics}>{props.footerMetrics?.()}</If>
         <If when={isSession()}>
           <If when={isUser() && !isShellUser() && !!options().onEditDraft}>
             <HistoryActionButton

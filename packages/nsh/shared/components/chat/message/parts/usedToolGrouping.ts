@@ -22,6 +22,8 @@ const COMMAND_TOOL_NAMES = new Set<string>([
     'shell',
     'cmd',
     'command',
+    'task_output',
+    'task_stop',
     'exec',
     'terminal',
 ]);

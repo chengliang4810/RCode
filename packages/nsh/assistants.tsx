@@ -20,7 +20,7 @@ export { AssistantDetails } from './assistants-details';
 export { AssistantSettings } from './assistants-settings';
 export { AssistantAvatar } from './assistants-avatar-live';
 export const assistantChatTarget = (bot: Row): ChatTarget => ({ kind: 'assistant', id: text(bot.id), title: text(bot.name), directory: text(bot.effectiveWorkspacePath) });
-export type AssistantHomeProps = { onOpenChat: (target: ChatTarget) => void; onCreate: () => void; onEdit: (bot: Row) => void; onOpenSettings?: () => void; active?: boolean; topInset?: number; bottomInset?: number; wallpaper?: boolean };
+export type AssistantHomeProps = { onOpenChat: (target: ChatTarget) => void; onCreate: (group?: boolean) => void; onEdit: (bot: Row) => void; onOpenSettings?: () => void; active?: boolean; topInset?: number; bottomInset?: number; wallpaper?: boolean };
 
 const homeEvents = ['assistants-changed', 'gcode:assistants-changed', 'contact-turn-start', 'contact-turn-end', 'gcode:contact-turn-start', 'gcode:contact-turn-end', 'event-stream-ready', 'gcode:event-stream-ready', 'reconnected'] as const;
 
@@ -102,7 +102,7 @@ export function AssistantHome(props: AssistantHomeProps) {
         <If when={pinned() && unread() > 0}>{badge()}</If>
       </View>
       <View class={pinned() ? 'items-center gap-1' : 'flex-1 min-w-0 gap-1'} style={pinned() ? { width: 96, minWidth: 0, maxWidth: 96 } : undefined}>
-        <Text class={pinned() ? 'font-medium text-foreground' : 'font-semibold text-foreground'} style={{ width: '100%', minWidth: 0, fontSize: pinned() ? 14 : 15, lineHeight: pinned() ? 20 : 24, textAlign: pinned() ? 'center' : 'left', numberOfLines: 1, textOverflow: 'ellipsis' }}>{text(bot().name)}</Text>
+        <Text class={pinned() ? 'font-medium text-foreground' : 'font-semibold text-foreground'} style={{ width: '100%', minWidth: 0, fontSize: pinned() ? 14 : 15, lineHeight: pinned() ? 20 : 24, textAlign: pinned() ? 'center' : 'left', numberOfLines: 1, textOverflow: 'ellipsis' }}>{Array.isArray(bot().memberIDs) ? t('assistants.group.label', { name: text(bot().name) }) : text(bot().name)}</Text>
         <If when={!pinned()}><Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1, textOverflow: 'ellipsis', lineHeight: 16 }}>{assistantPreview(bot(), t)}</Text></If>
       </View>
       <If when={!pinned()}>
@@ -113,7 +113,7 @@ export function AssistantHome(props: AssistantHomeProps) {
     </AssistantSwipeRow>;
   }
   const headerCollapse = createOuterHeaderCollapse(), hasNotice = () => capability()?.supported === false || enabled() === false;
-  const addMenu = { testID: 'assistants-open-menu', get label() { return t('assistants.settings.create'); }, get active() { return foreground() && capability()?.supported === true && enabled() === true; }, get options() { return [{ testID: 'assistants-option-create', label: t('assistants.settings.create'), icon: 'add', symbol: 'plus', onSelect: () => props.onCreate() }] as const; } };
+  const addMenu = { testID: 'assistants-open-menu', get label() { return t('assistants.settings.create'); }, get active() { return foreground() && capability()?.supported === true && enabled() === true; }, get options() { return [{ testID: 'assistants-option-create', label: t('assistants.settings.create'), icon: 'add', symbol: 'plus', onSelect: () => props.onCreate() }, { testID: 'assistants-option-group', label: t('assistants.group.create'), icon: 'chat-3', symbol: 'bubble.left.and.bubble.right', onSelect: () => props.onCreate(true) }] as const; } };
   return <View class="flex-1" testID="assistant-home">
     <If when={props.wallpaper !== false}><AssistantWallpaper /></If>
     <OuterHeader title={t('assistants.title')} collapse={headerCollapse} topInset={props.topInset}>

@@ -63,12 +63,12 @@ function AssistantContactDatePill(props: { date: number }) {
   return <View class="self-center py-4"><View class="px-3 py-1 rounded-full" style={assistantPanelStyle()}><Text style={{ color: token('muted-foreground'), fontSize: 11, lineHeight: 16 }}>{format()(props.date)}</Text></View></View>;
 }
 
-export function AssistantTranscriptRow(props: { enabled: boolean; outgoing: boolean; bot: Row; active: boolean; pauseAvatar?: boolean; date?: number; joinedBefore?: boolean; joinedAfter?: boolean; failed?: boolean; children?: JSX.Element }) {
+export function AssistantTranscriptRow(props: { hideAvatar?: boolean; enabled: boolean; outgoing: boolean; bot: Row; active: boolean; pauseAvatar?: boolean; date?: number; joinedBefore?: boolean; joinedAfter?: boolean; failed?: boolean; children?: JSX.Element }) {
   const desktop = platform?.desktop === true;
   return <If when={props.enabled} else={props.children}><View style={{ paddingTop: props.date !== undefined ? 0 : props.joinedBefore ? (desktop ? 6 : 8) : props.outgoing ? (desktop ? 18 : 24) : (desktop ? 14 : 16) }}>
     <If when={props.date !== undefined}><AssistantContactDatePill date={props.date!} /></If>
-    <View class="flex-row items-end" style={{ paddingHorizontal: 8, gap: 10, justifyContent: props.outgoing ? 'flex-end' : props.failed ? 'center' : 'flex-start' }}>
-      <If when={!props.outgoing && !props.failed}><View class="items-center pb-0.5" style={{ width: 36, flexShrink: 0 }}><If when={!props.joinedAfter}><StaticAssistantAvatar bot={props.bot} size={32} /></If></View></If>
+    <View class="flex-row items-end" style={{ paddingHorizontal: props.hideAvatar && !props.outgoing ? 0 : 8, gap: 10, justifyContent: props.outgoing ? 'flex-end' : props.failed ? 'center' : 'flex-start' }}>
+      <If when={!props.hideAvatar && !props.outgoing && !props.failed}><View class="items-center pb-0.5" style={{ width: 36, flexShrink: 0 }}><If when={!props.joinedAfter}><StaticAssistantAvatar bot={props.bot} size={32} /></If></View></If>
       <View class="min-w-0" style={{ maxWidth: props.failed ? '100%' : desktop ? (props.outgoing ? 480 : 544) : (props.outgoing ? '82%' : '84%'), flexShrink: 1 }}>
         {props.children}
       </View>
@@ -76,10 +76,10 @@ export function AssistantTranscriptRow(props: { enabled: boolean; outgoing: bool
   </View></If>;
 }
 
-export function AssistantProcessing(props: { bot: Row; active: boolean; pauseAvatar?: boolean }) {
+export function AssistantProcessing(props: { hideAvatar?: boolean; bot: Row; active: boolean; pauseAvatar?: boolean }) {
   const animate = () => props.active && lifecycle() === 'active' && !reduceMotion();
-  return <View testID="assistant-contact-processing" accessible accessibilityLabel={t('assistants.contact.processing')} class="flex-row items-end gap-2 self-start px-2 pt-2">
-    <AssistantAvatar bot={props.bot} size={32} active={props.active} paused={props.pauseAvatar} />
+  return <View testID="assistant-contact-processing" accessible accessibilityLabel={t('assistants.contact.processing')} class="flex-row items-end gap-2 self-start pt-2" style={{ paddingHorizontal: props.hideAvatar ? 0 : 8 }}>
+    <If when={!props.hideAvatar}><AssistantAvatar bot={props.bot} size={32} active={props.active} paused={props.pauseAvatar} /></If>
     <View class="h-9 flex-row items-center gap-1 px-4 rounded-full" style={assistantPanelStyle()}><Each of={[-450, -220, 0]}>{delay => <View class="size-1.5 rounded-full" style={{ backgroundColor: token('muted-foreground'), animationName: animate() ? 'pulse' : 'none', animationDuration: 1400, animationDelay: delay(), animationIterationCount: 'infinite' }} />}</Each></View>
   </View>;
 }

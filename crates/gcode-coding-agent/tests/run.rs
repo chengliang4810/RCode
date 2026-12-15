@@ -484,6 +484,13 @@ async fn writing_and_plan_rejection_survive_restart() -> std::io::Result<()> {
             assert!(!directory.join("test.txt").exists());
             assert_eq!(history(&restored)?.len(), 4);
         }
+        let projected = gcode_sessions::projection::messages(&restored)?;
+        let times: Vec<_> = projected.iter().filter(|row| row["type"] == "assistant")
+            .map(|row| &row["time"]).collect();
+        assert!(!times.is_empty());
+        for time in times {
+            assert!(time["firstTokenMs"].as_u64().unwrap() <= time["requestMs"].as_u64().unwrap());
+        }
         drop(restored);
         fs::remove_dir_all(directory.join("snapshots"))?;
         fs::remove_dir_all(directory.join("history"))?;

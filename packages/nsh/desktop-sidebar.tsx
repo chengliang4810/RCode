@@ -1,3 +1,4 @@
+import { orderedAssistants } from './assistants-core';
 import { assistantUnreadTotal } from './desktop-badge';
 import { batch, cleanup, colorScheme, computed, effect, Image, lifecycle, List, Overlay, platform, reduceMotion, Scroll, signal, Text, untracked, View, type ListRef, type Point, type PressEvent, type Signal, type ViewRef, type ViewStyle } from 'nsh';
 import { Button, Input, Popover, Tab, Tabs } from 'nsh/base';
@@ -1714,6 +1715,7 @@ export function DesktopSidebar(props: {
   });
 
   const assistantUnreadCount = computed(() => assistantUnreadTotal(app.bots()));
+  const botShortcuts = computed(() => orderedAssistants(app.bots().filter(bot => bot.enabled !== false)).slice(0, 5));
   const navAssistantContact = computed<Row | null>(() => {
     let best: Row | null = null;
     let bestTime = Number.NEGATIVE_INFINITY;
@@ -4100,6 +4102,23 @@ export function DesktopSidebar(props: {
               centered
             />
           </Button>
+          <If when={botShortcuts().length > 1 && sidebar.sidebarHeight() >= 520 && desktopState.activeMainTab() !== 'assistant'}>
+            <View testID="desktop-bot-shortcuts" style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 2 }}>
+              <Each of={botShortcuts()} key={bot => text(bot.id)}>{bot =>
+                <Button testID={'desktop-bot-shortcut-' + text(bot().id)} tooltip={text(bot().name)} accessibilityLabel={text(bot().name)}
+                  style={{ flexShrink: 1, width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' }}
+                  hoverStyle={{ backgroundColor: p().hover }}
+                  onPress={() => {
+                    desktopState.selectedAssistantId.set(text(bot().id));
+                    desktopState.creatingBot.set(false);
+                    desktopOpenMainTab('assistant');
+                  }}>
+                  <LazySidebarAssistantAvatar bot={bot()} size={24} active={false} />
+                  <If when={Number(bot().unreadCount) > 0}><View style={{ position: 'absolute', top: 1, right: 1, width: 8, height: 8, borderRadius: 4, backgroundColor: p().sessionUnread }} /></If>
+                </Button>
+              }</Each>
+            </View>
+          </If>
         </If>
 
       </View>

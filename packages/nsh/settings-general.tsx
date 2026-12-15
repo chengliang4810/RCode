@@ -663,6 +663,29 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
             </SettingsRow>
           </SettingsTarget>
 
+          <If when={!!desktop}>
+            <SettingsTarget id="chat.compact-transcript" target={props.target} onReveal={navigation.reveal}>
+              <SettingsToggleRow
+                separated
+                testID="settings-general-compact-transcript"
+                label={t('settings.gcode.visual.field.compactTranscript')}
+                checked={s.settings().compactTranscript === true}
+                disabled={busy()}
+                onChange={next => { void patchConfig({ compactTranscript: next }, true); }}
+              />
+            </SettingsTarget>
+            <SettingsTarget id="chat.expand-running-tools" target={props.target} onReveal={navigation.reveal}>
+              <SettingsToggleRow
+                separated
+                testID="settings-general-expand-running-tools"
+                label={t('settings.gcode.visual.field.expandRunningTools')}
+                checked={s.settings().expandRunningTools === true}
+                disabled={busy()}
+                onChange={next => { void patchConfig({ expandRunningTools: next }, true); }}
+              />
+            </SettingsTarget>
+          </If>
+
           <SettingsTarget id="chat.reasoning-traces" target={props.target} onReveal={navigation.reveal}>
             <SettingsToggleRow
               separated

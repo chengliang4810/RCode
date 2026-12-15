@@ -8,11 +8,11 @@ pub type ScheduleTask = Arc<dyn Fn(&Value) -> io::Result<Value> + Send + Sync>;
 pub(super) fn definition() -> Tool {
     Tool {
         name: "schedule_task".into(),
-        description: "Use list alone to get available projects and this assistant's scheduled tasks. Use list with both projectID and taskID to inspect one unassigned task or this assistant's task. Create requires projectID, name, schedule and either prompt or source. For every update copy both projectID and taskID from the same result and include the changed fields.".into(),
+        description: "Use start with only projectID, name and prompt for one immediate independent background task requested by the user. Its result returns to this conversation. Queued does not mean completed. Use list alone to get available projects and this assistant's scheduled tasks. Use list with both projectID and taskID to inspect one unassigned task or this assistant's task. Create requires projectID, name, schedule and either prompt or source. For every update copy both projectID and taskID from the same result and include the changed fields.".into(),
         parameters: json!({
             "type":"object","additionalProperties":false,"required":["action"],
             "properties":{
-                "action":{"type":"string","enum":["list","create","update"]},
+                "action":{"type":"string","enum":["list","start","create","update"]},
                 "projectID":{"type":"string","description":"Required for create and update. For update copy the task's projectID even when only changing enabled."},
                 "taskID":{"type":"string","description":"Required for update. Always send the matching projectID with taskID."},
                 "name":{"type":"string"},
@@ -42,7 +42,7 @@ pub(super) async fn execute(
     call: ToolCall,
     emit: &mut impl FnMut(Event),
 ) -> Message {
-    let changed = matches!(call.arguments["action"].as_str(), Some("create" | "update"));
+    let changed = matches!(call.arguments["action"].as_str(), Some("start" | "create" | "update"));
     let handler = control.schedule_task.clone();
     let child = control.is_child();
     let stop = control.stopped.clone();

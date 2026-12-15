@@ -243,3 +243,67 @@ async fn interval_schedule_roundtrips_and_pauses_without_resetting_its_cadence()
     assert_eq!(row["execution"], result["task"]["execution"]);
     Ok(())
 }
+
+#[tokio::test]
+async fn bot_background_task_returns_to_its_conversation_once() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    app.settings("PATCH", &json!({"projects":[{"id":"p","path":dir.0}]}))?;
+    let app = Arc::new(app);
+    let bot=app.assistant("POST","/api/gcode/assistants",&json!({"name":"巡检","providerID":"connection","modelID":"vendor/model","defaultPrompt":"核对验证证据"}),|_,_|{}).await.unwrap()?;
+    let id = bot["id"].as_str().unwrap();
+    let args = json!({"action":"start","name":"晚间复查","projectID":"p","prompt":"检查待办"});
+    let receipt = app.assistant_schedule(id, &args)?;
+    assert_eq!(receipt["status"], "queued");
+    assert!(app.assistant_schedule(id, &args).is_err());
+    let job = timeout(Duration::from_secs(2), app.next_dispatch()).await??;
+    assert_eq!(receipt["runID"], job.run.id);
+    let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        let (stream, req) = receive(&listener)?;
+        assert!(req["messages"].to_string().contains("核对验证证据"));
+        assert!(!offers_schedule(&req));
+        respond(stream, json!({"content":"已核对 3 项，1 项待确认"}))
+    });
+    app.dispatch(job, |_| {}).await?;
+    worker.await??;
+    drop(app);
+    let app = Arc::new(Application::open(&dir.0)?);
+    for _ in 0..2 {
+        let page = app
+            .assistant(
+                "GET",
+                &format!("/api/gcode/assistants/{id}/contact/messages"),
+                &Value::Null,
+                |_, _| {},
+            )
+            .await
+            .unwrap()?;
+        assert_eq!(page["messages"].as_array().unwrap().len(), 1);
+        let card = &page["messages"][0]["parts"][1];
+        assert_eq!(card["cardType"], "session");
+        assert_eq!(card["status"], "complete");
+        assert!(card["sessionID"].is_string());
+        assert_eq!(
+            page["messages"][0]["text"],
+            "**晚间复查**\n\n已核对 3 项，1 项待确认"
+        );
+    }
+    // A removed project must fail before inference, and the Bot must report the failure.
+    app.assistant_schedule(id, &args)?;
+    let stale = timeout(Duration::from_secs(2), app.next_dispatch()).await??;
+    app.settings("PATCH", &json!({"projects":[]}))?;
+    assert!(app.dispatch(stale, |_| {}).await.is_err());
+    let page = app
+        .assistant(
+            "GET",
+            &format!("/api/gcode/assistants/{id}/contact/messages"),
+            &Value::Null,
+            |_, _| {},
+        )
+        .await
+        .unwrap()?;
+    let rows = page["messages"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[1]["text"].as_str().unwrap().contains("失败"));
+    assert_eq!(app.contact_generation(id)?, 1);
+    Ok(())
+}

@@ -8,6 +8,7 @@ import { nativeAppearance, nativeAgentPaletteTokens, nativeChatTextStyle, native
 import { t } from './i18n';
 import { record, text, type ChatTarget, type Row } from './model';
 import { Icon } from './Icon';
+import { toolIconSpec } from './shared/components/chat/message/parts/toolIconModel';
 import { NativeDiffCounts, NativeToolChevron, NativeToolOrb, NativeToolRow, nativeToolLabelStyle, type NativeToolRowProps } from './transcript-tools';
 import { nativeToolDetails, type NativeToolFile } from './transcript-tools-model';
 import { contactParts, nativeBodyPlan, nativeMessageEntry, nativeMessageRole, type NativeBodyNode, type NativeBodyPart, type NativeBodyRow } from './transcript-body-model';
@@ -43,6 +44,10 @@ type UserClamp = (key: string, value: boolean) => void;
 type BodyProps = Omit<NativeToolRowProps, 'tool' | 'onOpenDiff' | 'materializeReadImage' | 'materializeTool' | 'disclosure' | 'agentGroup'> & {
   onOpenDiff?: (path: string | undefined, target: ChatTarget, messageID: string, files: NativeToolFile[]) => void;
   streaming?: boolean; row: NativeBodyRow; live?: boolean; hasTurnHeader?: boolean; trailingReplyChrome?: boolean; collapsibleUserMessages?: boolean | null;
+  desktopMode?: 'normal' | 'compact';
+  autoExpandTools?: boolean;
+  statusGroup?: string;
+  renderGroupStatus?: () => JSX.Element;
   activityChoice?: boolean; activityMaterialization?: ActivityMaterialization; onToggleActivity?: (turnID: string, expanded: boolean) => void; compactionDisclosure?: ReturnType<typeof createNativeCompactionDisclosure>;
   renderCard: (card: Row) => JSX.Element; contactBot?: Row; sendFlight?: Pick<ReturnType<typeof createNativeSendFlight>, 'hidesBubble' | 'destination' | 'textTranslation'> & Partial<Pick<ReturnType<typeof createNativeSendFlight>, 'textOpacity'>>; onOpenAttachment?: (file: Row) => void;
   stagedAttachmentPreview?: boolean; /** Delivery mark beside the row's own user bubble. */ userSendState?: 'sending' | 'failed'; onRetrySend?: () => void; onOpenSkill?: (name: string) => void; onOpenLink?: (href: string) => void;
@@ -194,8 +199,47 @@ const PROCESS_COUNT_KEYS: Record<string, readonly [I18nKey, I18nKey]> = { search
 const processSummary = (counts: Record<string, number>) => PROCESS_TOOL_COUNT_ORDER.filter(k => counts[k] > 0).map(k => { const p = PROCESS_COUNT_KEYS[k] ?? PROCESS_COUNT_KEYS.other; return t(counts[k] === 1 ? p[0] : p[1], { count: counts[k] }); }).join(', ');
 
 /** Parallel subagents read as one delegation: a counted header over rail-indented rows, open by default. */
+// Child rows own their branch, including the half-gap on either side.
+// The final elbow ends at the icon centre even when a tool opens a tall output.
+function ToolBranch(props: { last: boolean; children?: JSX.Element }) {
+  const rail = () => nativeToolRailStyle().borderLeftColor;
+  return <View style={{ paddingLeft: 24, paddingVertical: 4 }}>
+    <View style={{ position: 'absolute', left: 7, top: 0, width: 13, height: 19, borderLeftWidth: 1, borderBottomWidth: 1, borderBottomLeftRadius: 5, borderColor: rail(), pointerEvents: 'none' }} />
+    <If when={!props.last}><View style={{ position: 'absolute', left: 7, top: 12, bottom: 0, width: 1, backgroundColor: rail(), pointerEvents: 'none' }} /></If>
+    {props.children}
+  </View>;
+}
+
+function CollapseTools(props: { id: string; close: () => void }) {
+  return <Button testID={`collapse-tools-${props.id}`} class="self-start min-h-6 flex-row items-center gap-1.5 rounded-lg active:bg-foreground/6" hitSlop={4} onPress={props.close}>
+    <Icon name="arrow-up-s" size={14} color={token('muted-foreground')} />
+    <Text class="text-muted-foreground" style={metaStyle()}>{t('chat.activity.collapseAria')}</Text>
+  </Button>;
+}
+
+function ToolSweep(props: { current: () => boolean }) {
+  const width = signal(0), motion = createMotion();
+  effect(() => {
+    const w = width();
+    motion.stop();
+    if (!w || reduceMotion() || !props.current()) return;
+    void motion.play({ keyframes: [{ translateX: -w * .35 }, { translateX: w }], duration: 2300, iterations: 'infinite', easing: 'linear' });
+  });
+  cleanup(() => motion.stop());
+  return <If when={!reduceMotion() && props.current()}>
+    <View accessibilityElementsHidden style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, overflow: 'hidden', pointerEvents: 'none', borderRadius: 6 }} onLayout={e => width.set(e.bounds.size.width)}>
+      <View style={{ ...motion.style, width: '35%', height: '100%', backgroundColor: token('foreground'), opacity: .065, maskImage: 'linear-gradient(to right, #00000000 0%, #000000ff 50%, #00000000 100%)' }} />
+    </View>
+  </If>;
+}
+
 function GroupRow(props: { node: GroupNode; body: BodyProps }) {
-  const isAgents = () => props.node.kind === 'agents', skill = () => props.node.kind === 'skill', expandedSignal = useRetained(props.body, () => `group:${props.node.key}`, () => isAgents()), expanded = () => expandedSignal()(), palette = nativeToolPaletteTokens;
+  const isAgents = () => props.node.kind === 'agents', skill = () => props.node.kind === 'skill', palette = nativeToolPaletteTokens;
+  const process = () => !!props.body.desktopMode && props.node.kind === 'process';
+  const merged = () => process() && props.body.statusGroup === props.node.key;
+  const running = () => process() && props.body.live === true;
+  const expandedSignal = useRetained<boolean | undefined>(props.body, () => `group:${props.node.key}:${running() ? 'running' : 'history'}`, () => undefined);
+  const expanded = () => expandedSignal()() ?? (isAgents() || (running() && props.body.desktopMode === 'normal' && props.body.autoExpandTools === true && (merged() || (props.node.kind === 'process' && props.node.active))));
   // Child identity, not call count: a resumed call to the same child paints one face.
   const members = computed(() => {
     if (!isAgents()) return [];
@@ -206,7 +250,7 @@ function GroupRow(props: { node: GroupNode; body: BodyProps }) {
     }
     return [...byID.values()];
   });
-  const busyCount = () => members().filter(m => m.busy).length, active = () => props.node.kind === 'agents' ? busyCount() > 0 : props.node.active, diffs = () => props.node.kind === 'process' ? props.node.diffs : undefined;
+  const busyCount = () => members().filter(m => m.busy).length, active = () => props.node.kind === 'agents' ? busyCount() > 0 : !process() && props.node.active, diffs = () => props.node.kind === 'process' ? props.node.diffs : undefined;
   const desc = () => props.node.kind === 'process' ? processSummary(props.node.counts) : props.node.kind === 'skill' ? (props.node.names.hiddenCount > 0 ? t('chat.skillGroup.summaryOverflow', { names: props.node.names.joinedVisible, count: props.node.names.hiddenCount, total: props.node.names.visibleNames.length + props.node.names.hiddenCount }) : props.node.names.joinedVisible) : '';
   const title = () => isAgents() ? t(busyCount() > 0 ? 'chat.activity.agentsWorking' : 'chat.activity.agentsInvolved', { count: busyCount() > 0 ? busyCount() : members().length }) : t(skill() ? 'chat.tools.display.skill' : active() ? 'chat.usedGroup.running' : 'chat.usedGroup.used');
   const desktop = platform?.desktop === true;
@@ -214,15 +258,40 @@ function GroupRow(props: { node: GroupNode; body: BodyProps }) {
     const body = nativeChatTextStyle('markdown');
     return { ...body, lineHeight: Math.max(desktop ? 24 : 20, Math.ceil(body.fontSize)) };
   };
+  const toggle = () => {
+    if (!props.body.current()) return;
+    chatPressFeedback();
+    // One layout commit on desktop: animating the parent and the inserted
+    // children separately moved the final branch relative to the answer.
+    if (!desktop) desktopConfigureDisclosureLayout(180);
+    expandedSignal().set(!expanded());
+  };
+  const groupIcon = computed(() => {
+    if (isAgents()) return 'ai-agent' as const;
+    if (skill()) return 'book' as const;
+    const icons = props.node.parts.map(p => toolIconSpec(text(p.source.name || p.source.tool)).name);
+    return icons.every(icon => icon === icons[0]) ? icons[0]! : 'stack' as const;
+  });
   return <View>
-    <Button testID={`body-${props.node.key}`} class={rowToggleBtn} hitSlop={8} accessibilityLabel={t(skill() ? (expanded() ? 'chat.skillGroup.collapseAria' : 'chat.skillGroup.expandAria') : (expanded() ? 'chat.usedGroup.collapseAria' : 'chat.usedGroup.expandAria'))} onPress={() => { if (props.body.current()) { chatPressFeedback(); desktopConfigureDisclosureLayout(180); expandedSignal().set(!expanded()); } }}>
-      <View class="items-center justify-center" style={{ width: desktop ? 14 : 16, height: desktop ? 24 : 20 }}><If when={active()} else={<Icon name={isAgents() ? 'ai-agent' : skill() ? 'book' : 'search'} size={isAgents() ? 14 : 13} color={palette()?.icon ?? token('muted-foreground')} />}><NativeToolOrb current={props.body.current} color={palette()?.icon} /></If></View>
+    <If when={merged()}><ToolSweep current={props.body.current} /></If>
+    <Button testID={`body-${props.node.key}`} class={rowToggleBtn} hitSlop={8} accessibilityLabel={t(skill() ? (expanded() ? 'chat.skillGroup.collapseAria' : 'chat.skillGroup.expandAria') : (expanded() ? 'chat.usedGroup.collapseAria' : 'chat.usedGroup.expandAria'))} onPress={toggle}>
+      <If when={merged()} else={<>
+      <View class="items-center justify-center" style={{ width: desktop ? 14 : 16, height: desktop ? 24 : 20 }}><If when={active()} else={<Icon name={groupIcon()} size={isAgents() ? 14 : 13} color={palette()?.icon ?? token('muted-foreground')} />}><NativeToolOrb current={props.body.current} color={palette()?.icon} /></If></View>
       <NativeShimmerText testID={`body-${props.node.key}-${active() ? 'active' : 'settled'}`} class="text-muted-foreground font-medium" active={active()} text={title()} shimmerBaseColor={palette()?.title} highlightColor={palette()?.foreground} style={{ ...summaryStyle(), color: palette()?.title, ...(isAgents() ? { flexShrink: 1, minWidth: 0, numberOfLines: 1 } : { flexShrink: 0 }) }} current={props.body.current} />
-      <If when={isAgents()} else={<><NativeFlipUpText class="flex-1 min-w-0" active={active()} text={desc()} current={props.body.current} style={{ ...summaryStyle(), color: palette()?.description ?? palette()?.mutedForeground ?? token('muted-foreground'), numberOfLines: 1 }} /><NativeDiffCounts added={diffs()?.added} removed={diffs()?.removed} style={summaryStyle()} slashColor={palette()?.description} gap /></>}>
+      <If when={isAgents()} else={<><NativeFlipUpText class={process() ? "shrink min-w-0" : "flex-1 min-w-0"} active={active()} text={desc()} current={props.body.current} style={{ ...summaryStyle(), color: palette()?.description ?? palette()?.mutedForeground ?? token('muted-foreground'), numberOfLines: 1 }} /><NativeDiffCounts added={diffs()?.added} removed={diffs()?.removed} style={summaryStyle()} slashColor={palette()?.description} gap /></>}>
         <View class="flex-1" /><If when={!expanded()}><NativeAgentAvatarStack items={members().slice(0, 3).map(m => ({ key: m.id, seed: m.seed }))} size={12} radius={3} ringWidth={2} overlap={-6} ringColor={String(token('background'))} /></If>
-      </If><NativeToolChevron expanded={expanded()} />
+      </If>
+      </>}>{props.body.renderGroupStatus?.()}</If>
+      <NativeToolChevron expanded={expanded()} />
     </Button>
-    <If when={expanded()}><DisclosureReveal class="ml-2 pl-3 pt-2 border-l gap-2" style={nativeToolRailStyle()}><NativeVirtualRows each={props.node.parts} rowKey={p => p.key} estimatedHeight={24} gap={8}>{p => <Tool part={p()} body={props.body} agentGroup={isAgents()} />}</NativeVirtualRows></DisclosureReveal></If>
+    <If when={expanded()}>
+      <If when={desktop} else={<DisclosureReveal class="ml-2 pl-3 pt-2 border-l gap-2" style={nativeToolRailStyle()}><NativeVirtualRows each={props.node.parts} rowKey={p => p.key} estimatedHeight={24} gap={8}>{p => <Tool part={p()} body={props.body} agentGroup={isAgents()} />}</NativeVirtualRows></DisclosureReveal>}>
+        <NativeVirtualRows each={props.node.parts} rowKey={p => p.key} estimatedHeight={32}>{p =>
+          <ToolBranch last={p().key === props.node.parts.at(-1)?.key}><Tool part={p()} body={props.body} agentGroup={isAgents()} /></ToolBranch>
+        }</NativeVirtualRows>
+        <If when={props.node.parts.length >= 6}><CollapseTools id={props.node.key} close={toggle} /></If>
+      </If>
+    </If>
   </View>;
 }
 
@@ -373,10 +442,14 @@ function CompactionSeparator(props: { part: SessionCompactionPart; body: BodyPro
 }
 
 const Nodes = (props: { nodes: NativeBodyNode[]; body: BodyProps; inActivity?: boolean; filesHidden?: boolean; onClamp?: UserClamp; replyNodes?: ReadonlyMap<string, string> }) =>
-  <NativeVirtualRows each={props.nodes} rowKey={n => n.key} estimatedHeight={48}>{node => <View class={node().kind !== 'part' || (node() as Extract<NativeBodyNode, { kind: 'part' }>).part.source.type === 'tool' || props.inActivity && (node() as Extract<NativeBodyNode, { kind: 'part' }>).part.source.type === 'text' ? 'py-1' : ''}>
+  <NativeVirtualRows each={props.nodes} rowKey={n => n.key} estimatedHeight={48}>{node => {
+    const branch = () => props.inActivity && props.body.desktopMode === 'compact';
+    const content = () => <View class={branch() ? '' : node().kind !== 'part' || (node() as Extract<NativeBodyNode, { kind: 'part' }>).part.source.type === 'tool' || props.inActivity && (node() as Extract<NativeBodyNode, { kind: 'part' }>).part.source.type === 'text' ? 'py-1' : ''}>
     <If when={props.replyNodes?.has(node().key) === true}><Text testID={`assistant-reply-origin-${node().key}`} class="self-start px-1 text-muted-foreground" accessibilityLabel={`${t('chat.message.conversationQuotesLabel')}: ${props.replyNodes?.get(node().key) || t('chat.fileAttachment.fileFallback')}`} style={metaStyle({ maxWidth: '84%', numberOfLines: 1, textOverflow: 'ellipsis' })}>{props.replyNodes?.get(node().key) || t('chat.fileAttachment.fileFallback')}</Text></If>
     <If when={node().kind !== 'part'} else={<Part part={(node() as Extract<NativeBodyNode, { kind: 'part' }>).part} body={props.body} inActivity={props.inActivity === true} filesHidden={props.filesHidden === true} onClamp={(k, v) => props.onClamp?.(k, v)} />}><GroupRow node={node() as GroupNode} body={props.body} /></If>
-  </View>}</NativeVirtualRows>;
+  </View>;
+    return <If when={branch()} else={content()}><ToolBranch last={node().key === props.nodes.at(-1)?.key}>{content()}</ToolBranch></If>;
+  }}</NativeVirtualRows>;
 
 /** One body owner per real assistant run; content order and source identities remain authoritative. */
 export function NativeTranscriptBody(props: BodyProps) {
@@ -414,7 +487,7 @@ function ContactBody(props: { body: BodyProps }) {
 }
 
 function SessionBody(props: BodyProps) {
-  const plan = computed(() => { const a = nativeAppearance.current(); return nativeBodyPlan(props.row, { live: props.live, showReasoning: nativeAppearance.showReasoningTraces(), mode: a?.chatRenderMode, activityMode: a?.activityRenderMode }); });
+  const plan = computed(() => { const a = nativeAppearance.current(); return nativeBodyPlan(props.row, { live: props.live, showReasoning: nativeAppearance.showReasoningTraces(), mode: props.desktopMode ?? a?.chatRenderMode, activityMode: props.desktopMode ? undefined : a?.activityRenderMode }); });
   const userAttachments = computed(() => {
     if (nativeMessageRole(props.row.head) !== 'user') return null;
     const files: NativeBodyPart[] = [], texts: NativeBodyPart[] = [], remaining: NativeBodyNode[] = [];
@@ -429,12 +502,20 @@ function SessionBody(props: BodyProps) {
   });
   const turnID = () => props.row.turn?.turnId ?? props.row.key;
   // An explicit choice survives a new streamed part/default change, but never another virtualized identity.
-  const choice = useKeyedSignal(turnID, () => plan().defaultExpanded), userClamps = useKeyedSignal<readonly string[]>(() => props.row.key, () => []), requested = useKeyedSignal<readonly string[]>(turnID, () => []);
+  const compact = () => props.desktopMode === 'compact' && !plan().compaction;
+  const liveCompact = () => compact() && props.live === true;
+  const choice = useKeyedSignal(() => liveCompact() ? `live:${turnID()}` : turnID(), () => plan().defaultExpanded), userClamps = useKeyedSignal<readonly string[]>(() => props.row.key, () => []), requested = useKeyedSignal<readonly string[]>(turnID, () => []);
   const setUserClamp = (key: string, value: boolean) => { const active = new Set(plan().inline.filter(n => n.kind === 'part').map(n => n.key)), keys = userClamps.get().filter(e => active.has(e)); if (keys.includes(key) !== value || !userClamps.has()) userClamps.set(value ? [...keys, key] : keys.filter(e => e !== key)); };
-  const filesHidden = () => userClamps.has() && plan().inline.some(n => n.kind === 'part' && userClamps.get().includes(n.key)), expanded = () => plan().locked || (props.activityChoice ?? choice.get()), agents = () => plan().active ? plan().header.agents.active : plan().header.agents.all;
+  const filesHidden = () => userClamps.has() && plan().inline.some(n => n.kind === 'part' && userClamps.get().includes(n.key)), expanded = () => plan().locked || (liveCompact() ? choice.get() : props.activityChoice ?? choice.get()), agents = () => plan().active ? plan().header.agents.active : plan().header.agents.all;
   const requestOutput = (automatic = false, retryErrorsOnly = false) => { if (!props.current() || plan().active || !props.activityMaterialization) return; const prev = requested.get(), ids = unique([...prev, ...plan().materializationMessageIDs]); if (!requested.has() || ids.length !== prev.length) requested.set(ids); void props.activityMaterialization.request(ids, { automatic, retryErrorsOnly }); };
   const fill = () => props.activityMaterialization?.state(requested.get());
   effect(() => { const shouldFill = expanded() && !plan().active && props.current(); plan().materializationMessageIDs; if (shouldFill) untracked(() => requestOutput(true)); });
+  const toggleActivity = () => {
+    if (!props.current() || plan().locked) return;
+    if (!expanded()) requestOutput();
+    if (!liveCompact() && props.onToggleActivity) props.onToggleActivity(turnID(), !expanded());
+    else choice.set(!expanded());
+  };
   const restart = () => isRestartNotice(nativeMessageEntry(props.row.head).info), activityHeader = () => plan().hasActivity && (!plan().locked || plan().compaction), activityNodes = () => plan().hasActivity && expanded() ? plan().activity : [], inlineVisible = () => !plan().foldInline || expanded(), fillVisible = () => plan().hasActivity && expanded() && !activityNodes().length && (fill()?.loading || fill()?.empty);
   const isMarkdown = (n: NativeBodyNode | undefined) => n?.kind === 'part' && (n.part.source.type === 'text' || n.part.source.type === 'reasoning' && nativeAppearance.current()?.collapsibleThinkingBlocks === false);
   const firstMarkdown = () => props.hasTurnHeader && !restart() && !activityHeader() && !activityNodes().length && !fillVisible() && inlineVisible() && isMarkdown(plan().inline[0]);
@@ -443,9 +524,13 @@ function SessionBody(props: BodyProps) {
   return <View testID={`turn-body-${props.row.key}`} class={props.row.head.role === 'assistant' || restart() ? '' : 'gap-2'} style={{ paddingTop: firstMarkdown() ? 6 : 0, paddingBottom: replyChromeInset() }}>
     <If when={restart()}><View testID={`restart-notice-${props.row.key}`} class="py-1.5 flex-row items-center gap-1.5"><View class="h-5 items-center justify-center"><Icon name="restart" size={14} color={token('muted-foreground')} /></View><Text class="text-muted-foreground shrink min-w-0" style={metaStyle({ lineHeight: Math.max(20, nativeChatTextStyle('meta').fontSize ?? 13), numberOfLines: 1 })}>{t('chat.response.continuingAfterRestart')}</Text></View></If>
     <If when={plan().hasActivity}>
-      <If when={activityHeader()}><Button testID={`body-activity-${props.row.key}`} class={`my-1 -mx-2 px-2 ${rowToggleBtn}`} hitSlop={8} accessibilityLabel={t(expanded() ? 'chat.activity.collapseAria' : 'chat.activity.expandAria')} disabled={plan().locked} onPress={() => { if (!props.current() || plan().locked) return; if (!expanded()) requestOutput(); if (props.onToggleActivity) props.onToggleActivity(turnID(), !expanded()); else choice.set(!expanded()); }}>
+      <View>
+      <If when={compact() && props.statusGroup === props.row.key}><ToolSweep current={props.current} /></If>
+      <If when={activityHeader()}><Button testID={`body-activity-${props.row.key}`} class={`my-1 -mx-2 px-2 ${rowToggleBtn}`} hitSlop={8} accessibilityLabel={t(expanded() ? 'chat.activity.collapseAria' : 'chat.activity.expandAria')} disabled={plan().locked} onPress={toggleActivity}>
+        <If when={compact() && props.statusGroup === props.row.key} else={<>
         <If when={plan().compaction}><Icon name="fold-vertical" size={14} color={nativeToolPaletteTokens()?.icon ?? token('muted-foreground')} /></If>
-        <NativeShimmerText class={plan().compaction && platform?.desktop === true ? 'text-muted-foreground font-semibold' : 'text-muted-foreground'} active={plan().active} text={plan().compaction ? t(plan().active ? 'chat.activity.compacting' : 'chat.activity.compactionCompleted') : plan().durationMs !== undefined ? t('chat.activity.completed', { duration: formatActivityDuration(plan().durationMs!) }) : t('chat.activity.completedStatus')} shimmerBaseColor={plan().compaction && plan().active ? (nativeAgentPaletteTokens()['--status-info'] ?? nativeToolPaletteTokens()?.mutedForeground) : nativeToolPaletteTokens()?.mutedForeground} highlightColor={nativeToolPaletteTokens()?.foreground} style={labelStyle({ ...(plan().compaction && platform?.desktop === true ? nativeChatTextStyle('uiLabel') : {}), color: plan().compaction ? (plan().active ? nativeAgentPaletteTokens()['--status-info'] : (nativeToolPaletteTokens()?.foreground ?? token('foreground'))) : (nativeToolPaletteTokens()?.mutedForeground ?? token('muted-foreground')), opacity: plan().compaction && !plan().active ? 0.85 : undefined, flexShrink: 1, minWidth: 0, numberOfLines: 1 })} current={props.current} />
+        <NativeShimmerText class={plan().compaction && platform?.desktop === true ? 'text-muted-foreground font-semibold' : 'text-muted-foreground'} active={plan().active} text={plan().compaction ? t(plan().active ? 'chat.activity.compacting' : 'chat.activity.compactionCompleted') : liveCompact() ? t('chat.usedGroup.running') : plan().durationMs !== undefined ? t(compact() ? 'chat.activity.worked' : 'chat.activity.completed', { duration: formatActivityDuration(plan().durationMs!) }) : t('chat.activity.completedStatus')} shimmerBaseColor={plan().compaction && plan().active ? (nativeAgentPaletteTokens()['--status-info'] ?? nativeToolPaletteTokens()?.mutedForeground) : nativeToolPaletteTokens()?.mutedForeground} highlightColor={nativeToolPaletteTokens()?.foreground} style={labelStyle({ ...(plan().compaction && platform?.desktop === true ? nativeChatTextStyle('uiLabel') : {}), color: plan().compaction ? (plan().active ? nativeAgentPaletteTokens()['--status-info'] : (nativeToolPaletteTokens()?.foreground ?? token('foreground'))) : (nativeToolPaletteTokens()?.mutedForeground ?? token('muted-foreground')), opacity: plan().compaction && !plan().active ? 0.85 : undefined, flexShrink: 1, minWidth: 0, numberOfLines: 1 })} current={props.current} />
+        </>}>{props.renderGroupStatus?.()}</If>
         <If when={!plan().locked && !plan().compaction}><NativeToolChevron testID={`body-activity-arrow-${props.row.key}`} expanded={expanded()} /></If>
         <If when={plan().compaction && !plan().active && plan().durationMs !== undefined}><Text class="text-muted-foreground" style={metaStyle({ color: nativeToolPaletteTokens()?.mutedForeground ?? token('muted-foreground') })}>{formatActivityDuration(plan().durationMs!)}</Text></If>
         <If when={agents().length > 0 || plan().header.diffs.added > 0 || plan().header.diffs.removed > 0 || (!plan().locked && plan().compaction)}><View class="flex-1" /></If>
@@ -453,7 +538,11 @@ function SessionBody(props: BodyProps) {
         <NativeDiffCounts added={plan().header.diffs.added} removed={plan().header.diffs.removed} style={nativeChatTextStyle('meta')} slashColor={nativeToolPaletteTokens()?.description} gap />
         <If when={!plan().locked && plan().compaction}><NativeToolChevron testID={`body-activity-arrow-${props.row.key}`} expanded={expanded()} size={12} /></If>
       </Button></If>
-      <If when={activityNodes().length > 0}><View><Nodes nodes={activityNodes()} body={props} inActivity replyNodes={replyNodes()} /></View></If>
+      <If when={activityNodes().length > 0}>
+        <Nodes nodes={activityNodes()} body={props} inActivity replyNodes={replyNodes()} />
+        <If when={compact() && activityNodes().length >= 6}><CollapseTools id={props.row.key} close={toggleActivity} /></If>
+      </If>
+      </View>
       <If when={fillVisible()}><View testID={`activity-fill-${props.row.key}`} class="min-h-9 flex-row items-center gap-2"><If when={fill()?.loading} else={<Text style={{ ...nativeChatTextStyle('meta'), color: token('muted-foreground') }}>{t('chat.toolOutputDialog.noOutputProduced')}</Text>}><NativeToolOrb current={props.current} /></If></View></If>
     </If>
     <If when={inlineVisible()}><If when={userAttachments()} else={<Nodes nodes={plan().inline} body={props} filesHidden={filesHidden()} onClamp={setUserClamp} replyNodes={replyNodes()} />}>{g => <><SessionUserAttachmentsBubble body={props} texts={g().texts} files={g().files} filesHidden={filesHidden()} onClamp={setUserClamp} /><Nodes nodes={g().remaining} body={props} replyNodes={replyNodes()} /></>}</If></If>

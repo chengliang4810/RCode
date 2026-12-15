@@ -17,6 +17,7 @@ pub use run::TurnModel;
 pub mod billing;
 pub mod delegate;
 pub mod goal;
+pub mod group;
 pub mod ponytail;
 pub mod question;
 mod run;
@@ -60,6 +61,7 @@ pub struct Queue {
 pub const GOAL_INSTRUCTIONS: &str = "Continue working until this objective is verified. Do not declare success based on partial progress.";
 
 pub struct Control {
+    pub discussion: Option<group::Discussion>,
     pub schedule_task: Option<ScheduleTask>,
     pub questions: Option<question::Questions>,
     pub hook_failure: Option<Arc<dyn Fn(gcode_context::hooks::HookFailure) + Send + Sync>>,
@@ -89,6 +91,7 @@ impl Control {
         Self {
             initial_id: None,
             schedule_task: None,
+            discussion: None,
             questions: None,
             hook_failure: None,
             agent: String::new(),

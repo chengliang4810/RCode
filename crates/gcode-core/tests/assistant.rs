@@ -535,7 +535,7 @@ async fn builtin_can_be_customized_but_not_removed() -> io::Result<()> {
     let snap = request(&app, "GET", "/snapshot", Value::Null).await?;
     let bot = &snap["assistants"][0];
     assert_eq!(bot["builtIn"], true);
-    assert_eq!(bot["name"], "我的助理");
+    assert_eq!(bot["name"], "我的 Bot");
     assert_eq!(bot["modelID"], "vendor/model");
     assert!(!bot["defaultPrompt"].as_str().unwrap().is_empty());
     let path = format!("/{}", bot["id"].as_str().unwrap());
@@ -584,6 +584,145 @@ async fn builtin_without_provider_is_editable_and_created_once() -> io::Result<(
     assert_eq!(
         request(&app, "GET", &path, Value::Null).await?["name"],
         "Custom"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn group_uses_real_members_scopes_mentions_and_keeps_private_history_separate(
+) -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let mut provider = app.models()?.connections().next().unwrap().clone();
+    let mut other = provider.models[0].clone();
+    other.id = "vendor/review".into();
+    provider.models.push(other);
+    app.models()?
+        .save(provider, gcode_ai::settings::Credential::Clear)
+        .map_err(io::Error::other)?;
+    let app = Arc::new(app);
+    let lead=request(&app,"POST","",json!({"name":"主持","providerID":"connection","modelID":"vendor/model","defaultPrompt":"核实结论"})).await?;
+    let peer=request(&app,"POST","",json!({"name":"测试","providerID":"connection","modelID":"vendor/review","defaultPrompt":"关注测试风险"})).await?;
+    for ids in [
+        json!([lead["id"]]),
+        json!([lead["id"], lead["id"]]),
+        json!([lead["id"], "unknown"]),
+    ] {
+        assert!(
+            request(&app, "POST", "", json!({"name":"无效","memberIDs":ids}))
+                .await
+                .is_err()
+        );
+    }
+    let group = request(
+        &app,
+        "POST",
+        "",
+        json!({"name":"评审","memberIDs":[lead["id"],peer["id"]],"mentionOnly":true}),
+    )
+    .await?;
+    let path = format!("/{}", group["id"].as_str().unwrap());
+    let peer_path = format!("/{}", peer["id"].as_str().unwrap());
+    for edit in [
+        json!({"expectedRevision":1,"name":"主持"}),
+        json!({"expectedRevision":1,"enabled":false}),
+    ] {
+        assert!(request(&app, "PATCH", &peer_path, edit).await.is_err());
+    }
+    assert!(request(
+        &app,
+        "PATCH",
+        &path,
+        json!({"expectedRevision":1,"memberIDs":[lead["id"],group["id"]]})
+    )
+    .await
+    .is_err());
+    assert!(request(
+        &app,
+        "PATCH",
+        &peer_path,
+        json!({"expectedRevision":1,"memberIDs":[lead["id"],peer["id"]]})
+    )
+    .await
+    .is_err());
+    assert!(
+        request(&app, "DELETE", &peer_path, json!({"expectedRevision":1}))
+            .await
+            .is_err()
+    );
+    assert!(request(
+        &app,
+        "POST",
+        &format!("{path}/messages"),
+        json!({"messageID":"ignored","parts":[{"type":"text","text":"无人"}]})
+    )
+    .await
+    .is_err());
+    let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        for n in 0..3 {
+            let (stream, req) = common::receive_json(&listener)?;
+            let data = req["messages"].to_string();
+            if n == 1 {
+                assert_eq!(req["model"], "vendor/model");
+                assert!(data.contains("核实结论") && data.contains("验证边界"));
+                respond(stream, json!({"content":"汇总意见"}))?;
+            } else {
+                assert_eq!(req["model"], "vendor/review");
+                assert!(data.contains("关注测试风险"));
+                assert!(!data.contains("核实结论"));
+                respond(stream, json!({"content":"验证边界"}))?;
+            }
+        }
+        Ok(())
+    });
+    for (id, text) in [("all", "@所有人 评审"), ("one", "@测试 请复查")] {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        app.assistant(
+            "POST",
+            &format!("/api/gcode/assistants{path}/messages"),
+            &json!({"messageID":id,"parts":[{"type":"text","text":text}]}),
+            move |_, e| {
+                let _ = tx.send(e);
+            },
+        )
+        .await
+        .unwrap()?;
+        timeout(Duration::from_secs(6), async {
+            while let Some(event) = rx.recv().await {
+                if matches!(event, Event::Contact { started: false, .. }) {
+                    return;
+                }
+            }
+            panic!("no group result");
+        })
+        .await?;
+    }
+    worker.await??;
+    drop(app);
+    let app = Arc::new(Application::open(&dir.0)?);
+    let page = request(
+        &app,
+        "GET",
+        &format!("{path}/contact/messages"),
+        Value::Null,
+    )
+    .await?;
+    let rows = page["messages"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[1]["role"], "peer");
+    assert_eq!(rows[1]["fromAssistantID"], peer["id"]);
+    assert_eq!(rows[1]["text"], "验证边界");
+    assert_eq!(rows[2]["fromAssistantID"], lead["id"]);
+    assert_eq!(rows[2]["text"], "汇总意见");
+    assert_eq!(rows[4]["turnID"], "one");
+    assert_eq!(
+        request(
+            &app,
+            "GET",
+            &format!("{peer_path}/contact/messages"),
+            Value::Null
+        )
+        .await?["messages"],
+        json!([])
     );
     Ok(())
 }

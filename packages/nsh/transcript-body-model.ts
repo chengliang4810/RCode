@@ -238,12 +238,12 @@ function projectPart(message: Message, source: Row, index: number): NativeBodyPa
   else projection = (source.type === 'file' ? { ...source, ...base, type: 'file', mime: text(source.mime), url: text(source.url) || text(source.uri) } : { ...source, ...base }) as Part;
   return { key, messageID: message.id, source, projection };
 }
-function nodes(parts: NativeBodyPart[], live: boolean): NativeBodyNode[] {
+function nodes(parts: NativeBodyPart[], live: boolean, groupProcess = true): NativeBodyNode[] {
   const result: NativeBodyNode[] = [], successor: boolean[] = Array(parts.length + 1).fill(false), toolNameOf = (e: NativeBodyPart) => e.projection.type === 'tool' ? e.projection.tool : undefined;
   for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i]!.projection; successor[i] = successor[i + 1]! || isProcessSuccessorPart({ type: p.type, toolName: p.type === 'tool' ? p.tool : undefined }); }
   for (let i = 0; i < parts.length;) {
     const part = parts[i]!, tool = toolNameOf(part);
-    if (tool && isProcessGroupTool(tool)) { const g = collectConsecutiveProcessTools(parts, i, toolNameOf), proj = g.items.map(p => p.projection); result.push({ kind: 'process', key: `process:${part.key}`, parts: g.items, active: isProcessGroupActive({ parts: proj, hasFollowingOtherType: successor[g.end]!, isTurnLive: live }), counts: summarizeProcessTools(proj.map(p => p.type === 'tool' ? p.tool : '')), diffs: summarizeUsedToolDiffs(proj) }); i = g.end; }
+    if (groupProcess && tool && isProcessGroupTool(tool)) { const g = collectConsecutiveProcessTools(parts, i, toolNameOf), proj = g.items.map(p => p.projection); result.push({ kind: 'process', key: `process:${part.key}`, parts: g.items, active: isProcessGroupActive({ parts: proj, hasFollowingOtherType: successor[g.end]!, isTurnLive: live }), counts: summarizeProcessTools(proj.map(p => p.type === 'tool' ? p.tool : '')), diffs: summarizeUsedToolDiffs(proj) }); i = g.end; }
     else if (tool && isSkillGroupTool(tool)) { const g = collectConsecutiveSkillTools(parts, i, toolNameOf); result.push({ kind: 'skill', key: `skill:${part.key}`, parts: g.items, active: g.items.some(e => isToolPartActive(e.projection)), names: summarizeSkillNames(g.items.map(e => getSkillNameFromToolPart(e.projection))) }); i = g.end; }
     else if (isTaskPart(part)) { let end = i + 1; while (end < parts.length && isTaskPart(parts[end]!)) end++; result.push(end - i > 1 ? { kind: 'agents', key: `agents:${part.key}`, parts: parts.slice(i, end) } : { kind: 'part', key: part.key, part }); i = end; }
     else { result.push({ kind: 'part', key: part.key, part }); i++; }
@@ -271,7 +271,8 @@ function messageBodyParts(message: Message): NativeBodyPart[] {
 }
 type NativeBodyPlanResult = ReturnType<typeof computeNativeBodyPlan>;
 const bodyPlanCache = new WeakMap<NativeBodyRow, Map<string, NativeBodyPlanResult>>();
-function computeNativeBodyPlan(row: NativeBodyRow, options: { live?: boolean; showReasoning?: boolean; mode?: 'sorted' | 'live'; activityMode?: 'collapsed' | 'summary' }) {
+type BodyPlanOptions = { live?: boolean; showReasoning?: boolean; mode?: 'sorted' | 'live' | 'normal' | 'compact'; activityMode?: 'collapsed' | 'summary' };
+function computeNativeBodyPlan(row: NativeBodyRow, options: BodyPlanOptions) {
   const all = row.messages.length === 1 ? messageBodyParts(row.messages[0]!) : row.messages.flatMap(messageBodyParts);
   const visible = all.filter(part => {
     if (part.source.type === 'text') return hasVisibleText(text(part.source.text)) || (typeof part.source.shellAction === 'object' && part.source.shellAction !== null);
@@ -281,7 +282,7 @@ function computeNativeBodyPlan(row: NativeBodyRow, options: { live?: boolean; sh
   const turn = row.turn ?? projectTurnRecords(row.messages.map(nativeMessageEntry), { showTextJustificationActivity: true }).turns[0];
   const activityIDs = new Set(turn?.activityParts.map(p => p.part.id)), rowIDs = new Set(row.messages.map(m => m.id)), rowActivity = turn?.activityParts.filter(p => rowIDs.has(p.messageId)) ?? [];
   const compaction = turn?.activityPresentationKind === 'compaction' && nativeMessageRole(row.head) !== 'compaction';
-  const hasActivity = options.mode !== 'live' && (compaction && !turn.assistantMessages.length && (turn.completionDisposition !== 'active' || row.isLastTurn && options.live === true) || nativeMessageRole(row.head) === 'assistant' && !!(compaction || rowActivity.length));
+  const hasActivity = options.mode !== 'live' && (options.mode !== 'normal' || compaction) && (compaction && !turn.assistantMessages.length && (turn.completionDisposition !== 'active' || row.isLastTurn && options.live === true) || nativeMessageRole(row.head) === 'assistant' && !!(compaction || rowActivity.length));
   const activityParts = hasActivity ? visible.filter(p => activityIDs.has(p.key)) : [], inline = hasActivity ? visible.filter(p => !activityIDs.has(p.key)) : visible;
   const disposition = turn?.completionDisposition ?? 'abnormal', presentation = resolveTurnActivityPresentation({ completionDisposition: disposition, isLastTurn: row.isLastTurn, sessionIsWorking: options.live === true }), live = presentation.completionDisposition === 'active';
   const expansion = resolveActivityExpansionDisposition({ isLastTurn: row.isLastTurn, turnCompletionDisposition: disposition, headerPresentationDisposition: presentation.completionDisposition, hasAssistantMessages: (turn?.assistantMessages.length ?? 0) > 0 });
@@ -295,14 +296,14 @@ function computeNativeBodyPlan(row: NativeBodyRow, options: { live?: boolean; sh
     headerRemoved += d.removed;
   }
   return {
-    activity: nodes(activityParts, live), inline: options.mode === 'live' ? [...byMessage.values()].flatMap(p => nodes(p, live)) : nodes(inline, live),
-    hasActivity: hasActivity && (compaction || rowActivity.length > 0), compaction, active: live, foldInline: compaction && options.mode !== 'live',
+    activity: nodes(activityParts, live, options.mode !== 'compact' || compaction), inline: options.mode === 'live' ? [...byMessage.values()].flatMap(p => nodes(p, live)) : nodes(inline, live),
+    hasActivity: hasActivity && (compaction || (options.mode === 'compact' ? activityParts.length > 0 : rowActivity.length > 0)), compaction, active: live, foldInline: compaction && options.mode !== 'live',
     header: { agents: activityTaskAvatarSeeds(rowActivity), diffs: { added: headerAdded, removed: headerRemoved } },
-    materializationMessageIDs: slimActivityMessageIds(rowActivity), locked: live, durationMs: turn?.durationMs,
-    defaultExpanded: (row.isLastTurn && options.live === true) || resolveDefaultActivityExpanded(expansion, options.activityMode ?? 'collapsed', { isLastTurn: row.isLastTurn, hasConfirmedFinalBody: turn?.hasConfirmedFinalBody ?? false }),
+    materializationMessageIDs: slimActivityMessageIds(rowActivity), locked: live && (options.mode !== 'compact' || compaction), durationMs: turn?.durationMs,
+    defaultExpanded: options.mode === 'compact' && !compaction ? false : (row.isLastTurn && options.live === true) || resolveDefaultActivityExpanded(expansion, options.activityMode ?? 'collapsed', { isLastTurn: row.isLastTurn, hasConfirmedFinalBody: turn?.hasConfirmedFinalBody ?? false }),
   };
 }
-export function nativeBodyPlan(row: NativeBodyRow, options: { live?: boolean; showReasoning?: boolean; mode?: 'sorted' | 'live'; activityMode?: 'collapsed' | 'summary' } = {}): NativeBodyPlanResult {
+export function nativeBodyPlan(row: NativeBodyRow, options: BodyPlanOptions = {}): NativeBodyPlanResult {
   const key = `${options.live === true ? 1 : 0}:${options.showReasoning === false ? 0 : 1}:${options.mode ?? ''}:${options.activityMode ?? 'collapsed'}`;
   let byKey = bodyPlanCache.get(row);
   if (byKey) {
@@ -326,4 +327,20 @@ export function nativeUserCopyText(message: Message): string {
   if (outputs.length) return outputs.join('\n\n');
   const commands = shell('command');
   return commands.length ? commands.join('\n') : parts.map(p => p.text.trim()).filter(Boolean).join('\n').replace(/\n\s*\n+/g, '\n');
+}
+
+// A single host owns the clock. Search only the current turn, including across
+// an intervening assistant message, never a previous or compacted turn.
+export function desktopStatusGroup(rows: readonly NativeBodyRow[], turnID: string | undefined, mode: 'normal' | 'compact', showReasoning: boolean) {
+  if (!turnID) return undefined;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]!;
+    if (!row.isLastTurn || row.turn?.turnId !== turnID || row.turn.activityPresentationKind === 'compaction') break;
+    if (nativeMessageRole(row.head) !== 'assistant') continue;
+    const plan = nativeBodyPlan(row, { live: true, mode, showReasoning });
+    if (mode === 'compact' && plan.hasActivity) return row.key;
+    const group = plan.inline.findLast(node => node.kind === 'process');
+    if (group) return group.key;
+  }
+  return undefined;
 }

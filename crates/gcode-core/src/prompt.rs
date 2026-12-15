@@ -704,7 +704,14 @@ impl Application {
         if goal.is_some() {
             self.check_goal_plan(sid, &session)?;
         }
-        let session_selection = self.session_model(&session).await?;
+        let session_selection = if !coding {
+            match self.contacts.organizer_model(&session)? {
+                Some(model) => model,
+                None => self.session_model(&session).await?,
+            }
+        } else {
+            self.session_model(&session).await?
+        };
         let target = match selected.filter(|_| coding) {
             Some(model) => self.selected_model(&model, "invalid command model").await?,
             None => session_selection.clone(),

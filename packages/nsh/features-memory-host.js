@@ -5,7 +5,7 @@ export function createHost() {
   const runtimeScope = { hostID: connection.id, lease: 'features-memory-lease' };
   const project = { id: 'project', path: '/first-project', name: 'Fixture project' };
   let settings = { projects: [project], defaultModel: 'fixture/model', defaultVariant: '', favoriteModels: [], recentModels: [], hiddenModels: [], providerOrder: [], timeFormatPreference: '12h', weekStartPreference: 'monday', useSystemTheme: true, lightThemeId: 'jetbrains-light', darkThemeId: 'jetbrains-dark', uiFont: 'system', monoFont: 'system-mono', fontSize: 100 };
-  let bots = [{ id: 'bot', revision: 1, name: 'Memory Bot', defaultPrompt: 'Saved prompt', workspacePath: null, managedWorkspacePath: '/managed', providerID: 'fixture', modelID: 'model', variant: null, agent: 'preserve', mode: 'continuous' }];
+  let bots = [{ id: 'bot', revision: 1, name: 'Memory Bot', defaultPrompt: 'Saved prompt', workspacePath: null, managedWorkspacePath: '/managed', providerID: 'fixture', modelID: 'model', variant: null, agent: 'preserve', mode: 'continuous' }, { id: 'review', revision: 1, name: 'Reviewer', providerID: 'fixture', modelID: 'model', mode: 'continuous' }];
   let tasks = [{ id: 'task', name: 'Memory task', enabled: true, schedule: { kind: 'daily', times: ['09:00'], timezone: 'UTC' }, execution: { kind: 'script', source: 'return 1;' }, state: { createdAt: 1, updatedAt: 1, lastStatus: 'idle' } }];
   const requests = [], runs = [1, 2, 3].map(index => ({ id: `memory-history-${index}`, projectId: 'project', taskId: 'task', taskName: 'Memory task', trigger: 'manual', status: 'success', sessionId: `memory-history-session-${index}`, directory: project.path, error: null, startedAt: 1700000000000 - index * 1000, finishedAt: 1700000000100 - index * 1000, durationMs: 100 }));
   let auditSequence = 0;
@@ -41,6 +41,8 @@ export function createHost() {
       if (!body || Object.keys(body).some(key => !['favoriteModels', 'recentModels'].includes(key))) throw new Error('Unknown memory preference');
       settings = { ...settings, ...clone(body) }; response = { ok: true };
     } else if (path === '/api/gcode/assistants' && method === 'POST') {
+      const lead = Array.isArray(body?.memberIDs) ? bots.find(v => v.id === body.memberIDs[0]) : null;
+      if (lead && body.memberIDs.length >= 2) Object.assign(body, { providerID: lead.providerID, modelID: lead.modelID });
       if (!body?.name || !body.providerID || !body.modelID || 'agent' in body || 'mode' in body) return result({ error: 'invalid Bot' }, 400);
       const bot = { ...clone(body), id: `memory-bot-${++sequence}`, revision: 1, managedWorkspacePath: '/managed' }; bots.push(bot); response = bot;
     } else if (/^\/api\/gcode\/assistants\/[^/]+$/.test(path)) {

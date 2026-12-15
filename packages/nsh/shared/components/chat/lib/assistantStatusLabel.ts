@@ -51,6 +51,7 @@ const WORKING_PHRASE_KEYS: I18nKey[] = [
 export type ParsedStatusResult = {
     activePartType?: 'text' | 'tool' | 'reasoning' | 'editing';
     activeToolName?: string;
+    commandDescription?: string;
     statusText: string;
     isGenericStatus: boolean;
 };
@@ -73,7 +74,10 @@ export function createParsedStatus(parts: readonly (Part & { streamEnded?: boole
                 return { activePartType: 'editing', activeToolName, statusText: t('chat.assistantStatus.editingFile'), isGenericStatus: false };
             }
             const key = Object.hasOwn(TOOL_STATUS_KEYS, activeToolName) ? TOOL_STATUS_KEYS[activeToolName] : undefined;
-            return { activePartType: 'tool', activeToolName, statusText: key ? t(key) : t('chat.assistantStatus.usingTool', { tool: activeToolName }), isGenericStatus: false };
+            const input = part.state.input;
+            const description = activeToolName === 'bash' && input && typeof input === 'object' && 'description' in input ? input.description : undefined;
+            const commandDescription = typeof description === 'string' ? description.trim().replace(/\s+/gu, ' ') : '';
+            return { activePartType: 'tool', activeToolName, ...(commandDescription ? { commandDescription } : {}), statusText: key ? t(key) : t('chat.assistantStatus.usingTool', { tool: activeToolName }), isGenericStatus: false };
         }
     }
 

@@ -82,7 +82,10 @@ fn patch(row: &mut Value, args: &Value) -> Result<()> {
 
 impl Application {
     pub fn assistant_schedule(&self, assistant_id: &str, args: &Value) -> Result<Value> {
-        self.contact_generation(assistant_id)?;
+        let bot = self.contacts.bot(assistant_id)?;
+        if bot["enabled"] != true {
+            return Err(missing());
+        }
         let action = text(args, "action");
         let fields = args.as_object().ok_or_else(invalid)?;
         if fields.keys().any(|k| {
@@ -134,6 +137,33 @@ impl Application {
         self.schedule(|s| {
             let settings = self.settings("GET", &Value::Null)?;
             let projects = settings["projects"].as_array().ok_or_else(invalid)?;
+            if action == "start" {
+                if scope.is_empty() || text(args, "prompt").trim().is_empty()
+                    || text(args, "name").trim().is_empty()
+                    || fields.keys().any(|k| !matches!(k.as_str(), "action" | "name" | "prompt" | "projectID"))
+                {
+                    return Err(invalid());
+                }
+                // One-off dispatches use the scheduler's validated task schema. They never install a job.
+                let row = json!({
+                    "name":args["name"],"enabled":false,
+                    "schedule":{"kind":"interval","seconds":60,"timezone":"UTC"},
+                    "execution":{"kind":"prompt","prompt":args["prompt"],"assistantID":assistant_id,
+                        "providerID":bot["providerID"],"modelID":bot["modelID"],"variant":bot["variant"]}
+                });
+                let (task, project) = self.scheduled_task(scope, projects, &settings, &row, None)?;
+                let occupied = s.runs().iter().any(|r| {
+                    r.directory.as_ref() == Some(&task.project) && matches!(r.status,
+                        gcode_automation::Status::Running | gcode_automation::Status::Stopping)
+                });
+                if occupied {
+                    return Err(Error::new(ErrorKind::WouldBlock, "A task is already running in this project"));
+                }
+                let presentation = json!({"projectId":scope,"boundProjectId":project,"execution":row["execution"]});
+                s.enqueue_adhoc(task, crate::now(), presentation)?;
+                let run = s.runs().last().ok_or_else(missing)?;
+                return Ok(json!({"runID":run.id,"projectID":scope,"name":run.name,"status":"queued"}));
+            }
             let (mut row, method) = match action {
                 "create" if !scope.trim().is_empty() && !fields.contains_key("taskID") => {
                     let id = gcode_sessions::new_message_id()?;

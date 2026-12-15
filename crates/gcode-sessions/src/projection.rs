@@ -575,6 +575,11 @@ fn project(
                 Message::Assistant(reply) => {
                     info["role"] = "assistant".into();
                     info["parentID"] = json!(turn.parent);
+                    for key in ["requestMs", "firstTokenMs"] {
+                        if let Some(ms) = message["gcodeTiming"][key].as_u64() {
+                            info["time"][key] = ms.into();
+                        }
+                    }
                     let parts = assistant_parts(segment, reply, &mut info)?;
                     match message["stopReason"].as_str() {
                         Some("aborted") => {
@@ -621,6 +626,9 @@ fn project(
                         .map(|(sum, price)| sum + price);
                     info["cost"] = json!(own_cost);
                     info["modelID"] = data["model"].clone();
+                    if let Some(provider) = data["provider"].as_str() {
+                        info["providerID"] = provider.into();
+                    }
                 } else if custom_type == "gcode.usage" && data["childSessionId"].is_string() {
                     child_usage.push(data);
                 }
@@ -650,6 +658,8 @@ fn project(
             "parentID",
             "turnID",
             "model",
+            "modelID",
+            "providerID",
             "agent",
             "tokens",
             "cost",
