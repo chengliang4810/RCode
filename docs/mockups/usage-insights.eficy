@@ -33,7 +33,6 @@ import {
 // ============================================================================
 // GCode · Usage & Limits Interactive Design Draft (macOS Sequoia + iOS 18)
 // Reference synthesis: Hermesh (Apple-native Usage & Limits + Dual-Track Ticks)
-//                    + t3code (OpenCode local SQLite scan cache & shortcuts)
 //                    + agent-tracker (Model normalization + USD/CNY + breakdown)
 //                    + GCode existing quota/Magpie providers & design tokens
 // ============================================================================
@@ -100,7 +99,7 @@ const CNY_RATE = 7.25;
 const SERIES_COLORS_DARK = ['#5e9eff', '#ff7b47', '#32d59a', '#ffb84d', '#e879b9', '#8b93a8'];
 const SERIES_COLORS_LIGHT = ['#2563eb', '#e05a2b', '#149a68', '#d98a00', '#d14b8f', '#64748b'];
 
-// Grounded snapshot slices modeled after local OpenCode SQLite (session_message + session_v2)
+// Grounded snapshot slices modeled after local session history
 const BASE_SLICES: UsageSlice[] = [
   {
     provider: 'codex', providerLabel: 'Codex', logoId: 'openai',
@@ -302,7 +301,7 @@ const QUOTA_PLANS: QuotaPlanCard[] = [
     providerName: 'Z.AI / 智谱 Coding Plan',
     logoId: 'zhipuai',
     planBadge: 'Coding Max',
-    sourceLabel: 'OpenCode 凭据',
+    sourceLabel: '智谱凭据',
     isMagpie: false,
     updatedAgo: '5 分钟前',
     windows: [
@@ -407,7 +406,7 @@ function triggerSimulatedRefresh() {
   refreshToast.value = '';
   setTimeout(() => {
     refreshing.value = false;
-    refreshToast.value = '已增量同步 opencode.db 与 7 个套餐额度源';
+    refreshToast.value = '已增量同步 本机会话 与 7 个套餐额度源';
     triggerEntranceChoreography();
     setTimeout(() => {
       refreshToast.value = '';
@@ -1141,7 +1140,7 @@ const UsageView = component(() => {
         <div className="us-measure-lead">
           <div className="us-measure-eyebrow">
             <span>活跃会话与对话轮次</span>
-            <span className="us-meta-tag">OpenCode</span>
+            <span className="us-meta-tag">本机会话</span>
           </div>
           <div className="us-hero-num">
             <b>{formatCount(animatedSessions)}</b>
@@ -1228,7 +1227,7 @@ const UsageView = component(() => {
           <header className="us-card-head">
             <div>
               <h3>项目归属</h3>
-              <p>按 OpenCode 工作目录汇总 · 点击行可下钻筛选</p>
+              <p>按 项目工作目录汇总 · 点击行可下钻筛选</p>
             </div>
             <span className="us-count-pill">{projectRows.value.length} 个项目</span>
           </header>
@@ -1284,7 +1283,7 @@ const UsageView = component(() => {
                 {inspectedHm.dateLabel} · {formatTokens(inspectedHm.tokens)} · {formatCost(inspectedHm.costUsd, cur)} · {inspectedHm.sessions} 会话
               </span>
             ) : (
-              <span className="us-hm-sub">基于本机 OpenCode 历史增量索引</span>
+              <span className="us-hm-sub">基于本机会话 历史增量索引</span>
             )}
           </div>
           <div className="us-hm-stats">
@@ -1313,7 +1312,7 @@ const UsageView = component(() => {
         </div>
 
         <footer className="us-hm-foot">
-          <span>输入 Token 已包含缓存读取（OpenCode 原始统计口径）</span>
+          <span>输入 Token 已包含缓存读取（本示例统计口径）</span>
           <div className="us-hm-scale" aria-hidden="true">
             <small>少</small>
             <i className="us-hm-l0" />
@@ -1607,7 +1606,7 @@ const UsagePageSurface = component(() => {
             <h1>{seg === 'usage' ? '用量统计' : '套餐额度'}</h1>
             <span className="us-mac-sub">
               {seg === 'usage'
-                ? 'OpenCode 本机增量索引 · 刚才同步'
+                ? '本机增量索引 · 刚才同步'
                 : '多平台套餐余量与重置倒计时 · 自动发现 Magpie'}
             </span>
           </div>
@@ -1682,14 +1681,14 @@ const DesignNotesDialog = component(() => (
       <DialogHeader>
         <DialogTitle>GCode Usage 独立页面 · 设计与数据方案</DialogTitle>
         <DialogDescription>
-          综合参考 Hermesh、t3code 与 agent-tracker，落地为 GCode 原生独立主路由 <code>/usage</code>。
+          综合参考 Hermesh 与 agent-tracker，落地为 GCode 原生独立主路由 <code>/usage</code>。
         </DialogDescription>
       </DialogHeader>
       <div className="us-notes-body">
         <div>
-          <h4>1. 数据依据（本机 OpenCode + 现有 Quota 引擎）</h4>
+          <h4>1. 数据依据（本机会话 + 现有 Quota 引擎）</h4>
           <ul>
-            <li><strong>用量统计</strong>：只读扫描本机 <code>~/.local/share/opencode/opencode.db</code>（<code>session_message</code> + <code>session_v2</code>，兼顾 v1 <code>message</code>），在 <code>GCODE_DATA_DIR/usage-analytics-cache.sqlite</code> 维护按小时增量汇总缓存，冷启动秒出近 30 天并后台回填 365 天，热查询 &lt; 5ms。</li>
+            <li><strong>用量统计</strong>：按小时汇总本机会话的模型用量，展示近期趋势。</li>
             <li><strong>模型/提供方归并</strong>：借鉴 <code>agent-tracker</code> 的模型规范化策略，自动解码 <code>magpie%2Fcodex</code> 等渠道前缀与 <code>@1m</code> / 日期后缀。</li>
             <li><strong>套餐额度与重置</strong>：直接复用 GCode 现有的 <code>packages/web/server/lib/quota/</code>（16 家内置服务 + Magpie 自动发现）与 <code>useQuotaStore</code>，不重复造轮子。</li>
           </ul>
@@ -2034,7 +2033,7 @@ to{opacity:1;transform:scale(1)}
           <span className="us-proto-badge"><Sparkles size={12} />Eficy 设计稿</span>
           <div>
             <h2>GCode · AI 用量与套餐额度独立页面</h2>
-            <span className="us-proto-sub">参考 Hermesh + t3code + agent-tracker · 统计口径基于本机 OpenCode</span>
+            <span className="us-proto-sub">参考 Hermesh + agent-tracker · 统计口径基于本机会话</span>
           </div>
         </div>
 
