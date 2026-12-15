@@ -35,7 +35,7 @@ import {
   desktopPalette,
 } from './desktop-theme';
 
-import { editModel, modelConfig, suggestModel, type ModelDraft } from './settings-model-draft';
+import { editModel, modelConfig, modelLimits, suggestModel, type ModelDraft } from './settings-model-draft';
 
 type ProviderSourceEntry = {
   auth?: { exists?: boolean; type?: string };
@@ -100,6 +100,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
   const inForm = () => isCreating() || s.configEditing();
   const keepKey = () => s.configEditing() && s.hasKey() && !s.clearKey() && !s.apiKey().trim();
   let originals = new Map<string, ModelDraft>();
+  let submittedModels: ModelDraft[] = [];
   const logoID = (row: Row | undefined, id: string) => text(row?.logo) || (id?.startsWith('custom-') && text(row?.name)) || id;
   const newProviderID = () => `custom-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const creationID = newProviderID();
@@ -131,6 +132,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     afterSave = undefined;
     if (isDetailMode()) {
       originals.clear();
+      submittedModels = [];
       setS({ configEditing: false, savingFields: false, dirty: false, apiKey: '', revealKey: false, editReceipt: '', revision: '', editing: false, edit: null, providers: [], models: [] });
     }
     if (op) void load(op);
@@ -470,7 +472,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
       const targetId = s.editingID() || model.id, orig = record(record(currentProvider()?.models)[targetId]);
       setS({ pendingModel: { draft: { ...model }, id: targetId }, modelSaved: true });
       let receipt: Row;
-      try { receipt = await op.transaction('/api/config/providers/model', 'PUT', { providerId: props.entity, revision: s.modelRevision(), modelId: s.editingID(), name: model.name, tools: model.tools, vision: model.vision, inputModalities: modelInput(orig), context: model.context ? Number(model.context) : null, output: model.output ? Number(model.output) : null }); }
+      try { receipt = await op.transaction('/api/config/providers/model', 'PUT', { providerId: props.entity, revision: s.modelRevision(), modelId: s.editingID(), name: model.name, tools: model.tools, vision: model.vision, inputModalities: modelInput(orig), ...modelLimits(model) }); }
       catch (error) {
         const rej = record(error);
         if (op.current() && rej.status === 409) {
@@ -508,8 +510,20 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     if (!op.current()) return;
     const updated = rows.find(row => row.id === props.entity);
     if (!updated || updated.revision !== s.editReceipt()) throw new Error(t('settings.providers.custom.changed'));
+    const models = record(updated.models);
+    for (const draft of submittedModels) {
+      const original = originals.get(draft.id);
+      if (draft === original) continue;
+      const expected = modelLimits(draft, original);
+      const actual = record(record(models[draft.id]).limit);
+      if ((expected.context !== undefined && expected.context !== actual.context)
+          || (expected.output !== undefined && expected.output !== actual.output)) {
+        throw new Error(t('settings.providers.custom.refreshFailed'));
+      }
+    }
     setS('providers', rows);
-    originals = new Map(s.models().map(model => [model.id, model]));
+    originals = new Map(submittedModels.map(model => [model.id, model]));
+    submittedModels = [];
     setS({ revision: s.editReceipt(), editReceipt: '', dirty: editVersion !== submittedVersion });
     publishCatalog();
     state.notice.set(t('settings.agents.page.toast.savedNextRequest'));
@@ -598,7 +612,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     if ((!resolved && (s.baseURL().trim() || props.onSetupConnected)) || !s.providerName().trim()) throw new Error(t('settings.providers.custom.saveFailed'));
     if (props.onSetupConnected && !list.length) throw new Error(t('settings.providers.custom.modelsEmpty'));
     if (new Set(list.map(m => m.id.trim())).size !== list.length) throw new Error(t('settings.providers.custom.invalidModels'));
-    const config = { logo: s.logo(), name: s.providerName().trim(), package: s.protocol(), settings: { baseURL: resolved?.baseURL ?? '' }, models: Object.fromEntries(list.map(m => [m.id.trim(), originals.get(m.id) === m ? { preserve: true } : modelConfig(m, originals.has(m.id))])) };
+    const config = { logo: s.logo(), name: s.providerName().trim(), package: s.protocol(), settings: { baseURL: resolved?.baseURL ?? '' }, models: Object.fromEntries(list.map(m => [m.id.trim(), originals.get(m.id) === m ? { preserve: true } : modelConfig(m, originals.get(m.id))])) };
     if (s.configEditing()) {
       submittedVersion = editVersion;
       const key = s.apiKey(), hasKey = keepKey() || !!key.trim();
@@ -613,6 +627,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
       }
       if (!op.current()) return;
       if (receipt.providerId !== props.entity || !text(receipt.revision)) throw new Error(t('settings.providers.custom.refreshFailed'));
+      submittedModels = list;
       setS({ editReceipt: text(receipt.revision), hasKey, originalURL: config.settings.baseURL, originalProtocol: config.package, clearKey: false, revealKey: false });
       if (s.apiKey() === key) setS('apiKey', '');
       return verifyEdit(op);
@@ -1292,6 +1307,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
         </SettingsGroup>
         <If when={s.configEditing() && !!s.editingID()}>
           <SettingsActionButton compact label={t('settings.providers.custom.removeModel')} disabled={state.busy()} onPress={() => {
+            if (!state.current() || createLocked() || !s.editing() || !s.editingID()) return;
             setS({ models: s.models().filter(item => item.id !== s.editingID()), editing: false, edit: null, editingID: null, dirty: true });
             autoSave();
           }} />

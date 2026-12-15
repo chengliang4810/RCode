@@ -41,6 +41,10 @@ function fixture(options?: { desktop?: boolean; local?: boolean }) {
     if (respond) { const result = await respond(path, method, body); if (result !== undefined) return result; }
     if (path === '/api/config/settings') { if (method === 'PUT') preferences = { ...preferences, ...body as object }; return preferences; }
     if (path.startsWith('/api/config/catalog/providers')) return { schemaVersion: 1, providers };
+    if (path === '/api/config/providers/sources' && method === 'GET') return Object.fromEntries(providers.map(row => [
+      row.id, { origin: 'user', auth: { exists: false, type: null }, user: { exists: true, path: 'models.json' },
+        files: [{ scope: 'user', path: 'models.json' }] },
+    ]));
     if (path === '/api/config/providers/custom') { const b = body as any; providers = [...providers, { ...b.config, id: b.providerId || 'generated' }]; return { providerId: b.providerId || 'generated' }; }
     throw new Error('Unexpected synthetic route: ' + path);
   };
@@ -395,13 +399,15 @@ it('Mobile Providers allows picker visibility without requesting desktop credent
   f.setProviders([
     { id: 'deepseek', name: 'DeepSeek', models: { r1: { name: 'R1' }, v3: { name: 'V3' } } },
     { id: 'openai', name: 'OpenAI', models: manyModels },
+    { id: 'project-only', name: 'Project only', models: {} },
   ]);
   f.setPreferences({ hiddenModels: [{ providerID: 'openai', modelID: 'm-000' }] });
   f.setResponse(async (resource) => {
     if (resource.startsWith('/api/provider')) return { data: [{ id: 'deepseek', integrationID: 'deepseek' }, { id: 'openai', integrationID: 'openai' }] };
-    if (resource.startsWith('/api/config/providers/sources')) return {
+    if (resource === '/api/config/providers/sources') return {
       deepseek: { origin: 'config', files: [{ scope: 'user', path: '/u/settings.json' }], auth: { exists: true, type: 'api' }, user: { exists: true }, project: { exists: false }, custom: { exists: false } },
-      openai: { origin: 'config', files: [{ scope: 'project', path: '/p/settings.json' }], auth: { exists: true, type: 'api' }, user: { exists: false }, project: { exists: true }, custom: { exists: false } },
+      openai: { origin: 'user', files: [{ scope: 'user', path: 'models.json' }], user: { exists: true } },
+      'project-only': { origin: 'config', files: [{ scope: 'project', path: '/p/settings.json' }], auth: { exists: true, type: 'api' }, user: { exists: false }, project: { exists: true }, custom: { exists: false } },
     };
     return undefined;
   });
@@ -412,8 +418,11 @@ it('Mobile Providers allows picker visibility without requesting desktop credent
   expect(f.nodes(list).some(node => node.props.testID === 'settings-provider-custom-entry')).toBe(false);
   const listNodes = f.nodes(list);
   const groupLabels = listNodes.filter(node => node.type === 'SettingsGroup' && node.props.label).map(node => node.props.label);
-  expect(groupLabels).toEqual([
-    'settings.providers.sidebar.section.projectProviders',
+  expect(groupLabels).toEqual([]);
+  expect(listNodes.some(node => node.props.testID === 'settings-provider-item-project-only')).toBe(false);
+  expect(f.find(list, 'settings-provider-item-openai')).toBeTruthy();
+  expect(f.calls.filter(c => c.path.startsWith('/api/config/providers/sources'))).toEqual([
+    { path: '/api/config/providers/sources', method: 'GET', body: undefined },
   ]);
   const deepseekItem = f.find(list, 'settings-provider-item-deepseek');
   expect(f.nodes(deepseekItem).some(node => node.type === 'NativeProviderLogo' && node.props.providerID === 'deepseek')).toBe(true);
@@ -595,6 +604,37 @@ it('verifies a saved provider revision without repeating the write', async () =>
   expect(f.find(page, 'settings-provider-name').props.disabled).toBe(false);
 });
 
+it('keeps cleared limits empty and retries a mismatched readback without resubmitting', async () => {
+  const f = fixture({ desktop: true, local: true });
+  const row = { id: 'fixture', name: 'Example', package: 'openai-completions', revision: 'one',
+    models: { coder: { name: 'Coder', limit: { context: 8192, output: null } } } };
+  f.setProviders([row]);
+  f.setResponse(async (path, method) => {
+    if (path.endsWith('/custom/read')) return { ...row, baseURL: 'https://example.com', hasKey: true };
+    if (method === 'PUT') {
+      f.setProviders([{ ...row, revision: 'two' }]);
+      return { providerId: row.id, revision: 'two' };
+    }
+  });
+  const page = f.open({ entity: row.id }); await flush();
+  const input = (field: string) => f.nodes(page).find(n => n.type === 'SettingsTextInput'
+    && n.props.accessibilityLabel === 'settings.providers.custom.' + field)!.props;
+  f.press(page, 'settings-provider-edit-coder');
+  expect(input('output').value).toBe('');
+  expect(input('context').value).toBe('8192');
+  input('context').onChange('');
+  expect(f.calls.filter(c => c.method === 'PUT')).toHaveLength(0);
+  f.press(page, 'settings-provider-model-save'); await flush();
+  expect(f.calls.find(c => c.method === 'PUT')!.body.config.models.coder.limit).toEqual({ context: null });
+  f.setProviders([{ ...row, revision: 'two', models: { coder: { name: 'Coder', limit: { context: null, output: null } } } }]);
+  f.press(page, 'settings-provider-retry'); await flush();
+  expect(f.calls.filter(c => c.method === 'PUT')).toHaveLength(1);
+  expect(f.find(page, 'settings-provider-name').props.disabled).toBe(false);
+  f.press(page, 'settings-provider-edit-coder');
+  expect(input('context').value).toBe('');
+  expect(input('output').value).toBe('');
+});
+
 it('commits model edits without a second provider confirmation', async () => {
   const f = fixture({ desktop: true });
   const row = { id: 'fixture', name: 'Example', package: 'openai-completions', revision: 'one', models: { coder: { name: 'Coder' } } };
@@ -697,7 +737,7 @@ it('fetches into a selection sheet, preserves existing entries and commits only 
     if (path.endsWith('/custom/read')) return { ...row, baseURL: 'https://example.com', hasKey: true };
     if (path.endsWith('/custom/models')) return { models: [{ id: 'first', output: 1024 }, { id: 'second' }, { id: 'keep' }, { id: 'first' }] };
     if (method === 'PUT') {
-      f.setProviders([{ ...row, revision: 'two' }]);
+      f.setProviders([{ ...row, revision: 'two', models: { ...row.models, first: { limit: { context: 32768, output: 1024 } } } }]);
       return { providerId: row.id, revision: 'two' };
     }
   });
@@ -729,6 +769,38 @@ it('fetches into a selection sheet, preserves existing entries and commits only 
     first: { limit: { context: 32768 }, capabilities: { input: ['text','image'] } },
   });
   expect(writes[0].body.config.models).not.toHaveProperty('second');
+});
+
+it('verifies the submitted discovery limits before preserving them in the next blurred edit', async () => {
+  const f = fixture({ desktop: true, local: true });
+  const row = { id: 'fixture', name: 'Example', package: 'openai-completions', revision: 'one', models: {} };
+  f.setProviders([row]);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const writes: model.Row[] = [];
+  f.setResponse(async (path, method, body) => {
+    if (path.endsWith('/custom/read')) return { ...row, baseURL: 'https://example.com', hasKey: true };
+    if (path.endsWith('/custom/models')) return { models: [{ id: 'coder', context: 8192, output: null }] };
+    if (method !== 'PUT') return;
+    writes.push(body);
+    if (writes.length === 1) await pending;
+    const revision = writes.length === 1 ? 'two' : 'three';
+    f.setProviders([{ ...row, revision, models: { coder: { limit: { context: null, output: null } } } }]);
+    return { providerId: row.id, revision };
+  });
+  const page = f.open({ entity: row.id }); await flush();
+  f.press(page, 'settings-provider-sync'); await flush();
+  f.change(page, 'provider-discovery-context-coder', '');
+  f.press(page, 'provider-discovery-confirm'); await flush();
+  f.change(page, 'settings-provider-name', 'Next');
+  f.find(page, 'settings-provider-name').props.onBlur();
+  expect(writes).toHaveLength(1);
+  release(); await flush();
+  expect(writes).toMatchObject([
+    { revision: 'one', config: { name: 'Example', models: { coder: { limit: { context: null } } } } },
+    { revision: 'two', config: { name: 'Next', models: { coder: { preserve: true } } } },
+  ]);
+  expect(f.find(page, 'settings-provider-name').props.disabled).toBe(false);
 });
 
 it('cancels delayed discovery, retries errors and never mutates a draft on dismissal', async () => {

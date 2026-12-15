@@ -23,7 +23,11 @@ function modelDraft(row: Row): ModelDraft {
   const inputs = row.inputTypes;
   check(inputs === undefined || (Array.isArray(inputs) && inputs.every(i => typeof i === 'string')));
   const vision = Array.isArray(inputs) && inputs.includes('image'), tools = row.tools !== false;
-  return { id, name, context, output, vision, tools, overrides: { context, output, vision, tools } };
+  return { id, name, context, output, vision, tools, overrides: {
+    ...(context || row.contextWindow === null ? { context } : {}),
+    ...(output || row.maxOutput === null ? { output } : {}),
+    vision, tools,
+  } };
 }
 
 function connection(row: Row, models: ModelDraft[]) {

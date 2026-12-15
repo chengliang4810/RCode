@@ -19,8 +19,17 @@ export function editModel<K extends keyof ModelDraft>(draft: ModelDraft, key: K,
   return { ...next, overrides: { ...draft.overrides, [key]: value } };
 }
 
-export function modelConfig(draft: ModelDraft, existing = false) {
-  const { tools, vision, context, output } = draft.overrides ?? {};
+export function modelLimits(draft: ModelDraft, original?: ModelDraft) {
+  const { context, output } = draft.overrides ?? {};
+  return {
+    ...(context !== undefined && context !== original?.context ? { context: context ? Number(context) : null } : {}),
+    ...(output !== undefined && output !== original?.output ? { output: output ? Number(output) : null } : {}),
+  };
+}
+
+export function modelConfig(draft: ModelDraft, original?: ModelDraft) {
+  const { tools, vision } = draft.overrides ?? {};
+  const limit = modelLimits(draft, original);
   return {
     ...(draft.name.trim() ? { name: draft.name.trim() } : {}),
     capabilities: {
@@ -28,9 +37,6 @@ export function modelConfig(draft: ModelDraft, existing = false) {
       ...(vision !== undefined ? { input: vision ? ['text', 'image'] : ['text'] } : {}),
       output: ['text'],
     },
-    ...(existing || context || output ? { limit: {
-      ...(context ? { context: Number(context) } : existing ? { context: null } : {}),
-      ...(output ? { output: Number(output) } : existing ? { output: null } : {}),
-    } } : {}),
+    ...(limit.context !== undefined || limit.output !== undefined ? { limit } : {}),
   };
 }
