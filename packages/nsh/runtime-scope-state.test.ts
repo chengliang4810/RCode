@@ -195,7 +195,7 @@ it('rejects events from a retired global lease after A→B→A', async () => {
 it('keeps reconnected authority when an older settings request returns 401', async () => {
   const { state } = await open(), normal = handler;
   const old = deferred<unknown>();
-  const failure = Object.assign(new Error('fixture failure'), { status: 401 });
+  const failure = Object.assign(new Error('fixture failure'), { status: 401, code: 'unauthorized' });
   handler = (path, method, body) => path === '/api/config/settings'
     ? old.promise.then(() => { throw failure; })
     : normal(path, method, body);
@@ -213,10 +213,22 @@ it('keeps reconnected authority when an older settings request returns 401', asy
   expect(state.app.authExpired()).toBe(false);
 });
 
+it.each([401, 403])('keeps the pairing on an unclassified settings response %i', async status => {
+  const { state } = await open(), normal = handler;
+  const denied = Object.assign(new Error('proxy rejection'), { status });
+  handler = (path, method, body) => {
+    if (path === '/api/config/settings') throw denied;
+    return normal(path, method, body);
+  };
+  await expect(state.refresh()).rejects.toBe(denied);
+  expect(state.app.authExpired()).toBe(false);
+  expect(state.app.connection()).not.toBeNull();
+});
+
 it('keeps a cold selection on scoped failure and only a current authorization probe opens recovery', async () => {
   const state = await import('./state');
   const normal = handler;
-  const denied = Object.assign(new Error('fixture failure'), { status: 403 });
+  const denied = Object.assign(new Error('fixture failure'), { status: 401, code: 'unauthorized' });
   handler = (path, method, body) => {
     if (path === '/api/config/settings') throw denied;
     return normal(path, method, body);

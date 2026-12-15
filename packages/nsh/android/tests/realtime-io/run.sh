@@ -1,5 +1,5 @@
 #!/bin/sh
-# JVM tests for the realtime-io Android bridges (no JUnit, no device, no network).
+# JVM tests for the realtime-io Android bridges (no JUnit, no device, loopback only).
 # Usage: sh packages/nsh/android/tests/realtime-io/run.sh
 set -eu
 
@@ -17,7 +17,7 @@ SOURCES="$SRC/HostLease.java $SRC/HostLeaseProvider.java
  $SRC/TerminalFailure.java $SRC/TerminalJson.java $SRC/TerminalProtocol.java $SRC/TerminalCatalogStore.java
  $SRC/TerminalStreamInbox.java $SRC/TerminalTransport.java $SRC/TerminalBridge.java
  $SRC/RemoteDesktopFailure.java $SRC/RemoteDesktopInbox.java $SRC/RemoteDesktopTransport.java $SRC/RemoteDesktopBridge.java
- $SRC/RelayTunnelFailure.java
+ $SRC/RelayTunnelFailure.java $SRC/RuntimeBridgeHttp.java $SRC/GlobalStreamAccess.java
  $SRC/VoiceRecognitionFailure.java $SRC/VoiceRecognitionRuntime.java $SRC/VoiceRecognitionAudio.java
  $SRC/VoiceRecognitionTransport.java $SRC/VoiceRecognitionCore.java $SRC/VoiceRecognitionRecorder.java
  $SRC/VoiceRecognitionPermissions.java $SRC/VoiceRecognitionBridge.java
@@ -25,12 +25,12 @@ SOURCES="$SRC/HostLease.java $SRC/HostLeaseProvider.java
  $SRC/VolcengineSpeechTicket.java $SRC/VolcengineASRStream.java
  $ROOT/Check.java $ROOT/TerminalProtocolTest.java $ROOT/TerminalCatalogStoreTest.java
  $ROOT/TerminalStreamInboxTest.java $ROOT/TerminalTransportTest.java $ROOT/VoiceRecognitionPayloadTest.java
- $ROOT/RemoteDesktopInputTest.java $ROOT/RemoteDesktopTransportTest.java"
+ $ROOT/RemoteDesktopInputTest.java $ROOT/RemoteDesktopTransportTest.java $ROOT/GlobalStreamAccessTest.java"
 
 # shellcheck disable=SC2086
 javac --release 17 -nowarn -cp "$ANDROID" -d "$OUT" $SOURCES $STUBS
 
 for test in TerminalProtocolTest TerminalCatalogStoreTest TerminalStreamInboxTest TerminalTransportTest \
-            VoiceRecognitionPayloadTest RemoteDesktopInputTest RemoteDesktopTransportTest; do
+            VoiceRecognitionPayloadTest RemoteDesktopInputTest RemoteDesktopTransportTest GlobalStreamAccessTest; do
   java -cp "$ANDROID:$OUT" "com.jimuqu.gcode.nsh.$test"
 done

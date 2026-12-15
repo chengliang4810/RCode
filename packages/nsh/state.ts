@@ -634,9 +634,10 @@ export async function refresh() {
     const failed = results.find(r => r.status === 'rejected');
     if (catalogCurrent()) notificationCatalogAuthority.set({ scope, refreshGeneration: turn, complete: !dirtyDomains.size && domains.every(d => status[d] === 'complete'), domains: { ...status }, error: failed?.status === 'rejected' ? errMsg(failed.reason) : null, ...(sessionIssues ? { sessionIssues } : {}) });
     if (connectivityCurrent()) {
-      const settings = results[selected.indexOf('projects')], settingsStatus = settings?.status === 'rejected' ? (settings.reason as { status?: unknown } | null)?.status : undefined;
+      const settings = results[selected.indexOf('projects')];
+      const rejection = settings?.status === 'rejected' ? record(settings.reason) : null;
       batch(() => {
-        if (settingsStatus === 401 || settingsStatus === 403) setApp({ authExpired: true, relayAuthFailed: false });
+        if (rejection?.status === 401 && rejection.code === 'unauthorized') setApp({ authExpired: true, relayAuthFailed: false });
         const online = results.some(r => r.status === 'fulfilled') && !singletonApp.authExpired() && !singletonApp.relayAuthFailed();
         setApp({ ...(online ? { everConnectedForHost: true } : {}), online });
       });

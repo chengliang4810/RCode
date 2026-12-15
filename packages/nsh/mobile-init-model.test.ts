@@ -18,7 +18,8 @@ describe('mobile initialization state machine & connect error mapping', () => {
     expect(homeSurfacePhase({ ...connected, online: true })).toEqual({ phase: 'connected' });
     expect(homeSurfacePhase(connected)).toEqual({ phase: 'connected' });
     expect(homeSurfacePhase({ ...connected, authExpired: true })).toEqual({ phase: 'welcome', hasSaved: true, latest: conn, pendingReason: 'pairing' });
-    expect(homeSurfacePhase({ ...connected, relayAuthFailed: true, recoveryElapsed: true })).toEqual({ phase: 'connected' });
+    expect(homeSurfacePhase({ ...connected, relayAuthFailed: true })).toEqual({ phase: 'splash', connectingLabel: 'Mac Studio', recovery: 'network' });
+    expect(homeSurfacePhase({ ...connected, relayAuthFailed: true, recoveryElapsed: true })).toEqual({ phase: 'splash', connectingLabel: 'Mac Studio', recovery: 'network' });
   });
 
   test('maps structured native connect and camera errors without exposing raw payloads', () => {

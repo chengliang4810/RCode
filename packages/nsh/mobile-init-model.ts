@@ -14,6 +14,7 @@ export function homeSurfacePhase(s: {
   if (!s.connectionsReady) return { phase: 'splash', connectingLabel: null, recovery: 'none' };
   if (!s.connection) return { phase: 'welcome', hasSaved: s.connections.length > 0, latest: s.connections[0] ?? null };
   if (s.authExpired) return { phase: 'welcome', hasSaved: s.connections.length > 0, latest: s.connection, pendingReason: 'pairing' };
+  if (s.relayAuthFailed && s.everConnectedForHost) return { phase: 'splash', connectingLabel: s.connection.label, recovery: 'network' };
   if (!(s.everConnectedForHost ?? false) && (!s.online || s.relayAuthFailed)) return { phase: 'splash', connectingLabel: s.connection.label, recovery: s.recoveryElapsed ? 'network' : 'none' };
   return { phase: 'connected' };
 }

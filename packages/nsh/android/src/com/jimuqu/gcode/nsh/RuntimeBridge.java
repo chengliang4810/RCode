@@ -1437,6 +1437,8 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                                  int scope, RuntimeHostScope expected, Request request) {
         long delay = 1;
         while (job.active() && current(token, key, expected)) {
+            GlobalStreamAccess access = new GlobalStreamAccess();
+            Throwable streamFailure = null;
             SessionMessageStream.SSEEvents parser = new SessionMessageStream.SSEEvents((data, id) -> {
                 if (!job.active() || !current(token, key, expected)) return;
                 Map<String, Object> envelope = new LinkedHashMap<>();
@@ -1450,8 +1452,9 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                 if (connection.relay != null) {
                     tunnelFor(connection.relay).stream(route(request), "GET", request.headers, null, 3600,
                         (status, headers) -> {
-                            if (status != 200) throw new RelayTunnelFailure(RelayTunnelFailure.Kind.DISCONNECTED);
                             String mime = header(headers, "content-type");
+                            if (access.begin(status, mime)) return;
+                            if (status != 200) throw new RelayTunnelFailure(RelayTunnelFailure.Kind.DISCONNECTED);
                             if (mime == null || !mime.toLowerCase(Locale.ROOT).contains("text/event-stream")) {
                                 throw new RelayTunnelFailure(RelayTunnelFailure.Kind.DISCONNECTED);
                             }
@@ -1465,14 +1468,18 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                             if (!job.active() || !current(token, key, expected)) {
                                 throw new RelayTunnelFailure(RelayTunnelFailure.Kind.CLOSED);
                             }
-                            parser.consume(chunk);
+                            if (!access.consume(chunk, chunk.length)) parser.consume(chunk);
                         }, job::attach);
                 } else {
                     RuntimeBridgeHttp.Stream stream = RuntimeBridgeHttp.open(request.url, "GET", request.headers,
                         null, CONNECT_TIMEOUT, 3600000, socket -> job.attach(() -> closeSocket(socket)));
-                    try {
+                    response: try {
                         if (!job.active() || !current(token, key, expected)) return;
                         String mime = stream.header("content-type");
+                        if (access.begin(stream.status, mime)) {
+                            access.read(stream);
+                            break response;
+                        }
                         if (stream.status != 200 || mime == null || !mime.contains("text/event-stream")) {
                             throw new RuntimeBridgeFailure("stream_failed", "事件连接失败");
                         }
@@ -1495,11 +1502,13 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                         stream.close();
                     }
                 }
-                if (job.active() && current(token, key, expected)) sendDisconnected(key, expected);
             } catch (Throwable failure) {
-                if (!job.active() || !current(token, key, expected)) return;
-                sendDisconnected(key, expected);
+                streamFailure = failure;
             }
+            if (!job.active() || !current(token, key, expected)) return;
+            String reason = access.reason(streamFailure);
+            sendDisconnected(key, expected, reason);
+            if (reason != null) return;
             if (!sleep(delay * 1000)) return;
             delay = Math.min(delay * 2, 30);
         }
@@ -1510,8 +1519,9 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         if (target != null) target.send(name, payload);
     }
 
-    private void sendDisconnected(String key, RuntimeHostScope expected) {
+    private void sendDisconnected(String key, RuntimeHostScope expected, String reason) {
         Map<String, Object> envelope = new LinkedHashMap<>();
+        if (reason != null) envelope.put("reason", reason);
         envelope.put("key", key);
         envelope.put("expectedHost", expected.publicValue());
         sendEvent("runtime.disconnected", envelope);

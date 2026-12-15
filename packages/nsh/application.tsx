@@ -60,7 +60,7 @@ import { invalidateNativeVoiceSettings } from './voice-settings';
 import { BtwRoutePage, ConnectionEditorPage, SettingsOperationPage } from './workspace-surfaces';
 
 const projectsNavigation = createProjectsNavigation({ onScanQr: () => { void scanWelcomeConnection({ fromConnectedHome: true }); } });
-const appFlag = (key: 'connectionsReady' | 'everConnectedForHost' | 'authExpired', fallback: boolean) => (app as unknown as Record<string, (() => boolean) | undefined>)[key]?.() ?? fallback;
+const appFlag = (key: 'connectionsReady' | 'everConnectedForHost' | 'authExpired' | 'relayAuthFailed', fallback: boolean) => (app as unknown as Record<string, (() => boolean) | undefined>)[key]?.() ?? fallback;
 const connectionKey = (c: Connection) => JSON.stringify([c.id, c.url, c.authorizationID]);
 const HOME_REVEAL_START_HEIGHT = 120;
 
@@ -210,7 +210,7 @@ export function GCodeNativeApp() {
     notifications.onEvent(event, scope); iosLiveActivity.onEvent(event); diagnostics.onEvent(event, scope);
   });
 
-  effect(() => { if (app.authExpired()) untracked(() => nav.popToRoot()); });
+  effect(() => { if (app.authExpired() || appFlag('relayAuthFailed', false)) untracked(() => nav.popToRoot()); });
   let attentionScope: string | undefined;
   effect(() => {
     app.runtimeScope();

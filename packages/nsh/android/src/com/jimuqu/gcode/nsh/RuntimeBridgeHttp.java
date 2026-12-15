@@ -74,6 +74,8 @@ public final class RuntimeBridgeHttp {
             this.socket = socket;
         }
 
+        void readTimeout(int millis) throws IOException { socket.setSoTimeout(millis); }
+
         public String header(String name) { return headers.get(name.toLowerCase(Locale.ROOT)); }
 
         @Override public void close() {
