@@ -41,10 +41,10 @@ impl From<Error> for NativeError {
 fn provider(c: &Connection, catalog: &Catalog, store: &ModelStore) -> Value {
     let models:Map<_,_>=c.models.iter().map(|m|{
  let meta=&m.metadata;
- let budget=m.budget_levels(c);
+ let budget=m.budget_levels(c,m.effective_limits(catalog,&c.base_url).1);
  let levels=budget.as_ref().unwrap_or(&meta.reasoning_levels);
- let mut limit=json!({"context":meta.context_window,"output":meta.max_output});
- for key in &m.cleared_limits{limit[key]=Value::Null}
+ let (context,output)=m.visible_limits();
+ let limit=json!({"context":context,"output":output});
  let tools=m.tools.or_else(||catalog.tool_call(&m.id,&c.base_url)).unwrap_or(true);
  (m.id.clone(),json!({
  "id":m.id,"providerID":c.id,"name":m.name.as_ref().unwrap_or(&m.id),
@@ -101,7 +101,8 @@ async fn discover(store: &ModelStore, catalog: &Catalog, body: &Value) -> Result
         let base_url = address(&body["baseURL"])?;
         let model = catalog.lookup(mid, &base_url).map(|meta| {
             json!({
-                "id": mid, "context": meta.context_window, "output": meta.max_output,
+                "id": mid, "context": (meta.context_window > 0).then_some(meta.context_window),
+                "output": (meta.max_output > 0).then_some(meta.max_output),
                 "vision": meta.input_types.iter().any(|v| v == "image"),
                 "tools": catalog.tool_call(mid, &base_url).unwrap_or(true)
             })
@@ -129,10 +130,19 @@ async fn discover(store: &ModelStore, catalog: &Catalog, body: &Value) -> Result
         credential(body)?
     };
     let models = store.discover(&c, key, catalog).await?;
-    let rows:Vec<_>=models.iter().filter(|m|valid(&m.id)).map(|m|json!({
- "id":m.id,"name":m.name.as_ref().unwrap_or(&m.id),"context":m.metadata.context_window,"output":m.metadata.max_output,
- "vision":m.metadata.input_types.iter().any(|v|v=="image"),"tools":m.tools.unwrap_or(true)
- })).collect();
+    let rows: Vec<_> = models
+        .iter()
+        .filter(|m| valid(&m.id))
+        .map(|m| {
+            let (context, output) = m.visible_limits();
+            json!({
+                "id": m.id, "name": m.name.as_ref().unwrap_or(&m.id),
+                "context": context, "output": output,
+                "vision": m.metadata.input_types.iter().any(|v| v == "image"),
+                "tools": m.tools.unwrap_or(true)
+            })
+        })
+        .collect();
     if !models.is_empty() && rows.is_empty() {
         return Err(failure(502, "INVALID_MODEL_LIST"));
     }
@@ -176,50 +186,58 @@ pub async fn query(
     Some(Ok(value))
 }
 
-fn customize(
-    m: &mut Model,
-    name: Option<&Value>,
-    tools: Option<bool>,
-    vision: bool,
-    limit: &Value,
-) -> Result<()> {
-    m.name = match name {
-        None => None,
-        Some(v) => {
-            let s = v.as_str().ok_or_else(invalid)?.trim();
-            if s.len() > 1024 {
-                return Err(invalid());
-            }
-            (!s.is_empty()).then(|| s.to_owned())
+fn customize(m: &mut Model, name: Option<&Value>, tools: Option<bool>, vision: bool) -> Result<()> {
+    if let Some(value) = name {
+        let text = value.as_str().ok_or_else(invalid)?.trim();
+        if text.len() > 1024 {
+            return Err(invalid());
         }
-    };
+        m.name = (!text.is_empty()).then(|| text.to_owned());
+    }
     m.tools = tools;
     m.metadata.input_types.retain(|s| s != "image");
     if vision {
         m.metadata.input_types.push("image".into())
     }
-    m.cleared_limits.clear();
+    Ok(())
+}
+
+fn set_limits(
+    m: &mut Model,
+    limit: &Value,
+    catalog: &Catalog,
+    base_url: &str,
+    creating: bool,
+) -> Result<()> {
+    if !limit.is_null() && !limit.is_object() {
+        return Err(invalid());
+    }
     for (key, field) in [
         ("context", &mut m.metadata.context_window),
         ("output", &mut m.metadata.max_output),
     ] {
-        if let Some(v) = limit.get(key) {
-            if v.is_null() {
-                m.cleared_limits.push(key.to_owned());
-            } else {
-                *field = v
-                    .as_u64()
-                    .filter(|n| *n > 0 && *n <= 9_007_199_254_740_991)
-                    .ok_or_else(invalid)?
-            }
+        let Some(value) = limit.get(key) else {
+            continue;
+        };
+        m.cleared_limits.retain(|k| k != key);
+        if value.is_null() {
+            m.cleared_limits.push(key.to_owned());
+        } else {
+            *field = value
+                .as_u64()
+                .filter(|n| *n > 0 && *n <= 9_007_199_254_740_991)
+                .ok_or_else(invalid)?;
         }
     }
-    if limit["context"].is_number()
-        && limit["output"].is_number()
-        && m.metadata.max_output > m.metadata.context_window
+    let (context, output) = m.effective_limits(catalog, base_url);
+    if m.metadata.max_output > context
+        && !m.cleared("output")
+        && (!creating || limit.get("output").is_some())
     {
         return Err(invalid());
     }
+    m.metadata.context_window = context;
+    m.metadata.max_output = output;
     Ok(())
 }
 
@@ -312,7 +330,7 @@ fn save_config(
         }
         let mut m = original
             .cloned()
-            .unwrap_or_else(|| Model::suggest(mid, catalog, &connection));
+            .unwrap_or_else(|| Model::suggest_limits(mid, catalog, &connection, true));
         let caps = &v["capabilities"];
         let tools = match caps.get("tools") {
             None => m.tools,
@@ -326,7 +344,14 @@ fn save_config(
                 .iter()
                 .any(|s| s == "image"),
         };
-        customize(&mut m, v.get("name"), tools, vision, &v["limit"])?;
+        customize(&mut m, v.get("name"), tools, vision)?;
+        set_limits(
+            &mut m,
+            &v["limit"],
+            catalog,
+            &connection.base_url,
+            original.is_none(),
+        )?;
         connection.models.push(m)
     }
     let retained;
@@ -358,7 +383,7 @@ fn save_config(
     store.save_config(connection, key, logo.to_owned(), Some(catalog))?;
     Ok(json!({"providerId":pid, "revision":store.presentation(pid).ok_or(Error::Missing)?.1}))
 }
-fn update_model(store: &mut ModelStore, body: &Value) -> Result<Value> {
+fn update_model(store: &mut ModelStore, catalog: &Catalog, body: &Value) -> Result<Value> {
     let pid = pin(id(&body["providerId"])?)?;
     let mid = id(&body["modelId"])?;
     let mut c = checked_connection(store, body)?.clone();
@@ -367,19 +392,25 @@ fn update_model(store: &mut ModelStore, body: &Value) -> Result<Value> {
         .iter_mut()
         .find(|m| m.id == mid)
         .ok_or_else(invalid)?;
-    let inputs = body["inputModalities"].as_array().ok_or_else(invalid)?;
-    m.metadata.input_types = ["text", "audio", "video", "pdf"]
-        .into_iter()
-        .filter(|kind| *kind == "text" || inputs.iter().any(|i| i == kind))
-        .map(String::from)
-        .collect();
-    customize(
-        m,
-        Some(&body["name"]),
-        Some(body["tools"].as_bool().ok_or_else(invalid)?),
-        body["vision"].as_bool().ok_or_else(invalid)?,
-        body,
-    )?;
+    let tools = body
+        .get("tools")
+        .map(|v| v.as_bool().ok_or_else(invalid))
+        .transpose()?
+        .or(m.tools);
+    let vision = match body.get("vision") {
+        Some(v) => v.as_bool().ok_or_else(invalid)?,
+        None => m.metadata.input_types.iter().any(|s| s == "image"),
+    };
+    if let Some(value) = body.get("inputModalities") {
+        let inputs = value.as_array().ok_or_else(invalid)?;
+        m.metadata.input_types = ["text", "audio", "video", "pdf"]
+            .into_iter()
+            .filter(|kind| *kind == "text" || inputs.iter().any(|i| i == kind))
+            .map(String::from)
+            .collect();
+    }
+    customize(m, body.get("name"), tools, vision)?;
+    set_limits(m, body, catalog, &c.base_url, false)?;
     store.save(c, Credential::Keep)?;
     Ok(json!({"providerId":pid,"modelId":mid}))
 }
@@ -427,7 +458,7 @@ pub fn mutate(
     Some(match (method, path_only(path)) {
         ("POST", "/api/config/providers/custom") => save_config(store, catalog, body, false, false),
         ("PUT", "/api/config/providers/custom") => save_config(store, catalog, body, true, false),
-        ("PUT", "/api/config/providers/model") => update_model(store, body),
+        ("PUT", "/api/config/providers/model") => update_model(store, catalog, body),
         ("DELETE", p) => {
             let pid = p.strip_prefix("/api/config/providers/custom/")?;
             if !body.is_null() || !valid_removal_scope(path) {

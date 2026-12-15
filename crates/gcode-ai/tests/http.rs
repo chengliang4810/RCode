@@ -831,6 +831,221 @@ async fn cache_duration_is_a_subset_of_total_writes() {
 }
 
 #[tokio::test]
+async fn discovered_and_cleared_limits_survive_restart_and_bound_actual_requests() {
+    use gcode_ai::{
+        native::{mutate, query},
+        settings::ModelStore,
+    };
+    use gcode_catalog::Catalog;
+    use std::sync::Arc;
+
+    async fn read(store: &ModelStore, catalog: &Catalog, id: &str) -> Value {
+        query(
+            store,
+            catalog,
+            "POST",
+            "/api/config/providers/custom/read",
+            &json!({"providerId":id}),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    }
+
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = server.local_addr().unwrap();
+    let root = std::env::temp_dir().join(format!(
+        "gcode-native-limits-{}-{}",
+        std::process::id(),
+        addr.port()
+    ));
+    let cache = root.join("cache");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&cache).unwrap();
+    std::fs::write(
+        cache.join("models-dev.json"),
+        r#"{"demo":{"models":{"known":{"id":"known","tool_call":true,"limit":{"context":32768,"output":4096},"modalities":{"input":["text","image"]}}}}}"#,
+    )
+    .unwrap();
+    let catalog = Arc::new(Catalog::open(&cache).unwrap());
+    let open = || {
+        let mut store = ModelStore::open(&root).unwrap();
+        store.attach_catalog(catalog.clone());
+        store
+    };
+    let mut store = open();
+    let url = format!("http://{addr}");
+    let single = "/api/config/providers/model";
+    for (protocol, path, field) in [
+        (Protocol::Chat, "chat/completions", "max_completion_tokens"),
+        (Protocol::Responses, "responses", "max_output_tokens"),
+        (Protocol::Anthropic, "messages", "max_tokens"),
+    ] {
+        let id = format!("custom-{protocol:?}");
+        let form = json!({"package":protocol,"baseURL":url});
+        let fetch = query(
+            &store,
+            &catalog,
+            "POST",
+            "/api/config/providers/custom/models",
+            &form,
+        );
+        let (response, (header, _)) = tokio::join!(
+            fetch,
+            serve(
+                &server,
+                "200 OK",
+                json!({"data":[{"id":"unknown"},{"id":"known"}]}).to_string()
+            )
+        );
+        assert!(header.starts_with("GET /v1/models "));
+        let list = response.unwrap().unwrap();
+        let rows = list["models"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        let unknown = rows.iter().find(|r| r["id"] == "unknown").unwrap();
+        assert_eq!(unknown.get("context"), Some(&Value::Null));
+        assert_eq!(unknown.get("output"), Some(&Value::Null));
+        let known = rows.iter().find(|r| r["id"] == "known").unwrap();
+        assert_eq!(known["context"], 32768);
+        assert_eq!(known["output"], 4096);
+        assert_eq!(known["vision"], true);
+        let body = json!({"providerId":id,"config":{"name":"Local","package":protocol,
+            "settings":{"baseURL":url},"models":{"unknown":{"name":"Local model"},"known":{}}}});
+        mutate(
+            &mut store,
+            &catalog,
+            "POST",
+            "/api/config/providers/custom",
+            &body,
+        )
+        .unwrap()
+        .unwrap();
+        let mut snapshot = read(&store, &catalog, &id).await;
+        let models = &snapshot["models"];
+        assert_eq!(
+            models["unknown"]["limit"],
+            json!({"context":null,"output":null})
+        );
+        assert_eq!(
+            models["known"]["limit"],
+            json!({"context":32768,"output":4096})
+        );
+        for (mid, mut edit, visible, context, output) in [
+            (
+                "unknown",
+                json!({"output":512}),
+                (None, Some(512)),
+                200_000,
+                512,
+            ),
+            (
+                "unknown",
+                json!({"output":null}),
+                (None, None),
+                200_000,
+                12_800,
+            ),
+            (
+                "unknown",
+                json!({"context":8192}),
+                (Some(8192), None),
+                8192,
+                8192,
+            ),
+            (
+                "unknown",
+                json!({"output":512}),
+                (Some(8192), Some(512)),
+                8192,
+                512,
+            ),
+            (
+                "unknown",
+                json!({"context":null}),
+                (None, Some(512)),
+                200_000,
+                512,
+            ),
+            (
+                "unknown",
+                json!({"context":8192}),
+                (Some(8192), Some(512)),
+                8192,
+                512,
+            ),
+            (
+                "unknown",
+                json!({"output":null}),
+                (Some(8192), None),
+                8192,
+                8192,
+            ),
+            (
+                "known",
+                json!({"output":512}),
+                (Some(32768), Some(512)),
+                32768,
+                512,
+            ),
+            (
+                "known",
+                json!({"output":null}),
+                (Some(32768), None),
+                32768,
+                4096,
+            ),
+        ] {
+            edit["providerId"] = json!(id);
+            edit["modelId"] = json!(mid);
+            edit["revision"] = snapshot["revision"].clone();
+            mutate(&mut store, &catalog, "PUT", single, &edit)
+                .unwrap()
+                .unwrap();
+            drop(store);
+            store = open();
+            snapshot = read(&store, &catalog, &id).await;
+            assert_eq!(
+                snapshot["models"][mid]["limit"],
+                json!({"context":visible.0, "output":visible.1})
+            );
+            assert_eq!(snapshot["models"]["unknown"]["name"], "Local model");
+            let (client, resolved) = store.resolve(&id, mid).unwrap();
+            assert_eq!(resolved.metadata.context_window, context);
+            assert_eq!(resolved.metadata.max_output, output);
+            let mut req = request();
+            req.model = resolved.id;
+            req.max_output = resolved.metadata.max_output.try_into().unwrap();
+            let (result, (header, posted)) = tokio::join!(
+                client.stream(&req, |_| {}),
+                serve(&server, "200 OK", sample(protocol))
+            );
+            assert_eq!(result.unwrap().text, "检查");
+            assert!(header.starts_with(&format!("POST /v1/{path} ")));
+            assert_eq!(posted["model"], mid);
+            assert_eq!(posted[field], output);
+        }
+        for mut edit in [
+            json!({"output":8193}),
+            json!({"context":4096,"output":4097}),
+            json!({"output":0}),
+            json!({"context":-1}),
+            json!({"context":null,"output":200001}),
+        ] {
+            edit["providerId"] = json!(id);
+            edit["modelId"] = json!("unknown");
+            edit["revision"] = snapshot["revision"].clone();
+            let err = mutate(&mut store, &catalog, "PUT", single, &edit)
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(err.status, 400);
+            assert_eq!(read(&store, &catalog, &id).await, snapshot);
+        }
+    }
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn native_settings_discovery_and_saved_stream_share_the_same_endpoint() {
     use gcode_ai::{
         native::{mutate, query},

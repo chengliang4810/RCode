@@ -227,7 +227,44 @@ fn validate(c: &Connection) -> Result<()> {
     }
     Ok(())
 }
+const DEFAULT_CONTEXT: u64 = 200_000;
+const DEFAULT_OUTPUT: u64 = 12_800;
+
 impl Model {
+    pub(crate) fn effective_limits(&self, catalog: &Catalog, base_url: &str) -> (u64, u64) {
+        let mut context = self.metadata.context_window;
+        let mut output = self.metadata.max_output;
+        if !self.cleared_limits.is_empty() {
+            let current = catalog.lookup(&self.id, base_url);
+            if self.cleared("context") {
+                context = current
+                    .as_ref()
+                    .map(|m| m.context_window)
+                    .filter(|n| *n > 0)
+                    .unwrap_or(DEFAULT_CONTEXT);
+            }
+            if self.cleared("output") {
+                output = current
+                    .as_ref()
+                    .map(|m| m.max_output)
+                    .filter(|n| *n > 0)
+                    .unwrap_or(DEFAULT_OUTPUT);
+            }
+        }
+        (context, output.min(context))
+    }
+
+    pub(crate) fn cleared(&self, key: &str) -> bool {
+        self.cleared_limits.iter().any(|k| k == key)
+    }
+
+    pub(crate) fn visible_limits(&self) -> (Option<u64>, Option<u64>) {
+        (
+            (!self.cleared("context")).then_some(self.metadata.context_window),
+            (!self.cleared("output")).then_some(self.metadata.max_output),
+        )
+    }
+
     pub fn supports_tools(&self) -> bool {
         self.tools.unwrap_or(true)
     }
@@ -241,13 +278,17 @@ impl Model {
             .or_else(|| saved.cloned())
     }
 
-    pub(crate) fn budget_levels(&self, connection: &Connection) -> Option<Vec<String>> {
+    pub(crate) fn budget_levels(
+        &self,
+        connection: &Connection,
+        max_output: u64,
+    ) -> Option<Vec<String>> {
         if connection.protocol != Protocol::Anthropic
             || !crate::encode::uses_thinking_budget(&self.id)
         {
             return None;
         }
-        if self.metadata.max_output < u64::from(crate::encode::MIN_THINKING_OUTPUT) {
+        if max_output < u64::from(crate::encode::MIN_THINKING_OUTPUT) {
             return Some(Vec::new());
         }
         Some(
@@ -259,22 +300,39 @@ impl Model {
     }
 
     pub fn suggest(id: &str, catalog: &Catalog, connection: &Connection) -> Self {
+        Self::suggest_limits(id, catalog, connection, false)
+    }
+
+    pub(crate) fn suggest_limits(
+        id: &str,
+        catalog: &Catalog,
+        connection: &Connection,
+        hide_unknown: bool,
+    ) -> Self {
         let mut metadata = catalog
             .lookup(id, &connection.base_url)
             .unwrap_or_else(|| Metadata {
                 provider: String::new(),
-                context_window: 200_000,
-                max_output: 12_800,
+                context_window: 0,
+                max_output: 0,
                 input_types: vec!["text".into()],
                 reasoning_levels: vec![],
                 pricing: None,
             });
+        let mut cleared_limits = Vec::new();
         if metadata.context_window == 0 {
-            metadata.context_window = 200_000
+            if hide_unknown {
+                cleared_limits.push("context".to_owned());
+            }
+            metadata.context_window = DEFAULT_CONTEXT
         }
         if metadata.max_output == 0 {
-            metadata.max_output = 12_800
+            if hide_unknown {
+                cleared_limits.push("output".to_owned());
+            }
+            metadata.max_output = DEFAULT_OUTPUT;
         }
+        metadata.max_output = metadata.max_output.min(metadata.context_window);
         if connection.protocol == Protocol::Anthropic {
             metadata.reasoning_levels.retain(|s| s != "minimal")
         }
@@ -283,9 +341,9 @@ impl Model {
             metadata,
             name: None,
             tools: catalog.tool_call(id, &connection.base_url),
-            cleared_limits: Vec::new(),
+            cleared_limits,
         };
-        if let Some(levels) = model.budget_levels(connection) {
+        if let Some(levels) = model.budget_levels(connection, model.metadata.max_output) {
             model.metadata.reasoning_levels = levels;
         }
         model
@@ -393,15 +451,31 @@ impl ModelStore {
             .iter()
             .find(|m| m.id == model)
             .ok_or(Error::Missing)?;
-        let mut resolved = model.clone();
-        resolved.metadata.pricing = self.pricing(c, model);
-        resolved.tools = self.tool_call(c, model);
-        if let Some(levels) = resolved.budget_levels(c) {
-            resolved.metadata.reasoning_levels = levels;
-        }
+        let resolved = self.resolved_model(c, model);
         let client = self.client(id)?.with_tool_call(resolved.supports_tools());
         Ok((client, resolved))
     }
+    pub fn resolved_model(&self, c: &Connection, model: &Model) -> Model {
+        let mut resolved = model.clone();
+        if let Some(catalog) = &self.catalog {
+            (
+                resolved.metadata.context_window,
+                resolved.metadata.max_output,
+            ) = model.effective_limits(catalog, &c.base_url);
+        } else {
+            resolved.metadata.max_output = resolved
+                .metadata
+                .max_output
+                .min(resolved.metadata.context_window);
+        }
+        resolved.metadata.pricing = self.pricing(c, model);
+        resolved.tools = self.tool_call(c, model);
+        if let Some(levels) = resolved.budget_levels(c, resolved.metadata.max_output) {
+            resolved.metadata.reasoning_levels = levels;
+        }
+        resolved
+    }
+
     pub async fn discover(
         &self,
         c: &Connection,
@@ -433,7 +507,7 @@ impl ModelStore {
                         model.tools = stored.tools.or_else(|| catalog.tool_call(&id, &c.base_url));
                         model
                     })
-                    .unwrap_or_else(|| Model::suggest(&id, catalog, c))
+                    .unwrap_or_else(|| Model::suggest_limits(&id, catalog, c, true))
             })
             .collect())
     }
