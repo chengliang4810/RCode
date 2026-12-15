@@ -1,3 +1,4 @@
+mod common;
 use gcode_core::Application;
 use serde_json::{json, Value};
 use std::{
@@ -43,15 +44,19 @@ fn old(app: &Application, home: &Home, day: u8) -> io::Result<String> {
     let id = session.header().id.clone();
     let path = session.path().to_owned();
     drop(session);
+    age(&path, day)?;
+    Ok(id)
+}
+
+fn age(path: &std::path::Path, day: u8) -> io::Result<()> {
     let mut data = String::new();
-    for line in fs::read_to_string(&path)?.lines() {
+    for line in fs::read_to_string(path)?.lines() {
         let mut event: Value = serde_json::from_str(line)?;
         event["timestamp"] = json!(format!("2020-01-{day:02}T12:00:00.000Z"));
         data.push_str(&event.to_string());
         data.push('\n');
     }
-    fs::write(path, data)?;
-    Ok(id)
+    fs::write(path, data)
 }
 
 fn recent(app: &Application, home: &Home) -> io::Result<Vec<String>> {
@@ -226,6 +231,120 @@ fn retention_rechecks_scheduled_bindings_during_each_batch() -> io::Result<()> {
         let current = ids(&app, false)?;
         assert!(current.contains(&late) && current.contains(&during));
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn detached_command_protects_its_session_until_the_process_stops() -> io::Result<()> {
+    use common::{receive, respond, Project};
+    use gcode_coding_agent::Event;
+    use std::sync::Arc;
+    use tokio::{
+        sync::mpsc,
+        time::{sleep, timeout},
+    };
+    let (dir, app, listener) = Project::open()?;
+    let app = Arc::new(app);
+    let session = app.sessions.create(&dir.0)?;
+    let id = session.header().id.clone();
+    let path = session.path().to_owned();
+    drop(session);
+    let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        let (stream, _) = receive(&listener)?;
+        let command = if cfg!(windows) {
+            "[Console]::WriteLine('ready'); Start-Sleep 20"
+        } else {
+            "echo ready; sleep 20"
+        };
+        let args = json!({"command":command,"run_in_background":true});
+        respond(
+            stream,
+            json!({"tool_calls":[{"index":0,"id":"job","type":"function","function":{"name":"bash","arguments":args.to_string()}}]}),
+        )?;
+        let (stream, req) = receive(&listener)?;
+        assert!(req["messages"].to_string().contains("task_id"));
+        respond(stream, json!({"content":"done"}))
+    });
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let endpoint = format!("/api/session/{id}");
+    app.prompt(
+        "POST",
+        &format!("{endpoint}/prompt"),
+        &json!({"id":"msg_start","text":"start"}),
+        move |_, event| {
+            if let Event::Finished { error, cancelled } = event {
+                let _ = tx.send((error, cancelled));
+            }
+        },
+    )
+    .await
+    .unwrap()?;
+    assert_eq!(
+        timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .map_err(io::Error::other)?,
+        Some((None, false))
+    );
+    worker.await??;
+    assert!(app.running(&id)?.is_none());
+    let status = format!("{endpoint}/commands/status");
+    let commands = format!("{endpoint}/commands");
+    let command_id = timeout(Duration::from_secs(6), async {
+        loop {
+            let rows = app
+                .prompt("GET", &commands, &Value::Null, |_, _| {})
+                .await
+                .unwrap()
+                .unwrap();
+            if rows["commands"][0]["output"]
+                .as_str()
+                .is_some_and(|s| s.contains("ready"))
+            {
+                break rows["commands"][0]["id"].clone();
+            }
+            sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .map_err(io::Error::other)?;
+    age(&path, 1)?;
+    for _ in 0..5 {
+        app.sessions.create(&dir.0)?;
+    }
+    app.settings("PUT",&json!({"autoDeleteEnabled":true,"sessionRetentionAction":"delete","expectedRetention":prefs()}))?;
+    assert_eq!(preview(&app)?["count"], 0);
+    assert_eq!(
+        app.check_retention(|_, _| {})?.unwrap()["results"],
+        json!([])
+    );
+    assert!(ids(&app, false)?.contains(&id));
+    app.prompt(
+        "POST",
+        &format!("{endpoint}/commands/stop"),
+        &json!({"id":command_id}),
+        |_, _| {},
+    )
+    .await
+    .unwrap()?;
+    timeout(Duration::from_secs(6), async {
+        loop {
+            let rows = app
+                .prompt("GET", &status, &Value::Null, |_, _| {})
+                .await
+                .unwrap()
+                .unwrap();
+            if rows["commands"][0]["status"] == "stopped" {
+                break;
+            }
+            sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .map_err(io::Error::other)?;
+    let plan = preview(&app)?;
+    assert_eq!(plan["count"], 1);
+    completed(&run(&app, &plan)?, &id, "delete");
+    assert!(!path.exists());
     Ok(())
 }
 

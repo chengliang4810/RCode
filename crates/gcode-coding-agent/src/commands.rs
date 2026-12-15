@@ -19,19 +19,23 @@ struct Task {
     owner: Weak<AtomicBool>,
     started: Instant,
     stop: AtomicBool,
+    completed: std::sync::Condvar,
     detached: Notify,
     state: Mutex<State>,
 }
 #[derive(Default)]
 struct State {
     background: bool,
+    finalizing: bool,
+    truncated: bool,
+    details: Value,
     tail: Vec<u8>,
     finished: Option<(&'static str, u64)>,
 }
 impl Task {
     fn detach(&self) -> bool {
         let mut s = self.state.lock().unwrap();
-        if s.finished.is_some() || self.stop.load(Ordering::Acquire) {
+        if s.finalizing || s.finished.is_some() || self.stop.load(Ordering::Acquire) {
             return false;
         }
         s.background = true;
@@ -40,7 +44,7 @@ impl Task {
     }
     fn cancel(&self, foreground_only: bool) -> bool {
         let s = self.state.lock().unwrap();
-        if s.finished.is_some() || (foreground_only && s.background) {
+        if s.finalizing || s.finished.is_some() || (foreground_only && s.background) {
             return false;
         }
         self.stop.store(true, Ordering::Release);
@@ -53,29 +57,58 @@ impl Task {
         let mut v = json!({"id":self.id,"callID":self.call,"command":self.command,"status":status,
             "background":s.background,"seconds":seconds,"stopping":self.stop.load(Ordering::Acquire)});
         if output {
-            v["output"] = json!(String::from_utf8_lossy(&s.tail));
+            v["output"] = json!(super::batch::preview(&s.tail));
+            v["truncated"] = json!(s.truncated);
+        }
+        if s.background && s.finished.is_some() {
+            if let Some(details) = s.details.as_object() {
+                for key in [
+                    "truncated",
+                    "exitCode",
+                    "fullOutputPath",
+                    "fullOutputError",
+                    "error",
+                ] {
+                    if let Some(value) = details.get(key) {
+                        v[key] = value.clone();
+                    }
+                }
+            }
         }
         v
     }
     fn finish(&self, result: &Result<Value, String>) {
         let mut s = self.state.lock().unwrap();
         let status = match result {
-            Err(_) if self.stop.load(Ordering::Acquire) => "stopped",
-            Err(_) => "failed",
-            Ok(_) => "completed",
+            Ok(v) if v["isError"] != true => "completed",
+            _ if self.stop.load(Ordering::Acquire) => "stopped",
+            _ => "failed",
         };
         let text = match result {
-            Ok(v) => v["text"].as_str().unwrap_or_default(),
-            Err(e) => e,
+            Ok(v) => {
+                s.details = v["details"].clone();
+                v["text"].as_str().unwrap_or_default()
+            }
+            Err(e) => {
+                s.details = json!({"error":e,"truncated":s.truncated});
+                if !s.tail.is_empty() {
+                    s.finished = Some((status, self.started.elapsed().as_secs()));
+                    return;
+                }
+                e
+            }
         };
         let bytes = text.as_bytes();
+        s.truncated |= bytes.len() > OUTPUT_LIMIT;
         s.tail = bytes[bytes.len().saturating_sub(OUTPUT_LIMIT)..].to_vec();
         s.finished = Some((status, self.started.elapsed().as_secs()));
+        self.completed.notify_all();
     }
 }
 
 #[derive(Default)]
 struct Registry {
+    closed: AtomicBool,
     rows: Mutex<VecDeque<Arc<Task>>>,
 }
 impl Drop for Registry {
@@ -88,6 +121,41 @@ impl Drop for Registry {
 #[derive(Clone, Default)]
 pub struct ShellTasks(Arc<Registry>);
 impl ShellTasks {
+    pub fn shutdown(&self, budget: Duration) -> bool {
+        let started = Instant::now();
+        let tasks = {
+            let rows = self.0.rows.lock().unwrap_or_else(|e| e.into_inner());
+            self.0.closed.store(true, Ordering::Release);
+            rows.clone()
+        };
+        for task in &tasks {
+            task.cancel(false);
+        }
+        tasks.iter().all(|task| {
+            let state = task.state.lock().unwrap_or_else(|e| e.into_inner());
+            let (state, _) = task
+                .completed
+                .wait_timeout_while(state, budget.saturating_sub(started.elapsed()), |s| {
+                    s.finished.is_none()
+                })
+                .unwrap_or_else(|e| e.into_inner());
+            state.finished.is_some()
+        })
+    }
+
+    pub fn active_session_ids(&self) -> std::io::Result<Vec<String>> {
+        let unavailable = || std::io::Error::other("shell task registry unavailable");
+        let rows = self.0.rows.lock().map_err(|_| unavailable())?;
+        let mut ids = Vec::new();
+        for task in rows.iter() {
+            let state = task.state.lock().map_err(|_| unavailable())?;
+            if state.finished.is_none() {
+                ids.push(task.session.clone());
+            }
+        }
+        Ok(ids)
+    }
+
     fn find(&self, sid: &str, id: &str) -> Option<Arc<Task>> {
         self.0
             .rows
@@ -179,6 +247,9 @@ impl ShellTasks {
         background: bool,
     ) -> Result<Arc<Task>, String> {
         let mut rows = self.0.rows.lock().unwrap();
+        if self.0.closed.load(Ordering::Acquire) {
+            return Err("Shell task registry closed".into());
+        }
         let mut done = 0;
         rows.retain(|r| {
             let state = r.state.lock().unwrap();
@@ -205,6 +276,7 @@ impl ShellTasks {
             owner: Arc::downgrade(owner),
             started: Instant::now(),
             stop: AtomicBool::new(false),
+            completed: std::sync::Condvar::new(),
             detached: Notify::new(),
             state: Mutex::new(State {
                 background,
@@ -221,9 +293,7 @@ impl ShellTasks {
         mut args: Value,
         owner: &Arc<AtomicBool>,
         mut output: impl FnMut(&[u8]) + Send + 'static,
-        run: impl FnOnce(Value, &AtomicBool, &mut dyn FnMut(&[u8])) -> Result<Value, String>
-            + Send
-            + 'static,
+        cwd: std::path::PathBuf,
     ) -> Result<Value, String> {
         let explicit = match args
             .as_object_mut()
@@ -242,17 +312,28 @@ impl ShellTasks {
         let worker = task.clone();
         let job = tokio::task::spawn_blocking(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run(args, &worker.stop, &mut |bytes| {
-                    let mut s = worker.state.lock().unwrap();
-                    s.tail.extend_from_slice(bytes);
-                    let excess = s.tail.len().saturating_sub(OUTPUT_LIMIT);
-                    s.tail.drain(..excess);
-                    let foreground = !s.background;
-                    drop(s);
-                    if foreground {
-                        output(bytes)
-                    }
-                })
+                gcode_tools::execute_managed_shell(
+                    &cwd,
+                    &args,
+                    &worker.stop,
+                    |bytes| {
+                        let mut s = worker.state.lock().unwrap();
+                        s.tail.extend_from_slice(bytes);
+                        let excess = s.tail.len().saturating_sub(OUTPUT_LIMIT);
+                        s.truncated |= excess > 0;
+                        s.tail.drain(..excess);
+                        let foreground = !s.background;
+                        drop(s);
+                        if foreground {
+                            output(bytes)
+                        }
+                    },
+                    || {
+                        let mut state = worker.state.lock().unwrap();
+                        state.finalizing = true;
+                        state.background.then_some(OUTPUT_LIMIT)
+                    },
+                )
             }))
             .unwrap_or_else(|_| Err("Shell worker failed".into()));
             worker.finish(&result);
@@ -312,6 +393,92 @@ pub(super) fn configure(tools: &mut Vec<Tool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn start_shell(tasks: &ShellTasks, owner: &Arc<AtomicBool>) -> Result<Value, String> {
+        let command = if cfg!(windows) {
+            "[Console]::WriteLine($PID); Start-Sleep 20"
+        } else {
+            "echo $$; exec sleep 20"
+        };
+        tasks
+            .execute(
+                "s",
+                "call",
+                json!({"command":command,"run_in_background":true}),
+                owner,
+                |_| {},
+                std::env::temp_dir(),
+            )
+            .await
+    }
+
+    async fn shell_pid(tasks: &ShellTasks, handle: &Value) -> u32 {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let row = tasks.manage("s", "task_output", handle).unwrap();
+                assert_eq!(row["status"], "running", "{row}");
+                let output = row["output"].as_str().unwrap();
+                if output.ends_with('\n') {
+                    return output.trim().parse().unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    fn alive(pid: u32) -> bool {
+        #[cfg(windows)]
+        let result = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg(format!("if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ exit 0 }} else {{ exit 1 }}"))
+            .output();
+        #[cfg(not(windows))]
+        let result = std::process::Command::new("/bin/bash")
+            .args(["-c", &format!("kill -0 {pid}")])
+            .output();
+        result.unwrap().status.success()
+    }
+
+    #[tokio::test]
+    async fn shutdown_closes_registration_and_reaps_only_its_own_shells() {
+        let tasks = ShellTasks::default();
+        let other = ShellTasks::default();
+        let owner = Arc::new(AtomicBool::new(false));
+        let first = start_shell(&tasks, &owner).await.unwrap();
+        let second = start_shell(&other, &owner).await.unwrap();
+        let pid = shell_pid(&tasks, &first).await;
+        let sibling = shell_pid(&other, &second).await;
+        tasks.cancel_foreground(&owner);
+        assert!(alive(pid));
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let closing = tasks.clone();
+        let ready = barrier.clone();
+        let shutdown = tokio::task::spawn_blocking(move || {
+            ready.wait();
+            closing.shutdown(Duration::from_secs(3))
+        });
+        barrier.wait();
+        let racing = start_shell(&tasks, &owner).await;
+        assert!(shutdown.await.unwrap());
+        if let Ok(handle) = racing {
+            assert_eq!(
+                tasks.manage("s", "task_output", &handle).unwrap()["status"],
+                "stopped"
+            );
+        }
+        assert!(tasks.active_session_ids().unwrap().is_empty());
+        assert_eq!(
+            start_shell(&tasks, &owner).await.unwrap_err(),
+            "Shell task registry closed"
+        );
+        assert!(tasks.shutdown(Duration::ZERO));
+        assert!(!alive(pid));
+        assert!(alive(sibling));
+        assert!(other.shutdown(Duration::from_secs(3)));
+        assert!(!alive(sibling));
+    }
 
     #[tokio::test]
     async fn timeout_detaches_only_the_original_worker_and_does_not_cancel_siblings() {

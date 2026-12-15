@@ -7,6 +7,7 @@ use tokio::{
 };
 
 static INSTANCE: OnceLock<Arc<CoreHost>> = OnceLock::new();
+static SHELL_OWNER: OnceLock<Option<std::sync::Weak<gcode_core::Application>>> = OnceLock::new();
 
 pub(crate) fn same_event_directory(requested: &str, actual: &str) -> bool {
     requested == actual || std::path::Path::new(requested) == std::path::Path::new(actual)
@@ -116,6 +117,12 @@ impl CoreHost {
                 })
                 .await??;
                 let desktop = Arc::new(desktop);
+                if SHELL_OWNER
+                    .get_or_init(|| Some(Arc::downgrade(&desktop.app)))
+                    .is_none()
+                {
+                    return Err(std::io::Error::other("desktop is shutting down"));
+                }
                 let owner = desktop.clone();
                 let refresh = tokio::spawn(async move {
                     owner
@@ -219,7 +226,22 @@ impl CoreHost {
         self.events.subscribe()
     }
 
+    pub fn stop_commands() {
+        static STOP: std::sync::Once = std::sync::Once::new();
+        STOP.call_once(|| {
+            if let Some(app) = SHELL_OWNER
+                .get_or_init(|| None)
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade)
+                && !app.shutdown_shell_tasks()
+            {
+                log::warn!("Shell command shutdown timed out");
+            }
+        });
+    }
+
     pub async fn shutdown() {
+        Self::stop_commands();
         let Some(host) = INSTANCE.get() else { return };
         if let Some(network) = host.network.get() {
             network.stop();

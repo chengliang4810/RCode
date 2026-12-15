@@ -210,7 +210,9 @@ fn run(
             cancelled,
             turn,
         ),
-        Request::Bash { command, timeout } => shell::run(cwd, &command, timeout, cancelled, output),
+        Request::Bash { command, timeout } => {
+            shell::run(cwd, &command, timeout, cancelled, output, || None)
+        }
         Request::Ls { path, limit } => {
             search::list(&dir(path)?, limit.unwrap_or(LIST_LIMIT), cancelled)
         }
@@ -278,10 +280,35 @@ fn dispatch(
     mut output: impl FnMut(&[u8]),
     turn: Option<&TurnChanges>,
 ) -> Result<Value, String> {
+    let request = parse_request(name, args)?;
+    run(cwd, request, cancelled, &mut output, turn).map_err(|e| format!("{name}: {e}"))
+}
+
+fn parse_request(name: &str, args: &Value) -> Result<Request, String> {
     let mut params = args.as_object().ok_or("expected object")?.clone();
     if params.insert("tool".into(), json!(name)).is_some() || params.values().any(Value::is_null) {
         return Err("invalid tool arguments".into());
     }
-    let request = serde_json::from_value(Value::Object(params)).map_err(|e| e.to_string())?;
-    run(cwd, request, cancelled, &mut output, turn).map_err(|e| format!("{name}: {e}"))
+    serde_json::from_value(Value::Object(params)).map_err(|e| e.to_string())
+}
+
+pub fn execute_managed_shell(
+    cwd: &Path,
+    args: &Value,
+    cancelled: &AtomicBool,
+    mut output: impl FnMut(&[u8]),
+    background_limit: impl FnOnce() -> Option<usize>,
+) -> Result<Value, String> {
+    let Request::Bash { command, timeout } = parse_request("bash", args)? else {
+        return Err("invalid shell request".into());
+    };
+    shell::run(
+        cwd,
+        &command,
+        timeout,
+        cancelled,
+        &mut output,
+        background_limit,
+    )
+    .map_err(|error| format!("bash: {error}"))
 }

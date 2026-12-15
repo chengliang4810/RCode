@@ -77,6 +77,7 @@ pub fn run(
     timeout: Option<f64>,
     stop: &AtomicBool,
     output: &mut dyn FnMut(&[u8]),
+    background_limit: impl FnOnce() -> Option<usize>,
 ) -> io::Result<Value> {
     if command.trim().is_empty() {
         return Err(invalid("missing command"));
@@ -151,7 +152,9 @@ pub fn run(
         }
         output(&chunk[..n]);
     }
-    let offset = len.saturating_sub(MAX_BYTES as u64);
+    let background = background_limit();
+    let limit = background.unwrap_or(MAX_BYTES).min(MAX_BYTES);
+    let offset = len.saturating_sub(limit as u64);
     reader.seek(SeekFrom::Start(offset)).map_err(log_error)?;
     let mut bytes = vec![0; (len - offset) as usize];
     reader.read_exact(&mut bytes).map_err(log_error)?;
@@ -175,13 +178,32 @@ pub fn run(
         match save_log(log, &path, len) {
             Ok(()) => {
                 keep = true;
-                text.push_str(&format!("\n[Full output: {}]", path.display()));
+                if background.is_none() {
+                    text.push_str(&format!("\n[Full output: {}]", path.display()));
+                }
             }
             Err(error) => {
-                text.push_str(&format!("\n[Full output unavailable: {error}]"));
+                if background.is_none() {
+                    text.push_str(&format!("\n[Full output unavailable: {error}]"));
+                }
                 full_output_error = Some(error.to_string());
             }
         }
+    }
+    let mut details = json!({"exitCode":status.as_ref().ok().and_then(|s|s.code()),"truncated":truncated,"fullOutputPath":keep.then_some(&path)});
+    if let Some(error) = full_output_error {
+        details["fullOutputError"] = Value::String(error);
+    }
+    if background.is_some() {
+        let failure = match status {
+            Err(error) => Some(error.to_string()),
+            Ok(status) if !status.success() => Some(status.to_string()),
+            Ok(_) => None,
+        };
+        if let Some(error) = &failure {
+            details["error"] = json!(error);
+        }
+        return Ok(json!({"text":text,"details":details,"isError":failure.is_some()}));
     }
     let status = status.map_err(|error| {
         if text.is_empty() {
@@ -192,10 +214,6 @@ pub fn run(
     })?;
     if !status.success() {
         return Err(io::Error::other(format!("{status}\n{text}")));
-    }
-    let mut details = json!({"exitCode":status.code(),"truncated":truncated,"fullOutputPath":keep.then_some(&path)});
-    if let Some(error) = full_output_error {
-        details["fullOutputError"] = Value::String(error);
     }
     Ok(json!({"text":text,"details":details}))
 }

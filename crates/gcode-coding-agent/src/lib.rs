@@ -261,25 +261,16 @@ async fn execute(
                 response=server.call(&call.name,call.arguments)=>response.map_err(|e|e.to_string()),
             }
         }
-    } else {
-        if let (Some((tasks, sid)), "bash") = (&control.shell, call.name.as_str()) {
-            tasks
-                .execute(
-                    sid,
-                    &id,
-                    call.arguments,
-                    &stop,
-                    output,
-                    move |args, cancel, send| changes.execute(&cwd, "bash", &args, cancel, send),
-                )
-                .await
-        } else {
-            tokio::task::spawn_blocking(move || {
-                changes.execute(&cwd, &call.name, &call.arguments, &stop, &mut output)
-            })
+    } else if let (Some((tasks, sid)), "bash") = (&control.shell, call.name.as_str()) {
+        tasks
+            .execute(sid, &id, call.arguments, &stop, output, cwd)
             .await
-            .unwrap_or_else(|e| Err(e.to_string()))
-        }
+    } else {
+        tokio::task::spawn_blocking(move || {
+            changes.execute(&cwd, &call.name, &call.arguments, &stop, &mut output)
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
     };
     let result = result.and_then(|value| {
         if read && value["image"].is_object() && value["isError"] != true {

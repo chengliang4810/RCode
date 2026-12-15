@@ -300,6 +300,7 @@ fn main() -> ExitCode {
             }
         };
         let code = platform::run_app(platform::AppSource::DevServer(effective_ws_url), options);
+        rt.block_on(core_host::CoreHost::shutdown());
         remote_desktop_host.stop_active_session();
         local_server.shutdown();
         return code;
@@ -326,7 +327,10 @@ fn main() -> ExitCode {
     #[cfg(target_os = "windows")]
     {
         let server = std::sync::Arc::clone(&local_server);
-        let _ = platform::GCODE_BEFORE_UPDATE.set(Box::new(move || server.shutdown()));
+        let _ = platform::GCODE_BEFORE_UPDATE.set(Box::new(move || {
+            core_host::CoreHost::stop_commands();
+            server.shutdown();
+        }));
     }
     let code = platform::run_app(platform::AppSource::Bundle(bundle), options);
     rt.block_on(core_host::CoreHost::shutdown());

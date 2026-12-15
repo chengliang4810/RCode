@@ -179,6 +179,7 @@ impl Application {
                 .filter_map(|run| run.session_id.clone()),
         );
         protected.extend(active.keys().cloned());
+        protected.extend(self.shell.active_session_ids()?);
         for run in active.values() {
             protected.extend(run.children.keys().cloned());
         }

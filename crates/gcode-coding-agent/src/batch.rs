@@ -14,6 +14,17 @@ pub fn independent(calls: &[ToolCall]) -> bool {
         })
 }
 
+pub(super) fn preview(tail: &[u8]) -> String {
+    let start = tail.iter().take_while(|b| **b & 0xc0 == 0x80).count();
+    let bytes = &tail[start..];
+    let end = bytes.iter().rposition(|b| b & 0xc0 != 0x80).unwrap_or(0);
+    let complete = match std::str::from_utf8(&bytes[end..]) {
+        Err(error) if error.error_len().is_none() => &bytes[..end],
+        _ => bytes,
+    };
+    String::from_utf8_lossy(complete).into_owned()
+}
+
 fn output(id: String, sender: mpsc::Sender<Event>) -> impl FnMut(&[u8]) {
     let mut tail = Vec::new();
     let mut last: Option<Instant> = None;
@@ -26,19 +37,13 @@ fn output(id: String, sender: mpsc::Sender<Event>) -> impl FnMut(&[u8]) {
             return;
         }
         if let Ok(slot) = sender.try_reserve() {
-            let start = tail.iter().take_while(|b| **b & 0xc0 == 0x80).count();
-            let bytes = &tail[start..];
-            let end = bytes.iter().rposition(|b| b & 0xc0 != 0x80).unwrap_or(0);
-            let complete = match std::str::from_utf8(&bytes[end..]) {
-                Err(error) if error.error_len().is_none() => &bytes[..end],
-                _ => bytes,
-            };
-            if complete.is_empty() {
+            let output = preview(&tail);
+            if output.is_empty() {
                 return;
             }
             slot.send(Event::ToolProgress {
                 id: id.clone(),
-                output: String::from_utf8_lossy(complete).into_owned(),
+                output,
             });
             last = Some(Instant::now());
         }

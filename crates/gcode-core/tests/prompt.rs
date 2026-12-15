@@ -1444,3 +1444,112 @@ async fn shell_moves_once_survives_turn_and_accepts_scoped_stop() -> io::Result<
     worker.await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn background_shell_keeps_unicode_preview_and_one_complete_log() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let client = Client {
+        app: Arc::new(app),
+        id,
+        events,
+    };
+    let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        let (stream, _) = receive(&listener)?;
+        let command = if cfg!(windows) {
+            "[Console]::Write('音' * 5000); Start-Sleep -Milliseconds 1200"
+        } else {
+            "printf '音%.0s' {1..5000}; sleep 1.2"
+        };
+        let args = json!({"command":command,"run_in_background":true});
+        respond(
+            stream,
+            json!({"tool_calls":[{"index":0,"id":"sound","type":"function","function":{"name":"bash","arguments":args.to_string()}}]}),
+        )?;
+        let (stream, _) = receive(&listener)?;
+        respond(stream, json!({"content":"started"}))?;
+        let (stream, req) = receive(&listener)?;
+        let system = req["messages"][0]["content"].as_str().unwrap();
+        let task = system
+            .lines()
+            .find_map(|line| line.strip_suffix(": completed"))
+            .unwrap();
+        let read = json!({"task_id":task});
+        respond(
+            stream,
+            json!({"tool_calls":[{"index":0,"id":"query","type":"function","function":{"name":"task_output","arguments":read.to_string()}}]}),
+        )?;
+        let (stream, req) = receive(&listener)?;
+        let content = &req["messages"].as_array().unwrap().last().unwrap()["content"];
+        let result: Value = serde_json::from_str(
+            content
+                .as_str()
+                .or_else(|| content[0]["text"].as_str())
+                .unwrap(),
+        )?;
+        respond(stream, json!({"content":"done"}))?;
+        let path = result["fullOutputPath"].as_str().unwrap();
+        assert_eq!(std::fs::read_to_string(path)?, "音".repeat(5000));
+        std::fs::remove_file(path)?;
+        assert_eq!(result["truncated"], true);
+        assert_eq!(result["output"], "音".repeat(8192 / 3));
+        Ok(())
+    });
+    client
+        .call("POST", "prompt", json!({"id":"msg_sound","text":"start"}))
+        .await?;
+    let live = timeout(Duration::from_secs(7), async {
+        loop {
+            let rows = client.call("GET", "commands", Value::Null).await.unwrap();
+            let task = &rows["commands"][0];
+            if task["output"]
+                .as_str()
+                .is_some_and(|text| text.len() >= 8190)
+            {
+                break task.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .map_err(io::Error::other)?;
+    finished(&mut rx, false).await?;
+    timeout(Duration::from_secs(5), async {
+        while client.call("GET", "commands", Value::Null).await.unwrap()["commands"] != json!([]) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .map_err(io::Error::other)?;
+    let state = client.call("GET", "commands/status", Value::Null).await?;
+    let completed = &state["commands"][0];
+    assert_eq!(completed["id"], live["id"]);
+    assert_eq!(completed["status"], "completed");
+    assert!(completed.get("output").is_none());
+    assert_eq!(completed["truncated"], true);
+    let path = completed["fullOutputPath"].as_str().unwrap();
+    assert_eq!(std::fs::metadata(path)?.len(), 15_000);
+    let other = Client {
+        app: client.app.clone(),
+        id: client.app.sessions.create(&dir.0)?.header().id.clone(),
+        events: client.events.clone(),
+    };
+    assert_eq!(
+        other.call("GET", "commands/status", Value::Null).await?,
+        json!({"commands":[]})
+    );
+    client
+        .call(
+            "POST",
+            "prompt",
+            json!({"id":"msg_sound_read","text":"check"}),
+        )
+        .await?;
+    finished(&mut rx, false).await?;
+    worker.await??;
+    assert!(!std::path::Path::new(path).exists());
+    assert_eq!(live["truncated"], true);
+    assert_eq!(live["output"], "音".repeat(8192 / 3));
+    Ok(())
+}

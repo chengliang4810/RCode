@@ -143,6 +143,10 @@ impl Drop for Lease<'_> {
 }
 
 impl Application {
+    pub fn shutdown_shell_tasks(&self) -> bool {
+        self.shell.shutdown(std::time::Duration::from_secs(3))
+    }
+
     pub fn log_locations(&self) -> Result<Vec<PathBuf>> {
         let mut paths = Vec::new();
         for root in self.sessions.data_roots().iter().rev() {
