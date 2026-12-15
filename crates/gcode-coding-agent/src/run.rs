@@ -771,6 +771,7 @@ impl<'a> Run<'a> {
                 } else if call.name == "subagent" {
                     delegate::execute(
                         delegate::Parent {
+                            mcp: self.mcp,
                             profile: self.profile,
                             client: self.client,
                             control: self.control,

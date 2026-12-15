@@ -23,6 +23,7 @@ pub(crate) const RECURSIVE_DELEGATION: &str =
     "Recursive delegation is disabled. Tool was not executed.";
 
 pub struct Parent<'a> {
+    pub mcp: &'a [gcode_mcp::Client],
     pub profile: &'a Profile,
     pub client: &'a Client,
     pub control: &'a Control,
@@ -390,6 +391,7 @@ async fn queue<'a>(parent: &Parent<'a>, call: &ToolCall) -> std::result::Result<
 }
 
 struct Environment<'a> {
+    mcp: &'a [gcode_mcp::Client],
     client: &'a Client,
     pricing: Option<&'a Pricing>,
     max_output: u32,
@@ -437,12 +439,48 @@ struct Outcome {
 }
 
 impl Environment<'_> {
+    fn child_mcp(
+        &self,
+        mode: Mode,
+        control: &Control,
+        client: &Client,
+        emit: &mut impl FnMut(Event),
+    ) -> Vec<gcode_mcp::Client> {
+        if mode != Mode::Execute || !client.supports_tools() {
+            return Vec::new();
+        }
+        let mut servers = Vec::new();
+        for server in self.mcp {
+            if control.role_tools.as_ref().is_some_and(|allowed| {
+                !server
+                    .tools()
+                    .iter()
+                    .any(|tool| allowed.contains(&tool.name))
+            }) {
+                continue;
+            }
+            match server.for_child(client.protocol()) {
+                Ok(child) => servers.push(child),
+                Err(error) => {
+                    let code = match error {
+                        gcode_mcp::Error::ToolName => "MCP_TOOL_NAME",
+                        gcode_mcp::Error::Closed => "MCP_CONNECTION_FAILED",
+                        _ => "MCP_PROTOCOL_FAILED",
+                    };
+                    emit(Event::HookError(format!("{}: {code}", server.name())));
+                }
+            }
+        }
+        servers
+    }
+
     async fn run(
         &self,
         mut child: Child,
         control: Arc<Control>,
         session: Result<Session>,
         model: Option<&ChildModel>,
+        mut mcp: Vec<gcode_mcp::Client>,
     ) -> Outcome {
         let session_id = session.as_ref().ok().map(|s| s.header().id.clone());
         let result = async {
@@ -471,7 +509,7 @@ impl Environment<'_> {
             }
             let run = Run {
                 snapshot_root: self.snapshot_root,
-                mcp: &mut [],
+                mcp: &mut mcp,
                 client: model.map_or(self.client, |m| &m.client),
                 session: &mut session,
                 profile: &child.profile,
@@ -592,6 +630,7 @@ pub async fn execute(
         });
     }
     let env = Environment {
+        mcp: parent.mcp,
         client: parent.client,
         pricing: parent.pricing,
         max_output: parent.max_output,
@@ -663,7 +702,9 @@ pub async fn execute(
                     session_id,
                 });
             }
-            pending.push(env.run(child, control, session, model));
+            let client = model.map_or(env.client, |model| &model.client);
+            let mcp = env.child_mcp(child.profile.mode, &control, client, emit);
+            pending.push(env.run(child, control, session, model, mcp));
         }
         let next = tokio::select! {
             biased;

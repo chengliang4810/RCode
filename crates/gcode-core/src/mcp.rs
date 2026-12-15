@@ -200,6 +200,12 @@ impl Service {
         if let Some(c) = slot.as_ref().filter(|c| c.active()) {
             return Ok(c.clone());
         }
+        if let Some(mut stale) = slot.take() {
+            stale.close().await.map_err(failed)?;
+            if *disabled.borrow() {
+                return Err(error(409, "MCP_DISABLED"));
+            }
+        }
         let (config, timeout) = transport(&self.config)?;
         let name = self.config["name"].as_str().ok_or_else(invalid)?;
         let result = tokio::select! {

@@ -102,6 +102,7 @@ async fn parent_cancels_an_inflight_provider_request_and_prevents_queued_network
     control.set_concurrency(std::num::NonZeroUsize::MIN);
     let context = Catalog::default();
     let parent = Parent {
+        mcp: &[],
         profile: &profile,
         client: &client,
         control: &control,
@@ -285,6 +286,7 @@ async fn cancellation_reaches_running_and_queued_children_before_inference() -> 
         control.set_concurrency(std::num::NonZeroUsize::MIN);
         let context = Catalog::default();
         let parent = Parent {
+            mcp: &[],
             profile: &profile,
             client: &client,
             control: &control,
@@ -377,6 +379,7 @@ async fn provider_failure_releases_slot_and_next_batch_can_reuse_control() -> io
     });
     for (batch, prompts) in [("a", vec!["reject", "recover"]), ("b", vec!["again"])] {
         let parent = Parent {
+            mcp: &[],
             profile: &profile,
             client: &client,
             control: &control,
@@ -470,6 +473,7 @@ async fn default_pool_replaces_only_cancelled_child_and_charges_each_reply_immed
         },
     );
     let parent = Parent {
+        mcp: &[],
         profile: &profile,
         client: &client,
         control: &control,

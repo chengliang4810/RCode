@@ -402,3 +402,176 @@ async fn http_session_sse_and_cancel() {
     client.close().await.unwrap();
     task.await.unwrap();
 }
+
+#[tokio::test]
+async fn lazy_children_isolate_processes_and_parent_shutdown_stops_pending_calls() {
+    use gcode_ai::Protocol;
+    async fn accept(listener: &TcpListener) -> tokio::net::TcpStream {
+        tokio::time::timeout(DEADLINE, listener.accept())
+            .await
+            .unwrap()
+            .unwrap()
+            .0
+    }
+    async fn closed(mut stream: tokio::net::TcpStream) {
+        let end = tokio::time::timeout(DEADLINE, stream.read(&mut [0]))
+            .await
+            .unwrap();
+        assert!(
+            matches!(end, Ok(0))
+                || end.is_err_and(|e| matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ))
+        );
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let program = r#"
+const probe=require('node:net').connect(+process.env.PROBE_PORT, '127.0.0.1');
+probe.on('close',()=>process.exit());
+"#;
+    let mut parent = Client::connect(
+        "tasks",
+        Transport::Stdio {
+            command: "node".into(),
+            args: vec![
+                "-e".into(),
+                format!("{program}{STDIO}").replace(
+                    "if(params.arguments.wait)return;",
+                    "if(params.arguments.wait){probe.write('w');return;}",
+                ),
+            ],
+            env: BTreeMap::from([(
+                "PROBE_PORT".into(),
+                listener.local_addr().unwrap().port().to_string(),
+            )]),
+        },
+        DEADLINE,
+    )
+    .await
+    .unwrap()
+    .for_agent(Protocol::Responses)
+    .unwrap();
+    let root = accept(&listener).await;
+    let mut first = parent.for_child(Protocol::Chat).unwrap();
+    let mut second = parent.for_child(Protocol::Anthropic).unwrap();
+    let mut idle = parent.for_child(Protocol::Chat).unwrap();
+    let count = "mcp__tasks__count";
+    assert_eq!(first.tools().len(), 3);
+    assert_eq!(
+        idle.call("unknown", json!({})).await,
+        Err(Error::UnknownTool)
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err()
+    );
+    let (a, b) = tokio::join!(
+        first.call(count, json!({"input":"first"})),
+        second.call("mcp__tasks__list_resources", json!({}))
+    );
+    assert_eq!(a.unwrap()["content"][0]["text"], "5");
+    assert!(b.unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("mem://second"));
+    let mut left = accept(&listener).await;
+    let mut right = accept(&listener).await;
+    let (lost, mut live) = tokio::select! {
+        result = first.call(count,json!({"wait":true})) => panic!("expected pending, got {result:?}"),
+        marker = left.read_u8() => {assert_eq!(marker.unwrap(),b'w'); (left,right)},
+        marker = right.read_u8() => {assert_eq!(marker.unwrap(),b'w'); (right,left)},
+        _ = tokio::time::sleep(DEADLINE) => panic!("first request did not start"),
+    };
+    closed(lost).await;
+    assert_eq!(first.call(count, json!({})).await, Err(Error::Closed));
+    for client in [&mut second, &mut parent] {
+        assert_eq!(
+            client.call(count, json!({"input":"ok"})).await.unwrap()["content"][0]["text"],
+            "2"
+        );
+    }
+    let close = async {
+        assert_eq!(
+            tokio::time::timeout(DEADLINE, live.read_u8())
+                .await
+                .unwrap()
+                .unwrap(),
+            b'w'
+        );
+        parent.close().await.unwrap();
+    };
+    let (outcome, ()) = tokio::join!(second.call(count, json!({"wait":true})), close);
+    assert_eq!(outcome, Err(Error::Closed));
+    closed(root).await;
+    closed(live).await;
+    assert_eq!(idle.call(count, json!({})).await, Err(Error::Closed));
+    assert!(!second.active());
+    assert!(matches!(
+        parent.for_child(Protocol::Chat),
+        Err(Error::Closed)
+    ));
+}
+
+#[tokio::test]
+async fn child_rechecks_protocol_and_tool_schema_before_invocation() {
+    use gcode_ai::Protocol;
+    let dir = std::env::temp_dir().join(format!(
+        "gcode-mcp-child-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let marker = dir.join("changed");
+    let source = STDIO.replace(
+        "inputSchema:{type:\"object\"}",
+        "inputSchema:{type:require('node:fs').existsSync(process.env.DRIFT_FILE)?'array':'object'}",
+    );
+    let connect = |name| {
+        Client::connect(
+            name,
+            Transport::Stdio {
+                command: "node".into(),
+                args: vec!["-e".into(), source.clone()],
+                env: BTreeMap::from([("DRIFT_FILE".into(), marker.to_string_lossy().into_owned())]),
+            },
+            DEADLINE,
+        )
+    };
+    let mut parent = connect("schema")
+        .await
+        .unwrap()
+        .for_agent(Protocol::Responses)
+        .unwrap();
+    let mut child = parent.for_child(Protocol::Chat).unwrap();
+    std::fs::write(&marker, b"1").unwrap();
+    assert_eq!(
+        child
+            .call("mcp__schema__count", json!({"input":"test"}))
+            .await,
+        Err(Error::Protocol)
+    );
+    std::fs::remove_file(&marker).unwrap();
+    assert_eq!(
+        child
+            .call("mcp__schema__count", json!({"input":"test"}))
+            .await,
+        Err(Error::Closed)
+    );
+    parent.close().await.unwrap();
+    let mut long = connect("long_long_long_long_long_long_long_long_long_long_long_long_long_long")
+        .await
+        .unwrap()
+        .for_agent(Protocol::Responses)
+        .unwrap();
+    assert!(matches!(
+        long.for_child(Protocol::Chat),
+        Err(Error::ToolName)
+    ));
+    long.close().await.unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}

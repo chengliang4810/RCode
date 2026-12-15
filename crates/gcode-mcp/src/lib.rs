@@ -6,10 +6,11 @@ use std::{
 };
 mod process;
 mod transport;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use tokio::sync::{watch, Mutex};
 use transport::Wire;
 
+#[derive(Clone)]
 pub enum Transport {
     Stdio {
         command: String,
@@ -49,17 +50,41 @@ type Result<T> = std::result::Result<T, Error>;
 struct Session {
     wire: Wire,
     seq: u64,
+    secrets: Secrets,
+    lazy: bool,
 }
+
+struct Connection {
+    session: Mutex<Session>,
+    closed: watch::Sender<bool>,
+    children: std::sync::Mutex<Vec<Weak<Connection>>>,
+}
+
+impl Connection {
+    fn new(wire: Wire, secrets: Secrets, lazy: bool) -> Arc<Self> {
+        Arc::new(Self {
+            session: Mutex::new(Session {
+                wire,
+                seq: 0,
+                secrets,
+                lazy,
+            }),
+            closed: watch::channel(false).0,
+            children: Default::default(),
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct Client {
     server: String,
-    session: Arc<Mutex<Session>>,
-    closed: watch::Sender<bool>,
+    connection: Arc<Connection>,
+    transport: Arc<Transport>,
+    child: bool,
     timeout: Duration,
     tools: Vec<Tool>,
     names: BTreeMap<String, String>,
     capabilities: Value,
-    secrets: Secrets,
 }
 
 fn qualify(name: &str) -> String {
@@ -239,16 +264,16 @@ impl Client {
         if secrets.contains(name, true) {
             return Err(Error::Sensitive);
         }
-        let wire = Wire::open(transport)?;
+        let wire = Wire::open(transport.clone())?;
         let mut client = Self {
             server: name.into(),
-            session: Arc::new(Mutex::new(Session { wire, seq: 0 })),
-            closed: watch::channel(false).0,
+            connection: Connection::new(wire, secrets, false),
+            transport: Arc::new(transport),
+            child: false,
             timeout,
             tools: vec![],
             names: BTreeMap::new(),
             capabilities: Value::Null,
-            secrets,
         };
         let params = json!({
             "protocolVersion":"2025-11-25",
@@ -266,6 +291,7 @@ impl Client {
         }
         client.capabilities = start["capabilities"].clone();
         client
+            .connection
             .session
             .lock()
             .await
@@ -311,31 +337,115 @@ impl Client {
                 });
             }
         }
+        client.validate_protocol(protocol)?;
+        Ok(client)
+    }
+
+    fn validate_protocol(&self, protocol: gcode_ai::Protocol) -> Result<()> {
         let limit = if protocol == gcode_ai::Protocol::Chat {
             64
         } else {
             128
         };
-        if client.tools.iter().any(|t| t.name.len() > limit) {
+        if self.tools.iter().any(|t| t.name.len() > limit) {
             return Err(Error::ToolName);
         }
-        Ok(client)
+        Ok(())
     }
+
+    pub fn for_child(&self, protocol: gcode_ai::Protocol) -> Result<Self> {
+        if self.child {
+            return Err(Error::Unsupported);
+        }
+        self.validate_protocol(protocol)?;
+        let mut children = self.connection.children.lock().map_err(|_| Error::Closed)?;
+        if !self.active() {
+            return Err(Error::Closed);
+        }
+        let connection = Connection::new(Wire::Closed, Secrets::default(), true);
+        children.retain(|child| child.strong_count() != 0);
+        children.push(Arc::downgrade(&connection));
+        Ok(Self {
+            connection,
+            child: true,
+            ..self.clone()
+        })
+    }
+
+    async fn ensure_child(&self) -> Result<()> {
+        if !self.child {
+            return Ok(());
+        }
+        let mut slot = self.connection.session.lock().await;
+        let mut closed = self.connection.closed.subscribe();
+        if *closed.borrow() {
+            return Err(Error::Closed);
+        }
+        if !std::mem::take(&mut slot.lazy) {
+            return if matches!(slot.wire, Wire::Closed) {
+                Err(Error::Closed)
+            } else {
+                Ok(())
+            };
+        }
+        let fresh = tokio::select! {
+            biased;
+            _ = closed.changed() => return Err(Error::Closed),
+            result = Self::connect(&self.server, (*self.transport).clone(), self.timeout) => result?,
+        };
+        // A different process must not silently give a known name new semantics.
+        if fresh.names != self.names || fresh.supports_resources() != self.supports_resources() {
+            return Err(Error::Protocol);
+        }
+        let expected: BTreeMap<_, _> = self.tools.iter().map(|tool| (&tool.name, tool)).collect();
+        for tool in &fresh.tools {
+            let prior = expected.get(&tool.name).ok_or(Error::Protocol)?;
+            if prior.description != tool.description || prior.parameters != tool.parameters {
+                return Err(Error::Protocol);
+            }
+        }
+        *slot = Arc::try_unwrap(fresh.connection)
+            .map_err(|_| Error::Closed)?
+            .session
+            .into_inner();
+        Ok(())
+    }
+
     pub async fn close(&mut self) -> Result<()> {
-        self.closed.send_replace(true);
-        self.session.lock().await.wire.close(self.timeout).await
+        self.connection.closed.send_replace(true);
+        let children =
+            std::mem::take(&mut *self.connection.children.lock().map_err(|_| Error::Closed)?);
+        let mut closing = tokio::task::JoinSet::new();
+        let timeout = self.timeout;
+        for child in children.into_iter().filter_map(|entry| entry.upgrade()) {
+            child.closed.send_replace(true);
+            closing.spawn(async move { child.session.lock().await.wire.close(timeout).await });
+        }
+        let mut outcome = self
+            .connection
+            .session
+            .lock()
+            .await
+            .wire
+            .close(timeout)
+            .await;
+        while let Some(result) = closing.join_next().await {
+            outcome = outcome.and(result.unwrap_or(Err(Error::Closed)));
+        }
+        outcome
     }
     pub fn active(&self) -> bool {
-        !*self.closed.borrow()
+        !*self.connection.closed.borrow()
             && self
+                .connection
                 .session
                 .try_lock()
-                .map(|session| !matches!(session.wire, Wire::Closed))
+                .map(|session| session.lazy || !matches!(session.wire, Wire::Closed))
                 .unwrap_or(true)
     }
     async fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
-        let mut session = self.session.lock().await;
-        let mut closed = self.closed.subscribe();
+        let mut session = self.connection.session.lock().await;
+        let mut closed = self.connection.closed.subscribe();
         if *closed.borrow() {
             return Err(Error::Closed);
         }
@@ -348,11 +458,11 @@ impl Client {
             value=session.wire.request(msg,id,self.timeout)=>value?,
         };
         if method == "initialize" {
-            if let Some(session) = session.wire.session() {
-                self.secrets.add(session, true);
+            if let Some(id) = session.wire.session().map(str::to_owned) {
+                session.secrets.add(&id, true);
             }
         }
-        if self.secrets.leaked(&result, "") {
+        if session.secrets.leaked(&result, "") {
             return Err(Error::Sensitive);
         }
         Ok(result)
@@ -382,6 +492,9 @@ impl Client {
         Err(Error::Limit)
     }
     pub async fn refresh_tools(&mut self) -> Result<()> {
+        if self.child {
+            return Err(Error::Unsupported);
+        }
         if !self.capabilities["tools"].is_object() {
             return Ok(());
         }
@@ -428,9 +541,9 @@ impl Client {
         if !arguments.is_object() {
             return Err(Error::Protocol);
         }
-        let result = self
-            .rpc("tools/call", json!({"name":name,"arguments":arguments}))
-            .await?;
+        let params = json!({"name":name,"arguments":arguments});
+        self.ensure_child().await?;
+        let result = self.rpc("tools/call", params).await?;
         if !result["content"].is_array() || result.get("isError").is_some_and(|v| !v.is_boolean()) {
             return Err(Error::Protocol);
         }
@@ -440,6 +553,7 @@ impl Client {
         if !self.supports_resources() {
             return Err(Error::Unsupported);
         }
+        self.ensure_child().await?;
         let resources = self.list("resources").await?;
         for r in &resources {
             validate_uri(&r["uri"])?;
@@ -451,6 +565,7 @@ impl Client {
             return Err(Error::Unsupported);
         }
         validate_uri(&json!(uri))?;
+        self.ensure_child().await?;
         let mut result = self.rpc("resources/read", json!({"uri":uri})).await?;
         let items = result["contents"].take();
         let Value::Array(contents) = items else {
