@@ -1931,14 +1931,14 @@ describe('GCode NSH Desktop PC client', () => {
       await app.waitFor(target);
       const distance = app.layout(target).y - app.layout(source).y;
       expect(distance).toBeGreaterThan(8);
-      await app.dragAndHold(source, { y: distance }, { hold: 0 });
+      await app.dragAndHold(source, { y: distance + app.layout(target).height / 4 }, { hold: 0 });
       await app.waitFor('id:desktop-sidebar-drag-overlay', { timeout: 1000 });
       await app.drop();
       await app.waitUntil(() => app.layout(source).y > app.layout(target).y, { timeout: 1500 });
       const width = app.layout('id:desktop-header').width;
       await app.keyboard.press('ctrl+minus');
       await app.waitUntil(() => app.layout('id:desktop-header').width > width, { timeout: 1500 });
-      await app.dragAndHold(source, { y: app.layout(target).y - app.layout(source).y }, { hold: 0 });
+      await app.dragAndHold(source, { y: app.layout(target).y - app.layout(source).y - app.layout(target).height / 4 }, { hold: 0 });
       await app.waitFor('id:desktop-sidebar-drag-overlay', { timeout: 1000 });
       await app.drop();
       await app.waitUntil(() => app.layout(source).y < app.layout(target).y, { timeout: 1500 });
