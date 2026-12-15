@@ -136,12 +136,12 @@ it('shares overlapping sweeps and does not ACK failed claims or hide ACK persist
   expect(await first).toEqual({ completed: [], failed: ['stale', 'valid'] });
   expect(deleted).toEqual(['valid']); expect(acked).toEqual(['valid']);
 });
-it('accepts desktop ssh:<hostId> connectionIDs during startup cleanup and still rejects malformed identities', async () => {
+it('retires local and paired connection caches and rejects malformed connection and authorization IDs', async () => {
   const retired: [string, string][] = [], acked: string[] = [];
   let pending = ['51742137-f705-49c7-a4ba-03b82d149622', '61742137-f705-49c7-a4ba-03b82d149623'];
   const claims: Record<string, { connectionID: string; authorizationID: string }> = {
-    '51742137-f705-49c7-a4ba-03b82d149622': { connectionID: 'ssh:ssh-1792655683769-7678454724bae', authorizationID: 'a1742137-f705-49c7-a4ba-03b82d149622' },
-    '61742137-f705-49c7-a4ba-03b82d149623': { connectionID: 'ssh:prod.example.com', authorizationID: 'b1742137-f705-49c7-a4ba-03b82d149623' },
+    '51742137-f705-49c7-a4ba-03b82d149622': { connectionID: 'local', authorizationID: 'a1742137-f705-49c7-a4ba-03b82d149622' },
+    '61742137-f705-49c7-a4ba-03b82d149623': { connectionID: 'a0d5fee0-c2e1-49ea-90ea-2ce97f01ed24', authorizationID: 'b1742137-f705-49c7-a4ba-03b82d149623' },
   };
   const bridge = authorizationCacheCleanupBridge(async (name, body) => {
     if (name === 'authorization.cache.ready') return { owner: 'desktop_cache_0123456789abcdef', tickets: [...pending] };
@@ -164,18 +164,18 @@ it('accepts desktop ssh:<hostId> connectionIDs during startup cleanup and still 
   expect(ready).toBe(1);
   expect(lastState).toEqual({ ready: true, busy: false, failed: false });
   expect(retired).toEqual([
-    ['ssh:ssh-1792655683769-7678454724bae', 'a1742137-f705-49c7-a4ba-03b82d149622'],
-    ['ssh:prod.example.com', 'b1742137-f705-49c7-a4ba-03b82d149623'],
+    ['local', 'a1742137-f705-49c7-a4ba-03b82d149622'],
+    ['a0d5fee0-c2e1-49ea-90ea-2ce97f01ed24', 'b1742137-f705-49c7-a4ba-03b82d149623'],
   ]);
   expect(acked).toEqual(['51742137-f705-49c7-a4ba-03b82d149622', '61742137-f705-49c7-a4ba-03b82d149623']);
 
   for (const invalid of [
-    { connectionID: 'ssh:', authorizationID: 'auth-1' },
-    { connectionID: 'ssh:bad host', authorizationID: 'auth-1' },
-    { connectionID: 'ssh:bad\nhost', authorizationID: 'auth-1' },
+    { connectionID: '', authorizationID: 'auth-1' },
+    { connectionID: 'bad host', authorizationID: 'auth-1' },
+    { connectionID: 'bad\nhost', authorizationID: 'auth-1' },
     { connectionID: 'bad:host', authorizationID: 'auth-1' },
-    { connectionID: `ssh:${'a'.repeat(256)}`, authorizationID: 'auth-1' },
-    { connectionID: 'ssh:valid-host', authorizationID: 'ssh:not-allowed' },
+    { connectionID: 'a'.repeat(129), authorizationID: 'auth-1' },
+    { connectionID: 'valid-host', authorizationID: 'bad:auth' },
   ]) {
     const strict = authorizationCacheCleanupBridge(async () => invalid);
     await expect(strict.claim('owner', 'ticket')).rejects.toThrow('authorization-cache-invalid-identity');

@@ -42,7 +42,7 @@ describe('project settings path and payload parity', () => {
     expect(projectSettingsUpdates({ actions: [], commands: ['  ', 'one\ntwo', '  three  ', ''], wait: true }, 'setup')).toEqual({ 'setup-worktree': ['one\ntwo', '  three  '], 'setup-worktree-wait': true });
   });
   it('validates required action fields and applies Web limits without losing mobile-hidden metadata', () => {
-    const action = { id: 'a', name: ' name ', command: ' command ', icon: ' rocket ', autoOpenUrl: false, openUrl: ' http://fixture.invalid ', desktopOpenSshForward: 'desktop', platforms: ['linux'], unknown: 4 };
+    const action = { id: 'a', name: ' name ', command: ' command ', icon: ' rocket ', autoOpenUrl: false, openUrl: ' http://fixture.invalid ', customActionField: 'desktop', platforms: ['linux'], unknown: 4 };
     const draft: ProjectSettingsDraft = { actions: [action], commands: [], wait: false };
     expect(projectSettingsUpdates(draft, 'actions')).toEqual({ projectActions: [{ ...action, name: 'name', command: 'command', icon: 'rocket', openUrl: 'http://fixture.invalid', autoOpenUrl: undefined }] });
     expect(projectSettingsActionsValid([{ ...action, name: ' ' }])).toBe(false);
@@ -69,7 +69,7 @@ describe('isolated project settings editor lifecycle', () => {
     await editor.save('actions'); expect(editor.snapshot().errors.actions).toContain('409'); expect(editor.snapshot().actions[0].name).toBe(' Edited '); expect(editor.dirty('actions')).toBe(true);
     await editor.save('actions'); expect(editor.snapshot().actions[0].name).toBe('Edited'); expect(editor.dirty('actions')).toBe(false);
     expect(host.inspect().writes).toBe(2); expect(host.inspect().config).not.toHaveProperty('projectActionsPrimaryId');
-    expect(host.inspect().config).toMatchObject({ scheduledTasks: [{ id: 'server-owned' }], 'setup-worktree-wait': true, projectActions: [{ desktopOpenSshForward: 'preserved-forward', platforms: ['linux'], extra: 7 }] });
+    expect(host.inspect().config).toMatchObject({ scheduledTasks: [{ id: 'server-owned' }], 'setup-worktree-wait': true, projectActions: [{ customActionField: 'preserved-value', platforms: ['linux'], extra: 7 }] });
   });
   it('never replays an acknowledged write after failed read-back and keeps later setup input dirty through reconciliation', async () => {
     const { editor, host } = fixture({ readbackFailures: 1 }); await editor.load();

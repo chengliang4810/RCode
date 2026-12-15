@@ -58,10 +58,13 @@ it('connection snapshots preserve the actual matching lease; legacy missing scop
   const { connectionSnapshotFrom, connections } = await import('./runtime');
   const base = { connections: [{ id: 'A', url: 'https://fixture.example' }], selected: 'A' };
   expect(connectionSnapshotFrom(base).runtimeScope).toBeNull();
-  expect(connectionSnapshotFrom({
-    connections: [...base.connections, { id: 'ssh:old', transport: 'ssh', url: 'http://127.0.0.1:4501' }],
-    selected: 'ssh:old', runtimeScope: { hostID: 'ssh:old', lease: 'old' },
-  })).toEqual({ connections: base.connections, selected: null, runtimeScope: null });
+  const supported = ['direct', 'relay'].map(transport => ({ id: 'route_' + transport, transport, url: 'https://fixture.example' }));
+  for (const unsupported of [{ id: 'unknown', transport: 'other' }, { id: 'invalid:host' }, { id: 'a'.repeat(129), transport: 'direct' }]) {
+    expect(connectionSnapshotFrom({
+      connections: [...base.connections, ...supported, { ...unsupported, url: 'https://fixture.example' }],
+      selected: unsupported.id, runtimeScope: { hostID: unsupported.id, lease: 'old' },
+    })).toEqual({ connections: [...base.connections, ...supported], selected: null, runtimeScope: null });
+  }
   h.call.mockResolvedValue({ ...base, runtimeScope: { hostID: 'A', lease: 'one' } });
   expect((await connections()).runtimeScope).toEqual({ hostID: 'A', lease: 'one' });
   expect(() => connectionSnapshotFrom({ ...base, runtimeScope: { hostID: 'B', lease: 'one' } })).toThrow();

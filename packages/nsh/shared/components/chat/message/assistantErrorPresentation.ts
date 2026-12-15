@@ -29,7 +29,6 @@ const ERROR_KEYS: Record<string, I18nKey> = {
     'provider.no-route': 'chat.response.noRoute',
     'provider.unknown': 'chat.response.providerUnknown',
     'provider.timeout': 'chat.response.timeout',
-    'permission.rejected': 'chat.response.permissionRejected',
     'tool.execution': 'chat.response.toolExecution',
     'compaction.failed': 'chat.response.compactionFailed',
     'compaction.unavailable': 'chat.response.compactionUnavailable',
@@ -73,7 +72,7 @@ export function resolveAssistantErrorPresentation(
     if (type && Object.hasOwn(ERROR_KEYS, type)) {
         if (type === 'compaction.interrupted') return result(ERROR_KEYS[type], INTERRUPTED.icon, INTERRUPTED.variant, message === 'Compaction was interrupted');
         if (type === 'compaction.unavailable') return result(ERROR_KEYS[type], 'information', 'info', message === 'Nothing to compact yet');
-        const icon: IconName = type === 'provider.auth' || type === 'permission.rejected' ? 'lock'
+        const icon: IconName = type === 'provider.auth' ? 'lock'
             : type === 'provider.timeout' ? 'time' : 'error-warning';
         return result(ERROR_KEYS[type], icon);
     }

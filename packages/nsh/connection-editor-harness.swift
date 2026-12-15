@@ -66,7 +66,7 @@ import Foundation
         expect(.pairingRequired) { _ = try records.editing(input(b.id, url: "wss://new.example.invalid")) }
         expect(.invalid) { _ = try ConnectionEditorInput(["id": direct.id, "label": "Name", "version": "v1", "relay": [:]]) }
         expect(.invalid) { _ = try ConnectionEditorInput(["id": direct.id, "label": "Name", "version": "v1", "url": direct.url.absoluteString], rename: true) }
-        // An SSH/new-origin edit cannot reuse credentials, and an old Relay record cannot be reattached.
+        // An origin change cannot reuse credentials, and an old Relay record cannot be reattached.
         expect(.pairingRequired) { try records.validateReplacement(id: direct.id, version: "v1", input: ["url": "https://new.example.invalid"]) }
         expect(.pairingRequired) { try records.validateReplacement(id: direct.id, version: "v1", input: ["token": token]) }
         expect(.pairingRequired) { try records.validateReplacement(id: direct.id, version: "v1", input: ["token": otherToken]) }

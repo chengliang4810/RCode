@@ -171,7 +171,7 @@ export function BlockingRequests(props: {
 }) {
   const chat = props.chat, captured = epoch(), pending = signal(false), alive = createActive(undefined, false);
   const current = () => alive() && epoch() === captured && props.chat === chat;
-  // Agent busy is expected while waiting for approval. It must not lock approval.
+  // The agent remains busy while waiting for a form response.
   const disabled = () => pending() || chat.sending() || !chat.active() || !current();
   async function perform(work: () => Promise<void>, failure: (message: string) => void) {
     if (disabled()) return;

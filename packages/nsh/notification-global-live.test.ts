@@ -13,7 +13,7 @@ it('uses only live question forms without retaining sensitive text or requiring 
   const form = notificationGlobalAuthority(created('session-a', 'request-a'));
   expect(form).toMatchObject({ domain: 'session', kind: 'question', id: 'session-a', directory: '/project' });
   expect(JSON.stringify(form)).not.toMatch(/Private|fields|questions|action|message/);
-  expect(notificationGlobalAuthority(parsed('permission.asked', { sessionID: 'session-a', id: 'request-a', action: 'edit' }))).toBeNull();
+  expect(notificationGlobalAuthority(parsed('unknown.asked', { sessionID: 'session-a', id: 'request-a', action: 'edit' }))).toBeNull();
   expect(notificationGlobalAuthority(parsed('question.asked', { sessionID: 'a', id: 'q', questions: [{}] }))).toBeNull();
 });
 
@@ -26,7 +26,7 @@ it('rejects conflicting identities and malformed/missing authority rather than u
     { ...value, id: undefined },
     { ...value, fields: [] },
   ]) expect(notificationGlobalAuthority(parsed('form.created', { sessionID: 'a', form }, 'stable-event'))).toBeNull();
-  for (const type of ['form.replied', 'form.cancelled', 'permission.replied', 'question.replied', 'session.idle', 'session.status']) {
+  for (const type of ['form.replied', 'form.cancelled', 'unknown.replied', 'question.replied', 'session.idle', 'session.status']) {
     expect(notificationGlobalAuthority(parsed(type, { id: 'q', sessionID: 'a', status: 'complete', questions: [{}] }, 'event'))).toBeNull();
   }
 });

@@ -7,7 +7,7 @@ export function createHost(options = {}) {
   let engineScope = false;
   const project = { id: 'catalog-do-not-use', path: '/fixture/root', label: 'Project settings fixture', unknown: { retained: true } };
   const file = '/fixture/host-home/.config/gcode/projects/path_L2ZpeHR1cmUvcm9vdA.json';
-  let config = { version: 1, projectPath: project.path, scheduledTasks: [{ id: 'server-owned' }], draftStarters: [{ id: 'preserved' }], unknown: { retained: true }, projectActions: [{ id: 'serve', name: 'Serve fixture', command: 'fixture-only command', icon: 'rocket', autoOpenUrl: true, openUrl: 'http://fixture.invalid', desktopOpenSshForward: 'preserved-forward', platforms: ['linux'], extra: 7 }], projectActionsPrimaryId: 'serve', 'setup-worktree': ['fixture setup one', 'fixture setup two'], 'setup-worktree-wait': true };
+  let config = { version: 1, projectPath: project.path, scheduledTasks: [{ id: 'server-owned' }], draftStarters: [{ id: 'preserved' }], unknown: { retained: true }, projectActions: [{ id: 'serve', name: 'Serve fixture', command: 'fixture-only command', icon: 'rocket', autoOpenUrl: true, openUrl: 'http://fixture.invalid', customActionField: 'preserved-value', platforms: ['linux'], extra: 7 }], projectActionsPrimaryId: 'serve', 'setup-worktree': ['fixture setup one', 'fixture setup two'], 'setup-worktree-wait': true };
   let writes = 0, commits = 0, rejectedRequests = 0, auditSequence = 0, writeFailures = options.writeFailures ?? 1, readbackFailures = options.readbackFailures ?? 1, readback = false;
   const requests = [];
   return {

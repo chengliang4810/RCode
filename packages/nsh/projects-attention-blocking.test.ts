@@ -5,7 +5,6 @@ import { resolveMobileSessionIndicator } from './shared/mobile/projects/mobileSe
 import { runtimeEventFrom, type RuntimeEvent } from './model';
 
 const form = (id: string, sessionID = 'root', kind = 'question') => ({ id, sessionID, metadata: { kind }, title: 'Question', fields: [] });
-const permission = (id: string, sessionID = 'root') => ({ id, sessionID, action: 'shell' });
 const event = (type: string, body: Record<string, unknown>, directory = '/repo', created?: number): RuntimeEvent => ({ key: 'global', type, body, directory, created });
 const route = (domain: 'form', directory = '/repo') => `/api/${domain}?location%5Bdirectory%5D=${encodeURIComponent(directory)}`;
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
@@ -66,18 +65,17 @@ describe('Projects Location-level pending request authority', () => {
     const indicator = () => resolveMobileSessionIndicator({ ...f.read(), running: true, unread: true });
     expect(indicator()).toBe('question');
     f.source.accept(event('form.replied', { sessionID: 'root', id: 'q' })); expect(indicator()).toBe('running');
-    f.source.accept(event('permission.replied', { sessionID: 'root', requestID: 'p' })); expect(indicator()).toBe('running');
+    f.source.accept(event('form.cancelled', { sessionID: 'root', id: 'q' })); expect(indicator()).toBe('running');
   });
   it('matches request and session IDs, preserves blocks after viewed/terminal events, and does not resurrect resolved requests', () => {
     const attention = createProjectsAttention(); attention.activate('host-generation');
     const source = createProjectsAttentionSource({ attention, sessions: () => [{ id: 'root', title: 'Root', directory: '/repo', updated: 1 }] });
     source.accept('host-generation', event('form.created', form('q'), '/repo', 10));
-    source.accept('host-generation', event('permission.asked', permission('p')));
     source.accept('host-generation', event('session.execution.succeeded', { sessionID: 'root' }));
     attention.setViewedSession('host-generation', 'root');
     const read = () => readProjectsBlocking(attention.snapshot('host-generation').blockingByDirectory, '/repo', 'root');
     expect(attention.snapshot('host-generation').unseenBySession).toEqual({});
-    expect(read().hasPendingQuestion).toBe(true); expect(read()).not.toHaveProperty('hasPendingPermission');
+    expect(read().hasPendingQuestion).toBe(true);
     source.accept('host-generation', event('form.replied', { sessionID: 'other', id: 'q' }));
     source.accept('host-generation', event('form.cancelled', { sessionID: 'root', id: 'different' }));
     source.accept('host-generation', event('form.replied', { sessionID: 'root' }));
@@ -86,11 +84,11 @@ describe('Projects Location-level pending request authority', () => {
     source.accept('host-generation', event('form.replied', { sessionID: 'root', id: 'q' }, '/repo', 10));
     source.accept('host-generation', event('form.created', form('q'), '/repo', 9));
     source.accept('host-generation', event('form.created', form('q')));
-    expect(read().hasPendingQuestion).toBe(false); expect(read()).not.toHaveProperty('hasPendingPermission');
+    expect(read().hasPendingQuestion).toBe(false);
   });
   it('keeps prior authority on failures, isolates domains/directories, and distinguishes successful empty', async () => {
     const f = fixture();
-    f.source.accept(event('form.created', form('q'))); f.source.accept(event('permission.asked', permission('p')));
+    f.source.accept(event('form.created', form('q')));
     f.source.accept(event('form.created', form('other', 'other'), '/other'));
     const send = async (path: string): Promise<unknown> => {
       if (path === '/api/debug/location') return [{ directory: '/repo' }, { directory: '/other' }];

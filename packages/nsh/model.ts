@@ -20,7 +20,7 @@ export function newSessionID(now = Date.now()) {
 }
 export const id = (): string => `msg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`;
 
-export const isSupportedConnection = (entry: { id: string; transport?: unknown }) => !entry.id.startsWith('ssh:') && (entry.transport == null || entry.transport === 'direct' || entry.transport === 'relay');
+export const isSupportedConnection = (entry: { id: string; transport?: unknown }) => typeof entry.id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(entry.id) && (entry.transport == null || entry.transport === 'direct' || entry.transport === 'relay');
 export function connectionLabel(
   connection: { id: string; label: string } | null | undefined,
   translate: (key: 'desktopHostSwitcher.instance.local') => string,

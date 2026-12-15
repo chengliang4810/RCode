@@ -1,6 +1,22 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test, vi } from 'vitest';
 import { aboutDiagnosticTypes, aboutDiagnosticsCall, createAboutDiagnosticsRoot } from './settings-about-diagnostics';
 import { runtimeEventFrom, type RuntimeEvent } from './model';
+
+test('Android and iOS diagnostics admit exactly the content-free event types sent by NSH', () => {
+  const directory = path.dirname(fileURLToPath(import.meta.url));
+  for (const [file, pattern] of [
+    ['android/src/com/jimuqu/gcode/nsh/DiagnosticsBridge.java', /TYPES\s*=\s*Set\.of\(([^)]*)\)/],
+    ['ios/DiagnosticsBridge.swift', /types:\s*Set<String>\s*=\s*\[([^\]]*)\]/],
+  ] as const) {
+    const source = readFileSync(path.join(directory, file), 'utf8');
+    const values = source.match(pattern)?.[1] ?? '';
+    const types = Array.from(values.matchAll(/"([^"]+)"/g), match => match[1]);
+    expect(types.sort(), file).toEqual([...aboutDiagnosticTypes].sort());
+  }
+});
 
 let root: ReturnType<typeof createAboutDiagnosticsRoot> | undefined;
 afterEach(() => { root?.dispose(); root = undefined; });
