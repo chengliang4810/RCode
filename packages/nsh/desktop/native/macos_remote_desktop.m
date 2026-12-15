@@ -675,9 +675,18 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+- (void)enqueueInput:(dispatch_block_t)input {
+    dispatch_async(_inputQueue, ^{
+        [self->_stateLock lock];
+        BOOL stopped = self->_stopped;
+        [self->_stateLock unlock];
+        if (!stopped) input();
+    });
+}
+
 - (void)injectPointerAction:(uint32_t)action x:(double)x y:(double)y {
     if (!isfinite(x) || !isfinite(y) || x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0) return;
-    dispatch_async(_inputQueue, ^{
+    [self enqueueInput:^{
         if (!AXIsProcessTrusted() || CGDisplayIsActive(self->_displayID) == 0) return;
         CGRect bounds = CGDisplayBounds(self->_displayID);
         double maxW = fmax(0.0, bounds.size.width - 1.0);
@@ -721,25 +730,25 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             default:
                 break;
         }
-    });
+    }];
 }
 
 - (void)injectScrollDx:(double)dx dy:(double)dy {
     if (!isfinite(dx) || !isfinite(dy)) return;
     int32_t w1 = (int32_t)llround(fmax(-1000.0, fmin(1000.0, -dy)));
     int32_t w2 = (int32_t)llround(fmax(-1000.0, fmin(1000.0, -dx)));
-    dispatch_async(_inputQueue, ^{
+    [self enqueueInput:^{
         if (!AXIsProcessTrusted() || CGDisplayIsActive(self->_displayID) == 0) return;
         CGEventRef ev = CGEventCreateScrollWheelEvent2(self->_eventSource, kCGScrollEventUnitPixel, 2, w1, w2, 0);
         if (ev) {
             CGEventPost(kCGHIDEventTap, ev);
             CFRelease(ev);
         }
-    });
+    }];
 }
 
 - (void)injectKeyCode:(uint16_t)keyCode {
-    dispatch_async(_inputQueue, ^{
+    [self enqueueInput:^{
         if (!AXIsProcessTrusted() || CGDisplayIsActive(self->_displayID) == 0) return;
         CGEventRef down = CGEventCreateKeyboardEvent(self->_eventSource, (CGKeyCode)keyCode, true);
         if (down) {
@@ -751,13 +760,13 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             CGEventPost(kCGHIDEventTap, up);
             CFRelease(up);
         }
-    });
+    }];
 }
 
 - (void)injectUnicodeText:(const uint16_t *)utf16 len:(size_t)len {
     if (!utf16 || len == 0 || len > 1024) return;
     NSData *copy = [NSData dataWithBytes:utf16 length:len * sizeof(uint16_t)];
-    dispatch_async(_inputQueue, ^{
+    [self enqueueInput:^{
         if (!AXIsProcessTrusted() || CGDisplayIsActive(self->_displayID) == 0) return;
         const UniChar *chars = (const UniChar *)copy.bytes;
         UniCharCount count = (UniCharCount)(copy.length / sizeof(uint16_t));
@@ -773,7 +782,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             CGEventPost(kCGHIDEventTap, up);
             CFRelease(up);
         }
-    });
+    }];
 }
 
 - (void)injectRelease {
@@ -928,6 +937,16 @@ void gcode_rd_session_inject_release(void *handle) {
             GCodeRemoteDesktopSession *session = (__bridge GCodeRemoteDesktopSession *)handle;
             [session injectRelease];
         }
+    }
+}
+
+void gcode_rd_session_cancel_input(void *handle) {
+    if (!handle) return;
+    if (@available(macOS 12.3, *)) {
+        GCodeRemoteDesktopSession *session = (__bridge GCodeRemoteDesktopSession *)handle;
+        [session->_stateLock lock];
+        session->_stopped = YES;
+        [session->_stateLock unlock];
     }
 }
 

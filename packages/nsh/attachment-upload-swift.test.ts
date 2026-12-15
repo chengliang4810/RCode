@@ -1,3 +1,4 @@
+import { connectionStoreSources } from './tests/connection-store-sources';
 import { it, expect } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,6 +7,16 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
+it('assembles the complete attachment authorization lookup with the production Relay route and no Keychain access', () => {
+  const temp = mkdtempSync(path.join(process.env.TMPDIR || tmpdir(), 'attachment-store-'));
+  try {
+    const [store, editor] = connectionStoreSources(root, temp);
+    const source = readFileSync(store, 'utf8');
+    expect(source).toContain('private func routed(');
+    expect(source).toMatch(/func attachmentConnection\([\s\S]*?return routed\(connection\)/);
+    expect(readFileSync(editor, 'utf8')).toContain('struct ConnectionEditorRecords: Codable');
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+});
 it('executes production cold Bridge recovery, deferred durable adoption and local ACK after lease retirement with exact cleanup retry', () => {
   const temp = mkdtempSync(path.join(process.env.TMPDIR || tmpdir(), 'attachment-cold-ack-'));
   try {
@@ -15,12 +26,10 @@ it('executes production cold Bridge recovery, deferred durable adoption and loca
     }
     const runtime = readFileSync(path.join(root, 'ios/RuntimeBridge.swift'), 'utf8');
     const methods = runtime.slice(runtime.indexOf('    func contactAttachmentOperation('), runtime.indexOf('    func uploadStagedAttachment('));
-    const store = readFileSync(path.join(root, 'ios/ConnectionStore.swift'), 'utf8');
-    const lookup = store.slice(store.indexOf('    func attachmentConnection('), store.indexOf('    var snapshot:'));
     const shared = readFileSync(path.join(fixture, 'journal.swift'), 'utf8');
     const source = path.join(temp, 'ColdACK.swift'), binary = path.join(temp, 'cold-ack');
-    writeFileSync(source, shared.slice(0, shared.indexOf('@main struct JournalContract')) + readFileSync(path.join(fixture, 'cold-ack.swift'), 'utf8') + `\nextension RuntimeBridge {\n${methods}\n}\nextension ConnectionStore {\n${lookup}\n}\n`);
-    run(['swiftc', '-swift-version', '5', '-parse-as-library', '-I', temp, '-L', temp, '-lUIKit', '-lPhotosUI', '-lUniformTypeIdentifiers', path.join(root, 'ios/RuntimeHostScope.swift'), path.join(root, 'ios/AttachmentUploadPolicy.swift'), path.join(root, 'ios/AttachmentReceiptJournal.swift'), path.join(root, 'ios/AttachmentBridge.swift'), source, '-o', binary]);
+    writeFileSync(source, shared.slice(0, shared.indexOf('@main struct JournalContract')) + readFileSync(path.join(fixture, 'cold-ack.swift'), 'utf8') + `\nextension RuntimeBridge {\n${methods}\n}\n`);
+    run(['swiftc', '-swift-version', '5', '-parse-as-library', '-I', temp, '-L', temp, '-lUIKit', '-lPhotosUI', '-lUniformTypeIdentifiers', path.join(root, 'ios/RuntimeHostScope.swift'), path.join(root, 'ios/AttachmentUploadPolicy.swift'), path.join(root, 'ios/AttachmentReceiptJournal.swift'), path.join(root, 'ios/AttachmentBridge.swift'), ...connectionStoreSources(root, temp), source, '-o', binary]);
     const result = spawnSync(binary, [], { encoding: 'utf8', timeout: 15_000, env: { ...process.env, DYLD_LIBRARY_PATH: temp } });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(result.stdout).toContain('Production cold recovery local ACK contract passed');
@@ -31,11 +40,9 @@ it('executes production native journal restart, exact original authorization loo
   try {
     const runtime = readFileSync(path.join(root, 'ios/RuntimeBridge.swift'), 'utf8');
     const methods = runtime.slice(runtime.indexOf('    func contactAttachmentOperation('), runtime.indexOf('    func uploadStagedAttachment('));
-    const store = readFileSync(path.join(root, 'ios/ConnectionStore.swift'), 'utf8');
-    const lookup = store.slice(store.indexOf('    func attachmentConnection('), store.indexOf('    var snapshot:'));
     const fixture = path.join(temp, 'Journal.swift'), binary = path.join(temp, 'journal');
-    writeFileSync(fixture, readFileSync(path.join(root, 'tests/attachment-upload/journal.swift'), 'utf8') + `\nextension RuntimeBridge {\n${methods}\n}\nextension ConnectionStore {\n${lookup}\n}\n`);
-    run(['swiftc', '-swift-version', '5', '-parse-as-library', path.join(root, 'ios/RuntimeHostScope.swift'), path.join(root, 'ios/AttachmentUploadPolicy.swift'), path.join(root, 'ios/AttachmentReceiptJournal.swift'), fixture, '-o', binary]);
+    writeFileSync(fixture, readFileSync(path.join(root, 'tests/attachment-upload/journal.swift'), 'utf8') + `\nextension RuntimeBridge {\n${methods}\n}\n`);
+    run(['swiftc', '-swift-version', '5', '-parse-as-library', path.join(root, 'ios/RuntimeHostScope.swift'), path.join(root, 'ios/AttachmentUploadPolicy.swift'), path.join(root, 'ios/AttachmentReceiptJournal.swift'), ...connectionStoreSources(root, temp), fixture, '-o', binary]);
     const result = spawnSync(binary, [], { encoding: 'utf8', timeout: 15_000 });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(result.stdout).toContain('Attachment journal restart contract passed');

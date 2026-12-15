@@ -1,20 +1,17 @@
 import Foundation
 import CryptoKit
 
-enum NativeFailure: Error { case message(String) }
-struct SavedConnection {
-    let id: String
-    let authorizationID: String?
-    let transportID: String?
-    let token: String
-    var editorVersion: String? = "record_A"
+@MainActor func attachmentStore() throws -> ConnectionStore {
+    let store = try ConnectionStore()
+    try store.save(url: URL(string: "https://a.invalid")!, token: "credential_not_journaled", label: "A")
+    return store
 }
-struct ConnectionState { var connections: [SavedConnection] }
-@MainActor final class ConnectionStore {
-    var state = ConnectionState(connections: [SavedConnection(id: "A", authorizationID: "auth_A", transportID: "transport_A", token: "credential_not_journaled")])
-    var selected: SavedConnection? { state.connections.first }
-    // The production exact authorization lookup is appended by the test runner.
+
+@MainActor func renameAttachmentHost(_ store: ConnectionStore) throws {
+    let selected = store.selected!
+    try store.edit(ConnectionEditorInput(["id": selected.id, "version": selected.editorVersion!, "label": "changed"]))
 }
+
 struct Admission { let connection: SavedConnection; let generation: Int; let expectedHost: RuntimeHostScope }
 @MainActor final class SyntheticAttachmentHost {
     var generation = 3
@@ -55,11 +52,11 @@ struct Admission { let connection: SavedConnection; let generation: Int; let exp
 }
 
 @MainActor final class RuntimeBridge {
-    let store: ConnectionStore
+    var store: ConnectionStore
     let host: SyntheticAttachmentHost
     var generation = 1
-    var scope = RuntimeHostScope(hostID: "A", lease: UUID())
-    init(_ store: ConnectionStore, _ host: SyntheticAttachmentHost) { self.store = store; self.host = host }
+    var scope: RuntimeHostScope
+    init(_ store: ConnectionStore, _ host: SyntheticAttachmentHost) { self.store = store; self.host = host; scope = RuntimeHostScope(hostID: store.selected!.id, lease: UUID()) }
     private func admit(_ expected: RuntimeHostScope?, required: Bool) throws -> Admission {
         guard expected == scope, let connection = store.selected else { throw CancellationError() }
         return Admission(connection: connection, generation: generation, expectedHost: scope)
@@ -89,7 +86,7 @@ struct Admission { let connection: SavedConnection; let generation: Int; let exp
         defer { try? FileManager.default.removeItem(at: directory) }
         let original = directory.appendingPathComponent("original.txt"); try Data("same original bytes".utf8).write(to: original)
         let bytes = try Data(contentsOf: original)
-        let journal = AttachmentReceiptJournal(directory: directory), store = ConnectionStore(), host = SyntheticAttachmentHost(), runtime = RuntimeBridge(store, host)
+        let journal = AttachmentReceiptJournal(directory: directory), store = try attachmentStore(), host = SyntheticAttachmentHost(), runtime = RuntimeBridge(store, host)
         let context = try AttachmentDraftContext(["draftIdentity": "/user/path/is/hashed/not/stored", "draftRevision": 2, "pageOperation": "page_1"])
         let upload = try await runtime.contactAttachmentOperation(expectedHost: runtime.scope, assistantID: "bot", expectedGeneration: 3, requestID: "request_1", context: context, journal: journal)
         host.lostACK = true
@@ -121,17 +118,18 @@ struct Admission { let connection: SavedConnection; let generation: Int; let exp
         let remaining = try retryJournal.records(); precondition(remaining.count == 1 && host.rows[remaining.first!.uploadID]?["state"] as? String == "committed")
         // Changed/revoked authorization cannot capture any recovery transport.
         let retained = try retryJournal.records().first!, count = host.methods.count
-        store.state.connections[0].editorVersion = "record_changed"
+        let originalState = store.persisted!
+        try renameAttachmentHost(store)
         do { _ = try retryRuntime.restoreAttachmentOperation(retained, expectedHost: retryRuntime.scope, journal: retryJournal); fatalError("changed record authority") } catch { }
         precondition(host.methods.count == count)
-        store.state.connections[0].editorVersion = "record_A"
-        store.state.connections = [SavedConnection(id: "A", authorizationID: "new_auth", transportID: "transport_A", token: "replacement_must_not_be_used")]
+        retryRuntime.store = try ConnectionStore(memoryData: originalState)
+        try retryRuntime.store.save(url: retryRuntime.store.selected!.url, token: "replacement_must_not_be_used", label: "A")
         do { _ = try retryRuntime.restoreAttachmentOperation(retained, expectedHost: retryRuntime.scope, journal: retryJournal); fatalError("new credentials") } catch { }
         let afterRevoked = try retryJournal.records(); precondition(host.methods.count == count && afterRevoked.count == 1)
-        store.state.connections = []
+        try retryRuntime.store.remove(retryRuntime.store.selected!.id)
         do { _ = try retryRuntime.restoreAttachmentOperation(retained, journal: retryJournal); fatalError("missing original") } catch { }
         precondition(host.methods.count == count)
-        store.state.connections = [SavedConnection(id: "A", authorizationID: "auth_A", transportID: "transport_A", token: "credential_not_journaled")]
+        retryRuntime.store = try ConnectionStore(memoryData: originalState)
         host.generation = 4
         let resetOwner = try retryRuntime.restoreAttachmentOperation(retained, expectedHost: retryRuntime.scope, journal: retryJournal)
         do { _ = try await resetOwner.reconcile(); fatalError("reset adopted") } catch { precondition(error as? AttachmentUploadFailure == .generationConflict) }
@@ -145,7 +143,7 @@ struct Admission { let connection: SavedConnection; let generation: Int; let exp
         // remains unknown, never retries PUT on restoration.
         var storage: Data?, fail = false
         let failing = AttachmentReceiptJournal(load: { storage }, save: { data in if fail { throw URLError(.cannotWriteToFile) }; storage = data })
-        let freshStore = ConnectionStore(), failureHost = SyntheticAttachmentHost(), failureRuntime = RuntimeBridge(freshStore, failureHost)
+        let freshStore = try attachmentStore(), failureHost = SyntheticAttachmentHost(), failureRuntime = RuntimeBridge(freshStore, failureHost)
         let prepared = try await failureRuntime.contactAttachmentOperation(expectedHost: failureRuntime.scope, assistantID: "bot", expectedGeneration: 3, requestID: "preflight", context: context, journal: failing)
         fail = true
         do { _ = try await prepared.upload(bytes, "original.txt", "text/plain"); fatalError("failed journal write") } catch { precondition(error as? AttachmentUploadFailure == .notDispatched) }
@@ -184,7 +182,7 @@ struct Admission { let connection: SavedConnection; let generation: Int; let exp
         do { var value = row.json; value["requestID"] = "overflow"; value["uploadID"] = "overflow"; try cap.insert(AttachmentReceiptRecord(value)); fatalError("unbounded journal") }
         catch { precondition(error as? AttachmentUploadFailure == .capacity) }
         let capped = try cap.records(); precondition(capped.count == 64 && capped.first!.requestID == "request_0")
-        let resetHost = SyntheticAttachmentHost(), resetRuntime = RuntimeBridge(ConnectionStore(), resetHost)
+        let resetHost = SyntheticAttachmentHost(), resetRuntime = RuntimeBridge(try attachmentStore(), resetHost)
         var resetData: Data?
         let resetJournal = AttachmentReceiptJournal(load: { resetData }, save: { resetData = $0 })
         let resetAfterCommit = try await resetRuntime.contactAttachmentOperation(expectedHost: resetRuntime.scope, assistantID: "bot", expectedGeneration: 3, requestID: "reset_ack", context: context, journal: resetJournal)

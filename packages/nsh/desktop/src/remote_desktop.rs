@@ -197,6 +197,7 @@ mod platform_rd {
         fn gcode_rd_session_inject_key(handle: *mut c_void, key_code: u16);
         fn gcode_rd_session_inject_text(handle: *mut c_void, utf16: *const u16, len: usize);
         fn gcode_rd_session_inject_release(handle: *mut c_void);
+        fn gcode_rd_session_cancel_input(handle: *mut c_void);
         fn gcode_rd_session_stop(handle: *mut c_void);
     }
 
@@ -226,8 +227,27 @@ mod platform_rd {
     }
 
     struct CallbackContext {
+        _lease: Arc<dyn Send + Sync>,
         tx: mpsc::UnboundedSender<NativeEvent>,
         closed: AtomicBool,
+    }
+
+    struct SessionCleanup {
+        handle: *mut c_void,
+        ctx_ptr: *mut CallbackContext,
+    }
+
+    // The closed session transfers exclusive ownership of both pointers to the blocking worker.
+    unsafe impl Send for SessionCleanup {}
+
+    impl Drop for SessionCleanup {
+        fn drop(&mut self) {
+            unsafe {
+                // stop detaches all callbacks and releases the mouse before the lease can expire.
+                gcode_rd_session_stop(self.handle);
+                drop(Box::from_raw(self.ctx_ptr));
+            }
+        }
     }
 
     extern "C" fn on_ready(user_data: *mut c_void, width: u32, height: u32) {
@@ -282,9 +302,10 @@ mod platform_rd {
     unsafe impl Sync for NativeCaptureSession {}
 
     impl NativeCaptureSession {
-        pub fn start(zoomed: bool) -> Result<(Self, mpsc::UnboundedReceiver<NativeEvent>), &'static str> {
+        pub fn start(zoomed: bool, lease: Arc<dyn Send + Sync>) -> Result<(Self, mpsc::UnboundedReceiver<NativeEvent>), &'static str> {
             let (tx, rx) = mpsc::unbounded_channel();
             let ctx = Box::new(CallbackContext {
+                _lease: lease,
                 tx,
                 closed: AtomicBool::new(false),
             });
@@ -367,18 +388,25 @@ mod platform_rd {
             }
         }
 
-        pub fn stop(&mut self) {
+        pub async fn stop_and_wait(&mut self, events: &mut mpsc::UnboundedReceiver<NativeEvent>) {
+            self.stop();
+            while events.recv().await.is_some() {}
+        }
+
+        fn stop(&mut self) {
             if self.closed.swap(true, Ordering::AcqRel) {
                 return;
             }
             unsafe {
                 (*self.ctx_ptr).closed.store(true, Ordering::Release);
-                // `gcode_rd_session_stop` synchronizes under `_callbackLock` and detaches all callbacks
-                // before returning, so freeing `ctx_ptr` immediately afterward is memory-safe.
-                gcode_rd_session_stop(self.handle);
-                self.handle = std::ptr::null_mut();
-                drop(Box::from_raw(self.ctx_ptr));
-                self.ctx_ptr = std::ptr::null_mut();
+                gcode_rd_session_cancel_input(self.handle);
+            }
+            let cleanup = SessionCleanup {
+                handle: std::mem::replace(&mut self.handle, std::ptr::null_mut()),
+                ctx_ptr: std::mem::replace(&mut self.ctx_ptr, std::ptr::null_mut()),
+            };
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                drop(runtime.spawn_blocking(move || drop(cleanup)));
             }
         }
     }
@@ -720,11 +748,11 @@ async fn handle_stream_connection(host: Arc<RemoteDesktopHost>, mut stream: TcpS
         state: Arc::clone(&host.state),
     };
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let active = Arc::new(_active_guard);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let started = platform_rd::NativeCaptureSession::start(false, active.clone());
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let started = platform_rd::NativeCaptureSession::start(false);
     let (mut native_session, mut native_rx) = match started {
         Ok(pair) => pair,
@@ -865,9 +893,9 @@ async fn handle_stream_connection(host: Arc<RemoteDesktopHost>, mut stream: TcpS
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     native_session.stop_and_wait(&mut native_rx).await;
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     native_session.stop();
     drop(out_tx);
     if tokio::time::timeout(Duration::from_millis(250), &mut writer_task).await.is_err() {

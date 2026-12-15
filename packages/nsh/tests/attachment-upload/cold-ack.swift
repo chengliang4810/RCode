@@ -21,8 +21,8 @@ import UIKit
         let original = directory.appendingPathComponent("original.txt"), bytes = Data("original contact bytes".utf8)
         try bytes.write(to: original)
         for reason in ["background", "switch", "storage", "revoked", "record"] {
-            let store = ConnectionStore(), host = SyntheticAttachmentHost()
-            let originalConnection = store.state.connections[0]
+            let store = try attachmentStore(), host = SyntheticAttachmentHost()
+            let originalState = store.persisted!
             var persisted: Data?, failClear = false
             let journal = AttachmentReceiptJournal(load: { persisted }, save: { value in
                 if failClear { throw URLError(.cannotWriteToFile) }; persisted = value
@@ -57,11 +57,11 @@ import UIKit
             precondition(!acknowledged && !FileManager.default.fileExists(atPath: durable.path))
             precondition(Array(host.methods.dropFirst(networkBefore)) == ["GET"])
             cold.generation += 1
-            cold.scope = RuntimeHostScope(hostID: reason == "switch" ? "B" : "A", lease: UUID())
-            if reason == "switch" { store.state.connections.insert(SavedConnection(id: "B", authorizationID: "auth_B", transportID: "transport_B", token: "new_host_must_not_be_used"), at: 0) }
+            if reason == "switch" { try store.save(url: URL(string: "https://b.invalid")!, token: "new_host_must_not_be_used", label: "B") }
+            cold.scope = RuntimeHostScope(hostID: store.selected!.id, lease: UUID())
             if reason == "storage" { failClear = true }
-            if reason == "revoked" { store.state.connections = [] }
-            if reason == "record" { store.state.connections[0].editorVersion = "changed_record" }
+            if reason == "revoked" { try store.remove(store.selected!.id) }
+            if reason == "record" { try renameAttachmentHost(store) }
             let afterGET = host.methods.count
             // The retained local ACK must not retain a stale GET capability.
             do { _ = try await bridge.reconcilePick(args); fatalError("old lease GET") } catch { }
@@ -84,7 +84,7 @@ import UIKit
                     let preserved = try journal.records(); precondition(preserved.first!.uploadID == "new_upload")
                     try journal.remove(requestID: saved.requestID, uploadID: "new_upload"); try journal.insert(saved)
                 }
-                store.state.connections = [originalConnection]
+                cold.store = try ConnectionStore(memoryData: originalState)
                 var ack = args; ack["descriptor"] = adopted!
                 var wrong = adopted!; wrong["attachmentID"] = "foreign_descriptor"
                 var wrongAck = args; wrongAck["descriptor"] = wrong
@@ -95,8 +95,8 @@ import UIKit
             let cleared = try journal.records(); precondition(cleared.isEmpty && host.methods.count == afterGET)
             // A same-contact Attach can now read pending and present the real
             // production picker with a new operation; the cold PUT is not replayed.
-            store.state.connections = [originalConnection]
-            cold.scope = RuntimeHostScope(hostID: "A", lease: UUID())
+            cold.store = try ConnectionStore(memoryData: originalState)
+            cold.scope = RuntimeHostScope(hostID: cold.store.selected!.id, lease: UUID())
             var next: [String: Any] = contextFields
             next["expectedHost"] = cold.scope.publicValue; next["assistantID"] = "bot"
             let pending = try bridge.pendingReceipts(next) as! [[String: Any]]; precondition(pending.isEmpty)
@@ -110,7 +110,7 @@ import UIKit
         }
         // A not_found cold GET remains unknown, cannot manufacture an ACK owner
         // and never grants a retry PUT.
-        let store = ConnectionStore(), host = SyntheticAttachmentHost(), runtime = RuntimeBridge(store, host)
+        let store = try attachmentStore(), host = SyntheticAttachmentHost(), runtime = RuntimeBridge(store, host)
         var unknownData: Data?
         let unknownJournal = AttachmentReceiptJournal(load: { unknownData }, save: { unknownData = $0 })
         let context = try AttachmentDraftContext(["draftIdentity": "unknown", "draftRevision": 1, "pageOperation": "unknown_page"])
