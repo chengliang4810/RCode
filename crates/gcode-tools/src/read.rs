@@ -50,7 +50,7 @@ impl Selection {
                 }
                 end = next;
                 count += 1;
-                if count == MAX_LINES {
+                if count == MAX_LINES || count == self.lines {
                     reason = "lines";
                     break;
                 }

@@ -121,6 +121,14 @@ fn read_counts_selected_lines_and_returns_a_safe_continuation() {
         .ends_with("[Showing lines 1-2000 of 2002. Use offset=2001 to continue.]"));
     assert_eq!(read(2001, 2).unwrap()["text"], "x\n");
     let full = "a".repeat(51200);
+    fs::write(&path, format!("{full}\n")).unwrap();
+    let boundary = read(1, 2).unwrap();
+    assert_eq!(boundary["details"]["truncation"]["truncatedBy"], "lines");
+    assert_eq!(boundary["details"]["truncation"]["outputBytes"], 51200);
+    assert_eq!(
+        boundary["text"],
+        format!("{full}\n\n[Showing lines 1-1 of 2. Use offset=2 to continue.]")
+    );
     fs::write(&path, format!("{full}\nsecond\n{full}b\nlast")).unwrap();
     assert_eq!(
         read(1, 1).unwrap()["text"],
@@ -485,8 +493,25 @@ fn unicode_command_tail_preserves_complete_characters_and_blank_lines() {
     for (raw, expected) in [
         ("语".repeat(20_000), "语".repeat(51_200 / 3)),
         (format!("🚀{}", "a".repeat(51_199)), "a".repeat(51_199)),
-        (format!("头{}", "\n".repeat(2_001)), "\n".repeat(2_000)),
+        (format!("头{}", "\n".repeat(2_001)), "\n".repeat(1_999)),
         ("\n".repeat(2_000), "\n".repeat(2_000)),
+        (format!("{}\n", "x".repeat(51_200)), "x".repeat(51_200)),
+        (
+            format!("{}\n\n", "界".repeat(20_000)),
+            format!("{}\n", "界".repeat(17_066)),
+        ),
+        (
+            format!("前言\n{}\n末行\n", "长".repeat(19_000)),
+            "末行".to_owned(),
+        ),
+        (
+            format!("{}\n末行\n", "长".repeat(100_000)),
+            "末行\n".to_owned(),
+        ),
+        (
+            "甲\r\n".repeat(2_001),
+            format!("{}甲\r", "甲\r\n".repeat(1_999)),
+        ),
     ] {
         fs::write(&input, &raw).unwrap();
         let result = p.run("bash", json!({"command":command})).unwrap();
@@ -502,6 +527,33 @@ fn unicode_command_tail_preserves_complete_characters_and_blank_lines() {
             fs::remove_file(path).unwrap();
         }
     }
+}
+
+#[test]
+fn background_tail_keeps_explicit_byte_limit_and_full_stream() {
+    let p = Project::open();
+    let raw = format!("{}\n末行\n", "甲".repeat(20_000));
+    fs::write(p.0.join("tail.txt"), &raw).unwrap();
+    let command = if cfg!(windows) {
+        "[Console]::Write([IO.File]::ReadAllText((Resolve-Path 'tail.txt').Path))"
+    } else {
+        "cat tail.txt"
+    };
+    let mut stream = Vec::new();
+    let result = gcode_tools::execute_managed_shell(
+        &p.0,
+        &json!({"command":command}),
+        &AtomicBool::new(false),
+        |bytes| stream.extend_from_slice(bytes),
+        || Some(9),
+    )
+    .unwrap();
+    assert_eq!(stream, raw.as_bytes());
+    assert_eq!(result["text"], "\n末行\n");
+    assert_eq!(result["details"]["truncated"], true);
+    let path = result["details"]["fullOutputPath"].as_str().unwrap();
+    assert_eq!(fs::read(path).unwrap(), stream);
+    fs::remove_file(path).unwrap();
 }
 
 fn tracked(

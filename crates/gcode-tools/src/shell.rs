@@ -71,6 +71,32 @@ fn save_log(mut log: StagedFile, path: &Path, len: u64) -> io::Result<()> {
     log.publish_new(path, |_| Ok(()))
 }
 
+fn foreground_tail(text: &str) -> &str {
+    let lines = text.strip_suffix('\n').unwrap_or(text);
+    if text.len() <= MAX_BYTES && lines.split('\n').nth(MAX_LINES).is_none() {
+        return text;
+    }
+    let mut used = 0;
+    let mut blank = true;
+    for (index, line) in lines.rsplit('\n').take(MAX_LINES).enumerate() {
+        let separator = usize::from(index > 0);
+        let next = used + separator + line.len();
+        if next > MAX_BYTES {
+            if index == 0 || (blank && !line.trim().is_empty() && used + separator < MAX_BYTES) {
+                let mut start = lines.len() - MAX_BYTES;
+                while !lines.is_char_boundary(start) {
+                    start += 1;
+                }
+                return &lines[start..];
+            }
+            break;
+        }
+        blank &= line.trim().is_empty();
+        used = next;
+    }
+    &lines[lines.len() - used..]
+}
+
 pub fn run(
     cwd: &Path,
     command: &str,
@@ -115,6 +141,15 @@ pub fn run(
     check(stop)?;
     let mut child = shell(command, cwd, log.file())?;
     let mut chunk = [0u8; 16384];
+    // Keep Pi's rolling window as an offset into the existing log.
+    let mut retained = 0;
+    let mut emit = |bytes: &[u8]| {
+        retained += bytes.len();
+        if retained > MAX_BYTES * 4 {
+            retained = MAX_BYTES * 2;
+        }
+        output(bytes);
+    };
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -135,7 +170,7 @@ pub fn run(
         }
         match reader.read(&mut chunk) {
             Ok(0) => std::thread::sleep(Duration::from_millis(20)),
-            Ok(n) => output(&chunk[..n]),
+            Ok(n) => emit(&chunk[..n]),
             Err(err) => {
                 terminate(&mut child);
                 return Err(log_error(err));
@@ -150,28 +185,41 @@ pub fn run(
         if n == 0 {
             break;
         }
-        output(&chunk[..n]);
+        emit(&chunk[..n]);
     }
     let background = background_limit();
-    let limit = background.unwrap_or(MAX_BYTES).min(MAX_BYTES);
+    let limit = background.map_or(retained, |n| n.min(MAX_BYTES));
     let offset = len.saturating_sub(limit as u64);
-    reader.seek(SeekFrom::Start(offset)).map_err(log_error)?;
-    let mut bytes = vec![0; (len - offset) as usize];
+    let from = offset.saturating_sub(1);
+    reader.seek(SeekFrom::Start(from)).map_err(log_error)?;
+    let mut bytes = vec![0; (len - from) as usize];
     reader.read_exact(&mut bytes).map_err(log_error)?;
     let start = if offset == 0 {
         0
     } else {
-        bytes.iter().take_while(|b| **b & 0xc0 == 0x80).count()
+        1 + bytes[1..].iter().take_while(|b| **b & 0xc0 == 0x80).count()
     };
     let tail = String::from_utf8_lossy(&bytes[start..]);
-    let cut = tail
-        .strip_suffix('\n')
-        .unwrap_or(&tail)
-        .rmatch_indices('\n')
-        .nth(MAX_LINES - 1)
-        .map_or(0, |(i, _)| i + 1);
-    let truncated = cut > 0 || offset > 0;
-    let mut text = tail[cut..].to_owned();
+    let visible = if background.is_some() {
+        let cut = tail
+            .strip_suffix('\n')
+            .unwrap_or(&tail)
+            .rmatch_indices('\n')
+            .nth(MAX_LINES - 1)
+            .map_or(0, |(i, _)| i + 1);
+        &tail[cut..]
+    } else {
+        let clipped = if start > 0 && bytes[start - 1] != b'\n' {
+            tail.split_once('\n')
+                .map(|(_, rest)| rest)
+                .filter(|rest| !rest.trim().is_empty())
+        } else {
+            None
+        };
+        foreground_tail(clipped.unwrap_or(&tail))
+    };
+    let truncated = visible.len() < tail.len() || offset > 0;
+    let mut text = visible.to_owned();
     let mut full_output_error = None;
     if truncated {
         drop(reader);
