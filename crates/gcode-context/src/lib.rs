@@ -139,9 +139,9 @@ impl Catalog {
         Ok(catalog)
     }
 
-    pub fn resources(home: &Path, project: Option<&Path>) -> Self {
+    pub fn resources(home: &Path, project: Option<&Path>, load_user_agents: bool) -> Self {
         let mut catalog = Self::default();
-        catalog.discover(home, project, true);
+        catalog.discover(home, project, load_user_agents);
         catalog
     }
 

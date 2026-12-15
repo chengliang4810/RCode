@@ -34,6 +34,7 @@ const FIELDS: &[&str] = &[
     "hubProjectLayout",
     "lastDirectory",
     "lightThemeId",
+    "loadUserAgentsSkills",
     "messageLimit",
     "messageStreamTransport",
     "monoFont",
@@ -267,6 +268,13 @@ pub(super) fn write(path: &Path, settings: &Settings) -> Result<()> {
     Ok(())
 }
 
+fn load_user_agents_skills(data: &Settings) -> Result<bool> {
+    match data.get("loadUserAgentsSkills") {
+        None => Ok(true),
+        Some(value) => value.as_bool().ok_or_else(invalid),
+    }
+}
+
 fn expose(data: &Settings) -> Result<Value> {
     let mut out: Settings = data
         .iter()
@@ -278,6 +286,10 @@ fn expose(data: &Settings) -> Result<Value> {
         _ => "steer",
     };
     out.insert("followUpBehavior".into(), json!(mode));
+    out.insert(
+        "loadUserAgentsSkills".into(),
+        json!(load_user_agents_skills(data)?),
+    );
     super::retention::stored(data)?.expose(&mut out);
     out.insert(
         "projects".into(),
@@ -408,7 +420,12 @@ impl Application {
         Ok(json!({"text":saved.unwrap_or(default),"overridden":saved.is_some()}))
     }
 
-    pub(super) fn configure_prompts(&self, control: &mut super::Control) -> Result<()> {
+    pub(super) fn load_user_agents_skills(&self) -> Result<bool> {
+        let _guard = lock(&WRITES)?;
+        load_user_agents_skills(&read(&self.home.join(".gcode/settings.json"))?)
+    }
+
+    pub(super) fn configure_context(&self, control: &mut super::Control) -> Result<bool> {
         let _guard = lock(&WRITES)?;
         let settings = read(&self.home.join(".gcode/settings.json"))?;
         if let Some(text) = settings.get("planInstructions").and_then(Value::as_str) {
@@ -417,7 +434,7 @@ impl Application {
         if let Some(text) = settings.get("goalInstructions").and_then(Value::as_str) {
             control.goal_instructions = text.into();
         }
-        Ok(())
+        load_user_agents_skills(&settings)
     }
 
     pub fn default_delivery(&self) -> Result<Delivery> {

@@ -223,7 +223,7 @@ impl Application {
     ) -> Result<ExpandedPrompt> {
         let _guard = lock(&CHANGES)?;
         let mut skills = Vec::new();
-        let catalog = Catalog::resources(&self.home, Some(cwd));
+        let catalog = Catalog::resources(&self.home, Some(cwd), self.load_user_agents_skills()?);
         let mut expanded = text.to_owned();
         let mut selected = None;
         if let Some(raw) = text.strip_prefix("[command:") {
@@ -325,7 +325,7 @@ impl Application {
             return Err(invalid());
         }
         let _guard = lock(&CHANGES)?;
-        let catalog = Catalog::resources(&self.home, dir);
+        let catalog = Catalog::resources(&self.home, dir, self.load_user_agents_skills()?);
         let project = dir.map(|d| d.join(".agents"));
         let scope = |p: &Path| {
             if project.as_ref().is_some_and(|root| p.starts_with(root)) {

@@ -337,7 +337,7 @@ impl Application {
         let (provider, model_id, level) = session_selection
             .unwrap_or_else(|| (s.connection.clone(), s.model.clone(), s.effort.clone()));
         drop(settings);
-        self.configure_prompts(&mut control)?;
+        let load_user_agents = self.configure_context(&mut control)?;
         if let Some(input) = initial {
             control.initial_id = Some(input.id);
             control.allow_goal_creation = input.parts.is_none() && dispatch.is_none();
@@ -352,7 +352,7 @@ impl Application {
             Ok(roles) => control.set_child_roles(roles, roles::child),
             Err(error) => emit(Event::HookError(format!("Subagent configuration: {error}"))),
         }
-        control.set_child_context(self.home.clone(), true);
+        control.set_child_context(self.home.clone(), load_user_agents);
         let control = Arc::new(control);
         let id = s.session.header().id.clone();
         let run_id = gcode_sessions::new_run_id()?;
@@ -397,7 +397,8 @@ impl Application {
         let home = self.home.clone();
         let project = directory.clone();
         let mut context =
-            tokio::task::spawn_blocking(move || Catalog::load(&home, &project, true)).await??;
+            tokio::task::spawn_blocking(move || Catalog::load(&home, &project, load_user_agents))
+                .await??;
         if let Some(instructions) = assistant::instructions(&s.session) {
             context.instructions.push_str("\n\n");
             context.instructions.push_str(instructions);

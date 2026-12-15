@@ -10,6 +10,105 @@ use std::{
 struct Home(PathBuf);
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn user_agents_skills_setting_survives_restart_and_controls_delegation() -> io::Result<()> {
+    use gcode_coding_agent::Event;
+    use std::{sync::Arc, time::Duration};
+    let (home, app, listener) = common::Project::open()?;
+    let cwd = home.0.join("项目");
+    let child = home.0.join("子项目");
+    for (root, name) in [
+        (home.0.join(".agents"), "shared"),
+        (home.0.join(".gcode"), "native"),
+        (cwd.join(".agents"), "local"),
+        (child.join(".agents"), "other"),
+    ] {
+        let path = root.join("skills").join(name);
+        fs::create_dir_all(&path)?;
+        fs::write(
+            path.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: test {name}\n---\nGuide {name}"),
+        )?;
+    }
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("directory", &cwd.to_string_lossy())
+        .finish();
+    let verify = |app: &Application, enabled: bool| -> io::Result<()> {
+        assert_eq!(
+            app.settings("GET", &Value::Null)?["loadUserAgentsSkills"],
+            enabled
+        );
+        for (endpoint, key) in [("config/skills", "skills"), ("skill", "data")] {
+            let rows = app
+                .skill_request("GET", &format!("/api/{endpoint}?{query}"), &Value::Null)
+                .unwrap()?;
+            let names: Vec<_> = rows[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["name"].as_str().unwrap())
+                .collect();
+            assert!(names.contains(&"native") && names.contains(&"local"));
+            assert_eq!(names.contains(&"shared"), enabled);
+            assert!(!names.contains(&"other"));
+        }
+        let selected = app.expand_resources(&cwd, &json!({"skills":[{"id":"shared"}]}), "review");
+        if enabled {
+            assert!(selected?.contains("Guide shared"));
+        } else {
+            assert_eq!(selected.unwrap_err().kind(), io::ErrorKind::NotFound);
+        }
+        Ok(())
+    };
+    verify(&app, true)?;
+    app.settings("PATCH", &json!({"loadUserAgentsSkills":false}))?;
+    assert!(app
+        .settings("PUT", &json!({"loadUserAgentsSkills":"true"}))
+        .is_err());
+    app.settings("PUT", &json!({"followUpBehavior":"queue"}))?;
+    drop(app);
+    let app = Arc::new(Application::open(&home.0)?);
+    verify(&app, false)?;
+    let id = app.sessions.create(&cwd)?.header().id.clone();
+    let (send, mut recv) = tokio::sync::mpsc::unbounded_channel();
+    app.prompt(
+        "POST",
+        &format!("/api/session/{id}/prompt"),
+        &json!({"id":"msg_skills","text":"review"}),
+        move |_, event| {
+            if let Event::Finished { error, cancelled } = event {
+                let _ = send.send((error, cancelled));
+            }
+        },
+    )
+    .await
+    .unwrap()?;
+    for index in 0..3 {
+        let (stream, request) = common::receive(&listener)?;
+        let system = request["messages"][0]["content"].as_str().unwrap();
+        assert!(system.contains("<name>native</name>"));
+        assert!(!system.contains("<name>shared</name>"));
+        assert_eq!(system.contains("<name>other</name>"), index == 1);
+        assert_eq!(system.contains("<name>local</name>"), index != 1);
+        let response = if index == 0 {
+            let args = json!({"tasks":[{"prompt":"review other project","directory":child}]});
+            json!({"tool_calls":[{"index":0,"id":"delegate","type":"function","function":{"name":"subagent","arguments":args.to_string()}}]})
+        } else {
+            json!({"content":"done"})
+        };
+        common::respond(stream, response)?;
+    }
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(8), recv.recv())
+            .await
+            .unwrap(),
+        Some((None, false))
+    );
+    app.settings("PUT", &json!({"loadUserAgentsSkills":true}))?;
+    drop(app);
+    verify(&Application::open(&home.0)?, true)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_command_expands_selected_skills_before_model_dispatch() -> io::Result<()> {
     use gcode_coding_agent::Event;
     use std::{sync::Arc, time::Duration};
