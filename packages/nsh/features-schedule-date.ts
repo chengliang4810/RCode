@@ -1,3 +1,4 @@
+import { scheduleTimestamp, type ClockMode } from './shared/lib/time-format-core';
 import { cronFailure, type CronFailure, type CronPreview } from './features-cron';
 import { parseWithDateZone, type RuntimeDateZone } from './features-cron-parser.js';
 import { record } from './model';
@@ -48,7 +49,7 @@ const runtimeZone = (ctx: DateContext): RuntimeDateZone => ({
 
 /** Foundation supplies IANA transitions; the unchanged real parser owns all cron/DST iteration. */
 export async function foundationCronPreview(options: {
-  expression: string; timeZone: string; locale: string; hostID: string; currentDate: Date;
+  expression: string; timeZone: string; locale: string; mode?: ClockMode; hostID: string; currentDate: Date;
   previous?: CronFailure; read: (request: DateContextRequest) => Promise<unknown>;
 }): Promise<CronPreview> {
   const now = options.currentDate.getTime();
@@ -63,7 +64,7 @@ export async function foundationCronPreview(options: {
         const iter = parseWithDateZone(options.expression, options.currentDate, runtimeZone(ctx));
         const dates = Array.from({ length: 4 }, (_, i) => { stage = `native-zone-next[${i}]`; return iter.next().toDate(); });
         stage = 'native-zone-format';
-        const formatted = dates.map(d => new Intl.DateTimeFormat(options.locale, { timeZone: fixedOffset(offsetSeconds(ctx, d.getTime())), month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(d));
+        const formatted = dates.map(d => scheduleTimestamp(d, fixedOffset(offsetSeconds(ctx, d.getTime())), options.locale, options.mode ?? '24h'));
         return { ok: true, dates, formatted };
       } catch (err) {
         if (!(err instanceof DateContextCoverage)) throw err;

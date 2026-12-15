@@ -123,7 +123,7 @@ export function featureFixture(options: {
       },
     },
     './navigation-inset': { androidNavigationHeaderTopInset: () => 0 },
-    './i18n': { t: (key: string) => key, language: () => 'en' },
+    './i18n': { t: (key: string) => key, language: () => 'en', systemClockMode: () => '12h', localTimestamp: (ms: number) => new Date(ms).toLocaleString('en-US') },
     './model': model,
     './runtime': { request, native: async () => { throw new Error('No native date service in callback fixture'); }, query: (directory: string) => `directory=${encodeURIComponent(directory)}` },
     './state': { app, captureHostRequest: () => request, epoch: () => generation, refresh: async () => { order.push('refresh'); await options.refresh?.(); } },

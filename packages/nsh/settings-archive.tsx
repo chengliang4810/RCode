@@ -1,6 +1,6 @@
 import { computed, platform, Scroll, Text, View } from 'nsh';
 import { Button, Input, TextView } from 'nsh/base';
-import { t } from './i18n';
+import { localTimestamp, t } from './i18n';
 import { Icon } from './Icon';
 import { nativeChatTextStyle, nativeCodeTextViewStyles, nativeDensity } from './appearance';
 import { messagesFrom, record, text, type Message, type Row } from './model';
@@ -33,7 +33,6 @@ import {
   desktopIconButtonStyle,
 } from './desktop-theme';
 
-const pad2 = (n: number) => String(n).padStart(2, '0');
 const MIN_DISPLAY_EPOCH_MS = 946_684_800_000; // 2000-01-01T00:00:00Z
 
 function normalizeTimestamp(raw: unknown): number {
@@ -51,17 +50,6 @@ function sessionTimestamp(session: Row): number {
     normalizeTimestamp(session.archivedAt) ||
     normalizeTimestamp(session.updated)
   );
-}
-
-function formatCompactDateTime(ms: number): string {
-  if (!Number.isFinite(ms) || ms < MIN_DISPLAY_EPOCH_MS) return '';
-  const date = new Date(ms);
-  if (Number.isNaN(date.getTime())) return '';
-  const now = new Date();
-  const datePart = date.getFullYear() === now.getFullYear()
-    ? `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
-    : `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
-  return `${datePart} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
 function formatArchivePath(raw: string): string {
@@ -199,7 +187,7 @@ export function SettingsArchive(props: SettingsCallbacks & SettingsRoute) {
   const duplicateTitleMinutes = (rows: readonly Row[]) => {
     const counts = new Map<string, number>();
     for (const row of rows) {
-      const key = `${sessionTitle(row)}\0${formatCompactDateTime(sessionTimestamp(row))}`;
+      const key = `${sessionTitle(row)}\0${localTimestamp(sessionTimestamp(row))}`;
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     return counts;
@@ -208,7 +196,7 @@ export function SettingsArchive(props: SettingsCallbacks & SettingsRoute) {
   const sessionMetaLine = (session: Row, dupCounts: ReadonlyMap<string, number>, includeProject: boolean) => {
     const parts: string[] = [];
     if (includeProject) parts.push(projectLabel(directory(session)));
-    const stamp = formatCompactDateTime(sessionTimestamp(session));
+    const stamp = localTimestamp(sessionTimestamp(session));
     if (stamp) parts.push(stamp);
     const key = `${sessionTitle(session)}\0${stamp}`;
     if ((dupCounts.get(key) ?? 0) > 1) {
@@ -499,7 +487,7 @@ export function SettingsArchive(props: SettingsCallbacks & SettingsRoute) {
               <Each of={projects()} key={p => p}>
                 {(p, i) => {
                   const count = () => archivedByProject().get(p())?.length ?? 0;
-                  const latestStamp = () => formatCompactDateTime(sessionTimestamp(archivedByProject().get(p())?.[0] ?? {}));
+                  const latestStamp = () => localTimestamp(sessionTimestamp(archivedByProject().get(p())?.[0] ?? {}));
                   const compactPath = () => formatArchivePath(p());
                   return (
                     <SettingsRow layout="flush" separated={i() > 0} dividerInset={isDesktop() ? 0 : nativeDensity().settings.navigationDividerInset}>
@@ -758,7 +746,7 @@ export function SettingsArchive(props: SettingsCallbacks & SettingsRoute) {
                 </Text>
               </View>
             </If>
-            <If when={!!formatCompactDateTime(sessionTimestamp(s.selected()))}>
+            <If when={!!localTimestamp(sessionTimestamp(s.selected()))}>
               <View class="flex-row items-center" style={{ gap: 5 }}>
                 <Icon name="time" size={12.5} color={palette().secondaryLabel} />
                 <Text
@@ -769,7 +757,7 @@ export function SettingsArchive(props: SettingsCallbacks & SettingsRoute) {
                     fontVariant: ['tabular-nums'],
                   }}
                 >
-                  {formatCompactDateTime(sessionTimestamp(s.selected()))}
+                  {localTimestamp(sessionTimestamp(s.selected()))}
                 </Text>
               </View>
             </If>
@@ -792,7 +780,7 @@ export function SettingsArchive(props: SettingsCallbacks & SettingsRoute) {
           <Each of={s.messages()} key={m => m.id}>
             {m => {
               const isUser = () => m().role === 'user';
-              const msgTime = () => formatCompactDateTime(normalizeTimestamp(m().time?.created));
+              const msgTime = () => localTimestamp(normalizeTimestamp(m().time?.created));
               return (
                 <View
                   class="flex-col min-w-0"

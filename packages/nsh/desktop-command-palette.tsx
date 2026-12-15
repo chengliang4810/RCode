@@ -2,7 +2,7 @@ import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
 import { cleanup, computed, effect, keymap, platform, Scroll, signal, Text, untracked, View, type InputRef, type ScrollRef, type ViewRef } from 'nsh';
 import { Button, Input } from 'nsh/base';
 import { Icon } from './Icon';
-import { t } from './i18n';
+import { localTimestamp, t } from './i18n';
 import { createActive, createScopeLane, createStore } from './kit';
 import { native } from './runtime';
 import { SETTINGS_ENTRIES } from './settings-entries';
@@ -376,26 +376,6 @@ export function mergeDesktopSessionHits(
     }
   }
   return merged;
-}
-
-function formatCompactDateTime(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '';
-  const d = new Date(ms);
-  if (!Number.isFinite(d.getTime())) return '';
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  if (
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate()
-  ) {
-    return time;
-  }
-  if (d.getFullYear() === now.getFullYear()) {
-    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}`;
-  }
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 const desktopCommandPaletteConnectionKey = () => {
@@ -1775,7 +1755,7 @@ function DesktopCommandPaletteBody(props: { onOpenDraftMiniChat?: () => void }) 
                   const active = () => palette.selectedIndex() === idx();
                   const dateLabel = computed(() => {
                     const updated = item().updated;
-                    return updated !== undefined ? formatCompactDateTime(updated) : '';
+                    return localTimestamp(updated);
                   });
                   const shortcutHint = () =>
                     !item().isMore && idx() < 9 ? keymap.label(`mod+${idx() + 1}`) : item().shortcut;

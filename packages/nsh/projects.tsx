@@ -11,7 +11,6 @@ import { Icon } from './Icon';
 import { NativeToast, type ToastMessage } from './error-notice';
 import { androidFlatSurface } from './glass-surface';
 import { navigationIconActionClass } from './navigation-actions';
-import { t } from './i18n';
 import { errMsg, activeFrom, activeRunID, createSessionStatusEventFence, eventBusy, eventSessionID, list, messagesFrom, nameOf, projectsFrom, record, sessionActivityAt, sessionWorkLifecycleEvent, text, unwrap, type ChatTarget, type Project, type Session } from './model';
 import { query, sessionPath } from './runtime';
 import { app, captureHostRequest, createSession, epoch, invalidateSessionHistoryValidation, prefetchSessionHistory, sessionIndexSnapshot, sessionWork } from './state';
@@ -22,7 +21,7 @@ import { readProjectsBlocking } from './projects-attention-blocking';
 import { ProjectsSessionIndicator } from './projects-attention-indicator';
 import { resolveMobileSessionIndicator } from './shared/mobile/projects/mobileSessionIndicator';
 import { formatSessionChangeCounts, readSessionChangeSummary } from './shared/lib/sessionChangeSummary';
-import { formatRelativeShort as relative } from './shared/lib/time-format-core';
+import { formatRelativeCompact as relative, t } from './i18n';
 
 import { createProjectsOrderGesture, type ProjectsOrderGeometry, type ProjectsOrderGesturePhase } from './projects-order-gesture';
 import { createProjectsSessionDrag, type ProjectsSessionGeometry, type ProjectsSessionDragProjection, type ProjectsOrderScroll } from './projects-order-touch';

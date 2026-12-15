@@ -14,10 +14,9 @@ it('uses authoritative user order/source/time and all text parts with no history
   expect(nativeTimelineEntries(many, '')).toHaveLength(240);
   expect(nativeTimelineEntries(source, 'missing')).toEqual([]);
 });
-it('formats authoritative timestamps with Web timeline Intl options in every supported locale', () => {
-  const timestamp = Date.UTC(2026, 10, 8, 14, 7);
-  for (const locale of ['en', 'zh-CN', 'zh-TW', 'ja', 'ko', 'fr', 'es', 'pl', 'pt-BR', 'uk']) {
-    expect(nativeTimelineDate(timestamp, locale)).toBe(new Date(timestamp).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' }));
-    expect(nativeTimelineTime(timestamp, locale)).toBe(new Date(timestamp).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' }));
-  }
+it('groups by local date and uses the system clock independently of language', () => {
+  const ts = new Date(2026, 10, 8, 14, 7, 9).getTime();
+  expect(nativeTimelineDate(ts, 'zh-CN')).toBe('2026年11月8日');
+  expect(nativeTimelineTime(ts, 'zh-CN', '12h')).toBe('下午2:07:09');
+  expect(nativeTimelineTime(ts, 'en', '24h')).toBe('14:07:09');
 });

@@ -1,7 +1,12 @@
 import { createServer, type Server } from 'node:http';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cloneDesktopSession, exportSessionContent } from './desktop-session-actions';
 import type { Session } from './model';
+
+vi.mock('./i18n', async () => {
+  const { formatAbsoluteMessageTimestamp } = await import('./shared/lib/time-format-core');
+  return { localTimestamp: (ms: number) => formatAbsoluteMessageTimestamp(ms, 'zh-CN', '24h') };
+});
 
 const session: Session = { id: 'ses_1', directory: 'D:/项目 + 1', title: '大对话', updated: 1 };
 const current = () => true;

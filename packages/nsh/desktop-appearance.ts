@@ -7,7 +7,7 @@ import { app, epoch, captureHostRequest, resolveActiveHostRuntime } from './stat
 
 const visual = new Set(['themeVariant', 'useSystemTheme', 'lightThemeId', 'darkThemeId',
   'uiFont', 'monoFont', 'fontSize', 'padding', 'terminalFontSize', 'codeFontSize', 'editorFontSize',
-  'timeFormatPreference', 'weekStartPreference', 'language']);
+  'weekStartPreference', 'language']);
 
 // Keep only the behavior fields consumed by appearanceFromSettings between refreshes.
 const behavior = ['followUpBehavior', 'collapsibleUserMessages', 'chatRenderMode',

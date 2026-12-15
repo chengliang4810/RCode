@@ -120,12 +120,8 @@ describe('Host-authoritative native appearance mapping', () => {
     await expect(appearanceFromSettings({ ...settings, fontSize: Infinity }, custom)).rejects.toThrow('scale');
     await expect(appearanceFromSettings({ ...settings, uiFont: 'arbitrary code' }, custom)).rejects.toThrow('font');
   });
-  it('reads only the Host time-format whitelist and leaves absent or invalid preferences explicitly unknown', async () => {
-    for (const preference of ['auto', '12h', '24h']) {
-      expect((await appearanceFromSettings({ ...settings, timeFormatPreference: preference }, custom)).timeFormatPreference).toBe(preference);
-    }
-    expect((await appearanceFromSettings(settings, custom)).timeFormatPreference).toBeNull();
-    expect((await appearanceFromSettings({ ...settings, timeFormatPreference: 'browser stale' }, custom)).timeFormatPreference).toBeNull();
+  it('does not let the Host override the device clock', async () => {
+    expect(await appearanceFromSettings({ ...settings, timeFormatPreference: '12h' }, custom)).not.toHaveProperty('timeFormatPreference');
   });
   it('reads diff layout from a confirmed snapshot and preserves invalid values as unknown', async () => {
     expect((await appearanceFromSettings(settings, custom)).diffLayoutPreference).toBe('inline');

@@ -11,12 +11,11 @@ import { Icon } from './Icon';
 import { nativeChatTextStyle, nativeToolPaletteTokens } from './appearance';
 import { nativeTurnError, nativeTurnInterruption, nativeTurnModelName, type NativeReplyStatus } from './transcript-tools-turn-model';
 import type { NativeBodyRow } from './transcript-body-model';
-import { language, t } from './i18n';
 import { androidMotionInFlight } from './glass-surface';
 import { NativeShimmerText } from './text-motion';
 import { formatAssistantRetryLabel, STATUS_CLEAR_LINGER_MS, STATUS_DISPLAY_TIME_MS, STATUS_FADE_IN_MS, STATUS_FADE_OUT_MS } from './shared/components/chat/lib/assistantStatusLabel';
 import { formatDuration } from './shared/lib/formatDuration';
-import { formatNativeTimeForLocale } from './transcript-time-core';
+import { language, localClock, t } from './i18n';
 
 const currentLocale = () => language() === 'system' ? locale() : language();
 const isDesktop = () => {
@@ -66,12 +65,12 @@ export function NativeTurnHeader(props: { message: Message; modelName: string; i
   </View>;
 }
 export function NativeTurnMetrics(props: { messageID?: string; tps?: string; duration?: string; startedAt?: number; timestamp?: string; timestampVisible?: boolean; backgroundCount?: number; current?: () => boolean }) {
-  const color = () => nativeToolPaletteTokens()?.mutedForeground ?? token('muted-foreground'), showStart = signal(false), startDate = computed(() => props.startedAt === undefined ? undefined : new Date(props.startedAt)), startTime = computed(() => formatNativeTimeForLocale(startDate()!, '24h', currentLocale(), { hour: '2-digit' }));
+  const color = () => nativeToolPaletteTokens()?.mutedForeground ?? token('muted-foreground'), showStart = signal(false), startTime = computed(() => props.startedAt === undefined ? '' : localClock(props.startedAt));
   effect(() => { props.messageID; showStart.set(false); });
   const textStyle = () => ({ color: color(), fontVariant: ['tabular-nums' as const], numberOfLines: 1, flexShrink: 0 });
   return <View class="flex-row items-center gap-2" style={{ flexShrink: 0 }}>
     <If when={!!props.tps}><View class="flex-row items-center gap-1" style={{ flexShrink: 0 }}><Icon name="pulse" size={12} color={color()} /><Text class="text-xs text-muted-foreground" style={textStyle()}>{props.tps}</Text></View></If>
-    <If when={!!props.duration}><If when={!!props.messageID && Number.isFinite(startDate()?.getTime())} else={<View class="flex-row items-center gap-1" style={{ flexShrink: 0 }}><Icon name="hourglass" size={12} color={color()} /><Text class="text-xs text-muted-foreground" style={textStyle()}>{props.duration}</Text></View>}>
+    <If when={!!props.duration}><If when={!!props.messageID && !!startTime()} else={<View class="flex-row items-center gap-1" style={{ flexShrink: 0 }}><Icon name="hourglass" size={12} color={color()} /><Text class="text-xs text-muted-foreground" style={textStyle()}>{props.duration}</Text></View>}>
       <Button testID={`history-time-${props.messageID}`} class="h-6 flex-row items-center gap-1 rounded-lg" activeStyle={{ backgroundColor: token('accent') }} style={{ flexShrink: 0 }} hitSlop={{ top: 8, bottom: 8 }} accessibilityLabel={showStart() ? `${t('sessions.scheduledTasks.history.meta.started')}, ${startTime()}` : t('chat.activity.completed', { duration: props.duration ?? '' })} onPress={() => showStart.set(!showStart())}><Icon name={showStart() ? 'time' : 'hourglass'} size={12} color={color()} /><Text class="text-xs text-muted-foreground" style={textStyle()}>{showStart() ? startTime() : props.duration}</Text></Button>
     </If></If>
     <If when={!!props.timestamp && props.timestampVisible !== false}>

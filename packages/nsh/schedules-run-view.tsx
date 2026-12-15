@@ -1,9 +1,9 @@
-import { computed, locale, platform, signal, Text, View } from 'nsh';
+import { computed, platform, signal, Text, View } from 'nsh';
 import { token } from './appearance-colors';
 import { Button, TextView } from 'nsh/base';
 import { nativeAgentPaletteTokens, nativeCodeTextViewStyles } from './appearance';
 import { Icon } from './Icon';
-import { language, t } from './i18n';
+import { localTimestamp, t } from './i18n';
 import type { ChatTarget, Project, Row } from './model';
 import { SettingsActionButton, SettingsGroup, SettingsRow, SettingsSpinner, settingsPalette } from './settings-controls';
 import { callerLabel, describeRunTrace, formatTraceMs, runResultPreview, runStatusLabel, traceCallName } from './schedules-script';
@@ -14,17 +14,6 @@ const tone = (kind: 'success' | 'error' | 'warning') => nativeAgentPaletteTokens
 const toneBg = (kind: 'success' | 'error' | 'warning') => nativeAgentPaletteTokens()[`--status-${kind}-background`] ?? settingsPalette().inset;
 const toneBorder = (kind: 'success' | 'error' | 'warning') => nativeAgentPaletteTokens()[`--status-${kind}-border`] ?? settingsPalette().cardBorder;
 const pageSize = platform.desktop ? 24 : 12;
-
-function formatRunTimestamp(timestamp: number): string {
-  try {
-    const tag = language() === 'system' ? locale() : language();
-    return new Intl.DateTimeFormat(tag || undefined, {
-      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
-    }).format(timestamp);
-  } catch {
-    return new Date(timestamp).toLocaleString();
-  }
-}
 
 export function RunOverview(props: { run: ScheduledTaskRun; assistants?: readonly Row[] }) {
   const expanded = signal(false);
@@ -42,7 +31,7 @@ export function RunOverview(props: { run: ScheduledTaskRun; assistants?: readonl
       <If when={props.run.durationMs !== null}><Text class="font-mono text-sm" style={{ color: token('foreground'), fontVariant: ['tabular-nums'] }}>{formatTraceMs(props.run.durationMs ?? 0)}</Text></If>
     </View>
     <View class="flex-row flex-wrap items-center gap-x-1.5 gap-y-1">
-      <Text class="text-xs" style={{ color: token('muted-foreground'), fontVariant: ['tabular-nums'] }}>{formatRunTimestamp(props.run.startedAt)}</Text>
+      <Text class="text-xs" style={{ color: token('muted-foreground'), fontVariant: ['tabular-nums'] }}>{localTimestamp(props.run.startedAt)}</Text>
       <Text class="text-xs" style={{ color: token('muted-foreground') }}>·</Text>
       <Text class="text-xs" style={{ color: token('muted-foreground') }}>{trigger()}</Text>
       <If when={showCaller()}>

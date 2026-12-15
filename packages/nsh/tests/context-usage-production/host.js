@@ -122,6 +122,16 @@ export function createHost(player) {
       if (method === 'PUT' && path === '/api/config/settings' && JSON.stringify(input.body) === JSON.stringify({ recentSearches: ['Show Context Usage'] })) {
         route.expect('PUT'); recentSearches = [...input.body.recentSearches]; return ok({ recentSearches });
       }
+      if (method === 'POST' && path === '/api/session/retention/protect') {
+        route.expect('POST');
+        const body = input.body;
+        if (!/^retention-/.test(body?.ownerID) || !Array.isArray(body.protectedIDs) ||
+            body.protectedIDs.some(id => id !== sessionID && id !== alternate.id) ||
+            Object.keys(body).some(key => key !== 'ownerID' && key !== 'protectedIDs')) {
+          throw new Error('Unexpected retention protection scope');
+        }
+        return ok({ ok: true });
+      }
       if (method !== 'GET' && !goal) { mutations++; throw new Error('Context production fixture forbids mutation'); }
       if (!goal && input.body !== undefined) throw new Error('Unexpected context read body');
       for (const key of ['directory', 'location[directory]', 'projectDirectory']) {
@@ -163,12 +173,16 @@ export function createHost(player) {
       }
       if (path === '/api/agent') { route.expect('GET', ['location[directory]'], ['location[directory]']); return ok({ data: [{ name: 'build', mode: 'primary' }] }); }
       if (path === '/api/form') { route.expect('GET', ['directory'], ['directory']); return ok([]); }
-      if (path === '/api/session' && params.get('parentID') === sessionID && params.get('limit') === '200') { route.expect('GET',['parentID','directory','limit'],['parentID','directory','limit']); return ok({data: [],cursor:{}}); }
+      if (path === '/api/session' && params.get('parentID') === sessionID && params.get('limit') === '200') { route.expect('GET',['parentID','directory','limit'],['parentID','limit']); return ok({data: [],cursor:{}}); }
       if (path === '/api/session') { route.expect('GET', ['directory', 'parentID', 'search', 'limit', 'order', 'archived'], ['parentID', 'limit', 'order']); return ok({ data: params.get('parentID') !== 'null' ? [] : [session, alternate], cursor: {} }); }
       if (path === '/api/gcode/content-search') { route.expect('GET', ['q', 'limit'], ['q', 'limit']); return ok({ hits: [] }); }
       if (path === '/api/fs/find') { route.expect('GET', ['location[directory]', 'query', 'limit', 'type'], ['location[directory]', 'query', 'limit', 'type']); return ok({ data: [] }); }
       if (path === '/api/session/' + sessionID) { route.expect('GET', ['directory']); metadataReads++; return ok({ data: session }); }
       if (path === '/api/session/' + alternate.id) { route.expect('GET', ['directory'], ['directory']); return ok({ data: alternate }); }
+      if (path === '/api/session/' + sessionID + '/todo') {
+        route.expect('GET', ['directory'], ['directory']);
+        return ok([]);
+      }
       if (path === '/api/session/' + sessionID + '/message') {
         route.expect('GET', ['directory', 'limit', 'order'], ['directory', 'limit', 'order']);
         if (params.get('limit') !== '20' || params.get('order') !== 'desc') throw new Error('Unexpected context history window');

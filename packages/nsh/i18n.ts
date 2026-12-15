@@ -1,3 +1,4 @@
+import { clockMode, displayClock, formatAbsoluteMessageTimestamp } from './shared/lib/time-format-core';
 import { locale, localeSettings, platform, signal } from "nsh";
 import { dict as en, type I18nKey } from "./shared/lib/i18n/messages/en";
 
@@ -135,6 +136,32 @@ function activeSystemLocale(): string {
 
 export function effectiveLocale(): string {
   return language() === "system" ? activeSystemLocale() : dictionaryLocale(language());
+}
+
+export function systemClockMode() {
+  return clockMode(localeSettings().hourCycle);
+}
+
+export function localTimestamp(timestamp?: number | null) {
+  if (timestamp == null || !Number.isFinite(timestamp) || timestamp <= 0) return '';
+  return formatAbsoluteMessageTimestamp(timestamp, effectiveLocale(), systemClockMode());
+}
+
+export function localClock(timestamp: number) {
+  return displayClock(new Date(timestamp), effectiveLocale(), systemClockMode());
+}
+
+export function formatRelativeCompact(updatedMs: number): string {
+  if (!Number.isFinite(updatedMs) || updatedMs <= 0 || updatedMs > 8.64e15) return '';
+  const diff = Math.max(0, Date.now() - updatedMs);
+  const minute = 60_000, hour = 60 * minute, day = 24 * hour, week = 7 * day, month = 30 * day, year = 365 * day;
+  if (diff < minute) return t('common.relative.justNow');
+  if (diff < hour) return t('common.relative.minutesAgoCompact', { count: Math.max(1, Math.floor(diff / minute)) });
+  if (diff < day) return t('common.relative.hoursAgoCompact', { count: Math.floor(diff / hour) });
+  if (diff < week) return t('common.relative.daysAgoCompact', { count: Math.floor(diff / day) });
+  if (diff < 5 * week) return t('common.relative.weeksAgoCompact', { count: Math.floor(diff / week) });
+  if (diff < year) return t('common.relative.monthsAgoCompact', { count: Math.floor(diff / month) });
+  return t('common.relative.yearsAgoCompact', { count: Math.floor(diff / year) });
 }
 
 export function t(key: I18nKey, params: Record<string, string | number> = {}): string {

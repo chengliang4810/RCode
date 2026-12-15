@@ -1,11 +1,11 @@
-import { cleanup, computed, effect, keyboardFrame, keymap, List, locale, safeArea, signal, Text, untracked, View, type ListRef } from 'nsh';
+import { cleanup, computed, effect, keyboardFrame, keymap, List, safeArea, signal, Text, untracked, View, type ListRef } from 'nsh';
 import { Button } from 'nsh/base';
 import { NativeToast, type ToastMessage } from './error-notice';
 import { navigationIconActionClass } from './navigation-actions';
 import { NativeSheet } from './native-sheet';
 import { NativeSheetSearch } from './sheet-search';
 import { Icon } from './Icon';
-import { language, t } from './i18n';
+import { effectiveLocale, systemClockMode, t } from './i18n';
 import { nativeDensity, nativeChatTextStyle as nativeTextStyle } from './appearance';
 import type { Message } from './model';
 import type { NativeHistoryFocusState } from './history-focus';
@@ -48,7 +48,7 @@ function NativeTimelineContent(input: { props: NativeChatTimelineProps; state: (
   // Refuse an old cell/sheet callback before run() may capture the current authority.
   const run = (...args: Parameters<typeof owner.run>) => presentation.interactive() ? owner.run(...args) : Promise.resolve(false);
   const search = signal(''), selected = signal<string | null>(null), composing = signal(false), list = signal<ListRef | null>(null);
-  const intlLocale = () => language() === 'system' ? locale() : language(), entries = computed(() => nativeTimelineEntries(props.messages(), search()));
+  const intlLocale = effectiveLocale, entries = computed(() => nativeTimelineEntries(props.messages(), search()));
   const byID = computed(() => new Map(entries().map(e => [e.id, e]))), ids = computed(() => entries().map(e => e.id)), disabled = () => !presentation.interactive() || !!state().pending;
   let initialized = false;
   effect(() => {
@@ -91,7 +91,7 @@ function NativeTimelineContent(input: { props: NativeChatTimelineProps; state: (
         return <View>
           <If when={!!date(entry().created) && date(prev()?.created) !== date(entry().created)}><Text class="text-muted-foreground px-3 py-2" style={nativeTextStyle('micro')}>{date(entry().created)}</Text></If>
           <View class="flex-row items-center gap-2">
-            <Button testID={`chat-timeline-goto-${id()}`} selected={selected() === id()} disabled={disabled()} class="flex-1 rounded-xl selected:bg-accent items-start" style={nativeDensity().forms.session} accessibilityLabel={entry().text || t('chat.timeline.noTextContent')} onPress={() => { if (!disabled()) { selected.set(id()); void goto(id()); } }}><Text class="text-muted-foreground" style={nativeTextStyle('micro')}>{entry().created === undefined ? '' : nativeTimelineTime(entry().created!, intlLocale())}</Text><Text class="text-foreground" style={nativeTextStyle('markdown')}>{entry().text || t('chat.timeline.noTextContent')}</Text></Button>
+            <Button testID={`chat-timeline-goto-${id()}`} selected={selected() === id()} disabled={disabled()} class="flex-1 rounded-xl selected:bg-accent items-start" style={nativeDensity().forms.session} accessibilityLabel={entry().text || t('chat.timeline.noTextContent')} onPress={() => { if (!disabled()) { selected.set(id()); void goto(id()); } }}><Text class="text-muted-foreground" style={nativeTextStyle('micro')}>{entry().created === undefined ? '' : nativeTimelineTime(entry().created!, intlLocale(), systemClockMode())}</Text><Text class="text-foreground" style={nativeTextStyle('markdown')}>{entry().text || t('chat.timeline.noTextContent')}</Text></Button>
             {btn('revert')}{btn('fork')}
           </View>
         </View>;

@@ -4,7 +4,7 @@ import { StaticAssistantAvatar } from './assistants-avatar-live';
 import { assistantRequest, assistantURL, readAssistantSnapshot, snapshotBots, scheduleAssistant, hasScheduleAssistant } from './assistants-core';
 import { Editor, type EditorDecoration, type EditorRef } from 'nsh/base';
 import { nativeChatTextStyle } from './appearance';
-import { language, t } from './i18n';
+import { language, localTimestamp, t } from './i18n';
 import { createInterval, createMutation, createQuery, createRuntimeEvent } from './kit';
 import { SettingsActionButton, SettingsGroup, SettingsRow, SettingsSpinner, SettingsTextInput } from './settings-controls';
 import { RunLogs, RunOverview, RunResult, RunTimeline } from './schedules-run-view';
@@ -194,7 +194,7 @@ export function ScheduleRunGroupDetail(props: { runs: ScheduledTaskRun[]; active
   const selected = signal('');
   const run = () => props.runs.find(candidate => candidate.id === selected()) ?? props.runs[0];
   return <View class="gap-3">
-    <If when={props.runs.length > 1}><View class="flex-row flex-wrap gap-1"><Each of={props.runs} key={item => item.id}>{item => <SettingsActionButton compact label={new Date(item().startedAt).toLocaleString()} disabled={item().id === run()?.id} onPress={() => selected.set(item().id)} />}</Each></View></If>
+    <If when={props.runs.length > 1}><View class="flex-row flex-wrap gap-1"><Each of={props.runs} key={item => item.id}>{item => <SettingsActionButton compact label={localTimestamp(item().startedAt)} disabled={item().id === run()?.id} onPress={() => selected.set(item().id)} />}</Each></View></If>
     <Each of={run() ? [run()!] : []} key={item => item.id}>{item => <ScheduleRunDetail initial={item()} active={props.active} onOpenSession={props.onOpenSession} />}</Each>
   </View>;
 }

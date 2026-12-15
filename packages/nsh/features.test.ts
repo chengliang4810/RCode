@@ -86,8 +86,8 @@ describe('features production callback/DTO contracts (no NSH engine)', () => {
       try {
         vi.setSystemTime(new Date('2026-03-06T12:00:00Z'));
         expect(result.dates.map(date => date.toISOString())).toEqual(referenceDates('0 9 * * MON-FRI', 'America/New_York').map(date => date.toISOString()));
-        const format = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-        expect(result.formatted).toEqual(result.dates.map(date => format.format(date)));
+        const format = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+        expect(result.formatted).toEqual(result.dates.map(date => format.format(date).replace(',', '')));
       } finally { vi.useRealTimers(); }
     }
   });

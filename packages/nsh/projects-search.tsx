@@ -1,5 +1,5 @@
 import { mobilePressClass } from './mobile-press-motion';
-import { cleanup, colorScheme, computed, effect, host, lifecycle, List, locale, nativeComponent, platform, safeArea, Scroll, signal, Text, token, untracked, View, type ListRef, type NativeComponentRef } from 'nsh';
+import { cleanup, colorScheme, computed, effect, host, lifecycle, List, nativeComponent, platform, safeArea, Scroll, signal, Text, token, untracked, View, type ListRef, type NativeComponentRef } from 'nsh';
 import { Button, Input } from 'nsh/base';
 import { hasFixedNavigationBack, NavPage } from './navigation-page';
 import { rankCommandPaletteResults, type CommandPaletteFocusContext } from './shared/lib/search/commandPaletteRank';
@@ -9,7 +9,7 @@ import { readSessionWorktreeMetadata } from './shared/lib/worktrees/sessionWorkt
 import { nativeAppearance } from './appearance';
 import { androidFlatSurface } from './glass-surface';
 import { Icon } from './Icon';
-import { language, t } from './i18n';
+import { localTimestamp, t } from './i18n';
 import { nameOf, type ChatTarget, type Project } from './model';
 import { app, sessionIndexCheckouts } from './state';
 import { createPageOperations } from './page-operations';
@@ -27,12 +27,7 @@ const quiet = 'min-h-11 px-3 py-2 rounded-xl items-center justify-center';
 const NativeProjectsSearch = nativeComponent<{ active: boolean; dark: boolean; hint: string; label: string }, { change: { value: string }; submit: object }>('gcode.projects.search', { props: ['active', 'dark', 'hint', 'label'], events: ['change', 'submit'] });
 const searchPattern = (q: string) => { const terms = q.trim().split(/\s+/).filter(Boolean).map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')); return terms.length ? new RegExp(`(${terms.join('|')})`, 'gi') : null; };
 const searchMarks = (v: string, p: RegExp | null, bg: string) => !p ? v : v.split(p).map((part, i) => i % 2 ? <Text style={{ backgroundColor: bg }}>{part}</Text> : part);
-function searchTimeFormatter(tag: string) {
-  const fmt = new Intl.DateTimeFormat(tag, { dateStyle: 'short', timeStyle: 'short' });
-  if (!/^zh(?:[-_]|$)/i.test(tag)) return (time: number) => fmt.format(time);
-  const two = (v: number) => String(v).padStart(2, '0');
-  return (time: number) => { const d = new Date(time); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`; };
-}
+
 
 /** Each authority settles independently: one failed domain must not erase successful results. */
 export function createProjectsSearchController(focusDirectory: () => string | undefined) {
@@ -200,7 +195,7 @@ export function ProjectsSearchPage(props: ProjectsSearchProps) {
     }
     return [...src.filter(r => visible.has(r)), ...footers];
   });
-  const pattern = computed(() => searchPattern(input())), timeFormat = computed(() => searchTimeFormatter(language() === 'system' ? locale() : language()));
+  const pattern = computed(() => searchPattern(input()));
   const markColor = computed(() => { const hex = nativeAppearance.current()?.webTheme?.[colorScheme()]?.colors.primary.base?.match(/^#([\da-f]{6})$/i)?.[1]; return hex ? `#${hex}47` : String(token('accent')); });
   const marked = (v: string) => searchMarks(v, pattern(), markColor()), material = computed(() => platform.os === 'android' ? androidFlatSurface() : projectHomeControl(colorScheme() === 'dark'));
   const active = () => props.active !== false && lifecycle() === 'active', busy = () => controller.term() !== input().trim() || controller.pending().length > 0;
@@ -232,7 +227,7 @@ export function ProjectsSearchPage(props: ProjectsSearchProps) {
       const more = () => row().key.startsWith('more:'), session = () => row().group === 'sessions' && !more(), detail = () => more() || row().group === 'files' || row().group === 'projects' ? row().detail : category() === 'all' ? labels()[row().group] : undefined;
       return <View class="pb-0.5"><Button testID={`projects-search-${row().key}`} class={`min-h-[44px] rounded-[11px] px-3 py-1.5 gap-2 flex-row items-center ${mobilePressClass('row')} ${index() === 0 ? 'bg-accent/40' : ''}`} onPress={() => activate(row())}>
         <If when={session()} else={<View class="min-w-0 flex-1 flex-row items-baseline gap-2"><Text class="text-foreground" style={{ minWidth: 0, flexShrink: 1, fontSize: 13, numberOfLines: 1 }}>{more() ? row().title : marked(row().title)}</Text><If when={!!detail()}><Text class="text-muted-foreground/65" style={{ flex: 1, fontSize: 11, numberOfLines: 1 }}>{more() ? detail() : marked(detail()!)}</Text></If></View>}>
-          <View class="min-w-0 flex-1"><View class="flex-row items-baseline gap-2"><Text class="text-foreground font-medium" style={{ minWidth: 0, flexShrink: 1, fontSize: 13, numberOfLines: 1 }}>{marked(row().title)}</Text><If when={row().time !== undefined}><Text class="text-muted-foreground" style={{ maxWidth: '50%', fontSize: 10, fontVariant: 'tabular-nums', numberOfLines: 1 }}>{timeFormat()(row().time!)}</Text></If></View><If when={!!row().detail}><Text class="mt-0.5 text-muted-foreground" style={{ fontSize: 12, lineHeight: 17, numberOfLines: 2 }}>{row().speaker ? `${row().speaker}: ` : ''}{marked(row().detail ?? '')}</Text></If></View>
+          <View class="min-w-0 flex-1"><View class="flex-row items-baseline gap-2"><Text class="text-foreground font-medium" style={{ minWidth: 0, flexShrink: 1, fontSize: 13, numberOfLines: 1 }}>{marked(row().title)}</Text><If when={row().time !== undefined}><Text class="text-muted-foreground" style={{ maxWidth: '55%', fontSize: 10, fontVariant: 'tabular-nums', numberOfLines: 2 }}>{localTimestamp(row().time!)}</Text></If></View><If when={!!row().detail}><Text class="mt-0.5 text-muted-foreground" style={{ fontSize: 12, lineHeight: 17, numberOfLines: 2 }}>{row().speaker ? `${row().speaker}: ` : ''}{marked(row().detail ?? '')}</Text></If></View>
           <View class="flex-row items-center justify-end gap-1" style={{ width: '22%', maxWidth: 76 }}><If when={!!row().project?.iconImage}><NativeProjectIcon project={row().project} active={controller.current()} size={12} fallback={null} /></If><Text class="text-muted-foreground" style={{ minWidth: 0, flexShrink: 1, fontSize: 11, numberOfLines: 1, textAlign: 'right' }}>{row().projectLabel}</Text></View>
         </If>
       </Button></View>;

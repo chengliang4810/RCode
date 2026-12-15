@@ -25,14 +25,13 @@ import { NativeConversationQuoteChips } from './chat-btw';
 import { nativeBtwQuestion, type BtwState, type BtwTurn } from './chat-btw-model';
 import { NativeModelLogo } from './chat-identity';
 import { Icon } from './Icon';
-import { t } from './i18n';
 import { NativeConversationMessageText, NativeMessageText } from './message-text';
 import type { ChatTarget } from './model';
 import { parseLoopbackHttpUrl } from './desktop-browser-url';
 import { useDesktopWindowActions } from './desktop-state';
 import { app } from './state';
 import { nativeAssistantMarkdownTextStyle, nativeTranscriptMarkdownStyles } from './transcript-body-markdown';
-import { formatAbsoluteMessageTimestamp } from './transcript-time-core';
+import { localTimestamp, t } from './i18n';
 import { NativeTurnMetrics } from './transcript-tools-turn';
 import {
   DESKTOP_BTN_TRANSITION,
@@ -192,7 +191,7 @@ function DesktopBtwTurnRow(props: {
               }
               timestamp={
                 turn().answer && typeof turn().completedAt === 'number' && turn().completedAt! > 0
-                  ? formatAbsoluteMessageTimestamp(turn().completedAt!) || undefined
+                  ? localTimestamp(turn().completedAt!) || undefined
                   : undefined
               }
               timestampVisible={replyHovered()}

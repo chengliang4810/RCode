@@ -5,7 +5,7 @@ import * as stateModule from './state';
 import { app, captureHostRequest, epoch, type ActiveHostRuntime } from './state';
 import { bindRequest, native } from './runtime';
 import { runtimeEventFrom } from './model';
-import { createNativeAppearanceSync, appearanceFromSettings, defaultNativeToolThemeTokens, nativeAppearanceModePatch, nativeCssVarsForVariant, nativeTypographyStyle, resolveBuiltInNativeTheme, type AppliedNativeAppearance, type NativeAppearanceMode, type NativeTimeFormatPreference } from './appearance-core';
+import { createNativeAppearanceSync, appearanceFromSettings, defaultNativeToolThemeTokens, nativeAppearanceModePatch, nativeCssVarsForVariant, nativeTypographyStyle, resolveBuiltInNativeTheme, type AppliedNativeAppearance, type NativeAppearanceMode } from './appearance-core';
 export { resolveBuiltInNativeTheme };
 import type { Theme } from './shared/types/theme';
 import { settingsObject } from './settings-protocol';
@@ -63,7 +63,6 @@ export async function retryNativeAppearanceFonts(): Promise<void> {
 }
 
 /** Missing/unrecognized Host field is unknown; the formatter may explicitly choose locale-auto with `?? 'auto'`. */
-export const nativeTimeFormat = (): NativeTimeFormatPreference | null => nativeAppearance.current()?.timeFormatPreference ?? null;
 /** Read-only JS palette from the same Host snapshot; deliberately not part of the Swift override schema. */
 export const nativeAgentPaletteTokens = (): Readonly<Record<string, string>> => nativeAppearance.current()?.agentAvatarTokens[appearanceScheme()] ?? {};
 export const nativeToolPaletteTokens = () => {

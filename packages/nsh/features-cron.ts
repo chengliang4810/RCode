@@ -1,3 +1,4 @@
+import { scheduleTimestamp, type ClockMode } from './shared/lib/time-format-core';
 import { errMsg } from './model';
 import { CronExpressionParser } from './features-cron-parser.js';
 
@@ -22,14 +23,13 @@ export const cronFailureText = (error: CronFailure): string =>
   [`${error.stage}: ${error.name}: ${error.message}`, error.stack, error.previous ? cronFailureText(error.previous) : ""].filter(Boolean).join("\n");
 
 /** Failure is not an authoritative empty preview; retain the exact failing stage. */
-export function cronPreview(expression: string, timezone: string, locale: string, currentDate = new Date()): CronPreview {
+export function cronPreview(expression: string, timezone: string, locale: string, currentDate = new Date(), mode: ClockMode = '24h'): CronPreview {
   let stage = "parse";
   try {
     const interval = CronExpressionParser.parse(expression, { currentDate, ...(timezone ? { tz: timezone } : {}) });
     const dates = Array.from({ length: 4 }, (_, i) => { stage = `next[${i}]`; return interval.next().toDate(); });
     stage = "format";
-    const formatter = new Intl.DateTimeFormat(locale, { timeZone: timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    return { ok: true, dates, formatted: dates.map(d => formatter.format(d)) };
+    return { ok: true, dates, formatted: dates.map(d => scheduleTimestamp(d, timezone, locale, mode)) };
   } catch (error) {
     const failure = cronFailure(stage, error);
     if (stage === "parse") {

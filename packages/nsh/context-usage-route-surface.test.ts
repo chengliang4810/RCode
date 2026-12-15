@@ -35,7 +35,7 @@ describe('production route assembly and current-Host theme authority (no native 
     const captureHostRequest = vi.fn(() => request);
     const lane = { request: captureHostRequest(), current };
     const createPageOperations = vi.fn(() => ({ operation: () => lane }));
-    const modules: Record<string, unknown> = { nsh: native, './i18n': { language: () => selected }, './state': { captureHostRequest }, './page-operations': { createPageOperations }, './context-usage': { NativeContextUsagePage: 'production-page' }, './context-usage-route-core': { createContextUsageRoute: create } };
+    const modules: Record<string, unknown> = { nsh: native, './i18n': { effectiveLocale: () => selected === 'system' ? native.locale() : selected, systemClockMode: () => '24h' }, './state': { captureHostRequest }, './page-operations': { createPageOperations }, './context-usage': { NativeContextUsagePage: 'production-page' }, './context-usage-route-core': { createContextUsageRoute: create } };
     const exports: Record<string, unknown> = {};
     vm.runInNewContext(source, { exports, require: (id: string) => { if (!(id in modules)) throw new Error('Route imported a root/browser owner: ' + id); return modules[id]; }, jsx: (type: unknown, props: unknown) => ({ type, props }) });
     const appearance = await appearanceFromSettings({ themeVariant: 'dark' }, async () => ({ themes: [] }));
@@ -47,7 +47,7 @@ describe('production route assembly and current-Host theme authority (no native 
     expect(captureHostRequest).toHaveBeenCalledOnce();
     expect(output.type).toBe('production-page'); expect(output.props.projection.owner).toBe(owner);
     expect(output.props.locale).toBe(selected === 'system' ? 'zh-TW' : 'fr'); expect(output.props.palette).toBe(appearance.contextUsageTokens.dark);
-    expect(output.props.timeFormat).toBe('auto'); expect(create).toHaveBeenCalledWith(expect.objectContaining({ chat: props.chat, target: props.target, scope: props.scope, read: request }));
+    expect(output.props.timeFormat).toBe('24h'); expect(create).toHaveBeenCalledWith(expect.objectContaining({ chat: props.chat, target: props.target, scope: props.scope, read: request }));
     output.props.onRetry(); expect(retry).toHaveBeenCalledOnce(); expect(request).not.toHaveBeenCalled();
     props.active = false; effects.forEach(work => work()); expect(setActive).toHaveBeenLastCalledWith(false);
     props.active = true; foreground = false; effects.forEach(work => work()); expect(setActive).toHaveBeenLastCalledWith(false);

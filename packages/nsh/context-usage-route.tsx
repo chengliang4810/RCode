@@ -1,8 +1,8 @@
-import { cleanup, colorScheme, effect, lifecycle, locale, signal, untracked } from 'nsh';
+import { cleanup, colorScheme, effect, lifecycle, signal, untracked } from 'nsh';
 import type { AppliedNativeAppearance } from './appearance-core';
 import type { ChatTarget } from './model';
 import type { ContextUsageScope } from './context-usage-core';
-import { language } from './i18n';
+import { effectiveLocale, systemClockMode } from './i18n';
 import { createPageOperations } from './page-operations';
 import { NativeContextUsagePage } from './context-usage';
 import { createContextUsageRoute, type ContextUsageChat } from './context-usage-route-core';
@@ -31,6 +31,6 @@ export function ContextUsageRoute(props: ContextUsageRouteProps) {
   cleanup(() => route()?.dispose());
   return <NativeContextUsagePage scope={route()?.current() ? props.chat.messageScope : null} active={props.active} current={() => route()?.current() === true}
     projection={route() ? { owner: route()!.owner, revision: revision() } : undefined} showAssistantTps={props.appearance?.showAssistantTps === true}
-    timeFormat={props.appearance?.timeFormatPreference ?? 'auto'} locale={language() === 'system' ? locale() : language()}
+    timeFormat={systemClockMode()} locale={effectiveLocale()}
     palette={props.appearance?.contextUsageTokens[colorScheme()] ?? {}} onRetry={() => { void route()?.retry(); }} />;
 }

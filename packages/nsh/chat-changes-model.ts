@@ -126,7 +126,7 @@ export function sameChangesSnapshot(prev: ChangesSnapshot | null | undefined, ne
   return true;
 }
 
-function inGroup(file: ChangesSnapshot['files'][number], staged: boolean) {
+export function inChangeGroup(file: ChangesSnapshot['files'][number], staged: boolean) {
   const index = file.index.trim(), working = file.working_dir.trim();
   return staged ? !!index && index !== '?' && index !== '!' : (!!working && working !== '!') || index === '?';
 }
@@ -134,7 +134,7 @@ function inGroup(file: ChangesSnapshot['files'][number], staged: boolean) {
 export function changeGroups(snapshot: ChangesSnapshot | null) {
   if (!snapshot || snapshot.isClean) return [];
   const files = [...new Map(snapshot.files.map(f => [f.path, f])).values()].sort((a, b) => a.path.localeCompare(b.path));
-  return [true, false].map(staged => ({ staged, files: files.filter(file => inGroup(file, staged)) })).filter(g => g.files.length > 0);
+  return [true, false].map(staged => ({ staged, files: files.filter(file => inChangeGroup(file, staged)) })).filter(g => g.files.length > 0);
 }
 
 export function patchLines(patch: string): PatchLine[] {
@@ -192,7 +192,7 @@ export function createChangesReader(source: ChangesSource, read: ChangesRead, cu
       update({ snapshot, statusAuthorityRevision: readRevision, gitRepository: true, error: '' });
       if (changed && previous && state.path && valid()) {
         const { path, staged } = state;
-        const present = snapshot.files.some(file => file.path === path && inGroup(file, staged));
+        const present = snapshot.files.some(file => file.path === path && inChangeGroup(file, staged));
         if (present) void select(path, staged);
         else { diffSerial++; update({ path: '', ...emptyDiff }); }
       }

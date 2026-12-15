@@ -1,7 +1,8 @@
-import { Canvas, cleanup, computed, effect, locale, PanResponder, platform, reduceMotion, Scroll, Text, untracked, View, windowSize, type JSX, type ScrollRef, type TextStyle, type ViewStyle } from 'nsh';
+import { calendarDayLabel, chartMonth } from './shared/lib/time-format-core';
+import { Canvas, cleanup, computed, effect, PanResponder, platform, reduceMotion, Scroll, Text, untracked, View, windowSize, type JSX, type ScrollRef, type TextStyle, type ViewStyle } from 'nsh';
 import { colorScheme } from './appearance-colors';
 import { Button } from 'nsh/base';
-import { language, t } from './i18n';
+import { effectiveLocale, t } from './i18n';
 import { chatPressFeedback } from './chat-haptics';
 import { Icon } from './Icon';
 import { createActive, createPullToRefresh, createScopeLane, createStore, createTimeout } from './kit';
@@ -23,7 +24,7 @@ import {
   type UsageSeriesShare,
 } from './usage-insights-core';
 
-const intlLocale = () => (language() === 'system' ? locale() : language()), androidUsage = platform.os === 'android';
+const androidUsage = platform.os === 'android';
 const usageFontSize = (size: number) => (androidUsage ? Math.max(10, Math.round(size * 0.9 * 2) / 2) : size);
 const iosShadow = (boxShadow: string | undefined): ViewStyle => (platform.os === 'android' || !boxShadow ? {} : { boxShadow });
 const linear = (pair: readonly [string, string], angle = '180deg') => `linear-gradient(${angle}, ${pair[0]}, ${pair[1]})`;
@@ -154,10 +155,9 @@ function YearHeatmap(props: { cells: () => UsageAnalyticsHeatmapCell[]; activeDa
   const yearCell = computed(() => Math.min(YEAR_CELL * 1.3, Math.max(2, (hm.width() - YEAR_GAP * (yearWindow().count - 1)) / yearWindow().count)));
   const zoomWidth = computed(() => columns() * (ZOOM_CELL + ZOOM_GAP) - ZOOM_GAP), peak = computed(() => usagePeakCost(props.cells()));
   const selected = computed(() => (hm.selectedDate() ? props.cells().find((c) => c.date === hm.selectedDate()) ?? null : null));
-  const monthFmt = computed(() => new Intl.DateTimeFormat(intlLocale(), { month: 'short', timeZone: 'UTC' })), dayFmt = computed(() => new Intl.DateTimeFormat(intlLocale(), { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }));
   const monthMarks = (step: number, limit: number, spacing: number, start = 0, count = Infinity) => {
     const marks: Array<{ key: string; x: number; label: string }> = []; let lastX = -Infinity;
-    weeks().slice(start, start + count).forEach((week, i) => { const first = week.find((c) => c?.date.endsWith('-01')), x = i * step; if (first && x - lastX >= spacing && x <= limit) { lastX = x; marks.push({ key: first.date, x, label: monthFmt().format(new Date(`${first.date}T00:00:00Z`)) }); } });
+    weeks().slice(start, start + count).forEach((week, i) => { const first = week.find((c) => c?.date.endsWith('-01')), x = i * step; if (first && x - lastX >= spacing && x <= limit) { lastX = x; marks.push({ key: first.date, x, label: chartMonth(first.date, effectiveLocale()) }); } });
     return marks;
   };
   const paint = (cx: CanvasContext, cell: number, gap: number, start = 0, count = Infinity) => {
@@ -204,7 +204,7 @@ function YearHeatmap(props: { cells: () => UsageAnalyticsHeatmapCell[]; activeDa
         <Text style={txt(11.5, u().l2, { flex: 1, minWidth: 0, ...TABULAR })}>{t('usageInsights.heatmap.peak')} {props.formatCost(peak().costUsd, peak().unpricedCalls)}</Text>
         <View class="flex-row items-center" style={{ gap: 4, flexShrink: 0 }}><Text style={txt(11, u().l3)}>{t('usageInsights.heatmap.less')}</Text><Each of={[0, 1, 2, 3, 4] as const} key={l => l}>{(l) => <View style={{ width: 9, height: 9, borderRadius: 2.5, backgroundColor: u().hm[l()] }} />}</Each><Text style={txt(11, u().l3)}>{t('usageInsights.heatmap.more')}</Text></View>
       </>}>
-        {(cell) => <Text testID="usage-insights-heatmap-day" style={txt(11.5, u().l2, { flex: 1, minWidth: 0, ...TABULAR, ...ONE_LINE })}><Text style={{ color: u().l1, fontWeight: '600' }}>{dayFmt().format(new Date(`${cell().date}T00:00:00Z`))}</Text>{' · '}{props.formatCost(cell().costUsd, cell().unpricedCalls)}{' · '}{cell().sessions} {t('usageInsights.units.sessions')}</Text>}
+        {(cell) => <Text testID="usage-insights-heatmap-day" style={txt(11.5, u().l2, { flex: 1, minWidth: 0, ...TABULAR, ...ONE_LINE })}><Text style={{ color: u().l1, fontWeight: '600' }}>{calendarDayLabel(cell().date, effectiveLocale())}</Text>{' · '}{props.formatCost(cell().costUsd, cell().unpricedCalls)}{' · '}{cell().sessions} {t('usageInsights.units.sessions')}</Text>}
       </If>
     </View>
   </View>;

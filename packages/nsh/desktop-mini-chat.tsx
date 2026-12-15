@@ -20,7 +20,6 @@ import { Button, Input, Popover } from 'nsh/base';
 import { currentWindow, isAvailable as isDesktopAvailable, Window } from 'nsh/desktop';
 import { normalizePath } from './shared/lib/pathNormalization';
 import { scoreByFuzzyQuery } from './shared/lib/search/fuzzySearch';
-import { formatTimeForLocale } from './shared/lib/time-format-core';
 import { formatContextTokens } from './shared/mobile/chat/mobileContextUsage';
 import type { DesktopChatProps } from './desktop-chat';
 import { resolveProjectByDirectoryPath } from './desktop-draft-target';
@@ -81,7 +80,7 @@ import {
   unregisterMiniChatWindowOwner,
 } from './desktop-window-manager';
 import { Icon } from './Icon';
-import { language, t } from './i18n';
+import { language, localClock, t } from './i18n';
 import { createQuery, createTimeout } from './kit';
 import { createLazyComponent } from './lazy-component';
 import { nameOf, record, text, type ChatTarget, type Project, type Row, type Session } from './model';
@@ -1173,7 +1172,7 @@ function MiniChatAssistantIdentity(props: {
     if (typeof createdAt === 'number' && Number.isFinite(new Date(createdAt).getTime())) {
       const tag = language() === 'system' ? locale() : language();
       const day = createNativeContactDateFormatter(tag, t('common.date.today'), t('common.date.yesterday'), new Date())(createdAt);
-      const time = formatTimeForLocale(createdAt, '24h', tag, { hour: '2-digit' });
+      const time = localClock(createdAt);
       return t('assistants.conversation.lastContact', { time: `${day} ${time}` });
     }
     return props.catalog().domains.bots === 'complete'

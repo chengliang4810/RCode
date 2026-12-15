@@ -1,3 +1,4 @@
+import { calendarDayLabel, scheduleClock, type ClockMode } from '../../lib/time-format-core';
 import { isPlainObject, unique } from 'radashi';
 type ScheduleKind = 'daily' | 'weekly' | 'once' | 'cron'
 type Weekday = 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat'
@@ -41,11 +42,11 @@ export const resolveScheduleCard = <Card extends ScheduleCard>(card: Card, task?
   }
 }
 
-export const getScheduleCardPresentation = (card: ScheduleCard, t: Translate) => {
+export const getScheduleCardPresentation = (card: ScheduleCard, t: Translate, locale: string, mode: ClockMode) => {
   const kind = card.kind === 'daily' || card.kind === 'weekly' || card.kind === 'once' || card.kind === 'cron'
     ? t(`sessions.scheduledTasks.editor.scheduleType.${card.kind}`) : card.kind || ''
   const times = unique((card.times?.length ? card.times : card.time ? [card.time] : []).filter(isTime)).sort()
-  let value = times.join(', ')
+  let value = times.map(time => scheduleClock(time, locale, mode)).join(', ')
   let cadence = kind
   let clock = times.length === 1
   if (card.kind === 'cron') {
@@ -53,7 +54,7 @@ export const getScheduleCardPresentation = (card: ScheduleCard, t: Translate) =>
     cadence = card.cron?.trim() ? kind : ''
     clock = false
   } else if (card.kind === 'once') {
-    value = [card.date?.trim(), value].filter(Boolean).join(' ')
+    value = [calendarDayLabel(card.date?.trim() ?? '', locale), value].filter(Boolean).join(' ')
     clock = false
   } else if (card.kind === 'weekly' && card.weekdays?.length) {
     const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const

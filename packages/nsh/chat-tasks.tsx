@@ -32,15 +32,6 @@ export function NativeTaskGlyph(props: { status: TodoStatus; size?: number; anim
   return <View style={props.animate === false ? undefined : motion.style}><Image src={source()} accessibilityLabel={t(labels[props.status])} style={{ width: size(), height: size(), opacity: props.status === 'pending' || props.status === 'cancelled' ? .6 : 1 }} /></View>;
 }
 
-/** All-complete header mark matching Web `TodoCompleteMark`: success disc with centered check. */
-export function NativeTaskCompleteMark(props: { size?: number; color?: string; foregroundColor?: string }) {
-  const size = () => props.size ?? 14;
-  const bg = () => props.color ?? String(token('success'));
-  const fg = () => props.foregroundColor ?? String(token('background'));
-  const source = () => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="8" fill="${bg()}"/><g transform="translate(2.4 2.4) scale(0.7)"><path d="M4.5 8.2 7 10.8 11.5 5.5" stroke="${fg()}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g></svg>`)}`;
-  return <Image src={source()} style={{ width: size(), height: size() }} />;
-}
-
 function NativeTaskCount(props: { completed: number; total: number }) {
   const motion = createMotion(); let previous = props.completed;
   effect(() => { const c = props.completed; if (c !== previous) void motion.play({ keyframes: [{ translateY: 5.4, opacity: 0 }, { translateY: 0, opacity: 1 }], duration: 240, easing: ease }); previous = c; });

@@ -1,6 +1,7 @@
 import { unique } from 'radashi';
 import { cleanup, signal } from 'nsh';
-import { t } from './i18n';
+import { effectiveLocale, systemClockMode, t } from './i18n';
+import { calendarDayLabel, scheduleClock } from './shared/lib/time-format-core';
 import { errMsg, record, text, type ChatTarget, type Row } from './model';
 import { app } from './state';
 import { createInfiniteQuery, createKeySet, createMutation, createQuery, createQueryClient, createScopeLane, type ScopeLane, type ScopeLaneController } from './kit';
@@ -60,8 +61,10 @@ const weekdayKeys = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
 export function scheduleSummary(task: Row, timezone = false, strict = false) {
   const s = record(task.schedule), kind = text(s.kind), zone = timezone && text(s.timezone), suf = zone ? 'WithTimezone' : '';
   const raw = Array.isArray(s.times) ? s.times : [s.time];
-  const times = strict ? raw.filter((v): v is string => typeof v === 'string').join(', ')
-    : unique(raw.filter((v): v is string => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v))).sort().join(', ') || '--:--';
+  const locale = effectiveLocale(), mode = systemClockMode();
+  const clock = (value: string) => scheduleClock(value, locale, mode);
+  const times = strict ? raw.filter((v): v is string => typeof v === 'string').map(clock).join(', ')
+    : unique(raw.filter((v): v is string => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v))).sort().map(clock).join(', ') || '--:--';
   const key = (k: string) => `sessions.scheduledTasks.dialog.schedule.${k}${suf}` as Parameters<typeof t>[0];
   if (kind === 'interval') {
     const label = t('sessions.scheduledTasks.script.interval', { seconds: String(s.seconds) });
@@ -73,7 +76,7 @@ export function scheduleSummary(task: Row, timezone = false, strict = false) {
       .map(d => t(`sessions.scheduledTasks.dialog.schedule.weekdayShort.${typeof d === 'number' && weekdayKeys[d] ? weekdayKeys[d] : 'unknown'}`)).join(', ');
     return t(key('weekly'), { time: times, days, timezone: zone || '' });
   }
-  if (kind === 'once') return t(key('once'), { date: text(s.date) || (strict ? '' : t('sessions.scheduledTasks.dialog.schedule.unknownDate')), time: text(s.time) || (strict ? '' : '--:--'), timezone: zone || '' });
+  if (kind === 'once') return t(key('once'), { date: calendarDayLabel(text(s.date), locale) || (strict ? '' : t('sessions.scheduledTasks.dialog.schedule.unknownDate')), time: clock(text(s.time)) || (strict ? '' : '--:--'), timezone: zone || '' });
   return kind === 'cron' || !strict ? t(key('cron'), { cron: text(s.cron), timezone: zone || '' }) : t('assistants.contact.card.schedule.timeUnavailable');
 }
 

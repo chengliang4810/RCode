@@ -89,16 +89,16 @@ function collectNodes(value: unknown): Node[] {
   return [node, ...node.children.flatMap(collectNodes)];
 }
 
-describe('assistant footer timestamp parity with Electron', () => {
-  it('formats local YYYY-MM-DD HH:mm identically to Electron MessageBody', () => {
+describe('assistant footer timestamp', () => {
+  it('formats the local date and clock with seconds and prefers completion time', () => {
     const completed = new Date(2026, 11, 8, 9, 5).getTime();
     const created = new Date(2026, 11, 8, 8, 45).getTime();
-    expect(formatAbsoluteMessageTimestamp(completed)).toBe('2026-12-08 09:05');
-    expect(formatAbsoluteMessageTimestamp(completed)).toBe(sharedFormatAbsoluteMessageTimestamp(completed));
-    expect(formatAssistantFooterTimestamp({ created, completed })).toBe('2026-12-08 09:05');
-    expect(formatAssistantFooterTimestamp({ created })).toBe('2026-12-08 08:45');
-    expect(formatAssistantFooterTimestamp({ created: 0, completed: 0 })).toBeUndefined();
-    expect(formatAssistantFooterTimestamp(undefined)).toBeUndefined();
+    expect(formatAbsoluteMessageTimestamp(completed, 'zh-CN', '24h')).toBe('2026年12月8日 09:05:00');
+    expect(formatAbsoluteMessageTimestamp(completed, 'zh-CN', '24h')).toBe(sharedFormatAbsoluteMessageTimestamp(completed, 'zh-CN', '24h'));
+    expect(formatAssistantFooterTimestamp({ created, completed }, 'zh-CN', '24h')).toBe('2026年12月8日 09:05:00');
+    expect(formatAssistantFooterTimestamp({ created }, 'zh-CN', '24h')).toBe('2026年12月8日 08:45:00');
+    expect(formatAssistantFooterTimestamp({ created: 0, completed: 0 }, 'zh-CN', '24h')).toBeUndefined();
+    expect(formatAssistantFooterTimestamp(undefined, 'zh-CN', '24h')).toBeUndefined();
   });
 
   it('reveals timestamp in NativeTurnMetrics only when hovered on desktop', () => {
@@ -107,7 +107,7 @@ describe('assistant footer timestamp parity with Electron', () => {
       messageID: 'm-1',
       tps: '81.6 tok/s',
       duration: '19m 29s',
-      timestamp: '2026-12-08 15:54',
+      timestamp: '2026年12月8日 下午3:54:09',
       timestampVisible: false,
     }));
     expect(hiddenTree.find(n => n.props.testID === 'history-timestamp-m-1')).toBeUndefined();
@@ -116,7 +116,7 @@ describe('assistant footer timestamp parity with Electron', () => {
       messageID: 'm-1',
       tps: '81.6 tok/s',
       duration: '19m 29s',
-      timestamp: '2026-12-08 15:54',
+      timestamp: '2026年12月8日 下午3:54:09',
       timestampVisible: true,
     }));
     const rootMetrics = hoveredTree[0];
@@ -125,16 +125,16 @@ describe('assistant footer timestamp parity with Electron', () => {
     expect(rootMetrics?.props.style).toMatchObject({ flexShrink: 0 });
     const tsNode = hoveredTree.find(n => n.props.testID === 'history-timestamp-m-1');
     expect(tsNode).toBeDefined();
-    expect(tsNode?.children).toEqual(['2026-12-08 15:54']);
+    expect(tsNode?.children).toEqual(['2026年12月8日 下午3:54:09']);
     expect(tsNode?.props.style).toMatchObject({ color: '#888888', fontVariant: ['tabular-nums'], numberOfLines: 1, flexShrink: 0 });
 
     // Timestamp still renders on hover even when TPS and duration are absent.
     const timestampOnly = collectNodes(NativeTurnMetrics({
       messageID: 'm-2',
-      timestamp: '2026-12-08 15:55',
+      timestamp: '2026年12月8日 下午3:55:09',
       timestampVisible: true,
     }));
-    expect(timestampOnly.find(n => n.props.testID === 'history-timestamp-m-2')?.children).toEqual(['2026-12-08 15:55']);
+    expect(timestampOnly.find(n => n.props.testID === 'history-timestamp-m-2')?.children).toEqual(['2026年12月8日 下午3:55:09']);
   });
 });
 

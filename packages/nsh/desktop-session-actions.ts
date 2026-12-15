@@ -1,3 +1,4 @@
+import { localTimestamp } from './i18n';
 import { messageFrom, record, sessionsFrom, text, type Message, type Session } from './model';
 import { nativeUserCopyText } from './transcript-body-model';
 
@@ -26,20 +27,11 @@ export async function cloneDesktopSession(
   return session;
 }
 
-function formatDesktopMessageTimestamp(timestamp?: number): string {
-  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp <= 0) return '';
-  const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) return '';
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  return `${date.toLocaleDateString()} ${hours}:${minutes}`;
-}
-
 function markdownBlock(msg: Message): string {
   const body = (msg.role === 'user' ? nativeUserCopyText(msg) : msg.text).trim();
   if (!body) return '';
   const role = msg.role === 'user' ? 'User' : 'Assistant';
-  const ts = formatDesktopMessageTimestamp(msg.time?.created);
+  const ts = localTimestamp(msg.time?.created);
   const model =
     msg.role !== 'user'
       ? msg.providerID && msg.modelID

@@ -3,13 +3,13 @@ import { Button, Editor } from 'nsh/base';
 import { androidNavigationHeaderTopInset } from './navigation-inset';
 import { NavPage } from './navigation-page';
 import type { I18nKey } from './shared/lib/i18n/messages/en';
-import type { DisplayTimePreference } from './shared/lib/time-format-core';
+import type { ClockMode } from './shared/lib/time-format-core';
 import { deriveMessageRole } from './shared/components/chat/message/messageRole';
 import { t } from './i18n';
 import { Icon } from './Icon';
 import { createKeySet, createStore, createTimeout } from './kit';
 import { createContextUsageOwner, contextUsageTokens, contextUsageKnownTokens, contextUsageScopeKey, type ContextUsageOwner, type ContextUsageScope, type ContextUsageSnapshot, type ContextUsageEntry } from './context-usage-core';
-import { contextUsageNumber, contextUsageMoney, contextUsageDate, derivePartsLabel, deriveUserSnippet, formatAssistantTokensWithTps, formatMessagePreviewTime } from './context-usage-format';
+import { contextUsageNumber, contextUsageMoney, contextUsageDate, derivePartsLabel, deriveUserSnippet, formatAssistantTokensWithTps } from './context-usage-format';
 import type { ContextUsagePalette } from './context-usage-palette';
 export type { ContextUsagePalette } from './context-usage-palette';
 
@@ -20,7 +20,7 @@ export interface NativeContextUsageProps {
   source?: ContextUsageSource;
   /** A production route supplies its synchronous commit owner; fixtures may use source events. */
   projection?: { owner: ContextUsageOwner; revision: number };
-  active: boolean; current: () => boolean; showAssistantTps: boolean; timeFormat: DisplayTimePreference; locale: string;
+  active: boolean; current: () => boolean; showAssistantTps: boolean; timeFormat: ClockMode; locale: string;
   /** Current Host chart colors: actual primary.base/status.warning, not NSH's neutral action primary. */
   palette: ContextUsagePalette; onRetry: () => void;
 }
@@ -68,7 +68,7 @@ function ContextUsageContent(props: NativeContextUsageProps & { scope: ContextUs
 const Metric = (props: { label: I18nKey; value: string; boxed?: boolean }) =>
   <View class={props.boxed ? `${cell} flex-1 min-w-0` : 'min-w-0'}><Text class={small} style={{ opacity: .7 }}>{t(props.label)}</Text><Text class="text-sm text-foreground mt-0.5" style={{ fontVariant: ['tabular-nums'] }}>{props.value}</Text></View>;
 
-function ContextUsageSummary(props: { owner: ContextUsageOwner; revision: number; showAssistantTps: boolean; locale: string; timeFormat: DisplayTimePreference; palette: ContextUsagePalette }) {
+function ContextUsageSummary(props: { owner: ContextUsageOwner; revision: number; showAssistantTps: boolean; locale: string; timeFormat: ClockMode; palette: ContextUsagePalette }) {
   const value = computed(() => { props.revision; return props.owner.view()!; }), known = computed(() => { props.revision; return props.owner.known(); });
   const num = (n: number) => contextUsageNumber(n, props.locale);
   const tokenCells = computed(() => {
@@ -107,7 +107,7 @@ function ContextUsageSummary(props: { owner: ContextUsageOwner; revision: number
   </View>;
 }
 
-function ContextUsageRawRow(props: { owner: ContextUsageOwner; id: string; revision: number; expanded: boolean; copied: boolean; onToggle: () => void; onCopy: (value: string) => void; showAssistantTps: boolean; locale: string; timeFormat: DisplayTimePreference }) {
+function ContextUsageRawRow(props: { owner: ContextUsageOwner; id: string; revision: number; expanded: boolean; copied: boolean; onToggle: () => void; onCopy: (value: string) => void; showAssistantTps: boolean; locale: string; timeFormat: ClockMode }) {
   const entry = computed(() => { props.revision; return props.owner.message(props.id)!; }), role = computed(() => deriveMessageRole(entry().info));
   const label = computed(() => { const parts = derivePartsLabel(entry().parts); return role().isUser ? `user: ${deriveUserSnippet(entry().parts)}` : role().role === 'assistant' ? parts || '—' : parts ? `${role().role || 'unknown'}: ${parts}` : role().role || 'unknown'; });
   const counters = computed(() => { const tokens = contextUsageTokens(entry()), known = contextUsageKnownTokens(entry()); return role().role === 'assistant' ? formatAssistantTokensWithTps(known.input ? tokens.input : NaN, known.output ? tokens.output : NaN, c => Number.isFinite(c) ? contextUsageNumber(c, props.locale) : '—', props.showAssistantTps ? props.owner.tps(props.id) : null) : ''; });
@@ -116,7 +116,7 @@ function ContextUsageRawRow(props: { owner: ContextUsageOwner; id: string; revis
     <View role="button" testID={`context-usage-expand-${props.id}`} class="px-3 py-1.5 flex-row items-center gap-2 active:bg-accent" accessibilityLabel={label()} accessibilityState={{ expanded: props.expanded }} onPress={props.onToggle}>
       <View class="flex-1 min-w-0 flex-row items-baseline gap-1"><If when={role().isUser} else={<Text class={small + ' flex-1 min-w-0'} style={{ numberOfLines: 1 }}>{label()}</Text>}><Text class="text-sm text-foreground">user:</Text><Text class={small + ' flex-1 min-w-0'} style={{ numberOfLines: 1 }}>{deriveUserSnippet(entry().parts)}</Text></If></View>
       <If when={role().role === 'assistant'}><Text class={small + ' text-right'} style={{ minWidth: 120 }}>{counters()}</Text></If>
-      <Text class={small + ' text-right'}>{formatMessagePreviewTime(entry().info.time?.created ?? null, props.timeFormat)}</Text>
+      <Text class={small + ' text-right'}>{contextUsageDate(entry().info.time?.created ?? null, props.timeFormat, props.locale)}</Text>
     </View>
     <If when={props.expanded}><View class="border-t border-border bg-background">
       <View class="flex-row justify-end px-2 pt-1"><Button testID={`context-usage-copy-${props.id}`} class="p-1 rounded active:bg-accent" accessibilityLabel={t(props.copied ? 'contextSidebar.actions.copied' : 'contextSidebar.actions.copyJson')} onPress={() => props.onCopy(json())}><Icon name={props.copied ? 'check' : 'file-copy'} size={14} /></Button></View>

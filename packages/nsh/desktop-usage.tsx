@@ -1,4 +1,5 @@
-import { cleanup, computed, effect, Image, keymap, locale, platform, reduceMotion, Scroll, signal, Text, untracked, View, windowSize, type JSX, type ScrollRef, type TextStyle, type ViewStyle } from 'nsh';
+import { calendarDayLabel, chartMonth } from './shared/lib/time-format-core';
+import { cleanup, computed, effect, Image, keymap, platform, reduceMotion, Scroll, signal, Text, untracked, View, windowSize, type JSX, type ScrollRef, type TextStyle, type ViewStyle } from 'nsh';
 import { Button, Popover } from 'nsh/base';
 import { buildModelProviderIndex, modelSeriesKey, resolveUsageSeriesSwatch, type UsageSeriesColorInput } from './shared/lib/usage/seriesColors';
 import type {
@@ -15,7 +16,7 @@ import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
 import { desktopGlassCardStyle, desktopGlassHoverFill, desktopGlassPillStyle, DESKTOP_GLASS_POPOVER_FADE_CLASS, DESKTOP_GLASS_POPOVER_TRANSITION, desktopGlassPopoverStyle, desktopGlassSegmentThumbStyle, desktopGlassSegmentTrackStyle, desktopIconButtonHoverStyle, desktopIconButtonStyle, desktopPalette } from './desktop-theme';
 import { desktopLeftControlsClearance, titleBarRightInset } from './desktop-titlebar';
 import { Icon } from './Icon';
-import { language, t } from './i18n';
+import { effectiveLocale, t } from './i18n';
 import { createActive, createScopeLane, createStore, createTimeout } from './kit';
 import { app } from './state';
 import { UsageBrandTile } from './usage-brand-mark';
@@ -206,7 +207,6 @@ const seriesColor = (input: UsageSeriesColorInput): string => resolveUsageSeries
 
 const seriesGradient = (input: UsageSeriesColorInput): readonly [string, string] => resolveUsageSeriesSwatch(input, isDark()).gradient;
 
-const intlLocale = () => (language() === 'system' ? locale() : language());
 function buildHeatmapWeeks(cells: readonly UsageAnalyticsHeatmapCell[]): Array<Array<UsageAnalyticsHeatmapCell | null>> {
   if (cells.length === 0) return [];
   const leading = new Date(`${cells[0]!.date}T00:00:00Z`).getUTCDay();
@@ -1064,11 +1064,9 @@ function AppleActivityHeatmap(props: {
 
   const weeks = computed(() => buildHeatmapWeeks(props.cells()));
 
-  const monthFormatter = computed(() => new Intl.DateTimeFormat(intlLocale(), { month: 'short', timeZone: 'UTC' }));
 
   const monthLabels = computed(() => {
     const cols = weeks();
-    const fmt = monthFormatter();
     const labels: Array<{ colIdx: number; text: string }> = [];
     let lastCol = -4;
     for (let wIdx = 0; wIdx < cols.length; wIdx++) {
@@ -1079,7 +1077,7 @@ function AppleActivityHeatmap(props: {
       const prevFirst = wIdx > 0 ? cols[wIdx - 1]!.find((c): c is UsageAnalyticsHeatmapCell => c !== null) : null;
       const prevMonth = prevFirst?.date.slice(0, 7);
       if ((wIdx === 0 || month !== prevMonth) && wIdx - lastCol >= 3) {
-        labels.push({ colIdx: wIdx, text: fmt.format(new Date(`${firstCell.date}T00:00:00Z`)) });
+        labels.push({ colIdx: wIdx, text: chartMonth(firstCell.date, effectiveLocale()) });
         lastCol = wIdx;
       }
     }
@@ -1208,7 +1206,7 @@ function AppleActivityHeatmap(props: {
                 ...(platform.os !== 'android' ? { boxShadow: '0 6px 24px rgba(0, 0, 0, 0.33)' } : {}),
               }}
             >
-              <Text style={txt(12, u().tipSub, TABULAR)}>{hm.hovered()?.cell.date ?? ''}</Text>
+              <Text style={txt(12, u().tipSub, TABULAR)}>{calendarDayLabel(hm.hovered()?.cell.date ?? '', effectiveLocale())}</Text>
               <Text style={txt(13, u().tipFg, { fontWeight: '600', ...TABULAR })}>
                 {formatInsightsCurrency(hm.hovered()?.cell.costUsd ?? 0, props.currency(), hm.hovered()?.cell.unpricedCalls)}
               </Text>

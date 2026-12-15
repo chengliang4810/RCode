@@ -5,7 +5,6 @@ import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { normalizePath } from './shared/lib/pathNormalization';
 import { scoreByFuzzyQuery } from './shared/lib/search/fuzzySearch';
-import { formatTimeForLocale } from './shared/lib/time-format-core';
 import { formatContextTokens } from './shared/mobile/chat/mobileContextUsage';
 import * as draftTarget from './desktop-draft-target';
 import * as shortcutRegistry from './desktop-shortcut-registry';
@@ -112,7 +111,6 @@ function load() {
     },
     './shared/lib/pathNormalization': { normalizePath },
     './shared/lib/search/fuzzySearch': { scoreByFuzzyQuery },
-    './shared/lib/time-format-core': { formatTimeForLocale },
     './shared/mobile/chat/mobileContextUsage': { formatContextTokens },
     './desktop-draft-target': draftTarget,
     './desktop-shortcut-registry': { ...shortcutRegistry, desktopShortcutOverrides: runtime.signal({}), safeBindDesktopKeymap: (keystroke: string, handler: () => void, options: Record<string, unknown>) => (modules.nsh as { keymap: { bind: (...args: unknown[]) => () => void } }).keymap.bind(keystroke, handler, options) },

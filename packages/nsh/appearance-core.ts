@@ -17,7 +17,6 @@ import { record as object } from './model';
 import baseTheme from './theme.json';
 
 // Structurally matches Web TimeFormatPreference without pulling its React/store type-check graph into NSH.
-export type NativeTimeFormatPreference = 'auto' | '12h' | '24h';
 export type NativeAppearanceMode = 'light' | 'dark' | 'system';
 export type NativeAppearance = {
   mode: NativeAppearanceMode; themeIDs: { light: string; dark: string };
@@ -28,7 +27,7 @@ export type NativeAppearance = {
   fonts: { ui: string; mono: string; assistantLight: string; assistantDark: string }; fontSize: number; padding?: number;
   /** Device-local projection, never read from or written to Host settings. */
   codeFontSize?: number | null;
-  terminalFontSize: number; timeFormatPreference: NativeTimeFormatPreference | null;
+  terminalFontSize: number;
   collapsibleUserMessages: boolean | null; chatRenderMode: 'sorted' | 'live'; activityRenderMode: 'collapsed' | 'summary';
   sessionGoalEnabled: boolean | null; showAssistantTps: boolean | null; showTurnChangedFiles: boolean | null;
   collapsibleThinkingBlocks: boolean | null; followUpBehavior: FollowUpBehavior | null;
@@ -231,7 +230,6 @@ export async function appearanceFromSettings(value: unknown, loadCustom: () => P
   return {
     mode, themeIDs: ids, cssVars: { light: L.tokens, dark: D.tokens }, fontSize, padding: nativePadding(s.padding), terminalFontSize,
     agentAvatarTokens: { light: L.agentTokens, dark: D.agentTokens }, toolTokens: { light: L.toolTokens, dark: D.toolTokens }, contextUsageTokens: { light: L.contextUsageTokens, dark: D.contextUsageTokens },
-    timeFormatPreference: s.timeFormatPreference === 'auto' || s.timeFormatPreference === '12h' || s.timeFormatPreference === '24h' ? s.timeFormatPreference : null,
     collapsibleUserMessages: enabledPreference(s.collapsibleUserMessages), chatRenderMode: s.chatRenderMode === 'live' ? 'live' : 'sorted',
     activityRenderMode: s.activityRenderMode === 'summary' ? 'summary' : 'collapsed',
     sessionGoalEnabled: enabledPreference(s.sessionGoalEnabled), showAssistantTps: enabledPreference(s.showAssistantTps),

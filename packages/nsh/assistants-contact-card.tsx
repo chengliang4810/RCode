@@ -6,7 +6,7 @@ import { nativeAgentPaletteTokens, nativeDensity } from './appearance';
 import { AssistantAvatar } from './assistants-avatar-live';
 import { AssistantBubbleSurface } from './assistants-bubble';
 import { Icon } from './Icon';
-import { t } from './i18n';
+import { effectiveLocale, systemClockMode, t } from './i18n';
 import { createRuntimeEvent } from './kit';
 import { nameOf, record, text, type Row } from './model';
 import type { PageOperation } from './page-operations';
@@ -86,7 +86,7 @@ export function AssistantContactCard(props: { card: Row; disabled: boolean; onOp
       projectID: props.card.projectID, kind: text(k) || null, time: text(time) || null, timezone: text(timezone) || null, cron: cron == null ? cron : text(cron), date: date == null ? date : text(date),
       times: Array.isArray(times) ? times.filter((v): v is string => typeof v === 'string') : times === null ? null : undefined,
       weekdays: Array.isArray(weekdays) ? weekdays.filter((v): v is number => typeof v === 'number') : weekdays === null ? null : undefined,
-    }, task()), t);
+    }, task()), t, effectiveLocale(), systemClockMode());
   });
   const model = () => text(props.card.providerID) && text(props.card.modelID) ? `${props.card.providerID}/${props.card.modelID}` : '';
   const aria = () => kind() === 'session' ? t('assistants.contact.card.session.aria', { title: title() }) : t(`assistants.contact.card.${kind() === 'assistant' ? 'assistant' : 'schedule'}.aria`, { name: title() });

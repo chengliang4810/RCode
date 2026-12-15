@@ -19,10 +19,9 @@ import {
   encodePairingConnectionPayload,
   type PairingEndpointCandidate,
 } from './shared/lib/connectionPayload';
-import { formatRelativeShort } from './shared/lib/time-format-core';
 import { assistantQRMatrix, drawPairingQrModules, pairingQrEdges } from './assistants-qr';
 import { Icon } from './Icon';
-import { t } from './i18n';
+import { formatRelativeCompact, t } from './i18n';
 import { createInterval, createScopeLane, createStore } from './kit';
 import { record, text } from './model';
 import { NativeActionMenuButton, type NativeActionMenuItem } from './native-action-menu';
@@ -412,7 +411,7 @@ export function DesktopConnectedDevicesSection(props: {
               const ms = cur.lastUsedAt ? Date.parse(cur.lastUsedAt) : Number.NaN;
               if (Number.isFinite(ms)) {
                 return t('settings.remoteInstances.clientAuth.lastUsed', {
-                  date: formatRelativeShort(ms),
+                  date: formatRelativeCompact(ms),
                 });
               }
               return t('settings.remoteInstances.clientAuth.neverUsed');

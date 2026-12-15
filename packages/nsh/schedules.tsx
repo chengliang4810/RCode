@@ -1,4 +1,4 @@
-import { computed, effect, lifecycle, List, locale, platform, reduceMotion, Scroll, signal, Text, untracked, View, type JSX, type ScrollEvent } from 'nsh';
+import { computed, effect, lifecycle, List, platform, reduceMotion, Scroll, signal, Text, untracked, View, type JSX, type ScrollEvent } from 'nsh';
 import { colorScheme, token } from './appearance-colors';
 import { Button, TextView } from 'nsh/base';
 import { showNativeConfirm } from './confirm-dialog';
@@ -9,7 +9,7 @@ import { navigationIconActionClass } from './navigation-actions';
 import { createOuterHeaderCollapse, OuterHeader, outerHeaderOverlap } from './outer-header';
 import { outerHeaderContentTop } from './outer-header-core';
 import { mobileTabHeader } from './shared/mobile/mobileTabHeaderGeometry';
-import { language, t } from './i18n';
+import { localTimestamp, t } from './i18n';
 import { nativeAgentPaletteTokens, nativeCodeTextViewStyles, nativeDensity } from './appearance';
 import { record, text, type ChatTarget, type Project, type Row } from './model';
 import { app } from './state';
@@ -43,8 +43,7 @@ export type ScheduledHomeProps = HistoryActions & { onCreate: () => void; onEdit
 type DetailActions = HistoryActions & { onEdit: (item: Row) => void; onDeleted?: () => void; active?: boolean };
 export type ScheduledTaskDetailProps = DetailActions & ({ item: Row; identity?: never } | { identity: TaskIdentity; item?: never });
 
-const pad2 = (n: number) => String(n).padStart(2, '0');
-const dateTime = (v: unknown) => { if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 8.64e15) return '—'; const d = new Date(v); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+const dateTime = (v: unknown) => typeof v === 'number' && v >= 0 ? localTimestamp(v) || '—' : '—';
 const duration = (v: number | null) => {
   if (v === null) return '—';
   if (v < 1000) return t('sessions.scheduledTasks.history.duration.lessThanOneSecond');
@@ -147,7 +146,6 @@ function History(props: HistoryActions & { identity?: TaskIdentity; header?: JSX
   const active = () => history.current() && props.active !== false && lifecycle() === 'active';
   const pull = createPullToRefresh(() => history.load(), { active, busy: history.loading, threshold: 64 });
   const projects = computed(() => new Map(app.projects().map(p => [p.id, p])));
-  const runDate = computed(() => new Intl.DateTimeFormat(language() === 'system' ? locale() : language(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
   effect(() => { if (active()) untracked(() => { void history.revalidate(); }); });
   effect(() => { props.onLoadingChange?.((!history.loaded() && history.loading()) || pull.refreshing()); });
   createInterval(() => now.set(Date.now()), () => active() && history.runs().some(r => r.status === 'running') ? 1000 : false, { immediate: true });
@@ -162,7 +160,7 @@ function History(props: HistoryActions & { identity?: TaskIdentity; header?: JSX
     footer={() => <>
       <If when={!!history.error() && history.runs().length > 0}><View class="flex-row flex-wrap items-center justify-between gap-2 rounded-xl border p-3" style={{ borderColor: token('border') }}><Text class="text-sm" style={{ color: token('destructive') }}>{t('sessions.scheduledTasks.history.error.more')}</Text>{retryButton(() => { void history.retry(); })}</View></If>
       <If when={history.runs().length > 0 && history.loadingMore()}><View class="items-center" accessibilityLabel={t('sessions.scheduledTasks.history.loadingMore')}><View class={active() && !reduceMotion() ? 'animate-spin' : ''}><Icon name="loader-4" size={16} color={token('muted-foreground')} /></View></View></If>
-     </>}>{group => <RunCard run={group().head} count={group().runs.length} project={projects().get(group().head.projectId)} started={runDate().format(group().head.startedAt)} now={group().head.status === 'running' ? now() : 0} current={active} onOpenSession={props.onOpenSession} onOpen={() => props.onOpenRun(group().runs)} />}</List>;
+     </>}>{group => <RunCard run={group().head} count={group().runs.length} project={projects().get(group().head.projectId)} started={localTimestamp(group().head.startedAt)} now={group().head.status === 'running' ? now() : 0} current={active} onOpenSession={props.onOpenSession} onOpen={() => props.onOpenRun(group().runs)} />}</List>;
 }
 
 function ScheduleAssistantButton(props: { bot: Row; active: boolean; onPress: () => void }) {

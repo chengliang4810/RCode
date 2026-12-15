@@ -6,7 +6,7 @@ import { showNativeConfirm } from './confirm-dialog';
 import { NativeActionMenuButton, type NativeActionMenuItem } from './native-action-menu';
 import { NavPage } from './navigation-page';
 import { NativeDatePicker as DatePicker } from './native-date-picker';
-import { language, t } from "./i18n";
+import { language, localTimestamp, systemClockMode, t } from './i18n';
 import { id, list, record, text, type Row, type ChatTarget } from "./model";
 import { native, query } from "./runtime";
 import { app, captureHostRequest, epoch, refresh } from "./state";
@@ -374,12 +374,12 @@ export function TaskEditor(props: TaskEditorProps) {
   effect(() => {
     const expr = f.cron(), tz = f.timezone(), loc = activeLocale(), hostID = app.connection()?.id, attempt = ++previewSeq;
     if (f.kind() !== "cron" || !cronValidation()?.valid || !state.current() || !hostID) { setCal({ nextPreview: null, previewLoading: false }); return; }
-    const currentDate = new Date(), direct = cronPreview(expr, tz, loc, currentDate);
+    const currentDate = new Date(), direct = cronPreview(expr, tz, loc, currentDate, systemClockMode());
     // Accepting the device's zone does not prove Intl owns an IANA database.
     // Named schedules always use Foundation authority, even if direct parsing works.
     if (direct.ok && ["UTC", "GMT", "Etc/UTC", "Etc/GMT"].includes(tz)) { setCal({ nextPreview: direct, previewLoading: false }); return; }
     setCal({ nextPreview: null, previewLoading: true });
-    void foundationCronPreview({ expression: expr, timeZone: tz, locale: loc, hostID, currentDate, previous: direct.ok ? undefined : direct.error, read: input => native("schedule.dateContext", input) })
+    void foundationCronPreview({ expression: expr, timeZone: tz, locale: loc, mode: systemClockMode(), hostID, currentDate, previous: direct.ok ? undefined : direct.error, read: input => native("schedule.dateContext", input) })
       .then(res => { if (state.current() && previewSeq === attempt) setCal({ nextPreview: res, previewLoading: false }); });
     return () => { previewSeq++; };
   });
@@ -421,7 +421,7 @@ export function TaskEditor(props: TaskEditorProps) {
     if (op.action === 'run') {
       const after = record(live?.state), before = record(op.body);
       requireTrue(live && typeof after.lastRunAt === 'number' && after.lastRunAt > Number(before.lastRunAt ?? 0), 'common.submissionUncertain');
-      const ok = await confirmChoice(t('common.refreshSubmissionStatus'), `${t('common.submissionUncertain')}\n${new Date(after.lastRunAt as number).toLocaleString()}`, t('gitView.common.done'));
+      const ok = await confirmChoice(t('common.refreshSubmissionStatus'), `${t('common.submissionUncertain')}\n${localTimestamp(after.lastRunAt as number)}`, t('gitView.common.done'));
       state.assertCurrent(); if (ok) await acceptAction(live!, 'run'); return;
     }
     requireTrue(live && matchesSubmitted(live, expected), 'common.submissionUncertain');
@@ -517,7 +517,7 @@ export function TaskEditor(props: TaskEditorProps) {
 
   const timeField = (testID: string, value: () => string, onChange: (v: string) => void) =>
     <TimeField testID={testID} class="flex-row items-center shrink min-w-0" style={{ ...nativeDensity().settings.control, paddingHorizontal: 0, gap: 0 }}
-      disabled={disabled()} precision="minute" hourCycle={calendarPreferences().hourCycle} value={value()} onChange={e => onChange(e.value)}
+      disabled={disabled()} precision="minute" hourCycle={systemClockMode() === '12h' ? 'h12' : 'h23'} value={value()} onChange={e => onChange(e.value)}
       segmentClass={`items-center justify-center tabular-nums text-foreground focus:bg-accent focus:text-accent-foreground ${isDesktop() ? 'min-h-6 min-w-6 px-1 text-sm rounded-md' : 'min-h-9 min-w-9 text-sm rounded-lg'}`}
       separatorClass="text-sm text-foreground" accessibilityLabel={t('sessions.scheduledTasks.editor.time.label')} />;
   return <NavPage headerBackTitle="" overlayContent popOnBack={!navigation.blocked()} popOnSwipe={!navigation.blocked()} onBackPress={() => { if (isDesktop()) { void navigation.cancel(); } else { navigation.back(); } }}

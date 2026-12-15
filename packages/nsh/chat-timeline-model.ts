@@ -1,3 +1,4 @@
+import { displayDate, displayClock, type ClockMode } from './shared/lib/time-format-core';
 import type { Message } from './model';
 import { nativeMessageEntry } from './transcript-body-model';
 import { getFullText } from './shared/components/chat/lib/messagePreview';
@@ -14,10 +15,9 @@ export function nativeTimelineEntries(messages: readonly Message[], search: stri
   });
 }
 
-// Match intlFormatters' timeline options without importing its browser i18n runtime.
 export function nativeTimelineDate(timestamp: number, locale: string) {
-  return new Date(timestamp).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' });
+  return displayDate(new Date(timestamp), locale);
 }
-export function nativeTimelineTime(timestamp: number, locale: string) {
-  return new Date(timestamp).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+export function nativeTimelineTime(timestamp: number, locale: string, mode: ClockMode) {
+  return displayClock(new Date(timestamp), locale, mode);
 }

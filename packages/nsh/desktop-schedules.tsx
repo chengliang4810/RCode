@@ -3,7 +3,6 @@ import {
   computed,
   effect,
   lifecycle,
-  locale,
   platform,
   Scroll,
   signal,
@@ -51,7 +50,7 @@ import { desktopLeftControlsClearance } from './desktop-titlebar';
 import { windowsCaption } from './windows-caption';
 import { TaskEditor } from './features';
 import { Icon } from './Icon';
-import { language, t } from './i18n';
+import { localTimestamp, t } from './i18n';
 import { createInterval, createKeySet, createRuntimeEvent, createStore } from './kit';
 import { record, text, type ChatTarget, type Project, type Row } from './model';
 import { DesktopNavPageProvider } from './navigation-page';
@@ -107,14 +106,9 @@ const desktopConnectionScopeKey = () => {
   return conn ? `${conn.id}:${conn.url}:${conn.authorizationID ?? ''}` : '';
 };
 
-const pad2 = (n: number) => String(n).padStart(2, '0');
 
 function formatDateTime(value: unknown): string {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 8.64e15) {
-    return '—';
-  }
-  const d = new Date(value);
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return typeof value === 'number' && value >= 0 ? localTimestamp(value) || '—' : '—';
 }
 
 function formatDurationMs(value: number | null): string {
@@ -519,15 +513,6 @@ function DesktopHistoryListSection(props: {
   const now = signal(Date.now());
   const active = () => history.current() && props.active() && lifecycle() === 'active';
   const projects = computed(() => new Map(app.projects().map(proj => [proj.id, proj])));
-  const runDate = computed(
-    () =>
-      new Intl.DateTimeFormat(language() === 'system' ? locale() : language(), {
-        month: 'numeric',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-  );
 
   effect(() => {
     const isVisible = active();
@@ -654,7 +639,7 @@ function DesktopHistoryListSection(props: {
             run={group().head}
             count={group().runs.length}
             project={projects().get(group().head.projectId)}
-            started={runDate().format(group().head.startedAt)}
+            started={localTimestamp(group().head.startedAt)}
             now={group().head.status === 'running' ? now() : 0}
             compact={props.compact}
             active={active}

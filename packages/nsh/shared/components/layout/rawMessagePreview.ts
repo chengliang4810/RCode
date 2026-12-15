@@ -1,5 +1,4 @@
 import type { Part } from '../../lib/session/projection';
-import type { DisplayTimePreference as TimeFormatPreference } from '../../lib/time-format-core';
 
 /**
  * Helpers for the Raw Messages preview row in the context sidebar.
@@ -122,31 +121,4 @@ export const formatAssistantTokensWithTps = (
     return `${base} · ${tpsLabel.trim()}`;
   }
   return base;
-};
-
-const resolveHour12 = (preference: TimeFormatPreference): boolean | undefined => {
-  if (preference === '12h') return true;
-  if (preference === '24h') return false;
-  return undefined;
-};
-
-/**
- * Format a message timestamp for the Raw Messages preview row.
- *
- * Mirrors the original short "MM/DD HH:MM" shape but honors the user's
- * `timeFormatPreference` setting. In 24h mode no AM/PM is rendered.
- */
-export const formatMessagePreviewTime = (
-  timestamp: number | null,
-  preference: TimeFormatPreference,
-): string => {
-  if (!timestamp || !Number.isFinite(timestamp)) return '-';
-  const hour12 = resolveHour12(preference);
-  return new Date(timestamp).toLocaleString(undefined, {
-    month: 'numeric',
-    day: 'numeric',
-    hour: hour12 === false ? '2-digit' : 'numeric',
-    minute: '2-digit',
-    ...(hour12 === undefined ? {} : { hour12 }),
-  });
 };

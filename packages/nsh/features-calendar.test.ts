@@ -2,10 +2,10 @@ import { expect, it } from 'vitest';
 import { editorCalendarPreferences, editorDateLabel, editorWeekPreference, localEditorDate } from './features-calendar';
 import { cldrWeekStart } from './features-week-data';
 
-it('uses actual native 12/24h and week preference before locale defaults', () => {
-  expect(editorCalendarPreferences({ timeFormatPreference: '12h', weekStartPreference: 'monday' }, 'zh-CN')).toEqual({ hourCycle: 'h12', weekStartsOn: 1 });
-  expect(editorCalendarPreferences({ timeFormatPreference: '24h', weekStartPreference: 'sunday' }, 'en-US')).toEqual({ hourCycle: 'h23', weekStartsOn: 0 });
-  expect(editorCalendarPreferences({ timeFormatPreference: 'auto', weekStartPreference: 'auto' }, 'en-US').hourCycle).toBe('h12');
+it('uses week preference before locale defaults', () => {
+  expect(editorCalendarPreferences({ weekStartPreference: 'monday' }, 'zh-CN')).toEqual({ weekStartsOn: 1 });
+  expect(editorCalendarPreferences({ weekStartPreference: 'sunday' }, 'en-US')).toEqual({ weekStartsOn: 0 });
+  expect(editorCalendarPreferences({ weekStartPreference: 'auto' }, 'en-US').weekStartsOn).toBe(0);
   expect(editorWeekPreference({ weekStartPreference: 'monday' })).toBe('monday');
   expect(() => editorWeekPreference({ failed: true })).toThrow();
 });

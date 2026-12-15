@@ -231,7 +231,7 @@ import { createNativeHistoryFocus } from './history-focus';
 import { createNativeHistoryList } from './history-list';
 import { createNativeHistoryRows } from './history-rows';
 import { Icon } from './Icon';
-import { t } from './i18n';
+import { effectiveLocale, systemClockMode, t } from './i18n';
 import {
   createActive,
   createMutation,
@@ -4277,7 +4277,7 @@ export function DesktopChat(props: DesktopChatProps) {
                               message={item}
                               tps={presentation()?.tps}
                               duration={presentation()?.duration}
-                              timestamp={footer ? formatAssistantFooterTimestamp(item().time) : undefined}
+                              timestamp={footer ? formatAssistantFooterTimestamp(item().time, effectiveLocale(), systemClockMode()) : undefined}
                               timestampVisible={footer ? rowHovered() : undefined}
                               provisional={provisionalActions()}
                               concealed={concealedActions()}

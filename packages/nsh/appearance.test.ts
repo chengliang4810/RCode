@@ -158,7 +158,6 @@ describe('NativeAppearanceSync root integration', () => {
     expect(appearance.nativeAgentPaletteTokens()['--syntax-type']).toBe('#A6BB77');
     expect(harness.native.mock.calls.find(([name]) => name === 'appearance.apply')?.[1]).not.toHaveProperty('agentAvatarTokens');
     for (const key of ['sessionGoalEnabled', 'showAssistantTps', 'collapsibleThinkingBlocks']) expect(harness.native.mock.calls.find(([name]) => name === 'appearance.apply')?.[1]).not.toHaveProperty(key);
-    expect(appearance.nativeTimeFormat()).toBe('24h');
     expect(appearance.nativeChatTextStyle('user')).toEqual(expect.objectContaining({ fontSize: 18.75, fontFamily: 'system-ui', color: expect.stringMatching(/^#/) }));
     expect(appearance.nativeChatSurfaceStyle('user').backgroundColor).toBe(appearance.nativeAppearance.current()?.cssVars.dark['chat-user']);
     expect(() => appearance.NativeAppearanceSync()).toThrow('already mounted');
@@ -180,7 +179,6 @@ describe('NativeAppearanceSync root integration', () => {
     expect(appearance.nativeChatTextStyle('composer')).toEqual(expect.objectContaining({ fontSize: 16, lineHeight: 24 }));
     expect(appearance.nativeChatTextStyle('assistant')).toEqual(expect.objectContaining({ fontFamily: 'JetBrains Mono', fontSize: 15.75, lineHeight: 25.59375 }));
     expect(appearance.nativeChatTextStyle('user').fontFamily).toBe('system-ui');
-    expect(appearance.nativeTimeFormat()).toBeNull();
     expect(harness.request).toHaveBeenCalledExactlyOnceWith('/api/config/settings');
   });
   it('pauses all settings work when hidden, revalidates resume/Host generation and coalesces reconnect bursts', async () => {
