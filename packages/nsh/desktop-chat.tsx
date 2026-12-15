@@ -450,7 +450,7 @@ function DesktopTranscriptSkeleton(props: {
       style={{
         flex: 1,
         alignItems: 'center',
-        paddingTop: props.assistantSurface && !props.miniChat ? 112 : props.contextPanel ? 24 : 64,
+        paddingTop: props.contextPanel ? 24 : 64,
         paddingBottom: props.bottomInset ?? 0,
       }}
     >
@@ -671,7 +671,7 @@ export function DesktopChat(props: DesktopChatProps) {
   const chatMaxWidth = () => chatLayout().maxWidth;
   const chatPaddingInline = () => chatLayout().paddingInline;
   // The tall assistant identity header only exists in the main window; MiniChat floats a 48px header.
-  const tallHeader = () => assistantSurface() && !props.miniChat;
+  const mainAssistantChat = () => assistantSurface() && !props.miniChat;
   const resolvedContactBot = computed<Row>(
     () =>
       props.contactBot?.() ??
@@ -768,7 +768,7 @@ export function DesktopChat(props: DesktopChatProps) {
     const winW = untracked(() => windowSize().width);
     if (!(winW > 0)) return undefined;
     const sidebarW = untracked(() => (!props.miniChat && desktopState.sidebarOpen() ? desktopState.sidebarWidth() : 0));
-    const assistantW = tallHeader() ? ASSISTANT_CATALOG_CLEARANCE_PX : 0;
+    const assistantW = mainAssistantChat() ? ASSISTANT_CATALOG_CLEARANCE_PX : 0;
     const rightW =
       !assistantSurface() && !props.miniChat && untracked(() => desktopState.contextPanelOpen())
         ? untracked(() => desktopState.contextPanelWidth())
@@ -4044,7 +4044,7 @@ export function DesktopChat(props: DesktopChatProps) {
               justifyContent: 'center',
               paddingLeft: chatPaddingInline(),
               paddingRight: chatPaddingInline(),
-              paddingTop: tallHeader() ? 120 : contextPanel() ? 16 : 64,
+              paddingTop: contextPanel() ? 16 : 64,
               paddingBottom: ui.composerHeight(),
               gap: 10,
             }}
@@ -4169,7 +4169,7 @@ export function DesktopChat(props: DesktopChatProps) {
                     <View
                       style={{
                         alignItems: 'center',
-                        paddingTop: tallHeader() ? 120 : contextPanel() ? 16 : 64,
+                        paddingTop: contextPanel() ? 16 : 64,
                       }}
                     >
                       <View style={{ width: '100%', maxWidth: chatMaxWidth(), paddingHorizontal: chatPaddingInline() }} />
@@ -4229,6 +4229,7 @@ export function DesktopChat(props: DesktopChatProps) {
                           <SessionReplyMotionTail motion={replyMotion} enabled={ui.listRevealed()} gap={0}>
                             <If when={chat.active() && chat.busy() && !chat.sending()}>
                               <AssistantProcessing
+                                hideAvatar={mainAssistantChat()}
                                 bot={resolvedContactBot()}
                                 active={chat.active()}
                                 pauseAvatar={!!sendFlight.pending()}
@@ -4535,6 +4536,7 @@ export function DesktopChat(props: DesktopChatProps) {
                                         if (!untracked(assistantSurface)) return body;
                                         return (
                                           <AssistantTranscriptRow
+                                            hideAvatar={mainAssistantChat() && row().head.contextRaw?.role !== 'peer'}
                                             enabled={assistantSurface()}
                                             outgoing={row().head.role === 'user' && row().head.contextRaw?.role !== 'peer'}
                                             bot={sender()}
@@ -4704,7 +4706,7 @@ export function DesktopChat(props: DesktopChatProps) {
                 alignItems: 'center',
                 justifyContent: 'center',
                 paddingHorizontal: 24,
-                paddingTop: tallHeader() ? 120 : 64,
+                paddingTop: 64,
                 paddingBottom: ui.composerHeight() + 24,
                 pointerEvents: 'box-none',
               }}
@@ -4725,22 +4727,24 @@ export function DesktopChat(props: DesktopChatProps) {
                     : { boxShadow: p().dark ? 'none' : '0 3px 10px rgba(33, 33, 33, 0.14)' }),
                 }}
               >
-                <LazyAssistantAvatar
-                  bot={resolvedContactBot()}
-                  size={48}
-                  blinkOnMount={2}
-                  interactive
-                  followPointer
-                  active={chat.active() && viewActive()}
-                  testID="desktop-assistant-empty-avatar"
-                />
+                <If when={!!props.miniChat}>
+                  <LazyAssistantAvatar
+                    bot={resolvedContactBot()}
+                    size={48}
+                    blinkOnMount={2}
+                    interactive
+                    followPointer
+                    active={chat.active() && viewActive()}
+                    testID="desktop-assistant-empty-avatar"
+                  />
+                </If>
                 <Text style={{ fontSize: 15, fontWeight: '600', color: p().foreground, textAlign: 'center' }}>
                   {t('assistants.conversation.emptyTitle', {
                     name: text(resolvedContactBot().name) || props.target.title || t('assistants.title'),
                   })}
                 </Text>
                 <Text style={{ fontSize: 13, lineHeight: 20, color: p().mutedForeground, textAlign: 'center' }}>
-                  {t('assistants.contact.empty')}
+                  {Array.isArray(resolvedContactBot().memberIDs) ? t('assistants.group.hint') : t('assistants.contact.empty')}
                 </Text>
               </View>
             </View>
@@ -4782,7 +4786,7 @@ export function DesktopChat(props: DesktopChatProps) {
         <View
           style={{
             position: 'absolute',
-            top: tallHeader() || contextPanel() ? 12 : 60,
+            top: mainAssistantChat() || contextPanel() ? 12 : 60,
             left: 0,
             right: 0,
             alignItems: 'center',

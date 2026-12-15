@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, platform, Scroll, Text, untracked, View, windowSize, type JSX, type Point, type PressEvent } from 'nsh';
+import { cleanup, computed, effect, Scroll, Text, untracked, View, windowSize, type JSX, type Point, type PressEvent } from 'nsh';
 import { hasMacGlass } from './glass-surface';
 import { Button } from 'nsh/base';
 import { createDesktopContextMenu, type DesktopContextMenuItem } from './desktop-context-menu';
@@ -19,7 +19,7 @@ import {
 } from './assistants-core';
 import { AssistantDetails } from './assistants-details';
 import { assistantPanelColor } from './assistants-presentation';
-import { assistantPanelShadow, AssistantWallpaper } from './assistants-workspace';
+import { assistantPanelShadow } from './assistants-workspace';
 import { assistantChatTarget } from './assistants';
 import { showNativeConfirm } from './confirm-dialog';
 import { SettingsCompactPaneProvider, settingsPageContent } from './settings-controls';
@@ -50,7 +50,6 @@ import {
   desktopGlassActiveFill,
   desktopGlassHoverFill,
   desktopGlassInsetFill,
-  desktopGlassPillStyle,
   desktopPalette,
 } from './desktop-theme';
 import { windowsCaption } from './windows-caption';
@@ -73,6 +72,29 @@ export function DesktopAssistantsView(props: DesktopAssistantsViewProps) {
       {() => <DesktopAssistantsViewBody Chat={props.Chat} active={props.active} onOpenMiniChat={props.onOpenMiniChat} />}
     </Each>
   );
+}
+
+function CatalogAvatar(props: { bot: Row; size: number; active: boolean; selected: boolean; hovered: boolean; working: boolean }) {
+  return (
+    <If when={props.active && (props.selected || props.hovered || props.working)}
+      else={() => <StaticAssistantAvatar bot={props.bot} size={props.size} />}>
+      <AssistantAvatar
+        testID={`desktop-assistant-live-${text(props.bot.id)}`}
+        bot={props.bot}
+        size={props.size}
+        active={props.active}
+        interactive
+        blinkOnMount={props.selected}
+        followPointer={props.selected}
+        hovered={props.hovered}
+      />
+    </If>
+  );
+}
+
+function groupNames(group: Row | null, bots: Row[]) {
+  const ids = group?.memberIDs;
+  return Array.isArray(ids) ? ids.map(id => '@' + text(bots.find(b => b.id === id)?.name)).join('  ') : '';
 }
 
 function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
@@ -115,8 +137,8 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
     contactSelection: 0,
     markingAllRead: false,
     mutating: false,
-    headerHovered: false,
     pinnedHovered: false,
+    creatingGroup: false,
   });
   const hoveredRows = createKeySet<string>();
   const assistantDoubleClick = createDesktopDoubleClickDetector();
@@ -147,11 +169,11 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
     else next();
   }
 
-  function openCreateAssistant() {
+  function openCreateAssistant(group = false) {
     if (desktopState.creatingBot()) return;
     leaveEditor(() => {
       assistantDoubleClick.reset();
-      setUi('panel', null);
+      setUi({ panel: null, creatingGroup: group });
       desktopState.creatingBot.set(true);
     });
   }
@@ -317,9 +339,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
       }}
     >
       <AssistantMenu />
-      <If when={viewActive()}>
-        <AssistantWallpaper />
-      </If>
+
 
       {/* Floating Left Catalog Panel (Electron .gcode-assistant-catalog-panel: clamp(240, 20vw, 280), 28px radius) */}
       <View
@@ -398,9 +418,12 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
                 <Icon name="check-double" size={16} color={p().mutedForeground} />
               </Button>
             </View>
+            <Button testID="desktop-assistants-group" accessibilityLabel={t('assistants.group.create')} tooltip={t('assistants.group.create')}
+              style={desktopIconButtonStyle('ghost', 'md')} hoverStyle={desktopIconButtonHoverStyle('ghost')}
+              onPress={() => openCreateAssistant(true)}><Icon name="chat-3" size={16} color={p().foreground} /></Button>
             <Button
               testID="desktop-assistants-create"
-              accessibilityLabel={t('assistants.settings.create')}
+              accessibilityLabel={t('assistants.settings.create')} tooltip={t('assistants.settings.create')}
               style={{
                 width: 32,
                 height: 32,
@@ -413,7 +436,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
               }}
               hoverStyle={{ backgroundColor: desktopGlassHoverFill() }}
               activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
-              onPress={openCreateAssistant}
+              onPress={() => openCreateAssistant()}
             >
               <Icon name="add" size={16} color={p().foreground} />
             </Button>
@@ -434,7 +457,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
             <If when={desktopState.creatingBot()}>
               <View testID="desktop-assistant-draft" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, backgroundColor: desktopGlassActiveFill() }}>
                 <Icon name="add" size={16} color={p().selectionForeground} />
-                <Text style={{ numberOfLines: 1, flex: 1, fontSize: 14, fontWeight: '600', color: p().selectionForeground }}>{t('assistants.settings.create')}</Text>
+                <Text style={{ numberOfLines: 1, flex: 1, fontSize: 14, fontWeight: '600', color: p().selectionForeground }}>{t(ui.creatingGroup() ? 'assistants.group.create' : 'assistants.settings.create')}</Text>
               </View>
             </If>
             {/* Top Pinned Contacts Hero Section */}
@@ -476,15 +499,8 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
                       }}
                     >
                       <View style={{ position: 'relative', width: 64, height: 64, flexShrink: 0 }}>
-                        <AssistantAvatar
-                          bot={pinned()}
-                          active={viewActive()}
-                          blinkOnMount
-                          interactive
-                          followPointer
-                          hovered={ui.pinnedHovered()}
-                          size={64}
-                        />
+                        <CatalogAvatar bot={pinned()} size={64} active={viewActive()}
+                          selected={selected()} hovered={ui.pinnedHovered()} working={working()} />
                         <If when={working()}>
                           <View
                             accessibilityLabel={t('assistants.contact.working')}
@@ -578,19 +594,9 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
                         handleAssistantContactPress(botId(), event);
                       }}
                     >
-                      <View style={{ position: 'relative', width: 44, height: 44, flexShrink: 0 }}>
-                        <If
-                          when={viewActive() && (hoveredRows.has(botId()) || working())}
-                          else={() => <StaticAssistantAvatar bot={bot()} size={44} />}
-                        >
-                          <AssistantAvatar
-                            bot={bot()}
-                            active={viewActive()}
-                            interactive
-                            hovered={hoveredRows.has(botId())}
-                            size={44}
-                          />
-                        </If>
+                      <View style={{ position: 'relative', width: 36, height: 36, flexShrink: 0 }}>
+                        <CatalogAvatar bot={bot()} size={36} active={viewActive()}
+                          selected={selected()} hovered={hoveredRows.has(botId())} working={working()} />
                         <If when={working()}>
                           <View
                             accessibilityLabel={t('assistants.contact.working')}
@@ -618,7 +624,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
                             textOverflow: 'ellipsis',
                           }}
                         >
-                          {text(bot().name) || text(bot().id)}
+                          {Array.isArray(bot().memberIDs) ? t('assistants.group.label', { name: text(bot().name) }) : text(bot().name) || text(bot().id)}
                         </Text>
                         <Text
                           style={{
@@ -659,7 +665,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
         </Scroll>
       </View>
 
-      {/* Right Conversation Pane: transparent over AssistantWallpaper with floating vertical identity pill */}
+      {/* Reserve the conversation header even while history or errors are being loaded. */}
       <View
         style={{
           flex: 1,
@@ -667,6 +673,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
           backgroundColor: 'transparent',
           overflow: 'hidden',
           paddingRight: desktopState.creatingBot() ? 16 : 0,
+          paddingTop: desktopState.creatingBot() || !selectedBot() ? 0 : 48,
           flexDirection: 'column',
         }}
       >
@@ -687,7 +694,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
             }}
           >
             <DesktopNavPageProvider suppressBack showTitle headerInset={settingsPageContent().paddingHorizontal}>
-              <BotEditor
+              <BotEditor group={ui.creatingGroup()}
                 headerBackVisible={false}
                 defaultContext={{ directory: desktopCurrentDirectory(app.projects()) || undefined }}
                 registerCancel={cancel => { cancelCreation = cancel; }}
@@ -718,7 +725,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
                   }}
                   hoverStyle={{ backgroundColor: p().buttonSolidHover }}
                   activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
-                  onPress={openCreateAssistant}
+                  onPress={() => openCreateAssistant()}
                 >
                   <Text style={{ fontSize: 13, fontWeight: '500', color: p().foreground }}>
                     {t('assistants.onboarding.action')}
@@ -727,7 +734,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
               </View>
             )}
           >
-            {/* Full-pane transparent DesktopChat so AssistantWallpaper tiles behind conversation & composer */}
+
             <Each of={selectedBot() ? [selectedBot()!] : []} key={b => text(b.id)}>
               {bot => {
                 const animateEntrance = shouldAnimateAssistantEntrance(text(bot().id));
@@ -744,111 +751,16 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
               }}
             </Each>
 
-            {/* Floating overlay vertical identity button matching Electron assistant-workspace.css */}
-            <View
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                right: 0,
-                zIndex: 20,
-                pointerEvents: 'box-none',
-                flexDirection: 'row',
-                alignItems: 'flex-start',
-                justifyContent: 'center',
-              }}
-            >
-              {/* 92px soft fading scrim behind floating header so scrolled bubbles dissolve cleanly */}
-              <View
-                accessible={false}
-                accessibilityElementsHidden
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  height: 92,
-                  pointerEvents: 'none',
-                  ...(platform.os === 'macos'
-                    ? {
-                        backgroundColor: p().background,
-                        maskImage: 'linear-gradient(to bottom, #000000fa, #000000dc 48%, #00000059 76%, #00000000)',
-                      }
-                    : {
-                        backgroundImage: `linear-gradient(to bottom, ${desktopColorWithAlpha(p().background, 0.98)}, ${desktopColorWithAlpha(p().background, 0.86)} 48%, ${desktopColorWithAlpha(p().background, 0.35)} 76%, ${desktopColorWithAlpha(p().background, 0)})`,
-                      }),
-                }}
-              />
-
-              {/* Left 48px+ window drag flank */}
-              <View desktop={{ windowDrag: true }} style={{ flex: 1, minWidth: 48, height: 48 }} />
-
-              <View
-                desktop={{ windowDrag: false }}
-                style={{ paddingTop: 8, maxWidth: 320, alignItems: 'center' }}
-              >
-                <Button
-                  testID="desktop-assistant-header-identity"
-                  accessibilityLabel={t('assistants.conversation.openSettings')}
-                  onMouseEnter={() => setUi('headerHovered', true)}
-                  onMouseLeave={() => setUi('headerHovered', false)}
-                  style={{
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: 4,
-                    backgroundColor: 'transparent',
-                    cursor: 'pointer',
-                    ...DESKTOP_BTN_TRANSITION,
-                  }}
-                  hoverStyle={{ backgroundColor: 'transparent', opacity: 0.9, transform: [{ scale: 1.03 }] }}
-                  activeStyle={{ backgroundColor: 'transparent', opacity: 0.8, transform: [{ scale: 0.97 }] }}
-                  onPress={() => {
-                    const bot = selectedBot();
-                    if (bot) openEditAssistant(bot);
-                  }}
-                >
-                  <View
-                    style={{
-                      filter:
-                        platform.os !== 'android' && p().dark
-                          ? `drop-shadow(0 3px 5px ${p().background.slice(0, 7)}99)`
-                          : undefined,
-                    }}
-                  >
-                    <AssistantAvatar
-                      bot={selectedBot()!}
-                      active={viewActive()}
-                      blinkOnMount
-                      interactive
-                      followPointer
-                      hovered={ui.headerHovered()}
-                      size={56}
-                    />
-                  </View>
-                  <View
-                    style={{
-                      ...desktopGlassPillStyle(999),
-                      maxWidth: 320,
-                      paddingHorizontal: 14,
-                      paddingVertical: 5,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: '500',
-                        color: p().foreground,
-                        numberOfLines: 1,
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {text(selectedBot()?.name) || text(selectedBot()?.id)}
-                    </Text>
-                  </View>
+            <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 48, zIndex: 20, pointerEvents: 'box-none' }}>
+              <View desktop={{ windowDrag: true }} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, paddingRight: titleBarRightInset() + 60, backgroundColor: p().background }}>
+                <Button tooltip={t('assistants.panel.info')} accessibilityLabel={t('assistants.panel.info')} style={desktopIconButtonStyle('ghost', 'md')} hoverStyle={desktopIconButtonHoverStyle('ghost')} onPress={() => openEditAssistant(selectedBot()!)}>
+                  <StaticAssistantAvatar bot={selectedBot()!} size={26} />
                 </Button>
+                <Text style={{ fontSize: 14, fontWeight: '600', maxWidth: '50%', numberOfLines: 1, textOverflow: 'ellipsis', color: p().foreground }}>{text(selectedBot()?.name)}</Text>
+                <If when={Array.isArray(selectedBot()?.memberIDs)}>
+                  <Text style={{ flex: 1, fontSize: 12, numberOfLines: 1, textOverflow: 'ellipsis', color: p().mutedForeground }}>{groupNames(selectedBot(), bots())}</Text>
+                </If>
               </View>
-
-              <View desktop={{ windowDrag: true }} style={{ flex: 1, minWidth: 48, height: 48 }} />
               <If when={!panelVisible()}>
                 <Button
                   testID="assistant-panel-open"

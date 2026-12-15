@@ -42,7 +42,7 @@ export type Route =
   | { kind: 'preview'; title: string; content: string } | { kind: 'contact-attachment-preview'; file: ContactAttachment; expectedHost: RuntimeScope }
   | { kind: 'resource-preview'; directory: string; path: string; targetLine?: number; expectedHost?: RuntimeScope | null; tourOwner?: TourOwner; sessionId?: string }
   | { kind: 'task-run'; runs: ScheduledTaskRun[] }
-  | { kind: 'task'; item: Row } | { kind: 'bot-editor'; bot?: Row; defaultContext?: BotDefaultContext } | { kind: 'assistant-details'; bot: Row }
+  | { kind: 'task'; item: Row } | { kind: 'bot-editor'; group?: boolean; bot?: Row; defaultContext?: BotDefaultContext } | { kind: 'assistant-details'; bot: Row }
   | { kind: 'settings'; route: SettingsRoute; tourOwner?: TourOwner } | { kind: 'setup-tour'; owner: TourOwner } | { kind: 'setup-tour-detail'; owner: TourOwner; detail: SetupTourDetail }
   | { kind: 'settings-home'; directory?: string }
   | { kind: 'context-usage'; source: Extract<Route, { kind: 'chat' }>; chat: ReturnType<typeof createChat>; current: () => boolean }
@@ -78,7 +78,7 @@ export function retainedChatRoute(): ChatRoute | undefined {
   if (source?.kind === 'session-switcher') { const chat = displayedRoute(routes.at(top?.kind === 'project-search' ? -3 : -2)); if (chat?.kind === 'chat' && chat.target === source.source) return chat; }
 }
 
-export const openBotEditor = (bot?: Row) => nav.push({ kind: 'bot-editor', bot, defaultContext: bot ? undefined : botCreationContext.snapshot() });
+export const openBotEditor = (bot?: Row, group = false) => nav.push({ kind: 'bot-editor', group, bot, defaultContext: bot ? undefined : botCreationContext.snapshot() });
 export function openTaskEditor(item?: Row) {
   const ctx = item ? undefined : botCreationContext.snapshot(), project = projectForDirectory(ctx?.directory);
   nav.push({ kind: 'task-editor', item, creationContext: ctx?.directory && ctx.selection && project ? { projectID: project.id, directory: ctx.directory, selection: { ...ctx.selection } } : undefined });

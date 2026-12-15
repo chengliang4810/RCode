@@ -864,11 +864,12 @@ describe('GCode NSH Desktop PC client', () => {
       await app.waitFor('id:assistant-panel');
       await app.waitFor('id:features-bot-name');
       await app.waitFor('id:desktop-settings-window', { state: 'gone' });
-      await app.waitFor('id:desktop-assistant-header-identity');
+      await app.waitFor('id:desktop-assistant-live-bot_desk_1');
+      expect(app.layout('id:desktop-assistant-header-identity')).toBeFalsy();
       await app.waitUntil(() => app.enabled('id:features-bot-name'));
       await app.press('id:assistant-panel-close');
       await app.waitFor('id:assistant-panel', { state: 'gone' });
-      await app.press('id:desktop-assistant-header-identity');
+      await app.press('id:assistant-panel-open');
       await app.waitUntil(() => app.enabled('id:features-bot-name'));
       await app.type('id:features-bot-name', 'Edited');
       const draft = app.value('id:features-bot-name');
@@ -882,15 +883,37 @@ describe('GCode NSH Desktop PC client', () => {
       expect(app.value('id:features-bot-name')).toBe(draft);
       await app.press('id:features-bot-save');
       await app.waitFor('id:assistant-panel', { state: 'gone' });
-      await app.waitFor('id:desktop-assistant-header-identity >> text:' + draft);
+      await app.waitFor('id:desktop-assistant-row-bot_desk_1 >> text:' + draft);
       await app.waitFor('id:desktop-settings-window', { state: 'gone' });
     `, { platform: 'windows', localConnection: true });
+  }, 60000);
+  test('Bots group opens from the Windows catalog and keeps member identities at narrow widths', () => {
+    runDesktopSmoke(`
+      await app.waitFor('Desktop smoke session');
+      await app.setViewport(1100, 860);
+      await app.press('id:desktop-nav-assistants');
+      await app.waitFor('id:desktop-assistants-group');
+      const create = app.layout('id:desktop-assistants-create');
+      const group = app.layout('id:desktop-assistants-group');
+      expect(group.x + group.width).toBeLessThanOrEqual(create.x);
+      await app.press('id:desktop-assistants-group');
+      await app.waitUntil(() => app.enabled('id:features-bot-name'));
+      await app.type('id:features-bot-name', 'Review room');
+      await app.press('id:bot-member-bot_desk_1-on');
+      await app.press('id:bot-member-bot_desk_pinned-on');
+      await app.press('id:features-bot-save');
+      await app.waitFor('id:desktop-assistant-live-bot_created');
+      await app.setViewport(960, 720);
+      await app.waitFor('text:@Desktop Bot  @Pinned Bot');
+      await app.waitFor('id:assistant-panel-open');
+    `, { platform: 'windows', localConnection: true, pinnedAssistant: true });
   }, 60000);
   test('assistant creation stays inline, cancels and selects the created chat', () => {
     runDesktopSmoke(`
       await app.waitFor('Desktop smoke session');
       await app.press('id:desktop-nav-assistants');
-      await app.waitFor('id:desktop-assistant-header-identity');
+      await app.waitFor('id:desktop-assistant-live-bot_desk_1');
+      expect(app.layout('id:desktop-assistant-header-identity')).toBeFalsy();
       await app.press('id:desktop-assistants-create');
       await app.waitFor('id:desktop-assistant-draft');
       await app.waitFor('id:desktop-settings-window', { state: 'gone' });
@@ -912,14 +935,16 @@ describe('GCode NSH Desktop PC client', () => {
       await app.press('id:features-bot-cancel');
       await app.waitFor('id:desktop-assistant-draft', { state: 'gone' });
       await app.waitFor('id:bot-editor-scroll', { state: 'gone' });
-      await app.waitFor('id:desktop-assistant-header-identity >> text:Desktop Bot');
+      await app.waitFor('id:desktop-assistant-row-bot_desk_1 >> text:Desktop Bot');
       await app.press('id:desktop-assistants-create');
       await app.waitUntil(() => app.enabled('id:features-bot-name'));
       expect(app.enabled('id:features-bot-save')).toBe(false);
       await app.type('id:features-bot-name', 'New assistant');
       await app.waitUntil(() => app.enabled('id:features-bot-save'));
       await app.press('id:features-bot-save');
-      await app.waitFor('id:desktop-assistant-header-identity >> text:New assistant');
+      await app.waitFor('id:desktop-assistant-row-bot_created >> text:New assistant');
+      await app.waitFor('id:desktop-assistant-live-bot_created');
+      await app.waitFor('id:desktop-assistant-live-bot_desk_1', { state: 'gone' });
       await app.waitFor('id:desktop-assistant-draft', { state: 'gone' });
     `, { platform: 'windows', localConnection: true, assistantDefaultsDelayMs: 1200 });
   }, 60000);

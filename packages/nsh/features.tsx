@@ -206,18 +206,26 @@ function CatalogFields(props: { catalog: ReturnType<typeof modelCatalog>; direct
 
 export type BotEditorAction = { id: string; label: string; onPress: () => void; disabled?: boolean; tone?: 'default' | 'accent' | 'destructive'; testID?: string };
 
-export function BotEditor(props: { bot?: Row; onDone: () => void; onCreated?: (id: string) => void;
+export function BotEditor(props: { group?: boolean; bot?: Row; onDone: () => void; onCreated?: (id: string) => void;
   registerCancel?: (cancel: ((afterLeave: () => void) => Promise<void>) | undefined) => void;
   children?: JSX.Element; footerActions?: readonly BotEditorAction[]; overlay?: JSX.Element; defaultContext?: { directory?: string; selection?: BotDefaultSelection }; active?: boolean; headerBackVisible?: boolean }) {
-  const state = editorState(props.onDone, `bot:${text(props.bot?.id) || 'new'}`, () => props.active !== false), original = props.bot ?? {};
+  const group = props.group === true || Array.isArray(props.bot?.memberIDs);
+  const state = editorState(props.onDone, `bot:${text(props.bot?.id) || (group ? 'group' : 'new')}`, () => props.active !== false), original = props.bot ?? {};
   const [meta, setMeta] = createStore({ botID: text(original.id), revision: original.revision, defaultsLoading: false, defaultsError: '' });
   if (!props.bot && props.onCreated) state.setCompletion(() => props.onCreated!(meta.botID()));
   const avatarSeed = text(original.avatarSeed) || text(original.id) || createDefaultAssistantAvatarSeed(id().replace(/_/g, '-'));
-  const form = createForm({ name: text(original.name), prompt: text(original.defaultPrompt), workspace: text(original.workspacePath), avatarSeed });
+  const form = createForm({ name: text(original.name), prompt: text(original.defaultPrompt), workspace: text(original.workspacePath), avatarSeed,
+    memberIDs: Array.isArray(original.memberIDs) ? original.memberIDs.map(v => text(v)) : [] as string[], mentionOnly: original.mentionOnly === true });
+  const candidates = computed(() => group ? app.bots().filter(bot => !Array.isArray(bot.memberIDs) && bot.enabled !== false && text(bot.modelID)) : []);
+  const lead = () => candidates().find(bot => bot.id === form.values.memberIDs()[0]);
+  const toggleMember = (id: string, enabled: boolean) => {
+    const ids = form.values.memberIDs().filter(value => value !== id);
+    form.setField('memberIDs', enabled ? [...ids, id] : ids);
+  };
   const f = form.values, c = modelCatalog(state, original), baseline = { name: f.name(), providerID: c.providerID(), modelID: c.modelID(), variant: c.variant() };
   const initialVal = (k: keyof typeof baseline, v: string) => v === baseline[k] ? null : v, directory = () => f.workspace() || text(original.managedWorkspacePath) || null;
   const draft = () => ({ ...form.peek(), providerID: c.providerID(), modelID: c.modelID(), variant: c.variant() });
-  const navigation = editorNavigation(state, props.onDone, () => ({ name: initialVal('name', f.name()), prompt: f.prompt(), workspace: f.workspace(), avatarSeed: f.avatarSeed(), providerID: initialVal('providerID', c.providerID()), modelID: initialVal('modelID', c.modelID()), variant: initialVal('variant', c.variant()) }));
+  const navigation = editorNavigation(state, props.onDone, () => ({ memberIDs: f.memberIDs(), mentionOnly: f.mentionOnly(), name: initialVal('name', f.name()), prompt: f.prompt(), workspace: f.workspace(), avatarSeed: f.avatarSeed(), providerID: initialVal('providerID', c.providerID()), modelID: initialVal('modelID', c.modelID()), variant: initialVal('variant', c.variant()) }));
   if (props.registerCancel) {
     props.registerCancel(navigation.cancel);
     cleanup(() => props.registerCancel?.(undefined));
@@ -250,10 +258,11 @@ export function BotEditor(props: { bot?: Row; onDone: () => void; onCreated?: (i
 
   void state.initialize((value, _op, ack) => {
     const s = assertStrings(value, ['name', 'prompt', 'workspace', 'avatarSeed', 'providerID', 'modelID', 'variant'] as const);
-    form.patch({ name: s.name, prompt: s.prompt, workspace: s.workspace, avatarSeed: s.avatarSeed });
+    form.patch({ name: s.name, prompt: s.prompt, workspace: s.workspace, avatarSeed: s.avatarSeed,
+      memberIDs: Array.isArray(value.memberIDs) ? value.memberIDs.map(v => text(v)) : [], mentionOnly: value.mentionOnly === true });
     c.set({ providerID: s.providerID, modelID: s.modelID, variant: s.variant }); defaultsApplied = true;
     if (text(ack?.id) && Number.isSafeInteger(ack?.revision)) setMeta({ botID: text(ack?.id), revision: ack?.revision });
-  }, recoverOperation, () => { void c.load(directory()); if (!props.bot && !state.uncertain() && !state.committed()) void loadCreationDefaults(); }).catch(() => {});
+  }, recoverOperation, () => { if (group) return; void c.load(directory()); if (!props.bot && !state.uncertain() && !state.committed()) void loadCreationDefaults(); }).catch(() => {});
 
   async function recoverOperation(op: FeatureOperation) {
     const bots = completeEditorRows(await state.request('/api/gcode/assistants/snapshot'), 'assistants'); state.assertCurrent();
@@ -275,9 +284,10 @@ export function BotEditor(props: { bot?: Row; onDone: () => void; onCreated?: (i
     if (state.uncertain()) { await state.perform(state.recover); return; }
     if (meta.defaultsError() && (!f.name().trim() || !c.providerID() || !c.modelID())) { await loadCreationDefaults(); return; }
     await state.perform(async () => {
-      requireTrue(f.name().trim() && ((c.providerID() && c.modelID()) || (original.builtIn === true && !c.providerID() && !c.modelID())), "assistants.settings.validation.required");
+      if (group) requireTrue(f.memberIDs().length >= 2 && f.memberIDs().length <= 10 && f.memberIDs().every(id => candidates().some(bot => bot.id === id)), "assistants.group.hint");
+      requireTrue(f.name().trim() && (group || (c.providerID() && c.modelID()) || (original.builtIn === true && !c.providerID() && !c.modelID())), "assistants.settings.validation.required");
       await admitAssistantMutation({ current: state.current, request: state.request }); state.assertCurrent();
-      const body = { name: f.name().trim(), ...(f.avatarSeed() ? { avatarSeed: f.avatarSeed() } : {}), defaultPrompt: f.prompt(), workspacePath: f.workspace() || null, providerID: c.providerID(), modelID: c.modelID(), variant: c.variant() || null };
+      const body = { name: f.name().trim(), ...(f.avatarSeed() ? { avatarSeed: f.avatarSeed() } : {}), defaultPrompt: f.prompt(), workspacePath: f.workspace() || null, ...(group ? { memberIDs: f.memberIDs(), mentionOnly: f.mentionOnly() } : { providerID: c.providerID(), modelID: c.modelID(), variant: c.variant() || null }) };
       const expectedID = meta.botID(), expectedRevision = meta.revision(), beforeIDs = !expectedID ? completeEditorRows(await state.request('/api/gcode/assistants/snapshot'), 'assistants').map(i => text(i.id)) : undefined; state.assertCurrent();
       const path = expectedID ? `/api/gcode/assistants/${encodeURIComponent(expectedID)}` : '/api/gcode/assistants';
       const op: FeatureOperation = { action: 'save', method: expectedID ? 'PATCH' : 'POST', path, resourceID: expectedID, body, ...(typeof expectedRevision === 'number' ? { expectedRevision } : {}), ...(beforeIDs ? { beforeIDs } : {}) };
@@ -317,18 +327,31 @@ export function BotEditor(props: { bot?: Row; onDone: () => void; onCreated?: (i
           <Text class="text-foreground">{t('settings.common.actions.cancel')}</Text>
         </Button>
       </If>
-      {editorSaveButton(state, { testID: 'features-bot-save', keepVisible: isDesktop() && !props.bot, saveLabel: isDesktop() && !props.bot ? 'assistants.onboarding.action' : 'assistants.settings.save', disabled: meta.defaultsLoading(), onSave: () => { void save(); } })}
+      {editorSaveButton(state, { testID: 'features-bot-save', keepVisible: isDesktop() && !props.bot, saveLabel: group && !props.bot ? 'assistants.group.create' : isDesktop() && !props.bot ? 'assistants.onboarding.action' : 'assistants.settings.save', disabled: meta.defaultsLoading(), onSave: () => { void save(); } })}
     </View>}
-    title={props.bot ? t("assistants.title") : t("assistants.settings.create")} class="flex-1" style={settingsCanvasStyle()} fadeColor={settingsPalette().canvas}>
+    title={group ? t(props.bot ? "assistants.group.title" : "assistants.group.create") : props.bot ? t("assistants.title") : t("assistants.settings.create")} class="flex-1" style={settingsCanvasStyle()} fadeColor={settingsPalette().canvas}>
     <Scroll testID="bot-editor-scroll" class="flex-1" contentStyle={settingsPageContent()} keyboardShouldPersistTaps="handled">
       <If when={!!meta.defaultsError()}><Text testID="features-bot-defaults-error" class="text-muted-foreground">{meta.defaultsError()}</Text></If>
       <AssistantAvatarPicker seed={f.avatarSeed()} disabled={disabled()} onChange={v => form.setField('avatarSeed', v)} />
       <SettingsGroup>
         {textRow(t("assistants.settings.name"), f.name, inputDisabled, v => form.setField('name', v), { testID: 'features-bot-name' })}
-        <SettingsRow label={t('assistants.settings.model')} separated><CatalogFields catalog={c} directory={directory() ?? undefined} disabled={disabled()} reload={() => { void c.load(directory()); }} /></SettingsRow>
+        <If when={!group}><SettingsRow label={t('assistants.settings.model')} separated><CatalogFields catalog={c} directory={directory() ?? undefined} disabled={disabled()} reload={() => { void c.load(directory()); }} /></SettingsRow></If>
         {textRow(t("assistants.settings.defaultPrompt"), f.prompt, inputDisabled, v => form.setField('prompt', v), { separated: true, multiline: true, placeholder: t("assistants.settings.defaultPromptPlaceholder") })}
       </SettingsGroup>
-      <SettingsField label={t("assistants.settings.workspace")} description={t("assistants.settings.workspaceChangeHint")} descriptionPlacement="outside"><SettingsSelect label={t("assistants.settings.workspace")} value={f.workspace()} items={projectItems()} searchable disabled={disabled()} onChange={v => { form.setField('workspace', v); void c.load(directory()); }} /></SettingsField>
+      <If when={group}>
+        <SettingsField label={t('assistants.group.members')} description={t('assistants.group.hint')} descriptionPlacement="outside">
+          <SettingsGroup>
+            <Each of={candidates()} key={bot => text(bot.id)}>{(bot, index) =>
+              <SettingsToggleRow testID={'bot-member-' + text(bot().id)} label={lead()?.id === bot().id ? t('assistants.group.lead', { name: text(bot().name) }) : text(bot().name)}
+                separated={index() > 0} checked={f.memberIDs().includes(text(bot().id))}
+                disabled={disabled() || (f.memberIDs().length >= 10 && !f.memberIDs().includes(text(bot().id)))}
+                onChange={v => toggleMember(text(bot().id), v)} />
+            }</Each>
+            <SettingsToggleRow testID="bot-mention-only" label={t('assistants.group.mention')} checked={f.mentionOnly()} separated disabled={disabled()} onChange={v => form.setField('mentionOnly', v)} />
+          </SettingsGroup>
+        </SettingsField>
+      </If>
+      <SettingsField label={t("assistants.settings.workspace")} description={t("assistants.settings.workspaceChangeHint")} descriptionPlacement="outside"><SettingsSelect label={t("assistants.settings.workspace")} value={f.workspace()} items={projectItems()} searchable disabled={disabled()} onChange={v => { form.setField('workspace', v); if (!group) void c.load(directory()); }} /></SettingsField>
       {props.children}
       <If when={(props.footerActions?.length ?? 0) > 0 || (!!meta.botID() && !state.committed() && (original.builtIn !== true || !!state.error())) || (state.uncertain() && !state.committed())}>
         <SettingsGroup testID="features-bot-actions">

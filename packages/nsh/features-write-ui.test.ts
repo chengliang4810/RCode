@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { stageIsolatedNshRoot } from './tests/isolated-nsh-fixture.mjs';
 
-// Main owns the serial NSH/UIKit window. This file is deliberately not run by the features worker.
+// Favorite and variant buttons are part of the mobile model picker. Main owns the serial NSH/UIKit window. This file is deliberately not run by the features worker.
 it('memory-only production editors preserve unknown receipts, pick models and execute task overflow', () => {
   const directory = path.dirname(fileURLToPath(import.meta.url));
   const steps = [
@@ -17,9 +17,9 @@ it('memory-only production editors preserve unknown receipts, pick models and ex
     'expect(app.texts().join("\\n")).not.toContain("Memory-only fixture Host required");',
     'await app.press("id:features-memory-open-bot"); await app.waitFor("id:features-bot-name");',
     'await app.waitUntil(() => app.enabled("id:features-model-picker")); await app.press("id:features-model-picker"); await app.waitUntil(() => app.enabled("id:model-fixture-model >> nth=0"));',
-    'await app.press("id:model-favorite-fixture-model >> nth=0");',
-    'await app.waitUntil(() => app.enabled("id:model-variant-fixture-model >> nth=0")); await app.press("id:model-variant-fixture-model >> nth=0"); await app.waitFor("id:model-variant-option-high");',
-    'await app.press("id:model-variant-option-high"); await app.waitUntil(() => !app.shows("id:features-model-sheet"));',
+    'await app.waitUntil(() => app.enabled("id:model-favorite-fixture-model >> nth=0")); await app.press("id:model-favorite-fixture-model >> nth=0");',
+    'await app.waitUntil(() => app.enabled("id:model-variant-fixture-model >> nth=0")); await app.press("id:model-variant-fixture-model >> nth=0"); await app.waitFor("id:model-effort-fixture-model-high >> nth=0");',
+    'await app.press("id:model-effort-fixture-model-high >> nth=0"); await app.waitUntil(() => !app.shows("id:features-model-sheet"));',
     'await app.waitUntil(() => app.enabled("id:features-bot-save"));',
     'console.log("[features-phase] model picker dismissed; Bot writes and receipt recovery next");',
     'await app.press("id:features-bot-save"); await app.waitFor("id:features-memory-ready");',
@@ -27,7 +27,7 @@ it('memory-only production editors preserve unknown receipts, pick models and ex
     'await app.press("id:features-memory-lose-bot"); await app.waitFor("id:features-bot-name");',
     'await app.waitUntil(() => app.enabled("id:features-bot-save")); await app.type("id:features-bot-name", "Created durable"); await app.press("id:features-bot-save"); await app.waitFor("id:features-write-uncertain");',
     'console.log("[features-phase] create receipt unknown observed; discard and reopen next");',
-    'dialogAnswer = "Discard"; await app.back(); await app.waitFor("id:features-memory-ready");',
+    'await app.back(); await app.waitFor("id:native-confirm-action-discard"); await app.press("id:native-confirm-action-discard"); await app.waitFor("id:features-memory-ready");',
     'console.log("[features-phase] unknown create editor left; restoring persisted receipt next");',
     'await app.press("id:features-memory-open-new-bot"); await app.waitFor("id:features-write-uncertain");',
     'console.log("[features-phase] reopened create receipt unknown restored; explicit ID verification next");',
@@ -36,10 +36,10 @@ it('memory-only production editors preserve unknown receipts, pick models and ex
     'console.log("[features-phase] explicit created Bot ID verified without replay");',
     'await app.press("id:features-memory-open-task"); await app.waitUntil(() => app.enabled("id:features-task-more"));',
     'console.log("[features-phase] task actions and history next");',
-    'await app.press("id:features-task-more"); await app.waitFor("id:features-task-more-item-run"); await app.press("id:features-task-more-item-run"); await app.waitFor("text:Schedule started"); await app.waitUntil(() => !app.shows("id:settings-feedback"), { timeout: 6000 });',
+    'await app.press("id:features-task-more"); await app.waitFor("id:features-task-more-sheet-option-run"); await app.press("id:features-task-more-sheet-option-run"); await app.waitFor("text:Schedule started"); await app.waitUntil(() => !app.shows("id:settings-feedback"), { timeout: 6000 });',
     'await app.waitUntil(() => app.enabled("id:features-task-more"));',
     'console.log("[features-phase] run action settled; History menu next");',
-    'await app.press("id:features-task-more"); await app.waitFor("id:features-task-more-item-history"); await app.press("id:features-task-more-item-history");',
+    'await app.press("id:features-task-more"); await app.waitFor("id:features-task-more-sheet-option-history"); await app.press("id:features-task-more-sheet-option-history");',
     'await app.waitFor("id:features-history-close");',
     'console.log("[features-phase] editor History mounted; first opaque page next");',
     'await app.waitUntil(() => app.enabled("id:features-history-more"));',
@@ -48,11 +48,11 @@ it('memory-only production editors preserve unknown receipts, pick models and ex
     'await app.waitUntil(() => !app.shows("id:features-history-close"));',
     'await app.waitUntil(() => app.enabled("id:features-task-more"));',
     'console.log("[features-phase] history older page verified and closed; Pause next");',
-    'await app.press("id:features-task-more"); await app.waitFor("id:features-task-more-item-toggle"); await app.press("id:features-task-more-item-toggle"); await app.waitFor("text:Schedule saved");',
+    'await app.press("id:features-task-more"); await app.waitFor("id:features-task-more-sheet-option-toggle"); await app.press("id:features-task-more-sheet-option-toggle"); await app.waitFor("text:Schedule saved");',
     'await app.waitUntil(() => app.enabled("id:features-task-more"));',
     'await app.back(); await app.waitFor("id:features-memory-ready");',
     'await app.press("id:features-memory-lose-task"); await app.waitFor("id:features-task-name"); await app.type("id:features-task-name", "Restored task"); await app.press("id:features-task-save"); await app.waitFor("id:features-write-uncertain");',
-    'const taskName = app.value("id:features-task-name"); dialogAnswer = "Discard"; await app.back(); await app.waitFor("id:features-memory-ready");',
+    'const taskName = app.value("id:features-task-name"); await app.back(); await app.waitFor("id:native-confirm-action-discard"); await app.press("id:native-confirm-action-discard"); await app.waitFor("id:features-memory-ready");',
     'await app.press("id:features-memory-open-task"); await app.waitFor("id:features-write-uncertain"); expect(app.value("id:features-task-name")).toBe(taskName);',
     'await app.waitUntil(() => !app.shows("id:features-write-uncertain"), { timeout: 6000 }); await app.press("id:features-task-save"); await app.waitFor("id:features-memory-ready");',
     'await app.press("id:features-memory-audit"); await app.waitUntil(() => app.texts().some(value => value.startsWith("{\\"auditSequence\\":")));',
@@ -107,7 +107,7 @@ it('memory-only production editors preserve unknown receipts, pick models and ex
     writeFileSync(engineTest, [
       'import { expect, open, test } from "nsh/test";',
       'test("memory-only writes on the headless non-iOS surface", async () => {',
-      `const app = await open(${JSON.stringify(entry)}, { platform: 'macos', storage: {}, network: {} });`,
+      `const app = await open(${JSON.stringify(entry)}, { platform: 'android', storage: {}, network: {} });`,
       'try {', steps, '} finally { app.dispose(); }', '});',
     ].join('\n'));
     const result = spawnSync(process.env.NSH_BIN || 'nsh', ['test', engineTest, '--web-host', path.join(directory, 'features-memory-host.js')], { cwd: appDir, encoding: 'utf8', timeout: 90_000 });
