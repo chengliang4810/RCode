@@ -38,13 +38,13 @@ beforeEach(async () => {
   harness.get.mockReset().mockImplementation(async (key: string) => harness.storage.get(key) ?? null);
   harness.set.mockReset().mockImplementation(async (key: string, value: string) => { harness.storage.set(key, value); });
   handle = (path, method, body) => {
-    if (path === '/api/session' && method === 'POST') { authority.metadata = body.metadata; authority.model = body.model; return { data: { ...authority } }; }
-    if (path.includes('/prompt?')) { const item = { id: body.id, sessionID: 'created', type: 'user', payload: { text: body.text } }; inbox.push(item); return item; }
+    if (path === '/api/session' && method === 'POST') { authority.id = body.id; authority.metadata = body.metadata; authority.model = body.model; return { data: { ...authority } }; }
+    if (path.includes('/prompt?')) { const item = { id: body.id, sessionID: authority.id, type: 'user', payload: { text: body.text } }; inbox.push(item); return item; }
     if (path.includes('/message?')) return { data: [] };
     if (path === '/api/session/active') return {};
     if (path.includes('/inbox?')) return inbox;
     if (path.includes('/permission/request?') || path.includes('/form?')) return [];
-    if (path.startsWith('/api/session/created?')) return { ...authority };
+    if (path.startsWith(`/api/session/${authority.id}?`)) return { ...authority };
     if (path === '/api/magic-prompts') return { version: 1, overrides: {} };
     if (path.startsWith('/api/command?')) return [{ name: 'custom' }];
     return null;
@@ -135,7 +135,105 @@ describe('native new-session durable draft and handoff', () => {
     draft.setDraftText('fixture pipeline retried');
     const token = (await draft.submit())!, chat = await mountChat(token), { sendNewSessionHandoff } = await import('./new-session');
     expect(await sendNewSessionHandoff(chat, token)).toBe(true); await draft.complete(token);
-    const stats = fake.call('runtime.request', { path: '/__fixture/new-session/stats', method: 'GET' }); expect(stats.body.creates).toBe(2); expect(stats.body.prompts).toHaveLength(1);
+    const stats = fake.call('runtime.request', { path: '/__fixture/new-session/stats', method: 'GET' }); expect(stats.body.creates).toBe(1); expect(stats.body.prompts).toHaveLength(1);
+  });
+  it.each(['foreground', 'background', 'reopen'] as const)('replays a committed create after %s response loss and admits only the latest draft', async mode => {
+    const host = (await import('./tests/new-session-host.js')).createHost();
+    let active = true;
+    harness.call.mockImplementation(async (name, input) => {
+      try { return await host.call(name, input); }
+      catch (failure) {
+        if (mode === 'background' && input?.path === '/api/session') active = false;
+        throw failure;
+      }
+    });
+    await (await import('./state')).loadConnections();
+    const stats = () => host.call('runtime.request', { path: '/__fixture/new-session/stats', method: 'GET' }).body;
+    host.call('runtime.request', { path: '/__fixture/new-session/lose-create', method: 'GET' });
+    let draft = await open({ project, active: () => active });
+    await draft.ready;
+    draft.setDraftText('initial');
+    await draft.select({ model: { providerID: 'fixture', id: 'gpt-model' } });
+    await expect(draft.submit()).rejects.toThrow(mode === 'background' ? 'new-session-scope-changed' : 'lost session creation response');
+    active = true;
+    const first = creates()[0].body.id;
+    expect(stats()).toMatchObject({ creates: 1, prompts: [] });
+    if (mode === 'reopen') { await draft.close(); draft = await open(); await draft.ready; }
+    expect(draft.durable.draft()).toBe('initial');
+    draft.setDraftText('revised');
+    await draft.select({ model: { providerID: 'fixture', id: 'claude-model', variant: 'high' } });
+    const token = (await draft.submit())!;
+    expect(token.target.id).toBe(first);
+    expect(creates().map(c => c.body.id)).toEqual([first, first]);
+    expect(stats().prompts).toEqual([]);
+    const chat = await mountChat(token), { sendNewSessionHandoff } = await import('./new-session');
+    expect(await sendNewSessionHandoff(chat, token)).toBe(true);
+    expect(await sendNewSessionHandoff(chat, token)).toBe(true);
+    await draft.complete(token);
+    expect(stats()).toMatchObject({ creates: 1, prompts: [{ id: token.inputID, sessionID: first, text: 'revised' }] });
+    draft.setDraftText('another');
+    expect((await draft.submit())!.target.id).not.toBe(first);
+  });
+  it.each(['clear', 'attachment', 'discard', 'directory'] as const)('keeps a new draft separate after %s', async mode => {
+    const draft = await open(); await draft.ready; draft.setDraftText('initial');
+    const original = handle;
+    if (mode === 'attachment') { draft.setDraftText(''); draft.setAttachments([file]); }
+    handle = (path, method, body) => path === '/api/session' ? {} : original(path, method, body);
+    await expect(draft.submit()).rejects.toThrow('Server returned no session ID');
+    if (mode === 'attachment') draft.durable.removeAttachment(draft.durable.attachments()[0]);
+    const first = creates()[0].body.id;
+    if (mode === 'clear') draft.setDraftText('');
+    if (mode === 'discard') expect(await draft.discardStale()).toBe(true);
+    draft.setDraftText('new draft');
+    await draft.close();
+    handle = original;
+    const next = await open({ project, directory: mode === 'directory' ? '/other' : '/repo', active: () => true });
+    await next.ready; next.setDraftText('new draft');
+    expect((await next.submit())!.target.id).not.toBe(first);
+    expect(prompts()).toEqual([]);
+  });
+  it.each([true, false])('restores the in-flight ID after closing before the response, ordinary persistence %s', async persistChatDraft => {
+    const options = { project, active: () => true, deviceChatPreferences: () => ({ persistChatDraft }) };
+    const draft = await open(options); await draft.ready;
+    draft.setDraftText('interrupted');
+    const written = deferred<void>(), release = deferred<void>(), original = handle;
+    handle = async (path, method, body) => {
+      const result = await original(path, method, body);
+      if (path !== '/api/session') return result;
+      written.resolve(); await release.promise;
+      throw new Error('interrupted');
+    };
+    const sending = draft.submit();
+    await written.promise;
+    const first = creates()[0].body.id;
+    const closing = draft.close();
+    release.resolve();
+    await expect(sending).rejects.toThrow('new-session-scope-changed');
+    await closing;
+    expect(JSON.parse(receiptEntry()[1])).toMatchObject({ phase: 'creating', sessionID: first });
+    handle = original;
+    const reopened = await open(options); await reopened.ready;
+    expect(prompts()).toEqual([]);
+    const handoff = (await reopened.submit())!;
+    expect(handoff.target.id).toBe(first);
+    expect(new Set(creates().map(c => c.body.id)).size).toBe(1);
+    const chat = await mountChat(handoff);
+    expect(chat.draft()).toBe(persistChatDraft ? 'interrupted' : '');
+    const { sendNewSessionHandoff } = await import('./new-session');
+    expect(await sendNewSessionHandoff(chat, handoff)).toBe(true);
+    expect(prompts().map(c => c.body.text)).toEqual(['interrupted']);
+  });
+  it('rejects an unrelated identity both initially and on replay', async () => {
+    const draft = await open(); await draft.ready; draft.setDraftText('exact input');
+    const original = handle;
+    handle = (path, method, body) => path === '/api/session' ? { id: 'ses_unrelated' } : original(path, method, body);
+    await expect(draft.submit()).rejects.toThrow('new-session-id-mismatch');
+    await expect(draft.submit()).rejects.toThrow('new-session-id-mismatch');
+    expect(draft.target()).toBeNull();
+    expect(prompts()).toEqual([]);
+    handle = original;
+    expect((await draft.submit())!.target.id).toBe(creates()[0].body.id);
+    expect(new Set(creates().map(c => c.body.id)).size).toBe(1);
   });
   it('opening, 200 edits and local configuration have zero runtime requests and coalesced text writes', async () => {
     const draft = await open(); await draft.ready; harness.get.mockClear(); harness.set.mockClear();
@@ -281,7 +379,7 @@ describe('native new-session durable draft and handoff', () => {
   it('configuration failure resumes the same created session using the frozen snapshot', async () => {
     const draft = await open(); await draft.ready; draft.setDraftText('text'); await draft.select({ model: { providerID: 'p', id: 'm' } });
     const original = handle; let fail = true;
-    handle = (path, method, body) => { if (path === '/api/session') return { id: 'created' }; if (path.startsWith('/api/session/created?') && fail) throw new Error('offline'); return original(path, method, body); };
+    handle = (path, method, body) => { if (path === '/api/session') { authority.id = body.id; return { id: body.id }; } if (path.startsWith(`/api/session/${authority.id}?`) && fail) throw new Error('offline'); return original(path, method, body); };
     await expect(draft.submit()).rejects.toThrow('selection-not-confirmed'); expect(draft.phase()).toBe('created');
     await expect(draft.select({ model: { providerID: 'p', id: 'other' } })).rejects.toThrow('selection-frozen');
     await expect(draft.submit()).rejects.toThrow('offline'); draft.setDraftText('later edit'); fail = false;
@@ -374,7 +472,7 @@ describe('native new-session durable draft and handoff', () => {
     const persist = harness.set.getMockImplementation()!; let fail = true;
     harness.set.mockImplementation(async (key: string, raw: string) => { if (key.startsWith('nsh:new-session:') && JSON.parse(raw).phase === 'created' && fail) throw new Error('disk'); return persist(key, raw); });
     await expect(draft.submit()).rejects.toThrow('disk'); expect(draft.phase()).toBe('creating'); fail = false;
-    expect((await draft.submit())?.target.id).toBe('created'); expect(creates()).toHaveLength(1);
+    expect((await draft.submit())?.target.id).toBe(creates()[0].body.id); expect(creates()).toHaveLength(1);
   });
   it('a later failed create never reuses the preceding completed session target', async () => {
     const draft = await open(); await draft.ready; draft.setDraftText('first'); const token = (await draft.submit())!;
@@ -388,7 +486,7 @@ describe('native new-session durable draft and handoff', () => {
     const draft = await open(); await draft.ready; draft.setDraftText('text'); await draft.select({ model: { providerID: 'p', id: 'm' } });
     const gate = deferred<unknown>(), original = handle; handle = (path, method, body) => path === '/api/session' ? gate.promise : original(path, method, body);
     const flight = draft.submit(); await flush(); expect(creates()).toHaveLength(1);
-    selected = 'two'; const state = await import('./state'); await state.loadConnections(); gate.resolve({ id: 'created' });
+    selected = 'two'; const state = await import('./state'); await state.loadConnections(); gate.resolve({ id: creates()[0].body.id });
     await expect(flight).rejects.toThrow('scope-changed');
     expect(requests().some(input => input.path.includes('/model?'))).toBe(false); expect(prompts()).toEqual([]); expect(draft.setDraftText('wrong Host')).toBe(false);
     selected = 'one'; await state.loadConnections(); const reopened = await open(); await reopened.ready;
@@ -397,9 +495,9 @@ describe('native new-session durable draft and handoff', () => {
   it('page hiding during create preserves the known target without applying config', async () => {
     let active = true; const draft = await open({ project, active: () => active }); await draft.ready; draft.setDraftText('text');
     const gate = deferred<unknown>(), original = handle; handle = (path, method, body) => path === '/api/session' ? gate.promise : original(path, method, body);
-    const flight = draft.submit(); await flush(); active = false; gate.resolve({ id: 'created' });
+    const flight = draft.submit(); await flush(); active = false; gate.resolve({ id: creates()[0].body.id });
     await expect(flight).rejects.toThrow('scope-changed'); expect(draft.phase()).toBe('created');
-    active = true; expect((await draft.submit())?.target.id).toBe('created'); expect(creates()).toHaveLength(1);
+    active = true; expect((await draft.submit())?.target.id).toBe(creates()[0].body.id); expect(creates()).toHaveLength(1);
   });
   it('unknown prompt sends retry the same message ID, sidecars and files, never another create', async () => {
     const draft = await open(); await draft.ready; draft.setDraftText('Read '); draft.insertReference({ kind: 'skill', value: 'review', label: 'Review' }); draft.durable.attachments.set([file]);
@@ -427,7 +525,7 @@ describe('native new-session durable draft and handoff', () => {
   it('a server-reported "default" variant confirms a selection that has no variant', async () => {
     const draft = await open(); await draft.ready; await draft.select({ model: { providerID: 'p', id: 'm' } }); draft.setDraftText('hi');
     const base = handle;
-    handle = (path, method, body) => path.startsWith('/api/session/created?') && authority.model ? { ...authority, model: { ...(authority.model as Row), variant: 'default' } } : base(path, method, body);
+    handle = (path, method, body) => path.startsWith(`/api/session/${authority.id}?`) && authority.model ? { ...authority, model: { ...(authority.model as Row), variant: 'default' } } : base(path, method, body);
     expect(await draft.submit()).toBeTruthy(); expect(draft.phase()).toBe('installed');
   });
   it('discardStale unfreezes an interrupted installed receipt, keeping selection and returning unsent text', async () => {
@@ -458,11 +556,20 @@ describe('native new-session durable draft and handoff', () => {
     await expect(draft.submit()).rejects.toThrow('disk'); expect(creates()).toEqual([]); expect(draft.durable.draft()).toBe('text');
   });
   it('does not overwrite an unrelated persisted destination draft', async () => {
-    const { openDraft } = await import('./drafts'), destination = openDraft('one', { kind: 'session', id: 'created', title: 'New session', directory: '/repo' });
-    await destination.ready; destination.setDraftText('unrelated input'); await destination.close();
+    const { openDraft } = await import('./drafts');
+    const original = handle;
+    let destinationKey = '';
+    handle = async (path, method, body) => {
+      if (path === '/api/session') {
+        const destination = openDraft('one', { kind: 'session', id: String(body.id), title: 'New session', directory: '/repo' });
+        destinationKey = destination.key;
+        await destination.ready; destination.setDraftText('unrelated input'); await destination.close();
+      }
+      return original(path, method, body);
+    };
     const draft = await open(); await draft.ready; draft.setDraftText('new input');
     await expect(draft.submit()).rejects.toThrow('destination-not-empty'); expect(draft.phase()).toBe('created');
-    const saved = JSON.parse(harness.storage.get(destination.key)!); expect(saved.draft).toBe('unrelated input'); expect(saved.pendingSend).toBeNull();
+    const saved = JSON.parse(harness.storage.get(destinationKey)!); expect(saved.draft).toBe('unrelated input'); expect(saved.pendingSend).toBeNull();
   });
   it('handoff rejects a different Chat scope and late Host tokens before sending', async () => {
     const draft = await open(); await draft.ready; draft.setDraftText('text'); const token = (await draft.submit())!;
@@ -475,12 +582,12 @@ describe('native new-session durable draft and handoff', () => {
     const [key] = receiptEntry(); harness.storage.set(key, '{broken');
     const draft = await open(); await expect(draft.ready).rejects.toThrow(); draft.setDraftText('new input');
     await expect(draft.submit()).rejects.toThrow(); expect(harness.storage.get(key)).toBe('{broken'); expect(creates()).toEqual([]);
-    harness.storage.delete(key); await draft.retryStorage(); expect((await draft.submit())?.target.id).toBe('created');
+    harness.storage.delete(key); await draft.retryStorage(); expect((await draft.submit())?.target.id).toBe(creates()[0].body.id);
   });
   it('a newer page retires the previous draft owner and blocks duplicate plus/create', async () => {
     const first = await open(); await first.ready; first.setDraftText('text'); const next = await open(); await next.ready;
     await expect(first.submit()).rejects.toThrow('scope-changed'); expect(first.setDraftText('stale')).toBe(false);
-    expect((await next.submit())?.target.id).toBe('created'); expect(creates()).toHaveLength(1);
+    expect((await next.submit())?.target.id).toBe(creates()[0].body.id); expect(creates()).toHaveLength(1);
   });
   it('native Host selection fences submit before the public generation changes', async () => {
     const draft = await open(); await draft.ready; draft.setDraftText('text');

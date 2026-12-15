@@ -152,7 +152,13 @@ export function createHost({ hostID = 'new-session-fixture', lease = 'new-sessio
       if (path === '/api/session' && method === 'POST') {
         route.expect('POST');
         if (!input.body || !input.body.location || typeof input.body.location.directory !== 'string' || !input.body.location.directory) throw new Error('Invalid new-session fixture create directory');
-        const session = { id: `ses_draft_${++creates}`, title: 'Created draft fixture', model: input.body.model, location: input.body.location, ...(input.body.metadata ? { metadata: input.body.metadata } : {}), time: { updated: creates } };
+        const previous = sessions.get(input.body.id);
+        if (previous) {
+          if (previous.location.directory !== input.body.location.directory) throw new Error('session directory mismatch');
+          return ok({ data: previous });
+        }
+        creates++;
+        const session = { id: input.body.id || `ses_draft_${creates}`, title: 'Created draft fixture', model: input.body.model, location: input.body.location, ...(input.body.metadata ? { metadata: input.body.metadata } : {}), time: { updated: creates } };
         sessions.set(session.id, session); inbox.set(session.id, []);
         if (loseCreate) {
           loseCreate = false;
