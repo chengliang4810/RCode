@@ -1,0 +1,443 @@
+{
+  "packages/nsh/application.tsx:no-hardcoded-colors": {
+    "19a07a4db3e7402b178c": 1
+  },
+  "packages/nsh/assistants-composer-field.tsx:no-hardcoded-text": {
+    "b59e157598c0f0112e11": 1
+  },
+  "packages/nsh/assistants-contact-card.tsx:require-shared-button": {
+    "f59b7f13ec61d31ac53b": 1
+  },
+  "packages/nsh/assistants-workspace.tsx:require-shared-button": {
+    "4b5b00068f96548a595a": 1
+  },
+  "packages/nsh/chat-changes-workspace.tsx:no-hardcoded-colors": {
+    "189be4001d4f79207e43": 1
+  },
+  "packages/nsh/chat-goal.tsx:no-hardcoded-colors": {
+    "f0c8c0bad80ce33a1e99": 2
+  },
+  "packages/nsh/chat-models.tsx:no-arbitrary-font-size": {
+    "dff590b4be97c4bea301": 1
+  },
+  "packages/nsh/chat-models.tsx:no-hardcoded-colors": {
+    "7952cd198bf5d14e3d83": 2
+  },
+  "packages/nsh/chat-queue.tsx:no-hardcoded-colors": {
+    "2de3a4bca8ea160981c2": 2,
+    "a82ca688c3e9af3e4094": 2
+  },
+  "packages/nsh/composer-references-controls.tsx:require-shared-button": {
+    "8b49b899605e2c35b695": 1
+  },
+  "packages/nsh/confirm-dialog.tsx:no-hardcoded-colors": {
+    "117c910826b18291970c": 2,
+    "546f5d8385d41c78701e": 1
+  },
+  "packages/nsh/context-usage.tsx:no-hardcoded-text": {
+    "2070f0362e115fc587c5": 1,
+    "6690805346d800d23b84": 1,
+    "7e01ee4c435d12e62faf": 1,
+    "bb18a3853aeed8ba630c": 1,
+    "db59916e5a097b31d5db": 1,
+    "ed8e3f45e2f93503262f": 1
+  },
+  "packages/nsh/context-usage.tsx:require-shared-button": {
+    "1cf7b7eac167ce81f296": 1
+  },
+  "packages/nsh/desktop-application.tsx:no-hardcoded-colors": {
+    "71daa2e8e96f6a6dbc0b": 2
+  },
+  "packages/nsh/desktop-btw.tsx:require-tooltip": {
+    "2402b707b3cc4920aaf3": 1,
+    "317ca5eed7924b7b2a9c": 1,
+    "7237ef0e8a2118e45841": 1,
+    "fe5b4840ff6f710f4bc1": 1
+  },
+  "packages/nsh/desktop-chat.tsx:no-hardcoded-colors": {
+    "875dd2f5412d2a36edc2": 2
+  },
+  "packages/nsh/desktop-chat.tsx:require-tooltip": {
+    "95745d1dbf784c3c8e53": 1,
+    "97e2d02fef8481a43c17": 1,
+    "cb305d5db9bfe0db840f": 1
+  },
+  "packages/nsh/desktop-command-palette.tsx:require-tooltip": {
+    "192424003dcc2ed46add": 1,
+    "1a9b48a0195143822e01": 1,
+    "50b645fb5570c80f1b32": 1,
+    "5ad4de138dda3d277d84": 1,
+    "8f82273516b310a04c67": 1,
+    "a18a123148d6d9b8144f": 1,
+    "dbd9fc788405aa86ceb5": 1
+  },
+  "packages/nsh/desktop-composer-popups.tsx:require-shared-button": {
+    "2cfa9746febee8c4b7a9": 1,
+    "5d05d274d4a7adf4e1ff": 1,
+    "85a0ea4149f99123821a": 1,
+    "c4491aa315d17818dc65": 1,
+    "da03959cd9ba7bb8606e": 1
+  },
+  "packages/nsh/desktop-composer-popups.tsx:require-tooltip": {
+    "072fb6a7c61cfa2c7a90": 1
+  },
+  "packages/nsh/desktop-context-usage.tsx:require-tooltip": {
+    "8d4a244074b96c62f2bc": 1,
+    "c8dc7d0853152bb39022": 1
+  },
+  "packages/nsh/desktop-device-pairing.tsx:no-hardcoded-colors": {
+    "0316c555d951354ef933": 2,
+    "5377f80fb07fc23ce440": 2,
+    "7e85a3670bccf1030fd4": 1
+  },
+  "packages/nsh/desktop-device-pairing.tsx:require-tooltip": {
+    "65f369651d13a68d529b": 1,
+    "c3632bc0497d342c37d8": 1
+  },
+  "packages/nsh/desktop-files-tree.tsx:require-tooltip": {
+    "52eba3140963d08da76d": 1
+  },
+  "packages/nsh/desktop-mini-chat.tsx:require-tooltip": {
+    "a99c89df863117b7aed7": 1,
+    "b8fdbbba63d434100c3f": 1,
+    "e7391e7b724034a3c5fd": 1
+  },
+  "packages/nsh/desktop-motion.tsx:no-hardcoded-colors": {
+    "a7a777d30f16767d8b33": 2,
+    "f3d9cd748e1193bd4970": 2
+  },
+  "packages/nsh/desktop-new-session.tsx:no-hardcoded-colors": {
+    "f4f62e270488bda8a73f": 2
+  },
+  "packages/nsh/desktop-new-session.tsx:require-accessible-label": {
+    "a2ccbc2e0c3f67d283c4": 1,
+    "efdbabfa209e850d4e31": 1
+  },
+  "packages/nsh/desktop-new-session.tsx:require-tooltip": {
+    "a2ccbc2e0c3f67d283c4": 1,
+    "efdbabfa209e850d4e31": 1
+  },
+  "packages/nsh/desktop-schedules.tsx:no-hardcoded-colors": {
+    "38710ac90aba1de54c1a": 2,
+    "a2bfef2216f731373df0": 2,
+    "dfd917f9c6228c52f46b": 2
+  },
+  "packages/nsh/desktop-schedules.tsx:require-tooltip": {
+    "31ad0c35f61eb6dfefa7": 1,
+    "52fdf925d2f8ecb60ab5": 1,
+    "a2503801ed3597a8d451": 1,
+    "a4fcb76d6b5219f9a514": 1,
+    "b4d1130a21a5ca8a95c1": 1,
+    "ccb06ddbc67e07023a4c": 1
+  },
+  "packages/nsh/desktop-settings-window.tsx:no-hardcoded-colors": {
+    "08ea947165629d36b114": 1,
+    "ae191f68eed1dabe9855": 1
+  },
+  "packages/nsh/desktop-settings-window.tsx:require-shared-controls": {
+    "13ef62fb78afb61cd458": 1,
+    "af9bf4475831ba9e89d4": 1,
+    "b39600276226fe9fdc11": 1,
+    "d54cff8110fd2d22fea5": 1
+  },
+  "packages/nsh/desktop-settings-window.tsx:require-tooltip": {
+    "1b37148d8d45cce56055": 1,
+    "3700a88ab96918ee5dfd": 1,
+    "5b1969e1da2c5dfc9526": 1,
+    "63645066545538606b2a": 1,
+    "6a6ab09e9e370055fff1": 1,
+    "93c7bd8ae3e79cdbb879": 1,
+    "9a04e6704a08f27cb718": 1,
+    "9dccf0478e971f367280": 1,
+    "bd2016f9cf3c17e7e126": 1
+  },
+  "packages/nsh/desktop-setup-tour.tsx:no-hardcoded-colors": {
+    "36f3f8e0afe308c84b12": 2,
+    "af69da2d83bd26ee20f4": 2,
+    "b29804351fe5e49fe999": 2,
+    "fe81a809502c1b2fcc63": 2
+  },
+  "packages/nsh/desktop-shortcuts.tsx:no-hardcoded-colors": {
+    "19f3efa5c7a476042e08": 2,
+    "8b1c9c160f0d4a9d4b26": 2,
+    "8b406095eb9cc1b1d421": 2
+  },
+  "packages/nsh/desktop-sidebar-rows.tsx:require-shared-button": {
+    "473a1f91e7d64ff5d424": 1,
+    "7c77dcd481456788f6fb": 1,
+    "9d05ebb2ff2259f4a030": 1,
+    "ce495d898f912f405f50": 1,
+    "dc8ccd5ecfc5f4a6a0f9": 1
+  },
+  "packages/nsh/desktop-sidebar-rows.tsx:require-tooltip": {
+    "4b284f3f0a60fc6cf987": 1,
+    "dd1ee3ce4a7ab0aee3a7": 1,
+    "f9804e9769c4b0aad363": 1
+  },
+  "packages/nsh/desktop-sidebar.tsx:no-hardcoded-colors": {
+    "1232d964fb60e6603bd3": 2,
+    "127a2201580fdeb582c0": 2,
+    "55bfc7fc69ae3643100f": 2,
+    "9d0bc143d065c0af7091": 1,
+    "dd25b6e83166d815c793": 2
+  },
+  "packages/nsh/desktop-sidebar.tsx:require-shared-button": {
+    "a2dad5befa41a957a622": 1,
+    "b415a773c7350749843b": 1,
+    "f9bf1dbf25cfce222039": 1
+  },
+  "packages/nsh/desktop-sidebar.tsx:require-tooltip": {
+    "697bb1ef362b73824adf": 1,
+    "a2e966e5ee9f2a078019": 1,
+    "a5d044ff9072f817dc26": 1,
+    "baa5af61c6ae4a2f2759": 1
+  },
+  "packages/nsh/desktop-thinking-picker.tsx:no-hardcoded-colors": {
+    "ab0ddcbd44e30c0363b0": 1,
+    "caed28f01916e9be7502": 1
+  },
+  "packages/nsh/desktop-titlebar.tsx:require-tooltip": {
+    "27903df9552cc19203e2": 1,
+    "4ec27453c5eaaad5aa4a": 1,
+    "c65299ba904bb3772a9c": 1,
+    "c66274462eb5134443f2": 1,
+    "e3cc26b736a295ea8105": 1,
+    "ef80299912c79d52c506": 1
+  },
+  "packages/nsh/desktop-tour-stage.tsx:no-hardcoded-colors": {
+    "2f67c38ddded7494a083": 4,
+    "744b67343621643c3bf9": 2,
+    "76a508315eabe0ba9a38": 4,
+    "8187c581d084c2eec1a5": 2,
+    "863e9025b27b31814307": 2,
+    "8f4d97496fe7dc34398d": 2,
+    "a092a8cf395767bbd4e6": 2,
+    "a3f9ca972188a0910cf2": 2,
+    "c0d82f062b50eccdb3b4": 2,
+    "c2c6b5ebf9fde5045cc9": 2,
+    "e0386c7a62e304c5dd3a": 1,
+    "fb9c829d3fd8f2e96d23": 4,
+    "fe6a87356fd734a58af2": 1
+  },
+  "packages/nsh/desktop-tour-stage.tsx:no-hardcoded-text": {
+    "b6b551deb55b0eed4f6c": 1
+  },
+  "packages/nsh/desktop-tour-stage.tsx:require-tooltip": {
+    "8eac7f1e2d61da4753b4": 1
+  },
+  "packages/nsh/desktop-usage.tsx:no-hardcoded-colors": {
+    "00d40ddd5c2b38a8fa00": 1,
+    "2ddd89f65bc6bf0c49a8": 1,
+    "825ecf87a87dc91d65be": 1
+  },
+  "packages/nsh/desktop-views.tsx:no-hardcoded-colors": {
+    "27a60baf3d90b0660eb2": 2
+  },
+  "packages/nsh/desktop-views.tsx:require-shared-button": {
+    "ea9abb6f88195565a782": 1,
+    "fb1538223550203355e7": 1
+  },
+  "packages/nsh/desktop-views.tsx:require-tooltip": {
+    "30fa2c2d34b3613d885f": 1,
+    "5216df516a23448ccd62": 1
+  },
+  "packages/nsh/desktop-workbench.tsx:require-tooltip": {
+    "c03727065bb370ce0e29": 1
+  },
+  "packages/nsh/direct-resource-preview.tsx:no-hardcoded-colors": {
+    "2cd51346c6804f8b2c10": 1
+  },
+  "packages/nsh/error-notice.tsx:no-hardcoded-colors": {
+    "0742a6692a6835683563": 2
+  },
+  "packages/nsh/message-mermaid.tsx:no-hardcoded-text": {
+    "96bf8877fed784950386": 1
+  },
+  "packages/nsh/mobile-welcome.tsx:no-hardcoded-colors": {
+    "33204a5ac925cd2eb36c": 2,
+    "3faaed88e18b7d0d08ce": 1,
+    "4eb9272787e3f3bfb0a8": 1,
+    "a8dce11e114f6b7d2f32": 2,
+    "d6cffb49174f080ddaae": 1
+  },
+  "packages/nsh/mobile-welcome.tsx:require-shared-button": {
+    "9b07221ff445c93ab788": 1
+  },
+  "packages/nsh/native-image-preview.tsx:no-hardcoded-colors": {
+    "00c9eac8111d13a95ed7": 1,
+    "00fd30e777a6b423e4d3": 1,
+    "0affddd14547ea1c6c83": 1,
+    "11af2859cfbfcfef3591": 1,
+    "19bcd0e1fa5022aadc22": 2,
+    "30a5260f3bff2dcaeeab": 1,
+    "30f29bb7bb4ab5ee5a7d": 1,
+    "335930ec7292815b0ef4": 1,
+    "36c636009e4d3c51a3b4": 1,
+    "3ed3b710924df37dc4a3": 1,
+    "43391903d15bc278936f": 1,
+    "4b9f79e04b4d29ec338d": 1,
+    "4d418520c22593e7d96d": 1,
+    "4ea776cef619c30eac88": 1,
+    "507fc199c5c2bec799c9": 1,
+    "52baceda0aca0cdb677c": 1,
+    "60f35dc6deffd03c6014": 3,
+    "63369ca38c044f19ffc6": 1,
+    "839187c17150b67249ce": 1,
+    "88903b2705d1809636a2": 1,
+    "90e42a2ab922802a33b3": 1,
+    "9e53e8e545ce6d39759d": 1,
+    "a3412f1ea37e5c4e1cf9": 1,
+    "a86643fe910eea0fd93d": 2,
+    "b0d02640f456f1b92290": 1,
+    "c925931f2759456aa9e3": 1,
+    "d6feb69517f1e84c1331": 1,
+    "e476985cdb3dcb58b4cc": 2,
+    "e8f825e339e2965ed4aa": 1,
+    "ed66383a820beda1ebd7": 2,
+    "f15d0645e1247c57c6fb": 1,
+    "f164a2fca334c471785b": 1,
+    "f88ddecb93baffc77c90": 1,
+    "fdc1c90b31bd93f64307": 1
+  },
+  "packages/nsh/native-media-gallery.tsx:no-hardcoded-colors": {
+    "20270f84a9bb7bcffae2": 1,
+    "25e76db8dc7c5141525f": 1,
+    "479670beb0908c048f03": 3,
+    "4cb6ba7a77ac0d59c489": 1,
+    "58d02c3475d87d261586": 1,
+    "5dfc28ffa05ed8ba535d": 1,
+    "73f787bac7a1fba0c1fb": 1,
+    "76fa386d6cebd48fe8a9": 1,
+    "7eb6d6131468d6c3c956": 1,
+    "b8269d07889c047358cc": 1,
+    "bf860472f7c48a1fdf28": 1,
+    "c395f419c316cc7accbc": 1,
+    "cb47084139c9e49c7507": 1,
+    "d3e064982a869de205a1": 1,
+    "df73f74e54db36f00834": 1
+  },
+  "packages/nsh/native-sheet.tsx:no-hardcoded-colors": {
+    "cc7514815b391a27cb96": 1,
+    "d722b194da29b561dead": 2
+  },
+  "packages/nsh/projects.tsx:no-hardcoded-colors": {
+    "af1d4619c00b38876384": 1
+  },
+  "packages/nsh/projects.tsx:require-accessible-label": {
+    "03b81a9a44906d160b03": 1
+  },
+  "packages/nsh/projects.tsx:require-shared-button": {
+    "63c99af18edc3aa0e72b": 1
+  },
+  "packages/nsh/remote-desktop.tsx:no-hardcoded-colors": {
+    "514f34fef4f8119c0ae3": 1,
+    "548dc717b979c24f690f": 3,
+    "5bdf6d7b374d6205d19b": 1,
+    "5fb06923e6c63156a881": 1,
+    "d108fd9165231c7b75dd": 1,
+    "df0fd0fe3d219927aac8": 1
+  },
+  "packages/nsh/resource-html-viewer.tsx:no-hardcoded-colors": {
+    "854ea9122ddbdf99ec11": 1
+  },
+  "packages/nsh/settings-about-update-view.tsx:no-hardcoded-colors": {
+    "14550854e1357963ff47": 2,
+    "3ca12b83534f66acbec9": 2,
+    "83c9d7265dab2eaabf44": 2,
+    "89f414edf712ac576bb5": 2,
+    "9dc16695343f4c025edd": 2,
+    "9e4493c2ca2b28e63228": 2,
+    "f33b73c6dbadad57fd8c": 2
+  },
+  "packages/nsh/settings-about.tsx:no-hardcoded-text": {
+    "d174987c29d899c3a5bd": 1,
+    "de01c80fe0aeca472fe4": 1
+  },
+  "packages/nsh/settings-archive.tsx:require-shared-controls": {
+    "ae3e317433d762f7fc24": 1
+  },
+  "packages/nsh/settings-collection-kv.tsx:prefer-autosave": {
+    "c9c3140cff611e6e011b": 1
+  },
+  "packages/nsh/settings-collections.tsx:prefer-autosave": {
+    "24cd554a23644c428136": 1
+  },
+  "packages/nsh/settings-controls.tsx:no-hardcoded-colors": {
+    "23e92eefb1d72a0733f3": 1,
+    "2f591073748765a02bc9": 2,
+    "3ee6499504b38b5d90a2": 4,
+    "4090a4d153dd26bf1d78": 2,
+    "69ef9120913170bbc8db": 1,
+    "6b4db628ff34c0c55cfa": 2,
+    "6e91e68c47e1545938a5": 2,
+    "7872afbbcd94b25a3a47": 2,
+    "835d208cbf42ad94180b": 4,
+    "83efc44927787961e9c0": 2,
+    "b134c8cd8d276df80126": 1,
+    "c0c1fb22fe9d2cdfa310": 2,
+    "d3aab06dbb310b1901d7": 1,
+    "e9e2632246390f23218b": 2
+  },
+  "packages/nsh/settings-controls.tsx:require-shared-button": {
+    "cde5ad81e8da2db947f0": 1
+  },
+  "packages/nsh/settings-projects.tsx:no-hardcoded-colors": {
+    "fd0dd647c0ba097641b3": 1
+  },
+  "packages/nsh/settings-providers.tsx:no-hardcoded-colors": {
+    "06bba8b3df46ad244699": 4
+  },
+  "packages/nsh/settings-providers.tsx:prefer-autosave": {
+    "fa6550f8b31f1c57af53": 1
+  },
+  "packages/nsh/settings-providers.tsx:require-shared-controls": {
+    "5b2f14e18cfe08b58353": 1,
+    "9cc71b2fea80d9014638": 1,
+    "e2214fc6f0deede718c0": 1
+  },
+  "packages/nsh/settings-retention.tsx:prefer-autosave": {
+    "1c547c07cb0d68132e30": 1
+  },
+  "packages/nsh/settings-skill-files.tsx:prefer-autosave": {
+    "6fe16ac483bd88a6b062": 1
+  },
+  "packages/nsh/settings-system-command.tsx:prefer-autosave": {
+    "09c663240eb4894d79fe": 1
+  },
+  "packages/nsh/settings.tsx:no-hardcoded-colors": {
+    "ede056bdcea82c03d3cb": 2
+  },
+  "packages/nsh/settings.tsx:require-shared-controls": {
+    "769eefb018c0a16f531a": 1
+  },
+  "packages/nsh/shell-output-inspector.tsx:require-shared-button": {
+    "642884edc1f6b37a5987": 1,
+    "f5a5a7aa3f8e17b201ab": 1
+  },
+  "packages/nsh/task-editor-prompt.tsx:require-shared-button": {
+    "3e2f140dddde0bb50035": 1
+  },
+  "packages/nsh/transcript-body.tsx:require-shared-button": {
+    "a945ac371ff02fb43dee": 1
+  },
+  "packages/nsh/transcript-shell-card.tsx:no-hardcoded-colors": {
+    "974845ae5466b0bdbd67": 1,
+    "c01343f08b1c93c3c50f": 2
+  },
+  "packages/nsh/transcript-shell-card.tsx:no-hardcoded-text": {
+    "f7a318111d83076a5b49": 1
+  },
+  "packages/nsh/transcript-tools-turn.tsx:no-hardcoded-colors": {
+    "2d86cf939c7ba21b4bb5": 2,
+    "569898ea19b31f64b966": 2
+  },
+  "packages/nsh/usage-brand-mark.tsx:no-hardcoded-colors": {
+    "1c83dff17977969355ed": 3
+  },
+  "packages/nsh/usage-insights.tsx:no-hardcoded-colors": {
+    "38d64f063c6fa2405f5a": 1,
+    "6372a5a37f2de73c756d": 1,
+    "660db3e170c67b08abbe": 1,
+    "b9b4ff52998fa20275d7": 1
+  }
+}
