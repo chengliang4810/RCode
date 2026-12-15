@@ -103,7 +103,19 @@ pub(super) fn read(reader: impl Read, stop: &AtomicBool) -> io::Result<Value> {
             }
         }
     }
-    Ok(
-        json!({"text":format!("Image {width}x{height}, sent {}x{}",img.width(),img.height()),"image":{"data":STANDARD.encode(bytes),"mimeType":mime},"details":{"width":width,"height":height,"sentWidth":img.width(),"sentHeight":img.height(),"scaleX":width as f64/img.width() as f64,"scaleY":height as f64/img.height() as f64}}),
-    )
+    let (sent_width, sent_height) = (img.width(), img.height());
+    let text = format!(
+        "Image {width}x{height}, sent {sent_width}x{sent_height}. \
+         Map sent pixels to the EXIF-corrected original: \
+         x * {width}/{sent_width}, y * {height}/{sent_height}."
+    );
+    Ok(json!({
+        "text":text,
+        "image":{"data":STANDARD.encode(bytes),"mimeType":mime},
+        "details":{
+            "width":width,"height":height,"sentWidth":sent_width,"sentHeight":sent_height,
+            "scaleX":f64::from(width)/f64::from(sent_width),
+            "scaleY":f64::from(height)/f64::from(sent_height)
+        }
+    }))
 }
