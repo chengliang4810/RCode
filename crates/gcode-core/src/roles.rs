@@ -22,7 +22,7 @@ fn invalid() -> Error {
 }
 
 fn missing() -> Error {
-    Error::new(ErrorKind::NotFound, "unknown or disabled agent")
+    Error::new(ErrorKind::NotFound, "unknown agent")
 }
 
 fn check_name(name: &str) -> Result<()> {
@@ -62,7 +62,7 @@ fn patch(config: &mut Object, fields: &Object) -> Result<()> {
         let key = key.as_str();
         let valid = match key {
             "description" | "color" | "prompt" => value.is_string(),
-            "disabled" | "hidden" | "loadProjectAgents" => value.is_boolean(),
+            "loadProjectAgents" => value.is_boolean(),
             "steps" => value.as_u64().is_some_and(|n| n > 0),
             "model" => value.as_str().is_some_and(|model| {
                 let (id, variant) = model.split_once('#').unwrap_or((model, "default"));
@@ -117,7 +117,12 @@ impl Store {
                 Err(e) => return Err(e),
             }
         }
-        let rows = settings::read(&file)?;
+        let mut rows = settings::read(&file)?;
+        for row in rows.values_mut() {
+            let config = row.as_object_mut().ok_or_else(invalid)?;
+            config.remove("hidden");
+            config.remove("disabled");
+        }
         for (name, config) in &rows {
             check_name(name)?;
             let mut normalized = Object::new();
@@ -150,6 +155,10 @@ impl Store {
             patch(&mut config, native.as_object().ok_or_else(invalid)?)?;
             self.rows.insert(name.into(), Value::Object(config));
         }
+        self.persist()
+    }
+
+    fn persist(&self) -> Result<Value> {
         fs::create_dir_all(self.file.parent().ok_or_else(invalid)?)?;
         settings::write(&self.file, &self.rows)?;
         Ok(json!({"success":true}))
@@ -177,12 +186,15 @@ impl Catalog {
         }
         if let Some(config) = self.user.rows.get(name) {
             if let Some(role) = builtin(name) {
-                if config
-                    .as_object()
-                    .is_some_and(|obj| obj.len() == 1 && obj.contains_key("loadProjectAgents"))
-                {
+                if config.as_object().is_some_and(|obj| {
+                    obj.keys()
+                        .all(|key| matches!(key.as_str(), "model" | "loadProjectAgents"))
+                }) {
                     let mut detail = role.detail();
-                    detail["config"]["loadProjectAgents"] = config["loadProjectAgents"].clone();
+                    detail["config"]
+                        .as_object_mut()
+                        .ok_or_else(invalid)?
+                        .extend(config.as_object().ok_or_else(invalid)?.clone());
                     return Ok(detail);
                 }
             }
@@ -209,9 +221,6 @@ impl Catalog {
             .filter_map(|name| {
                 let detail = self.detail(name).ok()?;
                 let config = &detail["config"];
-                if config["disabled"] == true || config["hidden"] == true {
-                    return None;
-                }
                 Some((
                     name.to_owned(),
                     config["description"]
@@ -229,20 +238,12 @@ impl Catalog {
     fn list(&self, metadata: bool) -> Result<Value> {
         let mut agents = Object::new();
         let mut active = vec![];
-        let mut disabled = vec![];
         for name in self.names() {
             let detail = self.detail(name)?;
             let scope = &detail["scope"];
             let config = &detail["config"];
             let mut row = json!({"id":name,"name":name,"scope":scope,"native":true});
-            for key in [
-                "description",
-                "model",
-                "steps",
-                "hidden",
-                "disabled",
-                "color",
-            ] {
+            for key in ["description", "model", "steps", "color"] {
                 if let Some(value) = config.get(key) {
                     row[key] = value.clone();
                 }
@@ -259,14 +260,10 @@ impl Catalog {
                 json!({"scope":scope,"sources":{"json":{"scope":scope}}})
             };
             agents.insert(name.into(), meta);
-            if row["disabled"] == true {
-                disabled.push(row);
-            } else {
-                active.push(row);
-            }
+            active.push(row);
         }
         Ok(if metadata {
-            json!({"agents":agents,"disabled":disabled})
+            json!({"agents":agents})
         } else {
             Value::Array(active)
         })
@@ -282,9 +279,6 @@ pub(crate) fn child(
     let _guard = lock(&ROLES)?;
     let detail = Catalog::open(home, Some(directory))?.detail(name)?;
     let config = &detail["config"];
-    if config["disabled"] == true || config["hidden"] == true {
-        return Err(missing());
-    }
     Ok(gcode_coding_agent::delegate::ChildRole {
         system: config["prompt"]
             .as_str()
@@ -351,28 +345,37 @@ impl Application {
             let name = decode(tail)?;
             let mut fields = body.as_object().ok_or_else(invalid)?.clone();
             if body["scope"] == "builtin" {
-                let enabled = body["native"]["loadProjectAgents"]
-                    .as_bool()
-                    .ok_or_else(invalid)?;
+                let native = body["native"].as_object().ok_or_else(invalid)?;
                 if method != "PATCH"
-                    || *body != json!({"scope":"builtin","native":{"loadProjectAgents":enabled}})
+                    || fields.len() != 2
+                    || native.is_empty()
+                    || native.iter().any(|(key, value)| match key.as_str() {
+                        "model" => false,
+                        "loadProjectAgents" => !value.is_boolean(),
+                        _ => true,
+                    })
                     || catalog.detail(&name)?["scope"] != "builtin"
                 {
                     return Err(invalid());
                 }
-                // Persist just this preference, never a copy of the built-in prompt.
-                let exists = catalog.user.rows.contains_key(&name);
-                if !enabled {
-                    return if exists {
+                let existing = catalog.user.rows.get(&name).and_then(Value::as_object);
+                let mut preferences = existing.cloned().unwrap_or_default();
+                patch(&mut preferences, native)?;
+                if preferences.get("loadProjectAgents") == Some(&Value::Bool(false)) {
+                    preferences.remove("loadProjectAgents");
+                }
+                if preferences.is_empty() {
+                    return if existing.is_some() {
                         catalog.user.write("DELETE", &name, Object::new())
                     } else {
                         Ok(json!({"success":true}))
                     };
                 }
-                fields.remove("scope");
-                return catalog
+                catalog
                     .user
-                    .write(if exists { "PATCH" } else { "POST" }, &name, fields);
+                    .rows
+                    .insert(name.to_owned(), Value::Object(preferences));
+                return catalog.user.persist();
             }
             let store = match fields.remove("scope").as_ref().and_then(Value::as_str) {
                 Some("user") => &mut catalog.user,

@@ -2391,7 +2391,7 @@ mod tests {
         )
         .await?;
         assert_eq!(status, 200);
-        assert_eq!(metadata["disabled"], json!([]));
+        assert!(metadata.get("disabled").is_none());
         for name in names {
             assert_eq!(metadata["agents"][name]["scope"], "builtin");
             assert_eq!(metadata["agents"][name]["builtin"], true);

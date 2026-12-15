@@ -33,11 +33,6 @@ async fn only_delegated_tasks_apply_roles_on_real_model_requests() -> io::Result
             "both",
             json!({"prompt":"both-instructions","model":"reviewer/vendor/model#high"}),
         ),
-        (
-            "private-role",
-            json!({"hidden":true,"prompt":"private-instructions","model":"reviewer/vendor/model#high"}),
-        ),
-        ("retired", json!({"disabled":true})),
     ] {
         app.role_request(
             "POST",

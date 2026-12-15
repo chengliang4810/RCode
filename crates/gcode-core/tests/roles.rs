@@ -55,7 +55,7 @@ fn native_editor_persists_roles_and_restores_shadowed_config() -> Result<()> {
     app.role_request(
         "POST",
         &project_path,
-        &json!({"scope":"project","native":{"prompt":"project review","hidden":true}}),
+        &json!({"scope":"project","native":{"prompt":"project review"}}),
     )
     .unwrap()?;
     drop(app);
@@ -66,7 +66,7 @@ fn native_editor_persists_roles_and_restores_shadowed_config() -> Result<()> {
     app.role_request(
         "PATCH",
         &project_path,
-        &json!({"scope":"project","native":{"disabled":true}}),
+        &json!({"scope":"project","native":{"steps":2}}),
     )
     .unwrap()?;
     let metadata = app
@@ -76,14 +76,14 @@ fn native_editor_persists_roles_and_restores_shadowed_config() -> Result<()> {
             &json!({"names":[]}),
         )
         .unwrap()?;
-    assert_eq!(metadata["disabled"][0]["name"], "评审");
+    assert_eq!(metadata["agents"]["评审"]["scope"], "project");
     assert_eq!(
         app.role_request("GET", &format!("/api/agent?{query}"), &Value::Null)
             .unwrap()?
             .as_array()
             .unwrap()
             .len(),
-        4
+        5
     );
     app.role_request("DELETE", &project_path, &json!({"scope":"project"}))
         .unwrap()?;
@@ -156,7 +156,7 @@ fn copied_configuration_round_trips_and_bad_requests_do_not_change_the_user_file
     let (home, app) = Home::open()?;
     let file = home.0.join(".gcode/roles.json");
     let path = "/api/config/agents/example";
-    let config = json!({"prompt":"Read the code","model":"local/model#high","disabled":true});
+    let config = json!({"prompt":"Read the code","model":"local/model#high"});
     let create = json!({"scope":"user","native":config});
     app.role_request("POST", path, &create).unwrap()?;
     let original = fs::read(&file)?;
@@ -190,14 +190,14 @@ fn copied_configuration_round_trips_and_bad_requests_do_not_change_the_user_file
     app.role_request(
         "PATCH",
         other,
-        &json!({"scope":"user","native":{"disabled":false}}),
+        &json!({"scope":"user","native":{"steps":3}}),
     )
     .unwrap()?;
     let active = app
         .role_request("GET", "/api/agent", &Value::Null)
         .unwrap()?;
-    assert_eq!(active[4]["name"], "example-copy");
-    assert_eq!(active[4]["model"], config["model"]);
+    assert_eq!(active[5]["name"], "example-copy");
+    assert_eq!(active[5]["model"], config["model"]);
     let saved = app
         .role_request(
             "GET",
@@ -261,7 +261,7 @@ fn builtin_catalog_and_user_defined_build_are_distinct() -> Result<()> {
                 &json!({"names":[]}),
             )
             .unwrap()?;
-        assert_eq!(metadata["disabled"], json!([]));
+        assert!(metadata.get("disabled").is_none());
         assert_eq!(metadata["agents"].as_object().unwrap().len(), 4);
         assert_eq!(
             metadata["agents"]["scout"],
@@ -304,17 +304,6 @@ fn builtin_catalog_and_user_defined_build_are_distinct() -> Result<()> {
     assert_eq!(
         metadata["agents"]["build"]["sources"]["json"]["scope"],
         "user"
-    );
-    app.role_request(
-        "PATCH",
-        path,
-        &json!({"scope":"user","native":{"disabled":true}}),
-    )
-    .unwrap()?;
-    assert_eq!(
-        app.role_request("GET", "/api/agent", &Value::Null)
-            .unwrap()?,
-        builtins
     );
     app.role_request("DELETE", path, &json!({"scope":"user"}))
         .unwrap()?;
@@ -432,7 +421,7 @@ fn unknown_disk_fields_are_rejected_without_rewriting() -> Result<()> {
 }
 
 #[test]
-fn builtin_project_rules_persist_without_unlocking_the_role() -> Result<()> {
+fn builtin_model_and_project_rules_persist_without_unlocking_the_role() -> Result<()> {
     let (home, app) = Home::open()?;
     let path = "/api/config/agents/scout";
     let get = |app: &Application| {
@@ -448,10 +437,20 @@ fn builtin_project_rules_persist_without_unlocking_the_role() -> Result<()> {
         )
         .unwrap()
     };
+    let select = |app: &Application, model: Value| {
+        app.role_request(
+            "PATCH",
+            path,
+            &json!({"scope":"builtin","native":{"model":model}}),
+        )
+        .unwrap()
+    };
+    select(&app, json!("provider/model#high"))?;
     patch(&app, true)?;
     drop(app);
     let reopened = Application::open(&home.0)?;
     let mut expected = original.clone();
+    expected["config"]["model"] = json!("provider/model#high");
     expected["config"]["loadProjectAgents"] = true.into();
     assert_eq!(get(&reopened)?, expected);
     assert!(reopened
@@ -462,7 +461,40 @@ fn builtin_project_rules_persist_without_unlocking_the_role() -> Result<()> {
         )
         .unwrap()
         .is_err());
+    select(&reopened, Value::Null)?;
+    assert_eq!(get(&reopened)?["config"]["loadProjectAgents"], true);
     patch(&reopened, false)?;
     assert_eq!(get(&reopened)?, original);
+    Ok(())
+}
+
+#[test]
+fn retired_flags_cannot_filter_roles_or_be_written() -> Result<()> {
+    let (home, app) = Home::open()?;
+    let folder = home.0.join(".gcode");
+    fs::create_dir_all(&folder)?;
+    fs::write(
+        folder.join("roles.json"),
+        r#"{"helper":{"hidden":true,"disabled":true,"prompt":"inspect"}}"#,
+    )?;
+    let rows = app
+        .role_request("GET", "/api/agent", &Value::Null)
+        .unwrap()?;
+    assert_eq!(rows[4]["name"], "helper");
+    let path = "/api/config/agents/helper";
+    let detail = app
+        .role_request("GET", &format!("{path}/config"), &Value::Null)
+        .unwrap()?;
+    assert_eq!(detail["config"], json!({"prompt":"inspect"}));
+    for key in ["hidden", "disabled"] {
+        assert!(app
+            .role_request(
+                "PATCH",
+                path,
+                &json!({"scope":"user","native":{(key):true}})
+            )
+            .unwrap()
+            .is_err());
+    }
     Ok(())
 }
