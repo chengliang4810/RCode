@@ -61,13 +61,8 @@ async fn completion_manual_mark_and_stale_reads_survive_restart() -> io::Result<
 }
 
 #[test]
-fn folders_and_scope_order_reopen_without_replacing_other_scopes() -> io::Result<()> {
+fn scope_order_reopen_without_replacing_other_scopes() -> io::Result<()> {
     let (dir, app, _listener) = Project::open()?;
-    let folders = json!({"foldersMap":{"project":[{"id":"group","name":"会话","sessionIds":["one","two"]}]},"collapsedFolderIds":["group"],"updatedAt":100});
-    assert_eq!(
-        app.session_layout("POST", FOLDERS, &folders)?["success"],
-        true
-    );
     let write = |scope: &str, order: Value, first: bool| {
         app.session_layout(
             "POST",
@@ -90,7 +85,7 @@ fn folders_and_scope_order_reopen_without_replacing_other_scopes() -> io::Result
     assert!(write("project", json!([1]), false).is_err());
     drop(app);
     let app = Application::open(&dir.0)?;
-    assert_eq!(app.session_layout("GET", FOLDERS, &Value::Null)?, folders);
+    assert!(app.session_layout("GET", FOLDERS, &Value::Null).is_err());
     assert_eq!(app.session_layout("GET", ORDER, &Value::Null)?, second);
     let file = app.sessions.data_dir().join("session-order.json");
     fs::write(&file, b"broken")?;
@@ -131,6 +126,35 @@ async fn worktree_order_is_scoped_idempotent_and_durable() -> io::Result<()> {
             &Value::Null
         )?["revision"],
         0
+    );
+    Ok(())
+}
+
+#[test]
+fn permanent_delete_removes_owned_layout_snapshots_and_pin() -> io::Result<()> {
+    let (dir, app, _listener) = Project::open()?;
+    let sid = app.sessions.create(&dir.0)?.header().id.clone();
+    let snapshots = app.sessions.data_dir().join("snapshots").join(&sid);
+    let turn = snapshots.join("turn-1-changes");
+    fs::create_dir_all(&turn)?;
+    fs::write(turn.join("changes.json"), b"{}")?;
+    app.session_layout("PUT", &format!("{UNREAD}/{sid}"), &json!({"unread":true}))?;
+    app.session_layout(
+        "POST",
+        ORDER,
+        &json!({"scopeKey":"project","order":[sid,"other"],"activity":{sid.clone():1}}),
+    )?;
+    let pin = format!("/api/gcode/session-index/session/{sid}/pin");
+    app.sessions.route("POST", &pin, &Value::Null).unwrap()?;
+    let value = app.delete_session(&sid, &dir.0, true, |_, _| {})?;
+    assert_eq!(value["success"], true);
+    assert_eq!(value["layout"], true);
+    assert!(!snapshots.exists());
+    assert!(app.sessions.resolve(&sid).is_err());
+    assert!(app.session_layout("GET", UNREAD, &Value::Null)?["sessions"][&sid].is_null());
+    assert_eq!(
+        app.session_layout("GET", ORDER, &Value::Null)?["sessionOrderByScope"]["project"],
+        json!(["other"])
     );
     Ok(())
 }

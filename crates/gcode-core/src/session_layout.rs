@@ -53,24 +53,6 @@ fn activity(v: &Value) -> bool {
         .is_some_and(|map| map.len() <= 10_000 && map.values().all(Value::is_number))
 }
 
-fn folders_valid(v: &Value) -> bool {
-    ids(&v["collapsedFolderIds"])
-        && v["foldersMap"].as_object().is_some_and(|map| {
-            map.values().all(|list| {
-                list.as_array().is_some_and(|a| {
-                    let mut seen = HashSet::new();
-                    a.iter().all(|r| {
-                        key(&r["id"])
-                            && seen.insert(&r["id"])
-                            && r["name"].as_str().is_some_and(|s| !s.trim().is_empty())
-                            && ids(&r["sessionIds"])
-                            && (r["parentId"].is_null() || key(&r["parentId"]))
-                    })
-                })
-            })
-        })
-}
-
 fn order_valid(v: &Value) -> bool {
     number(&v["revision"]).is_some()
         && v["sessionOrderByScope"]
@@ -238,6 +220,47 @@ fn child(session: &Session) -> bool {
 }
 
 impl Application {
+    pub(super) fn forget_layout(&self, sid: &str) -> Result<()> {
+        let _writer = lock(&WRITES)?;
+        let root = self.sessions.config_dir();
+        let path = root.join("session-unread.json");
+        if path.try_exists()? {
+            let mut state = open(&path, Value::Null, unread_valid)?;
+            if state["sessions"]
+                .as_object_mut()
+                .ok_or_else(invalid)?
+                .remove(sid)
+                .is_some()
+            {
+                state["revision"] = json!(increment(&state["revision"])?);
+                save(&path, &state)?;
+            }
+        }
+        let path = root.join("session-order.json");
+        if path.try_exists()? {
+            let mut state = order(&path, "GET", &Value::Null)?;
+            for ids in state["sessionOrderByScope"]
+                .as_object_mut()
+                .ok_or_else(invalid)?
+                .values_mut()
+            {
+                ids.as_array_mut()
+                    .ok_or_else(invalid)?
+                    .retain(|id| id != sid);
+            }
+            for map in state["sessionOrderActivityByScope"]
+                .as_object_mut()
+                .ok_or_else(invalid)?
+                .values_mut()
+            {
+                map.as_object_mut().ok_or_else(invalid)?.remove(sid);
+            }
+            state["revision"] = json!(increment(&state["revision"])?);
+            save(&path, &state)?;
+        }
+        Ok(())
+    }
+
     pub fn session_layout(&self, method: &str, path: &str, body: &Value) -> Result<Value> {
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
         let root = self.sessions.config_dir();
@@ -273,15 +296,6 @@ impl Application {
             }
             ("GET" | "POST", "/api/session-folders/order") => {
                 order(&root.join("session-order.json"), method, body)
-            }
-            ("GET", "/api/session-folders") => open(
-                &root.join("sessions-directories.json"),
-                json!({"version":1,"foldersMap":{},"collapsedFolderIds":[],"updatedAt":0}),
-                folders_valid,
-            ),
-            ("POST", "/api/session-folders") if folders_valid(body) => {
-                save(&root.join("sessions-directories.json"), body)?;
-                Ok(json!({"success":true}))
             }
             _ => Err(invalid()),
         }
