@@ -8,7 +8,6 @@ import {
 
 export type DesktopDragScopeConfig = {
   readonly ids: () => readonly string[];
-  readonly computeShifts?: boolean;
   readonly onCommit: (activeKey: string, overKey: string, visibleKeys: readonly string[]) => void;
 };
 
@@ -18,7 +17,7 @@ type DragTouch = Parameters<ReturnType<typeof createProjectsSessionDrag>['start'
 
 /**
  * Multi-scope drag coordinator for the desktop sidebar `<List>`.
- * Reuses `createProjectsSessionDrag` (mouse 8pt distance / touch 350ms hold, variable-height
+ * Reuses `createProjectsSessionDrag` (mouse 5pt distance / touch hold and move, variable-height
  * measurement, lazy virtualized-list measurement, and edge auto-scrolling) while isolating
  * collision and commit handling to the row's owning scope (pinned, project, task, or projects).
  */
@@ -27,16 +26,13 @@ export function createDesktopSidebarDrag(options: {
   resolveScope: (scopeKey: string) => DesktopDragScopeConfig | null;
   current: () => boolean;
   generation: () => number;
-  onBeforeCommit?: (scope: { computeShifts: boolean }) => void;
 }) {
   const geometry: ProjectsSessionGeometry = new Map();
   const dragging = signal(false);
   const overlay = signal<ProjectsSessionDragProjection | null>(null);
-  const activeScopeKey = signal<string | null>(null);
   const draggedKey = signal<string | null>(null);
   const overKey = signal<string | null>(null);
-  const shifts = signal<ReadonlyMap<string, number>>(new Map());
-  const activeOrderIds = signal<readonly string[]>([]);
+  const edge = signal<DesktopDragDropEdge>(null);
 
   let listNode: ListRef | null = null;
   let scrollOffset = 0;
@@ -74,10 +70,8 @@ export function createDesktopSidebarDrag(options: {
     generation: options.generation,
     scroll,
     batch,
-    activation: 'auto',
-    distancePx: 8,
+
     allowPartialGeometry: true,
-    computeShifts: () => activeScope?.config.computeShifts !== false,
     changed(proj) {
       batch(() => {
         overlay.set(proj);
@@ -85,22 +79,14 @@ export function createDesktopSidebarDrag(options: {
         if (untracked(draggedKey) !== nextId) draggedKey.set(nextId);
         const nextOver = proj?.over ?? null;
         if (untracked(overKey) !== nextOver) overKey.set(nextOver);
-        const nextShifts = proj?.shifts ?? new Map<string, number>();
-        if (untracked(shifts) !== nextShifts) shifts.set(nextShifts);
-        if (!proj) {
-          activeScopeKey.set(null);
-          activeOrderIds.set([]);
-        } else if (activeScope) {
-          activeScopeKey.set(activeScope.key);
-          activeOrderIds.set(activeScope.config.ids());
-        }
+        const nextEdge = proj?.edge === 'top' ? 'before' : proj?.edge === 'bottom' ? 'after' : null;
+        if (untracked(edge) !== nextEdge) edge.set(nextEdge);
       });
     },
     commit(activeId, overId, visibleIDs) {
       const scope = activeScope;
       activeScope = null;
       if (!scope) return;
-      options.onBeforeCommit?.({ computeShifts: scope.config.computeShifts !== false });
       scope.config.onCommit(activeId, overId, visibleIDs);
     },
   });
@@ -168,24 +154,14 @@ export function createDesktopSidebarDrag(options: {
   }
 
   function dropEdgeFor(rowKey: string): DesktopDragDropEdge {
-    const currentDragged = draggedKey();
-    const currentOver = overKey();
-    if (!currentDragged || !currentOver || currentOver !== rowKey || currentDragged === rowKey) return null;
-    if (activeScope?.config.computeShifts !== false) return null;
-    const ids = activeOrderIds();
-    const from = ids.indexOf(currentDragged);
-    const to = ids.indexOf(currentOver);
-    if (from < 0 || to < 0 || from === to) return null;
-    return from < to ? 'after' : 'before';
+    return overKey() === rowKey ? edge() : null;
   }
 
   return {
     dragging,
     overlay,
-    activeScopeKey,
     draggedKey,
     overKey,
-    shifts,
     bindRowNode,
     unbindRowNode,
     rowHandlers,

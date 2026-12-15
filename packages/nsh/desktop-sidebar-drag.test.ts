@@ -312,24 +312,21 @@ describe('createDesktopSidebarDrag', () => {
     let gen = 1;
     let open = true;
     const commits: Array<{ scope: string; active: string; over: string; visible: readonly string[] }> = [];
-    const beforeCommit = vi.fn();
-    let scopes: Record<string, { ids: string[]; computeShifts?: boolean }> = {
+    let scopes: Record<string, { ids: string[] }> = {
       __pinned__: { ids: ['pin:p1', 'pin:p2'] },
       'project:proj1': { ids: ['ses:a', 'ses:b', 'ses:c'] },
-      __projects__: { ids: ['proj:1', 'proj:2', 'proj:3'], computeShifts: false },
+      __projects__: { ids: ['proj:1', 'proj:2', 'proj:3'] },
     };
 
     const drag = createDesktopSidebarDrag({
       zoom: () => zoom,
       current: () => open,
       generation: () => gen,
-      onBeforeCommit: beforeCommit,
       resolveScope(scopeKey) {
         const entry = scopes[scopeKey];
         if (!entry || entry.ids.length < 2) return null;
         return {
           ids: () => entry.ids,
-          computeShifts: entry.computeShifts,
           onCommit(active, over, visible) {
             commits.push({ scope: scopeKey, active, over, visible });
           },
@@ -354,7 +351,6 @@ describe('createDesktopSidebarDrag', () => {
     return {
       drag,
       commits,
-      beforeCommit,
       scopes,
       bindFrame,
       retire: () => { gen++; },
@@ -362,7 +358,7 @@ describe('createDesktopSidebarDrag', () => {
     };
   }
 
-  it('reorders sessions within their owning scope, publishes shifts/overlay, and suppresses only the drag click', async () => {
+  it('reorders sessions within their owning scope, publishes insertion edge and overlay, and suppresses only the drag click', async () => {
     const f = setupDrag();
     f.bindFrame('ses:a', 100, 32);
     f.bindFrame('ses:b', 135, 32);
@@ -379,14 +375,12 @@ describe('createDesktopSidebarDrag', () => {
     h.onResponderMove(makeMouseEvent(186)); // move over ses:c
     expect(f.drag.draggedKey()).toBe('ses:a');
     expect(f.drag.overKey()).toBe('ses:c');
-    expect(f.drag.shifts().get('ses:b')).toBeLessThan(0);
-    expect(f.drag.shifts().get('ses:c')).toBeLessThan(0);
+    expect(f.drag.dropEdgeFor('ses:c')).toBe('after');
     expect(f.drag.overlay()).toMatchObject({ id: 'ses:a', over: 'ses:c', x: 10, width: 240, height: 32 });
 
     h.onResponderRelease(makeMouseEvent(186, 24, 0));
     expect(f.drag.dragging()).toBe(false);
     expect(f.drag.overlay()).toBeNull();
-    expect(f.beforeCommit).toHaveBeenCalledOnce();
     expect(f.commits).toEqual([
       { scope: 'project:proj1', active: 'ses:a', over: 'ses:c', visible: ['ses:a', 'ses:b', 'ses:c'] },
     ]);
@@ -405,7 +399,7 @@ describe('createDesktopSidebarDrag', () => {
     h.onTouchMoveCapture(makeMouseEvent(142));
     await settle();
     expect(f.drag.overlay()).toMatchObject({ y: 128, width: 192, height: 28, over: 'ses:b' });
-    expect(f.drag.shifts().get('ses:b')).toBe(-35);
+    expect(f.drag.dropEdgeFor('ses:b')).toBe('after');
     f.drag.onScroll({ offset: { x: 0, y: 15 }, contentSize: { width: 260, height: 950 }, size: { width: 260, height: 600 }, zoomScale: 1 });
     h.onResponderRelease(makeMouseEvent(142, 24, 0));
     expect(f.commits[0]?.over).toBe('ses:b');
@@ -459,7 +453,6 @@ describe('createDesktopSidebarDrag', () => {
 
     h.onResponderMove(makeMouseEvent(195));
     expect(f.drag.overKey()).toBe('proj:2');
-    expect(f.drag.shifts().size).toBe(0);
     expect(f.drag.dropEdgeFor('proj:2')).toBe('after');
     expect(f.drag.dropEdgeFor('proj:1')).toBeNull();
 
@@ -512,7 +505,7 @@ describe('createDesktopSidebarDrag', () => {
     f.drag.dispose();
   });
 
-  it('clears drag shifts and commits the reordered list inside one atomic batch to prevent 1-frame drop flashes', async () => {
+  it('clears the drag preview and commits the reordered list inside one atomic batch to prevent 1-frame drop flashes', async () => {
     const f = setupDrag();
     f.bindFrame('ses:a', 100, 32);
     f.bindFrame('ses:b', 135, 32);
