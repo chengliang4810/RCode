@@ -1,6 +1,6 @@
 use crate::{
     check, dispatch,
-    files::{current, prepare, publish, write_atomic, write_checked, MUTATIONS},
+    files::{current, prepare, publish, write_checked, MUTATIONS},
     invalid,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -163,23 +163,39 @@ impl TurnChanges {
         dispatch(cwd, name, args, cancelled, output, Some(self))
     }
 
+    fn save_snapshot(&self, name: &str, content: &[u8], phase: &Phase) -> io::Result<()> {
+        let dest = self.directory.join(name);
+        let stop = AtomicBool::new(false);
+        let context = |action: &str, e: io::Error| {
+            let state = match phase {
+                Phase::Recording => "recording",
+                Phase::Writing(_) => "writing",
+                Phase::Undoing => "undoing",
+                Phase::Undone => "undone",
+            };
+            io::Error::new(e.kind(), format!("snapshot {state}: {action} {name}: {e}"))
+        };
+        let replace = dest.try_exists().map_err(|e| context("inspect", e))?;
+        let staged = prepare(&dest, content, &stop, replace).map_err(|e| context("prepare", e))?;
+        #[cfg(windows)]
+        if replace {
+            return staged
+                .replace_snapshot(&dest)
+                .map_err(|e| context("replace", e));
+        }
+        publish(staged, &dest, content, &stop, replace, || Ok(()))
+            .map_err(|e| context("publish", e))
+    }
+
     fn save(&self, record: &Record) -> io::Result<()> {
-        write_atomic(
-            &self.directory.join("changes.json"),
-            &serde_json::to_vec(record)?,
-            &AtomicBool::new(false),
-        )?;
+        self.save_snapshot("changes.json", &serde_json::to_vec(record)?, &record.phase)?;
         if matches!(record.phase, Phase::Recording | Phase::Undone) {
             let paths: Vec<_> = record
                 .files
                 .keys()
                 .filter(|_| matches!(record.phase, Phase::Recording))
                 .collect();
-            write_atomic(
-                &self.directory.join("paths.json"),
-                &serde_json::to_vec(&paths)?,
-                &AtomicBool::new(false),
-            )?;
+            self.save_snapshot("paths.json", &serde_json::to_vec(&paths)?, &record.phase)?;
         }
         Ok(())
     }

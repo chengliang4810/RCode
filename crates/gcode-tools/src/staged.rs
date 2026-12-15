@@ -67,7 +67,8 @@ impl StagedFile {
         {
             let _ = verify_unlocked;
             validate()?;
-            self.commit(target, replace)
+            let mut staged = self;
+            staged.commit(target, replace)
         }
         #[cfg(unix)]
         {
@@ -182,7 +183,19 @@ mod windows {
     }
 
     impl StagedFile {
-        pub(super) fn commit(mut self, target: &Path, replace: bool) -> Result<()> {
+        pub(crate) fn replace_snapshot(mut self, target: &Path) -> Result<()> {
+            for delay in [5, 15, 40, 80] {
+                match self.commit(target, true) {
+                    Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) => {
+                        std::thread::sleep(std::time::Duration::from_millis(delay));
+                    }
+                    result => return result,
+                }
+            }
+            self.commit(target, true)
+        }
+
+        pub(super) fn commit(&mut self, target: &Path, replace: bool) -> Result<()> {
             let name = target.as_os_str().encode_wide().collect::<Vec<_>>();
             let bytes = size_of_val(name.as_slice());
             let length = u32::try_from(size_of::<Rename>() + bytes)

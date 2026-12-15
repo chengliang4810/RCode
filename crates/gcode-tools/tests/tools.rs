@@ -553,6 +553,84 @@ fn failed_publish_preserves_both_conflicting_destination_and_unowned_files() -> 
 
 #[cfg(windows)]
 #[test]
+fn transient_snapshot_reader_releases_before_publish_and_external_edit_wins() -> std::io::Result<()>
+{
+    use std::os::windows::fs::OpenOptionsExt;
+    let p = Project::open();
+    let root = p.0.join("snapshot");
+    let turn = gcode_tools::TurnChanges::open(&root, "reader")?;
+    let dir = root.join("turn-reader-changes");
+    let dest = p.0.join("a");
+    tracked(&turn, &p, "write", json!({"path":"a","content":"one"})).unwrap();
+    for (text, external) in [("two", false), ("three", true)] {
+        let reader = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(dir.join("changes.json"))?;
+        let result = std::thread::scope(|scope| {
+            let writer =
+                scope.spawn(|| tracked(&turn, &p, "write", json!({"path":"a","content":text})));
+            let start = Instant::now();
+            while !fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().starts_with(".gcode-"))
+            {
+                assert!(!writer.is_finished() && start.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            if external {
+                fs::write(&dest, "external").unwrap();
+            }
+            drop(reader);
+            writer.join().unwrap()
+        });
+        if external {
+            assert!(result
+                .unwrap_err()
+                .contains("file changed outside this turn"));
+            assert!(turn.undo().is_err());
+            assert_eq!(fs::read(&dest)?, b"external");
+        } else {
+            result.unwrap();
+            assert_eq!(fs::read(&dest)?, b"two");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn persistent_snapshot_reader_preserves_previous_record_and_work_files() -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let p = Project::open();
+    let root = p.0.join("snapshot");
+    let turn = gcode_tools::TurnChanges::open(&root, "reader")?;
+    let dir = root.join("turn-reader-changes");
+    let record = dir.join("changes.json");
+    tracked(&turn, &p, "write", json!({"path":"a","content":"one"})).unwrap();
+    let before = fs::read(&record)?;
+    let reader = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(&record)?;
+    let error = tracked(&turn, &p, "write", json!({"path":"b","content":"two"})).unwrap_err();
+    assert!(
+        error.contains("snapshot writing: replace changes.json"),
+        "{error}"
+    );
+    drop(reader);
+    assert_eq!(fs::read(&record)?, before);
+    assert_eq!(fs::read(p.0.join("a"))?, b"one");
+    assert!(!p.0.join("b").exists());
+    assert_eq!(turn.undo()?.len(), 1);
+    assert!(!p.0.join("a").exists());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
 fn concurrent_writer_blocks_removal_and_rolls_back_prior_restores() -> std::io::Result<()> {
     let p = Project::open();
     let turn = gcode_tools::TurnChanges::open(&p.0.join("snapshot"), "undo")?;

@@ -99,10 +99,6 @@ pub(crate) fn current(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-pub(crate) fn write_atomic(dest: &Path, content: &[u8], stop: &AtomicBool) -> io::Result<()> {
-    write_checked(dest, content, stop, dest.try_exists()?, || Ok(()))
-}
-
 pub(crate) fn write_checked(
     dest: &Path,
     content: &[u8],
