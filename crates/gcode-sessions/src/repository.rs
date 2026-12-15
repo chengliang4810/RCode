@@ -810,6 +810,10 @@ fn inspect(
 }
 
 impl Session {
+    pub fn namespace(&self) -> Option<&'static str> {
+        self.storage.as_ref().and_then(|storage| storage.namespace)
+    }
+
     pub fn rename(&mut self, name: &str) -> Result<()> {
         let name = name.trim();
         if name.is_empty() {

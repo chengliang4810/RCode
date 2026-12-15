@@ -158,3 +158,31 @@ fn permanent_delete_removes_owned_layout_snapshots_and_pin() -> io::Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn assistant_in_project_directory_never_writes_project_unread() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let mut repo = gcode_sessions::Repository::open(app.sessions.config_dir())?;
+    let session = repo.namespace("assistants")?.create(&dir.0)?;
+    let id = session.header().id.clone();
+    let server = tokio::task::spawn_blocking(move || {
+        let (stream, _) = receive(&listener)?;
+        respond(stream, json!({"content":"done"}))
+    });
+    let submission = Submission {
+        session,
+        connection: "connection".into(),
+        model: "vendor/model".into(),
+        effort: None,
+        input: Message::User {
+            text: "检查".into(),
+            images: vec![],
+        },
+        delivery: Delivery::Steer,
+    };
+    assert_eq!(app.submit(submission, |_| {}).await?, "done");
+    server.await??;
+    let snapshot = app.session_layout("GET", UNREAD, &Value::Null)?;
+    assert!(snapshot["sessions"][&id].is_null());
+    Ok(())
+}

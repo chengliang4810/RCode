@@ -306,7 +306,7 @@ impl Application {
         session: &Session,
         finished: Option<bool>,
     ) -> Result<()> {
-        if child(session) {
+        if child(session) || session.namespace().is_some() {
             return Ok(());
         }
         let dir = self.sessions.config_dir().to_owned();
