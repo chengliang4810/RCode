@@ -240,6 +240,7 @@ describe('authoritative native turn identity and settle metadata', () => {
     expect(nativeTurnError(nativeBodyRows([fatal])[0]!, key => key)).toMatchObject({
       text: 'chat.response.auth',
       rawMessage: 'Invalid API key',
+      providerError: true,
       variant: 'error',
     });
     expect(nativeTurnError(nativeBodyRows([stopped])[0]!, key => key)).toBeUndefined();

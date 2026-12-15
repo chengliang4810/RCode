@@ -1052,7 +1052,7 @@ export function createChat(target: ChatTarget, dependencies: {
     messageReadError: '', messages: [] as Message[], historyGeneration: 0, stagedEdit: null as string | null, committingEdit: null as string | null,
     historyRepairPending: false, inbox: [] as Row[],
     pendingInboxAdmission: null as { id: string; delivery: 'queue'; payload: { text: string; files: Attachment[] }; quotes?: readonly string[] } | null,
-    forms: [] as Row[], error: '', executionError: '', loading: false, olderLoading: false, historyError: '',
+    forms: [] as Row[], error: '', executionError: '', executionProviderType: '', loading: false, olderLoading: false, historyError: '',
     sending: false, busy: knownRunning, retry: null as Row | null, streamState: 'inactive' as 'inactive' | 'connecting' | 'live' | 'disconnected',
     commands: [] as Row[], more: false, hasGap: false, active: !detached, syncActive: false, queueBusy: '', queueError: '',
   });
@@ -2964,8 +2964,9 @@ export function createChat(target: ChatTarget, dependencies: {
       }
       if (event.type === 'session.execution.failed' || event.type === 'session.error') {
         const msg = text(record(event.body.error).message) || text(event.body.error) || text(event.body.message);
-        setPub({ executionError: msg, ...(msg ? { error: msg } : {}) });
-      } else if (event.type === 'session.execution.started' || event.type === 'session.execution.succeeded') setPub({ ...(pub.executionError() ? { error: '' } : {}), executionError: '' });
+        const type = text(record(event.body.error).type).trim();
+        setPub({ executionError: msg, executionProviderType: type.startsWith('provider.') ? type : '', ...(msg ? { error: msg } : {}) });
+      } else if (event.type === 'session.execution.started' || event.type === 'session.execution.succeeded') setPub({ ...(pub.executionError() ? { error: '' } : {}), executionError: '', executionProviderType: '' });
       if (isSession && TERMINAL_SESSION_EVENTS.has(event.type)) batch(() => { publishStream(); clearStreamingSelection(false); });
       if (isSession && event.type === 'session.execution.succeeded' && nativeStreamReady && !streamDisconnected && pub.active() && foreground()) {
         const key = event.id ?? (event.sequence !== undefined ? `seq:${event.sequence}` : undefined);

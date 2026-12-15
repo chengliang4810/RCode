@@ -84,8 +84,9 @@ test('transcript fixture authorizes the exact historical TPS through the real ro
   await sync.refresh();
   expect(nativeAssistantTps(footer.tps, snapshot()?.showAssistantTps), error()).toBe('7.5 tok/s');
   expect(error()).toBe('');
+  expect(snapshot()).not.toHaveProperty('timeFormatPreference');
   expect(snapshot()).toMatchObject({ mode: 'system', themeIDs: { light: 'jetbrains-light', dark: 'jetbrains-dark' },
-    fontSize: 100, timeFormatPreference: 'auto', chatRenderMode: 'sorted', activityRenderMode: 'collapsed',
+    fontSize: 100, chatRenderMode: 'sorted', activityRenderMode: 'collapsed',
     collapsibleUserMessages: true, sessionGoalEnabled: true,
     showAssistantTps: true, collapsibleThinkingBlocks: true, followUpBehavior: 'queue',
     uiFontFamily: 'system-ui', monoFontFamily: 'monospace', assistantFontFamilies: { light: 'JetBrains Mono', dark: 'JetBrains Mono' }, unsupportedFonts: [],
@@ -286,7 +287,12 @@ test('production turn identity and footer use historical model/agent/variant/tim
     'expect(app.texts()).toContain("7.5 tok/s");',
     'expect(app.texts()).toContain("4.3s");',
     'const start = new Date(1000);',
-    'const startTime = [start.getHours(), start.getMinutes()].map(value => String(value).padStart(2, "0")).join(":");',
+    'const pad = value => String(value).padStart(2, "0");',
+    'const tail = ":" + pad(start.getMinutes()) + ":" + pad(start.getSeconds());',
+    'const hours = start.getHours();',
+    'const clocks = [pad(hours) + tail, (hours % 12 || 12) + tail + (hours < 12 ? " AM" : " PM")];',
+    'const startTime = clocks.find(clock => app.texts().some(text => text.endsWith(" " + clock)));',
+    'expect(startTime).toBeDefined();',
     'await app.press("id:history-time-history-final-answer");',
     'await app.waitFor(`text:${startTime}`);',
     'expect(app.texts()).not.toContain("4.3s");',

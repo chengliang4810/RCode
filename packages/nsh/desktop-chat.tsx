@@ -42,7 +42,7 @@ import {
   type PasteSelectionRange,
 } from './desktop-paste';
 import { collectTurnWorkspaceToolChanges } from './shared/components/chat/lib/turns/workspaceTurnChanges';
-import { isRestartNotice } from './shared/components/chat/message/assistantErrorPresentation';
+import { isRestartNotice, resolveAssistantErrorPresentation } from './shared/components/chat/message/assistantErrorPresentation';
 import { createSessionOwnershipIndex } from './shared/components/session/sidebar/sessionOwnership';
 import {
   buildSessionWorkspaceMetadataPatch,
@@ -1739,7 +1739,10 @@ export function DesktopChat(props: DesktopChatProps) {
     if (!raw) { lastNotifiedChatError = ''; return; }
     if (coldHistoryError() || !viewActive() || raw === lastNotifiedChatError) return;
     lastNotifiedChatError = raw;
-    const notice = resolveDesktopChatErrorNotice(raw, true);
+    const providerType = chat.executionProviderType();
+    const notice = providerType
+      ? resolveAssistantErrorPresentation({ type: providerType, message: raw }, key => t(key))?.text
+      : resolveDesktopChatErrorNotice(raw, true);
     if (notice) untracked(() => showActionToast(notice, 'error'));
   });
 
@@ -4567,6 +4570,7 @@ export function DesktopChat(props: DesktopChatProps) {
                                       }
                                     />
                                     <NativeTurnError
+                                      executionProviderType={row().isLastTurn ? chat.executionProviderType() : undefined}
                                       row={row()}
                                       executionError={
                                         row().isLastTurn && chat.active() && !readOnlyPrompt()

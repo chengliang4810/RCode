@@ -683,7 +683,7 @@ export function Chat(props: ChatPageProps) {
                         <If when={hasPendingHeader()}><View style={{ marginTop: 28 }}>{renderTurnHeader(row)}</View></If>
                         <If when={session && (!!item().error || !!executionError())}>
                           <NativeTurnInterruption row={row()} executionError={executionError()} />
-                          <NativeTurnError row={row()} executionError={executionError()} />
+                          <NativeTurnError row={row()} executionError={executionError()} executionProviderType={executionError() ? chat.executionProviderType() : undefined} />
                         </If>
                         <If when={cardTurn()}>{turn => <View class={row().head.role === 'assistant' ? 'mt-2' : ''}><NativeTurnChangesCard validation={chat.verifyTurnChanges} turn={turn()} disclosure={rowDisclosures(`changes:${turn().turnId}`, () => signal(false))} target={props.target} directories={workspaceDirectories()} operation={operations.operation} onOpen={src => openTurnChanges(src, row())} revertDisabled={chat.busy() || chat.sending() || chat.historyBusy()} onRevert={readOnlyPrompt() ? undefined : messageID => { const snap = turn(), sig = turnChangesSignature(snap); return revertTurnChanges(messageID, () => { const v = cardTurn(); return !!v && v.turnId === snap.turnId && turnChangesSignature(v) === sig; }); }} /></View>}</If>
                         <If when={session && followedByStatus() && row().head.role === 'assistant'}>{renderReplyStatus()}</If>

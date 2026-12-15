@@ -1506,9 +1506,9 @@ describe('native chat authority and lifecycle', () => {
     emit('session.execution.failed', { sessionID: 's', error: { type: 'provider.auth', message: 'Provider rejected' } });
     expect(chat.busy()).toBe(false); expect(chat.error()).toBe('Provider rejected');
     await vi.advanceTimersByTimeAsync(120);
-    expect(chat.executionError()).toBe('Provider rejected'); expect(chat.error()).toBe('Provider rejected');
+    expect(chat.executionProviderType()).toBe('provider.auth'); expect(chat.executionError()).toBe('Provider rejected'); expect(chat.error()).toBe('Provider rejected');
     emit('session.execution.started', { sessionID: 's' });
-    expect(chat.executionError()).toBe(''); expect(chat.error()).toBe(''); expect(chat.busy()).toBe(true);
+    expect(chat.executionProviderType()).toBe(''); expect(chat.executionError()).toBe(''); expect(chat.error()).toBe(''); expect(chat.busy()).toBe(true);
   });
   it('publishes retry/transport state and clears retry only on resumed output or authority', async () => {
     const state = await import('./state'); await state.loadConnections(); const chat = state.createChat(target); await flush();

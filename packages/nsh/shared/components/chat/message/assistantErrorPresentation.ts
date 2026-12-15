@@ -11,6 +11,7 @@ export interface AssistantErrorPresentation {
     icon: IconName;
     /** Preserve upstream diagnostics separately from the localized status. */
     rawMessage?: string;
+    providerError?: true;
     detail?: string;
 }
 
@@ -53,6 +54,7 @@ export function resolveAssistantErrorPresentation(
     const detail = [type && type !== 'unknown' && type !== 'error' ? type : undefined, status].filter((part) => part !== undefined).join(' · ') || undefined;
     const result = (key: I18nKey, icon: IconName, variant: AssistantErrorVariant = 'error', knownMessage = false): AssistantErrorPresentation => ({
         text: t(key), icon, variant,
+        ...(type?.startsWith('provider.') ? { providerError: true as const } : {}),
         ...shake({ rawMessage: knownMessage ? undefined : message, detail }, (value) => !value),
     });
 
