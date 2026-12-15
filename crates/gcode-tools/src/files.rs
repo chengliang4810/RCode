@@ -1,10 +1,11 @@
 use super::{check, invalid, Edit};
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{atomic::AtomicBool, Mutex, RwLock},
+    sync::{atomic::AtomicBool, Arc, LazyLock, Mutex, RwLock, Weak},
 };
 
 pub enum Change {
@@ -14,14 +15,28 @@ pub enum Change {
 
 pub(crate) static MUTATIONS: RwLock<()> = RwLock::new(());
 
+fn writer(path: &Path) -> io::Result<Arc<Mutex<()>>> {
+    type Writers = HashMap<PathBuf, Weak<Mutex<()>>>;
+    static WRITES: LazyLock<Mutex<Writers>> = LazyLock::new(Mutex::default);
+    let key = crate::paths::comparison_key(path.to_owned());
+    let mut writers = WRITES
+        .lock()
+        .map_err(|_| io::Error::other("writer unavailable"))?;
+    if let Some(lock) = writers.get(&key).and_then(Weak::upgrade) {
+        return Ok(lock);
+    }
+    writers.retain(|_, lock| lock.strong_count() > 0);
+    let lock = Arc::new(Mutex::new(()));
+    writers.insert(key, Arc::downgrade(&lock));
+    Ok(lock)
+}
+
 pub fn update(
     path: PathBuf,
     change: Change,
     stop: &AtomicBool,
     turn: Option<&crate::TurnChanges>,
 ) -> io::Result<Value> {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    static WRITES: [Mutex<()>; 256] = [const { Mutex::new(()) }; 256];
     check(stop)?;
     let _running = MUTATIONS
         .read()
@@ -42,9 +57,8 @@ pub fn update(
         }
         Err(err) => return Err(err),
     };
-    let mut key = DefaultHasher::new();
-    dest.to_string_lossy().to_lowercase().hash(&mut key);
-    let _guard = WRITES[key.finish() as usize % WRITES.len()]
+    let writer = writer(&dest)?;
+    let _guard = writer
         .lock()
         .map_err(|_| io::Error::other("writer unavailable"))?;
     check(stop)?;
@@ -96,6 +110,16 @@ pub(crate) fn write_checked(
     replace: bool,
     validate: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
+    let staged = prepare(dest, content, stop, replace)?;
+    publish(staged, dest, content, stop, replace, validate)
+}
+
+pub(crate) fn prepare(
+    dest: &Path,
+    content: &[u8],
+    stop: &AtomicBool,
+    replace: bool,
+) -> io::Result<crate::StagedFile> {
     let parent = dest.parent().ok_or_else(|| invalid("invalid path"))?;
     use std::hash::{BuildHasher, RandomState};
     let nonce = RandomState::new().hash_one(dest);
@@ -115,6 +139,17 @@ pub(crate) fn write_checked(
     staged.file().write_all(content)?;
     staged.file().sync_data()?;
     check(stop)?;
+    Ok(staged)
+}
+
+pub(crate) fn publish(
+    staged: crate::StagedFile,
+    dest: &Path,
+    content: &[u8],
+    stop: &AtomicBool,
+    replace: bool,
+    validate: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     staged.publish(
         dest,
         replace,

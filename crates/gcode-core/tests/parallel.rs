@@ -21,6 +21,56 @@ fn tool(id: &str, name: &str, arguments: Value) -> Value {
 }
 
 #[tokio::test]
+async fn shell_progress_keeps_whole_characters_at_chunk_and_tail_boundaries() -> io::Result<()> {
+    let (project, app, listener) = Project::open()?;
+    let session = app.sessions.create(&project.0)?;
+    let server = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        let (stream, _) = receive(&listener)?;
+        let command = if cfg!(windows) {
+            "[Console]::Write('音' * 7000)"
+        } else {
+            "printf '音%.0s' {1..7000}"
+        };
+        respond(stream, tool("sound", "bash", json!({"command":command})))?;
+        let (stream, request) = receive(&listener)?;
+        let output = request["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(output["tool_call_id"], "sound");
+        assert!(output["content"].to_string().contains(&"音".repeat(7000)));
+        respond(stream, json!({"content":"done"}))
+    });
+    let submission = Submission {
+        session,
+        connection: "connection".into(),
+        model: "vendor/model".into(),
+        effort: None,
+        input: Message::User {
+            text: "print".into(),
+            images: vec![],
+        },
+        delivery: Delivery::Steer,
+    };
+    let mut previews = Vec::new();
+    let answer = tokio::time::timeout(
+        Duration::from_secs(15),
+        app.submit(submission, |event| {
+            if let Event::ToolProgress { id, output } = event {
+                assert_eq!(id, "sound");
+                previews.push(output);
+            }
+        }),
+    )
+    .await??;
+    server.await??;
+    assert_eq!(answer, "done");
+    assert!(!previews.is_empty());
+    for output in previews {
+        assert!(!output.is_empty() && output.len() <= 8192);
+        assert!(output.chars().all(|c| c == '音'));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn delegated_edits_share_only_the_parent_turn_and_preserve_child_history() -> io::Result<()> {
     let (project, app, listener) = Project::open()?;
     let shared = project.0.join("shared.txt");

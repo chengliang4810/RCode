@@ -1,7 +1,7 @@
-use super::{check, invalid, MAX_BYTES, MAX_LINES};
+use super::{check, invalid, StagedFile, MAX_BYTES, MAX_LINES};
 use serde_json::{json, Value};
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     io::{self, Read, Seek, SeekFrom},
     path::Path,
     process::{Child, Command, Stdio},
@@ -59,6 +59,18 @@ fn terminate(child: &mut Child) {
     let _ = child.wait();
 }
 
+fn log_error(error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("command output log: {error}"))
+}
+
+fn save_log(mut log: StagedFile, path: &Path, len: u64) -> io::Result<()> {
+    log.file().sync_data()?;
+    if log.file().metadata()?.len() != len || path.to_str().is_none() {
+        return Err(io::Error::other("output file changed or inaccessible"));
+    }
+    log.publish_new(path, |_| Ok(()))
+}
+
 pub fn run(
     cwd: &Path,
     command: &str,
@@ -86,89 +98,104 @@ pub fn run(
             .as_nanos(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create_new(true);
+    let stage = path.with_extension("partial");
+    let mut log = StagedFile::create(&stage).map_err(log_error)?;
+    let mut reader = fs::File::open(&stage).map_err(log_error)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        use std::os::unix::fs::MetadataExt;
+        let source = log.file().metadata().map_err(log_error)?;
+        let opened = reader.metadata().map_err(log_error)?;
+        if source.dev() != opened.dev() || source.ino() != opened.ino() {
+            return Err(log_error(io::ErrorKind::InvalidData.into()));
+        }
     }
-    let log = options.open(&path)?;
     let mut keep = false;
-    let result = (|| {
-        let mut reader = fs::File::open(&path)?;
-        check(stop)?;
-        let mut child = shell(command, cwd, &log)?;
-        drop(log);
-        let mut chunk = [0u8; 16384];
-        let start = Instant::now();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break check(stop).map(|_| status),
-                Ok(None) => (),
-                Err(e) => {
-                    terminate(&mut child);
-                    return Err(e);
-                }
-            }
-            if let Err(e) = check(stop) {
+    check(stop)?;
+    let mut child = shell(command, cwd, log.file())?;
+    let mut chunk = [0u8; 16384];
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break check(stop).map(|_| status),
+            Ok(None) => (),
+            Err(e) => {
                 terminate(&mut child);
-                break Err(e);
+                return Err(e);
             }
-            if timeout.is_some_and(|t| start.elapsed() >= t) {
+        }
+        if let Err(e) = check(stop) {
+            terminate(&mut child);
+            break Err(e);
+        }
+        if timeout.is_some_and(|t| start.elapsed() >= t) {
+            terminate(&mut child);
+            break Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"));
+        }
+        match reader.read(&mut chunk) {
+            Ok(0) => std::thread::sleep(Duration::from_millis(20)),
+            Ok(n) => output(&chunk[..n]),
+            Err(err) => {
                 terminate(&mut child);
-                break Err(io::Error::new(io::ErrorKind::TimedOut, "command timed out"));
+                return Err(log_error(err));
             }
-            match reader.read(&mut chunk) {
-                Ok(0) => std::thread::sleep(Duration::from_millis(20)),
-                Ok(n) => output(&chunk[..n]),
-                Err(err) => {
-                    terminate(&mut child);
-                    return Err(err);
-                }
-            }
-        };
-        let len = reader.metadata()?.len();
-        let remaining = len.saturating_sub(reader.stream_position()?);
-        let mut pending = reader.by_ref().take(remaining);
-        loop {
-            let n = pending.read(&mut chunk)?;
-            if n == 0 {
-                break;
-            }
-            output(&chunk[..n]);
         }
-        reader.seek(SeekFrom::Start(len.saturating_sub(MAX_BYTES as u64)))?;
-        let mut bytes = Vec::new();
-        reader.take(MAX_BYTES as u64).read_to_end(&mut bytes)?;
-        let tail = String::from_utf8_lossy(&bytes);
-        let cut = tail
-            .trim_end_matches('\n')
-            .rmatch_indices('\n')
-            .nth(MAX_LINES - 1)
-            .map_or(0, |(i, _)| i + 1);
-        let truncated = cut > 0 || len > MAX_BYTES as u64;
-        let mut text = tail[cut..].to_owned();
-        if truncated {
-            keep = true;
-            text.push_str(&format!("\n[Full output: {}]", path.display()))
+    };
+    let len = reader.metadata().map_err(log_error)?.len();
+    let remaining = len.saturating_sub(reader.stream_position().map_err(log_error)?);
+    let mut pending = reader.by_ref().take(remaining);
+    loop {
+        let n = pending.read(&mut chunk).map_err(log_error)?;
+        if n == 0 {
+            break;
         }
-        let status = status.map_err(|error| {
-            if text.is_empty() {
-                error
-            } else {
-                io::Error::new(error.kind(), format!("{error}\n{text}"))
-            }
-        })?;
-        if !status.success() {
-            return Err(io::Error::other(format!("{status}\n{text}")));
-        }
-        Ok(
-            json!({"text":text,"details":{"exitCode":status.code(),"truncated":truncated,"fullOutputPath":truncated.then_some(&path)}}),
-        )
-    })();
-    if !keep {
-        let _ = fs::remove_file(path);
+        output(&chunk[..n]);
     }
-    result
+    let offset = len.saturating_sub(MAX_BYTES as u64);
+    reader.seek(SeekFrom::Start(offset)).map_err(log_error)?;
+    let mut bytes = vec![0; (len - offset) as usize];
+    reader.read_exact(&mut bytes).map_err(log_error)?;
+    let start = if offset == 0 {
+        0
+    } else {
+        bytes.iter().take_while(|b| **b & 0xc0 == 0x80).count()
+    };
+    let tail = String::from_utf8_lossy(&bytes[start..]);
+    let cut = tail
+        .strip_suffix('\n')
+        .unwrap_or(&tail)
+        .rmatch_indices('\n')
+        .nth(MAX_LINES - 1)
+        .map_or(0, |(i, _)| i + 1);
+    let truncated = cut > 0 || offset > 0;
+    let mut text = tail[cut..].to_owned();
+    let mut full_output_error = None;
+    if truncated {
+        drop(reader);
+        match save_log(log, &path, len) {
+            Ok(()) => {
+                keep = true;
+                text.push_str(&format!("\n[Full output: {}]", path.display()));
+            }
+            Err(error) => {
+                text.push_str(&format!("\n[Full output unavailable: {error}]"));
+                full_output_error = Some(error.to_string());
+            }
+        }
+    }
+    let status = status.map_err(|error| {
+        if text.is_empty() {
+            error
+        } else {
+            io::Error::new(error.kind(), format!("{error}\n{text}"))
+        }
+    })?;
+    if !status.success() {
+        return Err(io::Error::other(format!("{status}\n{text}")));
+    }
+    let mut details = json!({"exitCode":status.code(),"truncated":truncated,"fullOutputPath":keep.then_some(&path)});
+    if let Some(error) = full_output_error {
+        details["fullOutputError"] = Value::String(error);
+    }
+    Ok(json!({"text":text,"details":details}))
 }

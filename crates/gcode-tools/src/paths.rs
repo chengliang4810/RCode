@@ -90,3 +90,40 @@ pub fn unicode_space(c: char) -> bool {
         '\u{a0}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
     )
 }
+
+pub(crate) fn comparison_key(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    return PathBuf::from(path.to_string_lossy().to_lowercase());
+    #[cfg(not(windows))]
+    path
+}
+
+pub fn mutation_key(cwd: &Path, tool: &str, path: &str) -> io::Result<PathBuf> {
+    let path = match tool {
+        "write" => resolve(cwd, path)?,
+        "edit" => existing(cwd, path)?,
+        _ => return Err(invalid("not a file mutation")),
+    };
+    // A new file can still be reached through a symlink to an existing ancestor.
+    let mut components = path.components();
+    let mut missing = Vec::new();
+    let mut key = loop {
+        match components.as_path().canonicalize() {
+            Ok(real) => break real,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                missing.push(components.next_back().ok_or(error)?);
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    for part in missing.into_iter().rev() {
+        match part {
+            std::path::Component::ParentDir => {
+                key.pop();
+            }
+            std::path::Component::Normal(name) => key.push(name),
+            _ => {}
+        }
+    }
+    Ok(comparison_key(key))
+}

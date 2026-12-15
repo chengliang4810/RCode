@@ -16,6 +16,7 @@ mod staged;
 pub use staged::StagedFile;
 mod undo;
 
+pub use paths::mutation_key;
 pub use picture::{inline_image, is_image, valid_icon_image, MAX_IMAGE_BYTES};
 pub use undo::TurnChanges;
 

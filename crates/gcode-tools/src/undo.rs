@@ -1,6 +1,6 @@
 use crate::{
     check, dispatch,
-    files::{current, write_atomic, write_checked, MUTATIONS},
+    files::{current, prepare, publish, write_atomic, write_checked, MUTATIONS},
     invalid,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -284,20 +284,24 @@ impl TurnChanges {
         if path.starts_with(&self.directory) {
             return Err(invalid("cannot overwrite turn metadata"));
         }
+        let staged = (before.as_deref() != Some(after))
+            .then(|| prepare(path, after, stop, before.is_some()))
+            .transpose()?;
+        let prior = before.map(|bytes| STANDARD.encode(bytes));
+        let next = STANDARD.encode(after);
+        // Keep only the recoverable publication under the turn's journal lock.
         let (_guard, mut record) = self.load()?;
         if !matches!(record.phase, Phase::Recording) {
             return Err(invalid("turn closed for edits"));
         }
-        let prior = before.map(|bytes| STANDARD.encode(bytes));
         if let Some(last) = record.files.get(path) {
             if Some(&last.after) != prior.as_ref() {
                 return Err(conflict(path));
             }
         }
-        let next = STANDARD.encode(after);
-        if prior.as_ref() == Some(&next) {
+        let Some(staged) = staged else {
             return Ok(());
-        }
+        };
         let snapshot = record
             .files
             .entry(path.to_owned())
@@ -312,7 +316,7 @@ impl TurnChanges {
         });
         check(stop)?;
         self.save(&record)?;
-        write_checked(path, after, stop, prior.is_some(), || {
+        publish(staged, path, after, stop, prior.is_some(), || {
             require_contents(path, prior.as_deref())
         })?;
         record.phase = Phase::Recording;

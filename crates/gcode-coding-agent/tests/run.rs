@@ -614,3 +614,199 @@ async fn confirmed_plan_restores_tools_and_refreshes_remaining_steps() -> std::i
     assert!(!system(5).contains("EXECUTING PLAN"));
     Ok(())
 }
+
+#[tokio::test]
+async fn independent_files_stage_together_while_alias_edits_wait_for_their_predecessor(
+) -> std::io::Result<()> {
+    use std::time::{Duration, Instant};
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let directory =
+        std::env::temp_dir().join(format!("gcode-batch-{}", gcode_sessions::new_run_id()?));
+    let left = directory.join("left");
+    let right = directory.join("right");
+    fs::create_dir_all(&left)?;
+    fs::create_dir(&right)?;
+    fs::write(left.join("note.txt"), "before")?;
+    let alias = directory.join("alias");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&left, &alias)?;
+    #[cfg(windows)]
+    if let Err(error) = std::os::windows::fs::symlink_dir(&left, &alias) {
+        if error.raw_os_error() != Some(1314) {
+            return Err(error);
+        }
+        let status = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg("New-Item -ItemType Junction -Path $env:GCODE_TEST_LINK -Target $env:GCODE_TEST_SOURCE -ErrorAction Stop | Out-Null")
+            .env("GCODE_TEST_LINK", &alias)
+            .env("GCODE_TEST_SOURCE", &left)
+            .status()?;
+        assert!(status.success());
+    }
+    assert_eq!(alias.canonicalize()?, left.canonicalize()?);
+    let alternate = "alias/note.txt";
+    let target = if cfg!(windows) {
+        "LEFT/NOTE.TXT"
+    } else {
+        "./left/note.txt"
+    };
+    for path in [target, alternate, "left/../left/note.txt"] {
+        assert_eq!(
+            gcode_tools::mutation_key(&directory, "edit", path)?,
+            gcode_tools::mutation_key(&directory, "write", "left/note.txt")?
+        );
+    }
+    assert_eq!(
+        gcode_tools::mutation_key(&directory, "write", "alias/new/文件")?,
+        gcode_tools::mutation_key(&directory, "write", "left/new/文件")?
+    );
+    let root = directory.join("snapshots");
+    let snapshots = root.clone();
+    let worker = std::thread::spawn(move || {
+        let (mut socket, _) = request(&listener);
+        let journal = fs::read_dir(&snapshots)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let lock = fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(journal.join("lock"))
+            .unwrap();
+        lock.lock().unwrap();
+        let tool = |index: usize, name: &str, args: Value| json!({"index":index,"id":format!("call{index}"),"type":"function","function":{"name":name,"arguments":args.to_string()}});
+        let mut calls = vec![tool(
+            0,
+            "write",
+            json!({"path":"left/note.txt","content":"line0"}),
+        )];
+        for index in 1..=17 {
+            calls.push(tool(index,"edit",json!({"path":if index%2==0 { alternate } else { target },"edits":[{"oldText":format!("line{}",index-1),"newText":format!("line{index}")}]})));
+        }
+        calls.push(tool(
+            18,
+            "write",
+            json!({"path":"right/new.txt","content":"文件"}),
+        ));
+        respond(
+            &mut socket,
+            json!({"index":0,"delta":{"tool_calls":calls},"finish_reason":"tool_calls"}),
+        );
+        let staged = |dir: &std::path::Path| {
+            fs::read_dir(dir)
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|f| f.file_name().to_string_lossy().starts_with(".gcode-"))
+                .count()
+        };
+        // Holding the real undo lock keeps both prepared files observable before publication.
+        let start = Instant::now();
+        while (staged(&left) == 0 || staged(&right) == 0)
+            && start.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let observed = (
+            staged(&left),
+            staged(&right),
+            fs::read_to_string(left.join("note.txt")).unwrap(),
+            right.join("new.txt").exists(),
+        );
+        drop(lock);
+        let (mut socket, req) = request(&listener);
+        respond(
+            &mut socket,
+            json!({"index":0,"delta":{"content":"finished"},"finish_reason":"stop"}),
+        );
+        (observed, req)
+    });
+    let client = Client::new(Protocol::Chat, &format!("http://{addr}"), "").unwrap();
+    let mut session = Session::create(&directory.join("history"), &directory)?;
+    let profile = Profile {
+        model: "local".into(),
+        mode: Mode::Execute,
+        effort: None,
+        directory: directory.clone(),
+    };
+    let context = gcode_context::Catalog::load(&directory, &directory, false)?;
+    let control = Control::new(Inbox::new(Delivery::Steer));
+    let run = Run {
+        snapshot_root: &root,
+        mcp: &mut [],
+        context: &context,
+        pricing: None,
+        client: &client,
+        session: &mut session,
+        profile: &profile,
+        system: String::new(),
+        max_output: 4096,
+        context_window: 200_000,
+        control: &control,
+        progress: &mut Progress::default(),
+    };
+    let mut completed = vec![];
+    let answer = tokio::time::timeout(
+        Duration::from_secs(25),
+        run.send(
+            Message::User {
+                text: "edit files".into(),
+                images: vec![],
+            },
+            |event| {
+                if let gcode_coding_agent::Event::ToolFinished(Message::ToolResult {
+                    id,
+                    is_error,
+                    content,
+                    ..
+                }) = event
+                {
+                    assert!(!is_error, "{id} {content}");
+                    completed.push(id);
+                }
+            },
+        ),
+    )
+    .await??;
+    let (observed, req) = worker.join().unwrap();
+    assert_eq!(answer, "finished");
+    assert_eq!(observed, (1, 1, "before".to_owned(), false));
+    let expected: Vec<_> = (0..19).map(|i| format!("call{i}")).collect();
+    completed.retain(|id| id != "call18");
+    assert_eq!(completed, expected[..18]);
+    let returned: Vec<_> = req["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v["tool_call_id"].as_str())
+        .collect();
+    assert_eq!(returned, expected);
+    assert_eq!(
+        fs::read_to_string(directory.join("left/note.txt"))?,
+        "line17"
+    );
+    assert_eq!(fs::read_to_string(directory.join("right/new.txt"))?, "文件");
+    let id = session.entries()[0].id.clone();
+    let changes = gcode_tools::TurnChanges::open(&root, &id)?;
+    assert_eq!(changes.undo()?.len(), 2);
+    assert_eq!(
+        fs::read_to_string(directory.join("left/note.txt"))?,
+        "before"
+    );
+    assert!(!directory.join("right/new.txt").exists());
+    drop(session);
+    #[cfg(windows)]
+    fs::remove_dir(&alias)?;
+    #[cfg(unix)]
+    fs::remove_file(&alias)?;
+    assert_eq!(
+        fs::read_to_string(directory.join("left/note.txt"))?,
+        "before"
+    );
+    fs::remove_dir_all(directory)?;
+    Ok(())
+}

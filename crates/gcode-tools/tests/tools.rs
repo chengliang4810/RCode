@@ -473,6 +473,37 @@ fn streamed_command_keeps_complete_log_for_truncated_output() {
     assert!(result["text"].as_str().unwrap().len() < 53000);
 }
 
+#[test]
+fn unicode_command_tail_preserves_complete_characters_and_blank_lines() {
+    let p = Project::open();
+    let input = p.0.join("中文 记录.txt");
+    let command = if cfg!(windows) {
+        "[Console]::Write([IO.File]::ReadAllText((Resolve-Path -LiteralPath '中文 记录.txt').Path))"
+    } else {
+        "cat '中文 记录.txt'"
+    };
+    for (raw, expected) in [
+        ("语".repeat(20_000), "语".repeat(51_200 / 3)),
+        (format!("🚀{}", "a".repeat(51_199)), "a".repeat(51_199)),
+        (format!("头{}", "\n".repeat(2_001)), "\n".repeat(2_000)),
+        ("\n".repeat(2_000), "\n".repeat(2_000)),
+    ] {
+        fs::write(&input, &raw).unwrap();
+        let result = p.run("bash", json!({"command":command})).unwrap();
+        assert_eq!(result["details"]["truncated"], raw != expected);
+        let text = result["text"].as_str().unwrap();
+        if raw == expected {
+            assert_eq!(text, expected);
+            assert!(result["details"]["fullOutputPath"].is_null());
+        } else {
+            let path = result["details"]["fullOutputPath"].as_str().unwrap();
+            assert_eq!(text, format!("{expected}\n[Full output: {path}]"));
+            assert_eq!(fs::read_to_string(path).unwrap(), raw);
+            fs::remove_file(path).unwrap();
+        }
+    }
+}
+
 fn tracked(
     turn: &gcode_tools::TurnChanges,
     p: &Project,
@@ -637,9 +668,9 @@ fn cancelled_command_keeps_bounded_tail_and_complete_output() {
     let p = Project::open();
     let stop = AtomicBool::new(false);
     let command = if cfg!(windows) {
-        "[Console]::WriteLine(('abc' * 20000) + '取消前'); Start-Sleep 30"
+        "[Console]::Write(('音' * 20000) + '取消前'); Start-Sleep 30"
     } else {
-        "printf 'abc%.0s' {1..20000}; echo 取消前; sleep 30"
+        "printf '音%.0s' {1..20000}; printf 取消前; sleep 30"
     };
     let mut chunks = Vec::new();
     let error = gcode_tools::execute_with_output(
@@ -657,6 +688,7 @@ fn cancelled_command_keeps_bounded_tail_and_complete_output() {
     .unwrap_err();
     assert!(error.starts_with("bash: cancelled\n"));
     assert!(error.contains("取消前"));
+    assert!(!error.contains('\u{fffd}'));
     assert!(error.len() < 53000);
     let (_, path) = error.rsplit_once("[Full output: ").unwrap();
     let path = path.strip_suffix(']').unwrap();
