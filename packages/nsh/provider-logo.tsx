@@ -50,13 +50,15 @@ function resolveCachedProviderLogo(providerID: string): typeof openai | undefine
   return matched;
 }
 
-export function NativeProviderLogo(props: { providerID: string; size?: number; color?: string; opacity?: number }) {
-  const source = computed(() => resolveCachedProviderLogo(props.providerID));
+export function NativeProviderLogo(props: { providerID: string; providerName?: string; logo?: string; size?: number; color?: string; opacity?: number }) {
+  const source = computed(() => (props.logo && resolveCachedProviderLogo(props.logo))
+    || resolveCachedProviderLogo(props.providerID)
+    || (props.providerName ? resolveCachedProviderLogo(props.providerName) : undefined));
   const failed = signal<typeof openai | string | null>(null);
   const size = () => props.size ?? 14;
   const fallbackIconSize = () => Math.round(size() / (platform.desktop ? 1 : nativeControlScale));
   return <If when={source() && failed() !== source()} else={<View testID={`provider-logo-${props.providerID}`} class="items-center justify-center shrink-0" style={{ width: size(), height: size(), flexShrink: 0 }}><Icon name="stack" size={fallbackIconSize()} color={props.color ?? token('foreground')} opacity={props.opacity} /></View>}>
-    <Image testID={`provider-logo-${props.providerID}`} src={source()!} fadeDuration={0} accessible={false}
+    <Image testID={`provider-logo-${props.logo || props.providerID}`} src={source()!} fadeDuration={0} accessible={false}
       onError={() => failed.set(source()!)}
       style={{ width: size(), height: size(), opacity: props.opacity, flexShrink: 0, objectFit: 'contain', tintColor: source() === wafer ? undefined : (props.color ?? token('foreground')) }} />
   </If>;

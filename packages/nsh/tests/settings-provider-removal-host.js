@@ -7,6 +7,8 @@ export function createHost() {
   const ids = ['target', 'environment', 'runtime', 'partial-config', 'lost-response', 'refresh'];
   const rows = ids.map(id => ({ id, files: id === 'runtime' ? [] : ['/fixture/user.jsonc', '/fixture/project/settings.json'],
     configAttempts: 0, configFailed: false, refreshFailed: false }));
+  let providerOrder = [];
+  let discoveryAttempts = 0;
   let directory, lastDeleted = '';
   const present = row => row.files.length > 0 || ['environment', 'runtime'].includes(row.id);
   return { call(name, input) {
@@ -16,6 +18,23 @@ export function createHost() {
     if (name !== 'runtime.request') throw new Error('Unexpected provider-removal native call');
     scope.admit(input);
     const route = fixtureRequest(input), { path, method, params } = route;
+    if (path === '/api/config/providers/custom/models') {
+      route.expect('POST');
+      if (input.body?.baseURL !== 'https://example.com/v1' && input.body?.baseURL !== 'https://example.com') throw new Error('Unexpected model discovery URL');
+      if (++discoveryAttempts === 1) return { status: 502, body: { code: 'MODEL_AUTH_FAILED' } };
+      return { status: 200, body: { models: [{ id: 'model' }, { id: 'new-model', context: 32768 }] } };
+    }
+    if (path === '/api/config/providers/custom/read') {
+      route.expect('POST');
+      const id = input.body?.providerId;
+      if (!rows.some(row => row.id === id && present(row))) throw new Error('Unexpected provider read');
+      return { status: 200, body: { id, name: 'Fixture ' + id, baseURL: 'https://example.com', hasKey: false,
+        revision: 'one', package: 'openai-completions', models: { model: { name: 'Fixture model' } } } };
+    }
+    if (path === '/api/config/settings' && method === 'PUT' && Array.isArray(input.body?.providerOrder)) {
+      providerOrder = input.body.providerOrder;
+      return { status: 200, body: { providerOrder } };
+    }
     if (input.path.endsWith('?') || input.body !== undefined) throw new Error('Unexpected provider-removal fixture query/body');
     const ok = body => ({ status: 200, body });
     function scoped(expectedMethod, key, allowed = [], required = []) {
@@ -29,7 +48,7 @@ export function createHost() {
       directory = selected;
       return ok({ schemaVersion: 1, providers: rows.filter(present).map(row => ({ id: row.id, name: `Fixture ${row.id}`, models: { model: { name: 'Fixture model' } } })).concat(lastDeleted ? [{ id: 'read-back', name: `Verified removal: ${lastDeleted}`, models: {} }] : []) });
     }
-    if (path === '/api/config/settings') { route.expect('GET'); return ok({ hiddenModels: [] }); }
+    if (path === '/api/config/settings') { route.expect('GET'); return ok({ hiddenModels: [], ...(providerOrder.length ? { providerOrder } : {}) }); }
     if (path === '/api/provider') {
       scoped('GET', 'location[directory]');
       const refresh = rows.find(row => row.id === 'refresh');

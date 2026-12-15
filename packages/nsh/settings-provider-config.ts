@@ -1,5 +1,5 @@
 import { record, text, type Row } from './model';
-import { resolveCustomProviderURL } from './shared/contracts/custom-provider-protocol';
+import { customProviderProtocols, resolveCustomProviderURL } from './shared/contracts/custom-provider-protocol';
 import type { ModelDraft } from './settings-model-draft';
 
 export const providerJSONLimit = 1024 * 1024;
@@ -29,8 +29,8 @@ function modelDraft(row: Row): ModelDraft {
 function connection(row: Row, models: ModelDraft[]) {
   const providerName = text(row.name).trim(), baseURL = text(row.baseUrl).trim();
   const protocol = row.protocol === 'openai-chat' || row.protocol === undefined ? 'openai-completions' : text(row.protocol);
-  check(providerName && resolveCustomProviderURL(baseURL, protocol));
-  check(models.length && new Set(models.map(m => m.id)).size === models.length);
+  check(providerName && typeof row.baseUrl === 'string' && (baseURL ? resolveCustomProviderURL(baseURL, protocol) : customProviderProtocols.some(p => p.package === protocol)));
+  check(new Set(models.map(m => m.id)).size === models.length);
   const logo = text(row.logo);
   check(!logo || /^[a-zA-Z0-9._-]{1,64}$/.test(logo));
   check(row.apiKey === undefined || typeof row.apiKey === 'string');
