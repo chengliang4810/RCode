@@ -8,6 +8,8 @@ use std::sync::{
 };
 use tokio::sync::Notify;
 mod batch;
+mod commands;
+pub use commands::ShellTasks;
 mod compact;
 pub use compact::Compaction;
 pub use gcode_tools::valid_icon_image;
@@ -71,10 +73,11 @@ pub struct Control {
     pub inbox: Mutex<Queue>,
     pub initial_id: Option<String>,
     agent: String,
+    load_project_agents: bool,
     role_prompt: String,
     role_tools: Option<Vec<String>>,
-    load_project_agents: bool,
     step_limit: Option<u64>,
+    pub shell: Option<(ShellTasks, String)>,
     stopped: Arc<AtomicBool>,
     notify: Notify,
     parent_turn: Option<String>,
@@ -89,10 +92,10 @@ impl Control {
             questions: None,
             hook_failure: None,
             agent: String::new(),
+            load_project_agents: false,
             role_prompt: String::new(),
             role_tools: None,
             step_limit: None,
-            load_project_agents: false,
             plan_instructions: gcode_progress::PLAN_INSTRUCTIONS.into(),
             goal_instructions: GOAL_INSTRUCTIONS.into(),
             contact_parts: None,
@@ -109,6 +112,7 @@ impl Control {
                 seen: Default::default(),
                 accepting: false,
             }),
+            shell: None,
             stopped: Arc::new(AtomicBool::new(false)),
             notify: Notify::new(),
             parent_turn: None,
@@ -117,6 +121,9 @@ impl Control {
     }
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
+        if let Some((tasks, _)) = &self.shell {
+            tasks.cancel_foreground(&self.stopped);
+        }
         if let Some(questions) = &self.questions {
             questions.stop();
         }
@@ -230,6 +237,13 @@ async fn execute(
     let cwd = profile.directory.clone();
     let result = if control.stopped() {
         Err("cancelled".to_owned())
+    } else if matches!(call.name.as_str(), "task_output" | "task_stop") {
+        match &control.shell {
+            Some((tasks, sid)) if profile.allows("bash", false) && progress.allows_tool("bash") => {
+                tasks.manage(sid, &call.name, &call.arguments)
+            }
+            _ => Err("Background tasks unavailable".into()),
+        }
     } else if !profile.allows(&call.name, false) || !progress.allows_tool(&call.name) {
         Err("tool unavailable in plan mode".to_owned())
     } else if call.name == "todo" {
@@ -248,11 +262,24 @@ async fn execute(
             }
         }
     } else {
-        tokio::task::spawn_blocking(move || {
-            changes.execute(&cwd, &call.name, &call.arguments, &stop, &mut output)
-        })
-        .await
-        .unwrap_or_else(|e| Err(e.to_string()))
+        if let (Some((tasks, sid)), "bash") = (&control.shell, call.name.as_str()) {
+            tasks
+                .execute(
+                    sid,
+                    &id,
+                    call.arguments,
+                    &stop,
+                    output,
+                    move |args, cancel, send| changes.execute(&cwd, "bash", &args, cancel, send),
+                )
+                .await
+        } else {
+            tokio::task::spawn_blocking(move || {
+                changes.execute(&cwd, &call.name, &call.arguments, &stop, &mut output)
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()))
+        }
     };
     let result = result.and_then(|value| {
         if read && value["image"].is_object() && value["isError"] != true {

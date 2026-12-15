@@ -1338,3 +1338,109 @@ async fn reorder_keeps_goal_and_steering_and_rejects_stale_requests() -> io::Res
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn shell_moves_once_survives_turn_and_accepts_scoped_stop() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let client = Client {
+        app: Arc::new(app),
+        id,
+        events,
+    };
+    let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        let (stream, req) = receive(&listener)?;
+        assert!(req["tools"].to_string().contains("run_in_background"));
+        let command = if cfg!(windows) {
+            "[Console]::WriteLine('ready'); Start-Sleep 12"
+        } else {
+            "echo ready; sleep 12"
+        };
+        let calls:Vec<_>=[false,true].into_iter().enumerate().map(|(index,bg)|json!({
+            "index":index,"id":format!("shell{index}"),"type":"function",
+            "function":{"name":"bash","arguments":json!({"command":command,"run_in_background":bg}).to_string()}
+        })).collect();
+        respond(stream, json!({"tool_calls":calls}))?;
+        let (stream, req) = receive(&listener)?;
+        assert!(req["messages"].to_string().contains("task_id"));
+        respond(stream, json!({"content":"continuing"}))?;
+        let (stream, req) = receive(&listener)?;
+        let system = req["messages"][0]["content"].as_str().unwrap();
+        let id = system
+            .lines()
+            .find_map(|l| l.strip_suffix(": stopped"))
+            .unwrap();
+        respond(
+            stream,
+            json!({"tool_calls":[{"index":0,"id":"get","type":"function","function":{
+            "name":"task_output","arguments":json!({"task_id":id}).to_string()}}]}),
+        )?;
+        let (stream, req) = receive(&listener)?;
+        assert!(req["messages"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("ready"));
+        respond(stream, json!({"content":"done"}))
+    });
+    client
+        .call("POST", "prompt", json!({"id":"msg_first","text":"start"}))
+        .await?;
+    let (fg, bg) = timeout(Duration::from_secs(7), async {
+        loop {
+            let all = client
+                .call("GET", "commands/status", Value::Null)
+                .await
+                .unwrap();
+            let listed = client.call("GET", "commands", Value::Null).await.unwrap();
+            let visible = listed["commands"].as_array().unwrap();
+            if all["commands"].as_array().unwrap().len() == 2
+                && visible.len() == 1
+                && visible[0]["output"].as_str().unwrap().contains("ready")
+            {
+                assert_eq!(visible[0]["callID"], "shell1");
+                let fg = all["commands"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|v| v["callID"] == "shell0")
+                    .unwrap();
+                break (fg["id"].clone(), visible[0]["id"].clone());
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .map_err(io::Error::other)?;
+    client
+        .call("POST", "commands/background", json!({"id":fg}))
+        .await?;
+    finished(&mut rx, false).await?;
+    let rows = client.call("GET", "commands", Value::Null).await?;
+    assert_eq!(rows["commands"].as_array().unwrap().len(), 2);
+    for id in [fg, bg] {
+        client
+            .call("POST", "commands/stop", json!({"id":id}))
+            .await?;
+    }
+    timeout(Duration::from_secs(4), async {
+        while client.call("GET", "commands", Value::Null).await.unwrap()["commands"] != json!([]) {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .map_err(io::Error::other)?;
+    client
+        .call(
+            "POST",
+            "prompt",
+            json!({"id":"msg_second","text":"read result"}),
+        )
+        .await?;
+    finished(&mut rx, false).await?;
+    worker.await??;
+    Ok(())
+}

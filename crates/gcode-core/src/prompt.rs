@@ -200,6 +200,22 @@ impl Application {
             )));
         }
         match (method, action) {
+            ("GET", "commands" | "commands/status") => Some(Ok(json!({
+                "commands":self.shell.snapshot(sid, action == "commands")
+            }))),
+            ("POST", "commands/stop" | "commands/background") => {
+                let id = body["id"].as_str().unwrap_or_default();
+                let ok = if action == "commands/stop" {
+                    self.shell.stop(sid, id)
+                } else {
+                    self.shell.background(sid, id)
+                };
+                Some(if ok {
+                    Ok(json!({"stopping":action == "commands/stop", "background":action == "commands/background"}))
+                } else {
+                    Err(ErrorKind::NotFound.into())
+                })
+            }
             ("GET" | "PUT", "ponytail") => {
                 let app = self.clone();
                 let sid = sid.to_owned();

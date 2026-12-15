@@ -66,6 +66,7 @@ pub struct Application {
     pub sessions: Repository,
     models: tokio::sync::RwLock<ModelStore>,
     scheduler: Mutex<Scheduler>,
+    shell: gcode_coding_agent::ShellTasks,
     active: Mutex<HashMap<String, Active>>,
     drafts: Mutex<HashMap<String, stopped_inbox::Drafts>>,
     retention: retention::State,
@@ -163,6 +164,7 @@ impl Application {
             models: tokio::sync::RwLock::new(models),
             sessions,
             scheduler: Mutex::new(scheduler),
+            shell: Default::default(),
             active: Mutex::default(),
             drafts: Mutex::default(),
             retention: retention::State::default(),
@@ -283,6 +285,7 @@ impl Application {
         gcode_coding_agent::validate_images(&s.input, client.supports_images())?;
         let mut control = Control::new(Inbox::new(s.delivery));
         if dispatch.is_none() && initial.as_ref().is_some_and(|input| input.parts.is_none()) {
+            control.shell = Some((self.shell.clone(), s.session.header().id.clone()));
             control.questions = Some(Default::default());
         }
         let log_root = self.sessions.data_dir();

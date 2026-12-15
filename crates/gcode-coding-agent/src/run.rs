@@ -138,6 +138,9 @@ impl<'a> Run<'a> {
         if let Some(allowed) = &self.control.role_tools {
             available.retain(|tool| allowed.contains(&tool.name));
         }
+        if self.control.shell.is_some() {
+            crate::commands::configure(&mut available);
+        }
         if let Some(read) = available.iter_mut().find(|tool| tool.name == "read") {
             read.description = gcode_tools::read_description(self.client.supports_images()).into();
         }
@@ -342,12 +345,12 @@ impl<'a> Run<'a> {
                 &context,
                 req.tools.iter().map(|tool| tool.name.as_str()),
             );
-            if self
-                .control
-                .compact_context(
             if let Some((tasks, sid)) = &self.control.shell {
                 req.system.push_str(&tasks.prompt(sid));
             }
+            if self
+                .control
+                .compact_context(
                     self.session,
                     self.client,
                     &req,
