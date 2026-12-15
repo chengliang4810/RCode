@@ -94,7 +94,7 @@ it('Bot settings retains catalog failures, linked task directory and one acknowl
   expect(await clearAssistantHistory(f.fence, bot)).toEqual({ assistantID: 'bot/a', reset: true, historyCleared: true, generation: 2 });
   expect(await f.send('/fixture/assistants-settings/audit')).toMatchObject({ clearAttempts: 1, contactReads: 0 });
   expect(await f.send('/api/gcode/assistants/bot%2Fa/contact/messages?limit=1')).toEqual({ messages: [], nextCursor: null, complete: true, generation: 2, revision: 4 });
-  expect(await readBotCreationDefaults(f.send)).toEqual({ name: '', model: { providerID: 'fixture', modelID: 'native-model', variant: '' } });
+  expect(await readBotCreationDefaults(f.send)).toEqual({ isFirst: false, model: { providerID: 'fixture', modelID: 'native-model', variant: '' } });
   expect(await f.send('/fixture/assistants-settings/audit')).toMatchObject({ clearAttempts: 1, contactReads: 1 });
 });
 

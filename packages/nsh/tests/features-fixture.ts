@@ -101,7 +101,7 @@ export function featureFixture(options: {
       NativeActionMenuButton: 'NativeActionMenuButton',
       showNativeActionSheet: async (options: Row) => { dialogs.push(options); return { action: answer }; },
     },
-    './desktop-theme': { DESKTOP_BUTTON_ACTIVE_STYLE: {}, desktopGlassPopoverStyle: () => ({}), desktopIconButtonHoverStyle: () => ({}), desktopIconButtonStyle: () => ({}) },
+    './desktop-theme': { DESKTOP_BUTTON_ACTIVE_STYLE: {}, desktopButtonStyle: () => ({}), desktopGlassPopoverStyle: () => ({}), desktopIconButtonHoverStyle: () => ({}), desktopIconButtonStyle: () => ({}) },
     './kit': {
       createActive: (_initial?: unknown, _cleanup?: boolean) => () => !retired,
       createForm: <T extends Record<string, unknown>>(initial: T) => {
@@ -184,7 +184,7 @@ export function featureFixture(options: {
     const header = page.props.headerRight as Element;
     // Legacy callback tests press the primary header action. The real toolbar is
     // retained, and header() below reaches the exact production overflow button.
-    if (header.type === 'View') header.props.onPress = find(header, node => node.props.testID === 'features-task-save').props.onPress;
+    if (header.type === 'View') header.props.onPress = find(header, node => node.props.testID === `features-${kind}-save`).props.onPress;
     return page;
   };
   const nodes = (element: unknown): Element[] => {

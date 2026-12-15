@@ -62,7 +62,7 @@ export async function readBotCreationDefaults(send: (path: string) => Promise<un
     settings[key] = settings[key].trim();
   }
   return {
-    name: snapshot.assistants.length === 0 ? 'GCode' : '',
+    isFirst: snapshot.assistants.length === 0,
     model: resolveBotDefaultModel({ settings, runtimeDefaultModel: config.model, current: context.selection, providers: list(catalog.providers) }),
   };
 }

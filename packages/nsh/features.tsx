@@ -27,7 +27,7 @@ import { nativeAppearance, nativeDensity } from './appearance';
 import { editorCalendarPreferences, editorDateLabel, editorWeekPreference, localEditorDate, type EditorWeekPreference } from './features-calendar';
 import { FeaturesTaskHistory } from './features-history';
 import { NativeSheet } from './native-sheet';
-import { DESKTOP_BUTTON_ACTIVE_STYLE, desktopGlassPopoverStyle, desktopIconButtonHoverStyle, desktopIconButtonStyle } from './desktop-theme';
+import { DESKTOP_BUTTON_ACTIVE_STYLE, desktopButtonStyle, desktopGlassPopoverStyle, desktopIconButtonHoverStyle, desktopIconButtonStyle } from './desktop-theme';
 import { Icon } from './Icon';
 import { navigationIconActionClass } from './navigation-actions';
 import { SettingsActionRow, SettingsCheckMark, SettingsConfirmButton, SettingsErrorToast, SettingsFeedback, SettingsField, SettingsGroup, SettingsRow, SettingsSelect, SettingsTextInput, SettingsToggleRow, SettingsValue, settingsActionCompact, settingsCanvasStyle, settingsPageContent, settingsPalette, settingsPullToRefresh, settingsType } from './settings-controls';
@@ -153,9 +153,9 @@ function editorNavigation(state: EditorState, onDone: () => void, snapshot: () =
   return { blocked, cancel, accept: (fields: Row) => { pristine = JSON.stringify({ ...record(JSON.parse(pristine)), ...fields }); }, back: () => { if (blocked()) void cancel(); } };
 }
 
-function editorSaveButton(state: EditorState, opts: { testID: string; saveLabel: Key; disabled?: boolean; onSave: () => void }) {
+function editorSaveButton(state: EditorState, opts: { testID: string; saveLabel: Key; disabled?: boolean; keepVisible?: boolean; onSave: () => void }) {
   const restoringFailed = () => state.restoring() && !!state.error(), recovering = () => state.uncertain() || restoringFailed();
-  return <SettingsConfirmButton inNavigationBar testID={opts.testID} disabled={(state.restoring() && !restoringFailed()) || opts.disabled}
+  return <SettingsConfirmButton inNavigationBar={!opts.keepVisible} testID={opts.testID} disabled={(state.restoring() && !restoringFailed()) || opts.disabled}
     status={state.busy() ? 'saving' : undefined} label={t(state.committed() ? 'gitView.common.done' : recovering() ? 'common.refreshSubmissionStatus' : opts.saveLabel)}
     icon={recovering() ? 'refresh' : 'check'} onPress={() => {
       if (state.committed()) {
@@ -206,16 +206,24 @@ function CatalogFields(props: { catalog: ReturnType<typeof modelCatalog>; direct
 
 export type BotEditorAction = { id: string; label: string; onPress: () => void; disabled?: boolean; tone?: 'default' | 'accent' | 'destructive'; testID?: string };
 
-export function BotEditor(props: { bot?: Row; onDone: () => void; children?: JSX.Element; footerActions?: readonly BotEditorAction[]; overlay?: JSX.Element; defaultContext?: { directory?: string; selection?: BotDefaultSelection }; active?: boolean; headerBackVisible?: boolean }) {
+export function BotEditor(props: { bot?: Row; onDone: () => void; onCreated?: (id: string) => void;
+  registerCancel?: (cancel: ((afterLeave: () => void) => Promise<void>) | undefined) => void;
+  children?: JSX.Element; footerActions?: readonly BotEditorAction[]; overlay?: JSX.Element; defaultContext?: { directory?: string; selection?: BotDefaultSelection }; active?: boolean; headerBackVisible?: boolean }) {
   const state = editorState(props.onDone, `bot:${text(props.bot?.id) || 'new'}`, () => props.active !== false), original = props.bot ?? {};
   const [meta, setMeta] = createStore({ botID: text(original.id), revision: original.revision, defaultsLoading: false, defaultsError: '' });
+  if (!props.bot && props.onCreated) state.setCompletion(() => props.onCreated!(meta.botID()));
   const avatarSeed = text(original.avatarSeed) || text(original.id) || createDefaultAssistantAvatarSeed(id().replace(/_/g, '-'));
   const form = createForm({ name: text(original.name), prompt: text(original.defaultPrompt), workspace: text(original.workspacePath), avatarSeed });
   const f = form.values, c = modelCatalog(state, original), baseline = { name: f.name(), providerID: c.providerID(), modelID: c.modelID(), variant: c.variant() };
   const initialVal = (k: keyof typeof baseline, v: string) => v === baseline[k] ? null : v, directory = () => f.workspace() || text(original.managedWorkspacePath) || null;
   const draft = () => ({ ...form.peek(), providerID: c.providerID(), modelID: c.modelID(), variant: c.variant() });
   const navigation = editorNavigation(state, props.onDone, () => ({ name: initialVal('name', f.name()), prompt: f.prompt(), workspace: f.workspace(), avatarSeed: f.avatarSeed(), providerID: initialVal('providerID', c.providerID()), modelID: initialVal('modelID', c.modelID()), variant: initialVal('variant', c.variant()) }));
-  const disabled = () => !state.interactive() || state.restoring() || state.busy() || state.committed() || state.uncertain() || meta.defaultsLoading();
+  if (props.registerCancel) {
+    props.registerCancel(navigation.cancel);
+    cleanup(() => props.registerCancel?.(undefined));
+  }
+  const inputDisabled = () => !state.interactive() || state.restoring() || state.busy() || state.committed() || state.uncertain();
+  const disabled = () => inputDisabled() || meta.defaultsLoading();
   let defaultsApplied = !!props.bot;
 
   async function loadCreationDefaults() {
@@ -225,7 +233,10 @@ export function BotEditor(props: { bot?: Row; onDone: () => void; children?: JSX
     try {
       const res = await readBotCreationDefaults(state.request, props.defaultContext);
       if (!state.current()) return;
-      if (cap.name === baseline.name && f.name() === cap.name) { form.setField('name', res.name); baseline.name = res.name; }
+      if (res.isFirst && cap.name === baseline.name && f.name() === cap.name) {
+        baseline.name = t('assistants.settings.defaultName');
+        form.setField('name', baseline.name);
+      }
       if (cap.providerID === baseline.providerID && cap.modelID === baseline.modelID && cap.variant === baseline.variant && c.providerID() === cap.providerID && c.modelID() === cap.modelID && c.variant() === cap.variant && res.model) {
         c.set({ providerID: res.model.providerID, modelID: res.model.modelID, variant: res.model.variant ?? '' });
         Object.assign(baseline, { providerID: c.providerID(), modelID: c.modelID(), variant: c.variant() });
@@ -264,7 +275,7 @@ export function BotEditor(props: { bot?: Row; onDone: () => void; children?: JSX
     if (state.uncertain()) { await state.perform(state.recover); return; }
     if (meta.defaultsError() && (!f.name().trim() || !c.providerID() || !c.modelID())) { await loadCreationDefaults(); return; }
     await state.perform(async () => {
-      requireTrue(f.name().trim() && c.providerID() && c.modelID(), "assistants.settings.validation.required");
+      requireTrue(f.name().trim() && ((c.providerID() && c.modelID()) || (original.builtIn === true && !c.providerID() && !c.modelID())), "assistants.settings.validation.required");
       await admitAssistantMutation({ current: state.current, request: state.request }); state.assertCurrent();
       const body = { name: f.name().trim(), ...(f.avatarSeed() ? { avatarSeed: f.avatarSeed() } : {}), defaultPrompt: f.prompt(), workspacePath: f.workspace() || null, providerID: c.providerID(), modelID: c.modelID(), variant: c.variant() || null };
       const expectedID = meta.botID(), expectedRevision = meta.revision(), beforeIDs = !expectedID ? completeEditorRows(await state.request('/api/gcode/assistants/snapshot'), 'assistants').map(i => text(i.id)) : undefined; state.assertCurrent();
@@ -277,7 +288,7 @@ export function BotEditor(props: { bot?: Row; onDone: () => void; children?: JSX
   }
 
   async function remove() {
-    if (state.restoring() || state.uncertain()) return;
+    if (original.builtIn === true || state.restoring() || state.uncertain()) return;
     await state.perform(async () => {
       if (!(await confirmChoice(t("assistants.settings.delete"), t("assistants.settings.deleteConfirm", { name: f.name() }), t("settings.common.actions.delete"), 'delete', true))) return;
       state.assertCurrent(); await admitAssistantMutation({ current: state.current, request: state.request }); state.assertCurrent();
@@ -300,24 +311,31 @@ export function BotEditor(props: { bot?: Row; onDone: () => void; children?: JSX
   }
 
   return <NavPage headerBackTitle="" headerBackVisible={props.headerBackVisible} overlayContent popOnBack={!navigation.blocked()} popOnSwipe={!navigation.blocked()} onBackPress={() => { if (isDesktop()) { void navigation.cancel(); } else { navigation.back(); } }}
-    headerRight={editorSaveButton(state, { testID: 'features-bot-save', saveLabel: 'assistants.settings.save', disabled: meta.defaultsLoading(), onSave: () => { void save(); } })}
+    headerRight={<View class="flex-row items-center gap-1.5">
+      <If when={isDesktop() && !props.bot && !state.committed()}>
+        <Button testID="features-bot-cancel" style={desktopButtonStyle('ghost', 'sm')} class="active:bg-accent disabled:opacity-40" disabled={state.busy()} onPress={() => { void navigation.cancel(); }}>
+          <Text class="text-foreground">{t('settings.common.actions.cancel')}</Text>
+        </Button>
+      </If>
+      {editorSaveButton(state, { testID: 'features-bot-save', keepVisible: isDesktop() && !props.bot, saveLabel: isDesktop() && !props.bot ? 'assistants.onboarding.action' : 'assistants.settings.save', disabled: meta.defaultsLoading(), onSave: () => { void save(); } })}
+    </View>}
     title={props.bot ? t("assistants.title") : t("assistants.settings.create")} class="flex-1" style={settingsCanvasStyle()} fadeColor={settingsPalette().canvas}>
     <Scroll testID="bot-editor-scroll" class="flex-1" contentStyle={settingsPageContent()} keyboardShouldPersistTaps="handled">
       <If when={!!meta.defaultsError()}><Text testID="features-bot-defaults-error" class="text-muted-foreground">{meta.defaultsError()}</Text></If>
       <AssistantAvatarPicker seed={f.avatarSeed()} disabled={disabled()} onChange={v => form.setField('avatarSeed', v)} />
       <SettingsGroup>
-        {textRow(t("assistants.settings.name"), f.name, disabled, v => form.setField('name', v), { testID: 'features-bot-name' })}
+        {textRow(t("assistants.settings.name"), f.name, inputDisabled, v => form.setField('name', v), { testID: 'features-bot-name' })}
         <SettingsRow label={t('assistants.settings.model')} separated><CatalogFields catalog={c} directory={directory() ?? undefined} disabled={disabled()} reload={() => { void c.load(directory()); }} /></SettingsRow>
-        {textRow(t("assistants.settings.defaultPrompt"), f.prompt, disabled, v => form.setField('prompt', v), { separated: true, multiline: true, placeholder: t("assistants.settings.defaultPromptPlaceholder") })}
+        {textRow(t("assistants.settings.defaultPrompt"), f.prompt, inputDisabled, v => form.setField('prompt', v), { separated: true, multiline: true, placeholder: t("assistants.settings.defaultPromptPlaceholder") })}
       </SettingsGroup>
       <SettingsField label={t("assistants.settings.workspace")} description={t("assistants.settings.workspaceChangeHint")} descriptionPlacement="outside"><SettingsSelect label={t("assistants.settings.workspace")} value={f.workspace()} items={projectItems()} searchable disabled={disabled()} onChange={v => { form.setField('workspace', v); void c.load(directory()); }} /></SettingsField>
       {props.children}
-      <If when={(props.footerActions?.length ?? 0) > 0 || (!!meta.botID() && !state.committed()) || (state.uncertain() && !state.committed())}>
+      <If when={(props.footerActions?.length ?? 0) > 0 || (!!meta.botID() && !state.committed() && (original.builtIn !== true || !!state.error())) || (state.uncertain() && !state.committed())}>
         <SettingsGroup testID="features-bot-actions">
           <Each of={props.footerActions ?? []} key={i => i.id}>{(i, idx) => <SettingsActionRow testID={i().testID} label={i().label} tone={i().tone} separated={idx() > 0} disabled={i().disabled} onPress={i().onPress} />}</Each>
           <If when={state.uncertain() && !state.committed()}><SettingsActionRow testID="features-uncertain-discard" label={t("filesView.unsaved.discard")} tone="destructive" separated={(props.footerActions?.length ?? 0) > 0} disabled={state.busy()} onPress={() => { void state.discardUncertain(); }} /></If>
           <If when={!!meta.botID() && !state.committed() && !!state.error() && !state.uncertain()}><SettingsActionRow label={t("common.refreshSubmissionStatus")} tone="accent" separated={(props.footerActions?.length ?? 0) > 0} disabled={state.busy()} onPress={() => { void reloadRevision(); }} /></If>
-          <If when={!!meta.botID() && !state.committed()}><SettingsActionRow testID="features-bot-delete" label={t("assistants.settings.delete")} tone="destructive" separated={(props.footerActions?.length ?? 0) > 0 || state.uncertain() || (!!state.error() && !state.uncertain())} disabled={state.busy() || state.uncertain()} onPress={() => { void remove(); }} /></If>
+          <If when={original.builtIn !== true && !!meta.botID() && !state.committed()}><SettingsActionRow testID="features-bot-delete" label={t("assistants.settings.delete")} tone="destructive" separated={(props.footerActions?.length ?? 0) > 0 || state.uncertain() || (!!state.error() && !state.uncertain())} disabled={state.busy() || state.uncertain()} onPress={() => { void remove(); }} /></If>
         </SettingsGroup>
       </If>
     </Scroll>

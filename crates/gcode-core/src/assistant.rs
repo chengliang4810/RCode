@@ -10,6 +10,16 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+const BUILTIN_ID: &str = "builtin_assistant";
+const BUILTIN_PROMPT: &str = "你是我的日常助理，帮助我解答问题、整理资料、撰写内容和安排任务。用我提问的语言回答，先说结论，再给出必要的依据和可执行的步骤。信息不足时说明假设，只有关键条件不明确时才提问。区分事实与推测，不编造资料或执行结果。涉及删除数据、对外发送消息或付费等操作时，先向我确认。";
+
+fn new_contact(id: &str, now: u64) -> Value {
+    json!({"id":id,"revision":1,"enabled":true,"createdAt":now,"updatedAt":now,
+        "tombstoneAt":null,"variant":null,"agent":null,"workspacePath":null,
+        "mode":"continuous","avatarSeed":id,"defaultPrompt":"","historySessionIDs":[],
+        "historySessionCount":0,"assignedSessionIDs":[],"working":false})
+}
+
 fn timestamp() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -139,10 +149,12 @@ impl Contacts {
         } else {
             self.sessions.resume(field(bot, "sessionID")?)?
         };
-        session.append(Body::ModelChange {
-            provider: field(bot, "providerID")?.into(),
-            model_id: field(bot, "modelID")?.into(),
-        })?;
+        if id != BUILTIN_ID || bot["modelID"] != "" {
+            session.append(Body::ModelChange {
+                provider: field(bot, "providerID")?.into(),
+                model_id: field(bot, "modelID")?.into(),
+            })?;
+        }
         session.append(Body::ThinkingLevelChange {
             thinking_level: bot["variant"].as_str().unwrap_or("off").into(),
         })?;
@@ -381,6 +393,17 @@ impl Application {
         }
         let tail = tail.trim_matches('/');
         let (id, action) = tail.split_once('/').unwrap_or((tail, ""));
+        if method == "DELETE" && id == BUILTIN_ID {
+            return Some(Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "built-in assistant cannot be deleted",
+            )));
+        }
+        if (method == "GET" && id == "snapshot") || id == BUILTIN_ID {
+            if let Err(error) = self.ensure_builtin().await {
+                return Some(Err(error));
+            }
+        }
         match (method, id, action) {
             ("GET", "capability", "") => Some(Ok(json!({"enabled":true,"supported":true}))),
             ("GET", "snapshot", "") => Some(self.contact_snapshot()),
@@ -437,6 +460,76 @@ impl Application {
             .ok_or_else(missing)
     }
 
+    async fn ensure_builtin(&self) -> Result<()> {
+        let has_model = || -> Result<Option<bool>> {
+            Ok(bots(&*lock(&self.contacts.data)?)?
+                .iter()
+                .find(|b| b["id"] == BUILTIN_ID)
+                .map(|b| b["modelID"] != ""))
+        };
+        if has_model()? == Some(true) {
+            return Ok(());
+        }
+        let _gate = self.contacts.writes.lock().await;
+        let current = has_model()?;
+        if current == Some(true) {
+            return Ok(());
+        }
+        let settings = self.settings("GET", &Value::Null)?;
+        let preferred = settings["defaultModel"].as_str().unwrap_or_default();
+        let (key, variant) = preferred.split_once('#').unwrap_or((
+            preferred,
+            settings["defaultVariant"].as_str().unwrap_or_default(),
+        ));
+        let selected = {
+            let store = self.models.read().await;
+            let mut models = store
+                .connections()
+                .flat_map(|c| c.models.iter().map(move |m| (&c.id, &m.id)));
+            let first = models.next();
+            let choice = first
+                .into_iter()
+                .chain(models)
+                .find(|(p, m)| Some((p.as_str(), m.as_str())) == key.split_once('/'));
+            choice
+                .or(first)
+                .map(|(p, m)| (p.clone(), m.clone(), choice.is_some()))
+        };
+        if current.is_some() && selected.is_none() {
+            return Ok(());
+        }
+        self.contacts.change(|list, _| {
+            let now = timestamp();
+            let bot = match list.iter_mut().find(|b| b["id"] == BUILTIN_ID) {
+                Some(bot) => {
+                    bot["revision"] = json!(bot["revision"].as_u64().ok_or_else(missing)? + 1);
+                    bot["updatedAt"] = json!(now);
+                    bot
+                }
+                None => {
+                    let mut bot = new_contact(BUILTIN_ID, now);
+                    bot["builtIn"] = json!(true);
+                    bot["name"] = json!("我的助理");
+                    bot["defaultPrompt"] = json!(BUILTIN_PROMPT);
+                    bot["providerID"] = json!("");
+                    bot["modelID"] = json!("");
+                    list.push(bot);
+                    list.last_mut().ok_or_else(missing)?
+                }
+            };
+            if let Some((provider, model, preferred)) = selected {
+                bot["providerID"] = json!(provider);
+                bot["modelID"] = json!(model);
+                if preferred && !variant.is_empty() {
+                    bot["variant"] = json!(variant);
+                }
+            }
+            self.contacts.bind(bot, bot["sessionID"].is_null())?;
+            Ok(Value::Null)
+        })?;
+        Ok(())
+    }
+
     fn contact_snapshot(&self) -> Result<Value> {
         let mut snapshot = lock(&self.contacts.data)?.clone();
         for bot in snapshot["assistants"].as_array_mut().ok_or_else(missing)? {
@@ -465,7 +558,7 @@ impl Application {
             let now=timestamp();
             if id.is_empty()&&method=="POST"{
                 let id=new_message_id()?;
-                let mut bot=json!({"id":id,"revision":1,"enabled":true,"createdAt":now,"updatedAt":now,"tombstoneAt":null,"variant":null,"agent":null,"workspacePath":null,"mode":"continuous","avatarSeed":id,"defaultPrompt":"","historySessionIDs":[],"historySessionCount":0,"assignedSessionIDs":[],"working":false});
+                let mut bot = new_contact(&id, now);
                 copy_fields(&mut bot,body)?;
                 self.contacts.bind(&mut bot,true)?;
                 list.push(bot.clone());

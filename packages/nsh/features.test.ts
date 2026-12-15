@@ -291,7 +291,7 @@ describe('features production callback/DTO contracts (no NSH engine)', () => {
       if (call.method === 'POST') { created = true; throw new Error('create ACK lost'); }
       if (call.path === '/api/config/settings') return { defaultModel: 'provider/model' };
       if (call.path === '/api/config') return {};
-      if (call.path.endsWith('/snapshot')) return { assistants: created ? [{ ...bot, id: 'another', name: 'GCode' }] : [] };
+      if (call.path.endsWith('/snapshot')) return { assistants: created ? [{ ...bot, id: 'another', name: 'assistants.settings.defaultName' }] : [] };
       return { schemaVersion: 1, providers: [] };
     } });
     const root = f.element('bot'); await settle(); const save = (root.props.headerRight as { props: { onPress: () => void } }).props.onPress;
