@@ -63,7 +63,7 @@ function inputFixture(kind: 'editor' | 'input' | 'supporting', domain = 'skills.
     View: 'View', Text: 'Text', Input: 'Input', If: 'If', TextView: 'TextView', SettingsGroup: 'SettingsGroup', SettingsRow: 'SettingsRow', nativeEditorTextStyle,
     nativeCodeTextViewStyles: () => ({}), isDesktop: () => false,
     nativeDensity: () => ({ scale: 1, settings: { multiline: { padding: 12 }, control: { padding: 8 }, inputWidth: 160 } }),
-    settingsType: () => labelType, settingsBorder: () => 'border', settingsInteraction: () => 'hover', t: (key: string) => key,
+    settingsType: () => labelType, settingsInputSurface: () => ({}), settingsBorder: () => 'border', settingsInteraction: () => 'hover', t: (key: string) => key,
   };
   const controls = source('settings-controls.tsx');
   const helpers = new Set(['parseHex', 'toHex', 'blend', 'opaqueHex', 'compositeOver', 'withAlpha', 'mixOpaque', 'luma',

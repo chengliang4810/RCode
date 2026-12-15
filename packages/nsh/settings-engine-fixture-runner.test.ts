@@ -79,6 +79,7 @@ it.each([
   expect(new Set(scenarios.map(scenario => scenario.name)).size).toBe(count);
   if (file === 'settings-outer.test.ts') {
     expect(scenarios.map(scenario => scenario.name)).toEqual(expect.arrayContaining([
+      'Settings field search carries a stable target into the General page for follow-up behavior',
       'personalization retries document readback without rewriting AGENTS.md',
       'model Sheet shows a rejected save in place, preserves the draft and refreshes its catalog after retry',
       'paired ios shows models without credential or mutation controls',

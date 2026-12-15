@@ -150,7 +150,7 @@ test('built-in skills and supporting files remain readable without exposing writ
   ]);
 }, 45_000);
 
-test('native notification permission and immediate saves preserve Web focus and template settings', () => {
+test('native notification permission and immediate saves preserve the notification focus mode', () => {
   nativeTest([
     'await app.waitFor("text:Notifications");',
     'await app.press("text:Notifications");',

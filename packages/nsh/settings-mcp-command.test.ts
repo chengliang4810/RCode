@@ -95,6 +95,8 @@ it('preserves trailing and blank newlines in MCP multiline command input and att
     './navigation-actions': { navigationIconActionClass: () => '' }, './error-notice': { NativeToast: 'NativeToast' },
     './navigation-inset': { androidNavigationHeaderTopInset: () => 0 },
     './settings-collections-core': collectionsCore,
+    './settings-system-command': { SystemCommandEditor: 'SystemCommandEditor' },
+    './settings-magic-prompts': { MagicPromptsEditor: 'MagicPromptsEditor' },
     './settings-collection-operations': collectionOperations,
     './settings-search-core': settingsSearch,
     './prompt-commands': promptCommands,
