@@ -145,38 +145,52 @@ fn interrupted_pair(inputs: &[INPUT], sent: usize) -> Option<&INPUT> {
     paired.then_some(up)
 }
 
-fn send(inputs: &[INPUT]) -> Result<()> {
-    if !active_desktop() {
-        return Err(DENIED);
-    }
-    if inputs.is_empty() {
-        return Ok(());
-    }
-    let sent = unsafe {
-        SendInput(
-            inputs.len() as u32,
-            inputs.as_ptr(),
-            size_of::<INPUT>() as i32,
-        )
-    };
-    if sent as usize != inputs.len() {
-        if let Some(up) = interrupted_pair(inputs, sent as usize)
-            && active_desktop()
-        {
-            unsafe {
-                SendInput(1, up, size_of::<INPUT>() as i32);
-            }
-        }
-        return Err(DENIED);
-    }
-    Ok(())
-}
-
 #[derive(Default)]
-struct Pointer {
+struct InputState {
     held: bool,
+    pending_up: Option<INPUT>,
+    desktop_lost: bool,
 }
-impl Pointer {
+impl InputState {
+    fn check_desktop(&mut self) -> Result<()> {
+        if self.desktop_lost || !active_desktop() {
+            self.desktop_lost = true;
+            return Err(DENIED);
+        }
+        Ok(())
+    }
+
+    fn submit(&mut self, inputs: &[INPUT]) -> Result<usize> {
+        self.check_desktop()?;
+        Ok(unsafe {
+            SendInput(
+                inputs.len() as u32,
+                inputs.as_ptr(),
+                size_of::<INPUT>() as i32,
+            )
+        } as usize)
+    }
+
+    fn send(&mut self, inputs: &[INPUT]) -> Result<()> {
+        let sent = self.submit(inputs)?;
+        if sent == inputs.len() {
+            return Ok(());
+        }
+        self.pending_up = interrupted_pair(inputs, sent).copied();
+        self.finish_pair()?;
+        Err(DENIED)
+    }
+
+    fn finish_pair(&mut self) -> Result<()> {
+        if let Some(up) = self.pending_up {
+            if self.submit(&[up])? != 1 {
+                return Err(DENIED);
+            }
+            self.pending_up = None;
+        }
+        Ok(())
+    }
+
     fn update(&mut self, action: u32, x: f64, y: f64) -> Result<()> {
         if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
             return Err(FAILED);
@@ -192,19 +206,19 @@ impl Pointer {
         match action {
             2 if !self.held => Ok(()),
             1 | 3 | 4 if self.held => Ok(()),
-            0 => send(&[movement]),
+            0 => self.send(&[movement]),
             1 => {
-                send(&[movement, down])?;
+                self.send(&[movement, down])?;
                 self.held = true;
                 Ok(())
             }
             2 => {
-                send(&[movement, up])?;
+                self.send(&[movement, up])?;
                 self.held = false;
                 Ok(())
             }
-            3 => send(&[movement, down, up]),
-            4 => send(&[
+            3 => self.send(&[movement, down, up]),
+            4 => self.send(&[
                 movement,
                 mouse(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0),
                 mouse(MOUSEEVENTF_RIGHTUP, 0, 0, 0),
@@ -212,16 +226,24 @@ impl Pointer {
             _ => Err(FAILED),
         }
     }
-    fn release(&mut self) {
+    fn release(&mut self) -> Result<()> {
         if self.held {
-            let _ = send(&[mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)]);
+            if self.submit(&[mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)])? != 1 {
+                return Err(DENIED);
+            }
             self.held = false;
         }
+        Ok(())
     }
 }
-impl Drop for Pointer {
+impl Drop for InputState {
     fn drop(&mut self) {
-        self.release();
+        if self.finish_pair().is_err() {
+            log::warn!("远程桌面未能完成输入配对释放");
+        }
+        if self.release().is_err() {
+            log::warn!("远程桌面未能松开鼠标左键");
+        }
     }
 }
 
@@ -448,39 +470,49 @@ impl Surface {
             );
         }
     }
-    fn capture(&mut self, (width, height): (i32, i32)) -> Result<&[u8]> {
-        if !active_desktop() {
-            return Err(DENIED);
-        }
+    fn copy_from(&mut self, source: HDC, (width, height): (i32, i32)) -> Result<()> {
         unsafe {
-            let screen = GetDC(null_mut());
-            if screen.is_null() {
-                return Err(FAILED);
-            }
             let copied = StretchBlt(
                 self.dc,
                 0,
                 0,
                 self.width,
                 self.height,
-                screen,
+                source,
                 0,
                 0,
                 width,
                 height,
                 SRCCOPY | CAPTUREBLT,
             );
-            ReleaseDC(null_mut(), screen);
             if copied == 0 {
                 return Err(FAILED);
             }
+        }
+        Ok(())
+    }
+    fn capture(&mut self, input: &mut InputState, source: (i32, i32)) -> Result<&[u8]> {
+        input.check_desktop()?;
+        unsafe {
+            let screen = GetDC(null_mut());
+            if screen.is_null() {
+                return Err(FAILED);
+            }
+            let copied = self.copy_from(screen, source);
+            ReleaseDC(null_mut(), screen);
+            copied?;
             let mut cursor = CURSORINFO {
                 cbSize: size_of::<CURSORINFO>() as u32,
                 ..Default::default()
             };
             if GetCursorInfo(&mut cursor) != 0 && cursor.flags == CURSOR_SHOWING {
-                self.draw_cursor(&cursor, (width, height));
+                self.draw_cursor(&cursor, source);
             }
+        }
+        self.pixels()
+    }
+    fn pixels(&self) -> Result<&[u8]> {
+        unsafe {
             if GdiFlush() == 0 {
                 return Err(FAILED);
             }
@@ -517,10 +549,19 @@ pub struct NativeCaptureSession {
     stopped: Arc<AtomicBool>,
 }
 impl NativeCaptureSession {
-    pub fn start(zoomed: bool) -> Result<(Self, mpsc::UnboundedReceiver<NativeEvent>)> {
+    pub fn start(
+        zoomed: bool,
+        lease: impl Send + 'static,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<NativeEvent>)> {
         if !active_desktop() {
             return Err(DENIED);
         }
+        Self::spawn(zoomed, lease)
+    }
+    fn spawn(
+        zoomed: bool,
+        lease: impl Send + 'static,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<NativeEvent>)> {
         let (input, rx) = channel::sync_channel(128);
         let (tx, events) = mpsc::unbounded_channel();
         let stopped = Arc::new(AtomicBool::new(false));
@@ -531,6 +572,8 @@ impl NativeCaptureSession {
                 if let Err(reason) = run(zoomed, rx, &tx, &cancel) {
                     let _ = tx.send(NativeEvent::Ended(reason.into()));
                 }
+                // A cancelled network task must not admit another controller before input cleanup.
+                drop(lease);
             })
             .map_err(|_| FAILED)?;
         Ok((Self { input, stopped }, events))
@@ -566,7 +609,11 @@ impl NativeCaptureSession {
     pub fn inject_release(&self) {
         self.post(Command::Release)
     }
-    pub fn stop(&mut self) {
+    pub async fn stop_and_wait(&mut self, events: &mut mpsc::UnboundedReceiver<NativeEvent>) {
+        self.stop();
+        while events.recv().await.is_some() {}
+    }
+    fn stop(&mut self) {
         self.stopped.store(true, Ordering::Release);
         self.post(Command::Stop);
     }
@@ -601,7 +648,7 @@ fn run(
         .map_err(|_| FAILED)
     };
     ready(size)?;
-    let mut pointer = Pointer::default();
+    let mut input = InputState::default();
     let mut next = Instant::now();
     let mut sent = None;
     let mut waiting = false;
@@ -610,9 +657,7 @@ fn run(
     let mut rtt = 80.;
     let mut idle = 0;
     while !cancel.load(Ordering::Acquire) && !tx.is_closed() {
-        if !active_desktop() {
-            return Err(DENIED);
-        }
+        input.check_desktop()?;
         let now = Instant::now();
         if streaming && !waiting && now >= next {
             let source = dimensions();
@@ -626,7 +671,7 @@ fn run(
                 previous.clear();
                 ready(size)?;
             }
-            let pixels = surface.capture(source)?;
+            let pixels = surface.capture(&mut input, source)?;
             if previous != pixels
                 || sent.is_none_or(|when| now.duration_since(when) >= Duration::from_secs(8))
             {
@@ -642,7 +687,8 @@ fn run(
                     45
                 };
                 let bytes = graphics.encode(pixels, size.0, size.1, quality)?;
-                if cancel.load(Ordering::Acquire) || !active_desktop() {
+                input.check_desktop()?;
+                if cancel.load(Ordering::Acquire) {
                     break;
                 }
                 tx.send(NativeEvent::Frame(bytes)).map_err(|_| FAILED)?;
@@ -696,14 +742,14 @@ fn run(
                 }
                 continue;
             }
-            Command::Release => pointer.release(),
+            Command::Release => input.release()?,
             _ if !streaming => continue,
-            Command::Pointer(action, x, y) => pointer.update(action, x, y)?,
+            Command::Pointer(action, x, y) => input.update(action, x, y)?,
             Command::Scroll(x, y) => {
                 for (value, flags) in [(-y, MOUSEEVENTF_WHEEL), (x, MOUSEEVENTF_HWHEEL)] {
                     let delta = value.clamp(-1000., 1000.).round() as i32;
                     if delta != 0 {
-                        send(&[mouse(flags, 0, 0, delta)])?;
+                        input.send(&[mouse(flags, 0, 0, delta)])?;
                     }
                 }
             }
@@ -713,20 +759,20 @@ fn run(
                 } else {
                     KEYEVENTF_EXTENDEDKEY
                 };
-                send(&keyboard(key, 0, flags))?;
+                input.send(&keyboard(key, 0, flags))?;
             }
             Command::Text(text) => {
                 let inputs = text
                     .encode_utf16()
                     .flat_map(|unit| keyboard(0, unit, KEYEVENTF_UNICODE))
                     .collect::<Vec<_>>();
-                send(&inputs)?;
+                input.send(&inputs)?;
             }
         }
         idle = 0;
         next = next.min(Instant::now() + Duration::from_millis(16));
     }
-    Ok(())
+    input.release()
 }
 
 #[cfg(test)]
@@ -761,6 +807,124 @@ mod tests {
     }
 
     use super::*;
+    #[tokio::test(flavor = "current_thread")]
+    async fn stop_waits_for_worker_cleanup_without_blocking_the_runtime() {
+        struct Lease {
+            retiring: Option<tokio::sync::oneshot::Sender<()>>,
+            release: Receiver<()>,
+        }
+        impl Drop for Lease {
+            fn drop(&mut self) {
+                let _ = self.retiring.take().unwrap().send(());
+                let _ = self.release.recv_timeout(Duration::from_secs(5));
+            }
+        }
+        for abort in [false, true] {
+            let (retiring, started) = tokio::sync::oneshot::channel();
+            let (finish, release) = channel::channel();
+            let lease = Arc::new(());
+            let weak = Arc::downgrade(&lease);
+            let (mut session, mut events) = NativeCaptureSession::spawn(
+                false,
+                (
+                    Lease {
+                        retiring: Some(retiring),
+                        release,
+                    },
+                    lease,
+                ),
+            )
+            .unwrap();
+            let task = tokio::spawn(async move { session.stop_and_wait(&mut events).await });
+            tokio::time::timeout(Duration::from_secs(5), started)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!task.is_finished());
+            if abort {
+                task.abort();
+                tokio::task::yield_now().await;
+            }
+            assert!(weak.upgrade().is_some());
+            finish.send(()).unwrap();
+            let result = tokio::time::timeout(Duration::from_secs(5), task)
+                .await
+                .unwrap();
+            if abort {
+                assert!(result.unwrap_err().is_cancelled());
+            } else {
+                result.unwrap();
+                assert!(weak.upgrade().is_none());
+            }
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while weak.upgrade().is_some() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn lost_desktop_prevents_drag_and_interrupted_key_cleanup() {
+        let mut input = InputState {
+            held: true,
+            pending_up: Some(keyboard(VK_RETURN, 0, 0)[1]),
+            desktop_lost: true,
+        };
+        assert_eq!(input.finish_pair(), Err(DENIED));
+        assert_eq!(input.release(), Err(DENIED));
+        assert!(input.held && input.pending_up.is_some());
+    }
+
+    #[test]
+    fn offscreen_gdi_scaling_and_jpeg_preserve_color_and_orientation() {
+        use windows_sys::Win32::Graphics::GdiPlus::{
+            GdipBitmapGetPixel, GdipCreateBitmapFromStream, GdipGetImageHeight, GdipGetImageWidth,
+        };
+        let graphics = Graphics::open().unwrap();
+        let source = Surface::new((320, 192)).unwrap();
+        let mut destination = Surface::new((160, 96)).unwrap();
+        let colors = [0x00e01818u32, 0x0018e018, 0x001818e0, 0x00e0e018];
+        unsafe {
+            assert_ne!(GdiFlush(), 0);
+            let pixels = std::slice::from_raw_parts_mut(source.pixels.cast::<u32>(), 320 * 192);
+            for (i, pixel) in pixels.iter_mut().enumerate() {
+                *pixel = colors[(i % 320) / 160 + (i / 320) / 96 * 2];
+            }
+        }
+        destination.copy_from(source.dc, (320, 192)).unwrap();
+        let bytes = graphics
+            .encode(destination.pixels().unwrap(), 160, 96, 78)
+            .unwrap();
+        let mut decoded = [0u32; 4];
+        let (mut width, mut height) = (0, 0);
+        unsafe {
+            let mut stream = SHCreateMemStream(bytes.as_ptr(), bytes.len() as u32);
+            assert!(!stream.is_null());
+            let mut image = null_mut();
+            assert_eq!(GdipCreateBitmapFromStream(stream, &mut image), 0);
+            assert_eq!(GdipGetImageWidth(image.cast(), &mut width), 0);
+            assert_eq!(GdipGetImageHeight(image.cast(), &mut height), 0);
+            for (color, (x, y)) in
+                decoded
+                    .iter_mut()
+                    .zip([(40, 24), (120, 24), (40, 72), (120, 72)])
+            {
+                assert_eq!(GdipBitmapGetPixel(image, x, y, color), 0);
+            }
+            GdipDisposeImage(image.cast());
+            IUnknown_AtomicRelease(&mut stream);
+        }
+        assert_eq!((width, height), (160, 96));
+        for (actual, expected) in decoded.into_iter().zip(colors) {
+            for shift in [0, 8, 16] {
+                assert!(((actual >> shift) & 255u32).abs_diff((expected >> shift) & 255) < 8);
+            }
+        }
+    }
+
     #[test]
     fn system_cursor_hotspots_align_on_scaled_offscreen_surfaces() {
         const SIDE: i32 = 192;

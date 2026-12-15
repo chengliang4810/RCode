@@ -720,8 +720,13 @@ async fn handle_stream_connection(host: Arc<RemoteDesktopHost>, mut stream: TcpS
         state: Arc::clone(&host.state),
     };
 
-    // 2) Start native macOS ScreenCaptureKit + Quartz input session.
-    let (mut native_session, mut native_rx) = match platform_rd::NativeCaptureSession::start(false) {
+    #[cfg(windows)]
+    let active = Arc::new(_active_guard);
+    #[cfg(windows)]
+    let started = platform_rd::NativeCaptureSession::start(false, active.clone());
+    #[cfg(not(windows))]
+    let started = platform_rd::NativeCaptureSession::start(false);
+    let (mut native_session, mut native_rx) = match started {
         Ok(pair) => pair,
         Err(code) => {
             let _ = write_json_frame(&mut stream, &json!({ "type": "error", "code": code })).await;
@@ -860,6 +865,9 @@ async fn handle_stream_connection(host: Arc<RemoteDesktopHost>, mut stream: TcpS
         }
     }
 
+    #[cfg(windows)]
+    native_session.stop_and_wait(&mut native_rx).await;
+    #[cfg(not(windows))]
     native_session.stop();
     drop(out_tx);
     if tokio::time::timeout(Duration::from_millis(250), &mut writer_task).await.is_err() {

@@ -44,6 +44,12 @@ export function stageWindowsInput(env, args = []) {
   inject('keymap.rs', '    let found = match found {', `    if keystroke.is_some_and(|stroke| !matches!(stroke.key, Key::Char(_))) {
         return found.consumed();
     }`);
+  replace('src/editor/view.rs', '        .element_ref(&ed.input)',
+    '        .element_ref(&ed.input)\n        .test_id("gcode-editor-input")', base);
+  inject('window.rs', '/// Runs the message loop until the last top-level window closes.',
+    readFileSync(path.join(here, 'editor_input.rs.inc'), 'utf8'));
+  replace('window.rs', '            let _ = TranslateMessage(&msg);\n            DispatchMessageW(&msg);',
+    '            gcode_dispatch(&msg);');
   inject('window.rs', '    /// A private, untranslated captured key down consumed by an app',
     readFileSync(path.join(here, 'keymap_test.rs'), 'utf8'));
   // Keep Win32 hit testing, Snap Layouts and native hover states on the same grid as the toolbar.
