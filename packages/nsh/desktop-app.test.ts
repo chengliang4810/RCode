@@ -1247,7 +1247,7 @@ describe('GCode NSH Desktop PC client', () => {
   }, 65_000);
 
   test('opens an external deep link at startup and another in the running workspace', () => {
-    const pairing = buildDeepLink({ type: 'connect', pairing: { v: 2, pairingId: 'fixture', secret: 'synthetic', candidates: [{ type: 'lan', url: 'http://127.0.0.1:3456' }] } });
+    const pairing = buildDeepLink({ type: 'connect', pairing: { v: 2, serverId: 'fixture-host', pairingId: 'fixture', secret: 'synthetic', candidates: [{ type: 'lan', url: 'http://127.0.0.1:3456' }] } });
     runDesktopSmoke(`
       await app.waitFor("Welcome to GCode Desktop NSH");
       await app.openWithUrl("gcode://new-session?directory=%2Fworkspace%2Fgcode&prompt=Draft%20from%20link");

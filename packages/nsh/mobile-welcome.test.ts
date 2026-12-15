@@ -1,3 +1,4 @@
+import { encodePairingConnectionPayload } from './shared/lib/connectionPayload';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
@@ -7,6 +8,8 @@ import * as model from './mobile-init-model';
 import * as heightSnapPhysics from './shared/components/ui/heightSnapPhysics';
 import { getDefaultTheme } from './shared/lib/theme/themes';
 import { nativeThemeTokens } from './appearance-core';
+
+const fixturePairingLink = encodePairingConnectionPayload({ v: 2, serverId: 'fixture-host', pairingId: 'fixture', secret: 'synthetic', candidates: [{ type: 'lan', url: 'http://192.168.1.2:3456' }] });
 
 type TreeNode = {
   type: unknown;
@@ -364,7 +367,7 @@ describe('MobileConnectionWelcome & WelcomeHistoryPage parity', () => {
     const submit = input.props.onSubmit as () => void;
     submit();
     expect(onRedeemPairing).not.toHaveBeenCalled();
-    const link = 'gcode://connect?v=2&p=fixture';
+    const link = fixturePairingLink;
     (input.props.onChange as (event: { value: string }) => void)({ value: link });
     submit();
     expect(onRedeemPairing).toHaveBeenCalledOnce();

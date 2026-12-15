@@ -1,3 +1,4 @@
+import { buildPairingConnectionPayload } from './shared/lib/connectionPayload';
 import { shake } from 'radashi';
 import { record, text } from './model';
 import { settingsObject, settingsRows } from './settings-protocol';
@@ -148,6 +149,36 @@ export function buildCreatePairingRequest(input: {
       relayUrl: relayUrl || undefined,
     }),
   };
+}
+
+export function tourPairingRequest(raw: unknown, wantRelay: boolean) {
+  const transports = settingsObject(raw);
+  const serverUrl = text(transports.lan).trim() || undefined;
+  const includeRelay = wantRelay && transports.relayAvailable === true;
+  if (!serverUrl && !includeRelay) return null;
+  return shake({
+    label: text(transports.serverName).trim() || undefined,
+    allowedClientKinds: ['mobile', 'desktop'],
+    serverUrl,
+    includeRelay,
+    includeDirect: Boolean(serverUrl),
+    relayUrl: includeRelay ? text(transports.relayUrl).trim() || undefined : undefined,
+  });
+}
+
+export function createdPairingPayload(raw: unknown, label: string | undefined) {
+  const response = settingsObject(raw);
+  const server = record(response.server);
+  const pairing = record(response.pairing);
+  return buildPairingConnectionPayload({
+    serverId: text(server.serverId),
+    pairingId: text(pairing.id),
+    secret: text(pairing.secret),
+    label: label || text(server.label) || undefined,
+    fingerprint: text(pairing.fingerprint) || undefined,
+    expiresAt: text(pairing.expiresAt) || undefined,
+    candidates: Array.isArray(server.candidates) ? server.candidates : [],
+  });
 }
 
 export function parsePairedClients(raw: unknown): DesktopPairedClient[] {

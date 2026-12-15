@@ -1921,7 +1921,6 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         boolean invalidated = false;
         try {
             if (!pairing.isEmpty()) {
-                if (pairing.length() > 16384) throw new RuntimeBridgeFailure("invalid_pairing", "无效的配对链接");
                 PairingPayload payload = PairingPayload.parse(pairing);
                 PairingProbeWinner winner = selectPairingCandidate(payload, attempt, scope);
                 ConnectionEditorConnection chosen = winner.connection;
@@ -2055,7 +2054,9 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                 Object type = candidate.get("type");
                 Object address = candidate.get("url");
                 if (!("lan".equals(type) || "tunnel".equals(type)) || !(address instanceof String)) continue;
-                String endpoint = ConnectionEditorRecords.origin((String) address);
+                String endpoint;
+                try { endpoint = ConnectionEditorRecords.origin((String) address); }
+                catch (ConnectionEditorFailure invalid) { continue; }
                 ConnectionEditorConnection temporary = new ConnectionEditorConnection("", "", endpoint, "", 0,
                     null, null, null, null);
                 directList.add(new PairingCandidate(temporary, null));
@@ -2225,16 +2226,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                 boolean plain = responseKind(request.path, raw.status, raw.header("content-type"));
                 HostLease.JsonResponse health = decoded(raw.data, raw.status, plain);
                 checkAttempt(attempt, scope);
-                if (health.status != 200) {
-                    throw new RuntimeBridgeFailure("host_unavailable", "Host 健康检查失败 (" + health.status + ")");
-                }
-                if (expectedServer != null) {
-                    Map<String, Object> object = RuntimeBridgeJson.object(health.body);
-                    Object server = object == null ? null : object.get("serverId");
-                    if (!expectedServer.equals(server)) {
-                        throw new RuntimeBridgeFailure("host_mismatch", "Host 身份与配对链接不一致");
-                    }
-                }
+                PairingIdentity.verifyHealth(health.status, health.body, expectedServer);
                 return new PairingProbeWinner(candidate.connection, null);
             } catch (Exception failure) {
                 if (activeSocket != null) activeSocket.set(null);
@@ -2267,18 +2259,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                 Request request = makeRequest("/health", candidate.connection, "GET", null, false);
                 request.timeoutMs = PAIRING_RELAY_PROBE_TIMEOUT_MS;
                 HostLease.JsonResponse health = exchange(request, candidate.connection, transport, attempt, scope);
-                // Relay Host gate (authorizeRelayRequest) may return 403 for unauthenticated /health
-                // while the E2EE handshake with pinned hostEncPubJwk already proved Host identity.
-                if (health.status != 200 && health.status != 403) {
-                    throw new RuntimeBridgeFailure("host_unavailable", "Host 健康检查失败 (" + health.status + ")");
-                }
-                if (health.status == 200 && expectedServer != null) {
-                    Map<String, Object> object = RuntimeBridgeJson.object(health.body);
-                    Object server = object == null ? null : object.get("serverId");
-                    if (!expectedServer.equals(server)) {
-                        throw new RuntimeBridgeFailure("host_mismatch", "Host 身份与配对链接不一致");
-                    }
-                }
+                PairingIdentity.verifyHealth(health.status, health.body, expectedServer);
                 return new PairingProbeWinner(candidate.connection, transport);
             } catch (Exception failure) {
                 closePairingTunnel(transport);
@@ -2340,24 +2321,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         }
 
         static PairingPayload parse(String link) throws Exception {
-            RuntimeHostUri.Parts parts = RuntimeHostUri.parse(link);
-            if (parts == null || !"gcode".equals(parts.scheme) || !"connect".equals(parts.host) || parts.query == null) {
-                throw new RuntimeBridgeFailure("invalid_pairing", "无效的配对链接");
-            }
-            String version = null;
-            String encoded = null;
-            for (String[] item : queryItems(parts.query)) {
-                if ("v".equals(item[0])) version = item[1];
-                if ("p".equals(item[0])) encoded = item[1];
-            }
-            if (!"2".equals(version) || encoded == null) throw new RuntimeBridgeFailure("invalid_pairing", "无效的配对链接");
-            String base64 = encoded.replace('-', '+').replace('_', '/');
-            int padding = (4 - base64.length() % 4) % 4;
-            for (int i = 0; i < padding; i++) base64 += "=";
-            byte[] data;
-            try { data = java.util.Base64.getDecoder().decode(base64); }
-            catch (IllegalArgumentException failure) { throw new RuntimeBridgeFailure("invalid_pairing", "无效的配对内容"); }
-            Map<String, Object> payload = RuntimeBridgeJson.object(RuntimeBridgeJson.parse(new String(data, java.nio.charset.StandardCharsets.UTF_8)));
+            Map<String, Object> payload = PairingIdentity.decode(link);
             Double payloadVersion = payload == null ? null : RuntimeBridgeJson.number(payload.get("v"));
             List<Object> rawCandidates = payload == null ? null : RuntimeBridgeJson.array(payload.get("candidates"));
             Object pairingId = payload == null ? null : payload.get("pairingId");
@@ -2386,13 +2350,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                 ordered.add(candidate);
                 positions.add(index);
             }
-            String expectedServer = null;
-            for (Map<String, Object> candidate : ordered) {
-                if ("relay".equals(candidate.get("type")) && candidate.get("serverId") instanceof String) {
-                    expectedServer = (String) candidate.get("serverId");
-                    break;
-                }
-            }
+            String expectedServer = PairingIdentity.expected(payload, ordered);
             final List<Map<String, Object>> source = ordered;
             final List<Integer> originalIndexes = positions;
             Integer[] order = new Integer[source.size()];

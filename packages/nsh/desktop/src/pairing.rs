@@ -166,8 +166,10 @@ impl Pairing {
         })
     }
 
-    pub fn server_id(&self) -> &str {
-        &self.id
+    pub fn server_id<'a>(&'a self, relay: Option<&'a Value>) -> &'a str {
+        relay
+            .and_then(|v| v["serverId"].as_str())
+            .unwrap_or(&self.id)
     }
 
     pub fn device_candidates(
@@ -199,9 +201,7 @@ impl Pairing {
             .map(|s| direct(s))
             .chain(relay.filter(|_| allowed).cloned())
             .collect::<Vec<_>>();
-        let server_id = relay
-            .and_then(|v| v["serverId"].as_str())
-            .unwrap_or(&self.id);
+        let server_id = self.server_id(relay);
         let mut body = json!({"serverId":server_id,"label":self.label,"candidates":candidates});
         if let Some(client) = client {
             body["client"] =
@@ -330,6 +330,7 @@ impl Pairing {
                         }
                     }
                 }
+                let server_id = self.server_id(relay);
                 let relay = relay.filter(|_| body["includeRelay"] == true);
                 candidates.extend(relay.cloned());
                 if candidates.is_empty() {
@@ -364,7 +365,7 @@ impl Pairing {
                 public["secret"] = json!(secret);
                 (
                     201,
-                    json!({"pairing":public,"server":{"label":self.label,"candidates":candidates}}),
+                    json!({"pairing":public,"server":{"serverId":server_id,"label":self.label,"candidates":candidates}}),
                 )
             }
             ("POST", "pairing/redeem") => self.redeem(&mut state, body, false),
@@ -479,7 +480,7 @@ impl Pairing {
 #[cfg(test)]
 impl Pairing {
     pub fn pair_test_device(&self, relay: bool) -> DeviceAccess {
-        let candidate = json!({"relayUrl":"wss://relay.example.invalid/ws","serverId":self.server_id(),"type":"relay"});
+        let candidate = json!({"relayUrl":"wss://relay.example.invalid/ws","serverId":self.server_id(None),"type":"relay"});
         let (status, created) = self.route_with_relay(
             "POST",
             "/api/client-auth/pairing/sessions",
@@ -550,7 +551,7 @@ mod tests {
     fn redeem_once_restart_revoke_and_purge() {
         let root = std::env::temp_dir().join(random_uuid());
         let store = Pairing::open(&root).unwrap();
-        let id = store.server_id().to_owned();
+        let id = store.server_id(None).to_owned();
         let origins = [
             "http://127.0.0.1:8888".to_owned(),
             "http://192.168.1.2:8888".to_owned(),
@@ -563,6 +564,7 @@ mod tests {
         let redeem = "/api/client-auth/pairing/redeem";
         let clients = "/api/client-auth/clients";
         let created = route("POST", sessions, &json!({"allowedClientKinds":["mobile"]})).1;
+        assert_eq!(created["server"]["serverId"], id);
         assert_eq!(created["server"]["candidates"][0]["url"], origins[1]);
         assert_eq!(created["server"]["candidates"][1]["url"], origins[2]);
         let local = route("POST", sessions, &json!({"serverUrl": origins[0]})).1;
@@ -602,7 +604,7 @@ mod tests {
         assert_eq!(route("PATCH", &device, &json!({"label":"phone"})).0, 200);
         drop(store);
         let store = Pairing::open(&root).unwrap();
-        assert_eq!(store.server_id(), id);
+        assert_eq!(store.server_id(None), id);
         assert!(store.verify(token));
         let route =
             |method: &str, path: &str| store.route(method, path, &Value::Null, &origins).unwrap();
@@ -613,6 +615,23 @@ mod tests {
         assert_eq!(route("DELETE", clients).1["removed"], 1);
         assert!(!Pairing::open(&root).unwrap().verify(token));
         let candidate = json!({"relayUrl":"wss://relay.example.invalid/ws","serverId":random_uuid(),"type":"relay"});
+        for include in [false, true] {
+            let (status, created) = store
+                .route_with_relay(
+                    "POST",
+                    sessions,
+                    &json!({"includeDirect":true,"includeRelay":include}),
+                    &origins,
+                    Some(&candidate),
+                )
+                .unwrap();
+            assert_eq!(status, 201);
+            assert_eq!(created["server"]["serverId"], candidate["serverId"]);
+            assert_eq!(created["pairing"]["usesRelay"], include);
+            let endpoints = created["server"]["candidates"].as_array().unwrap();
+            assert_eq!(endpoints.contains(&candidate), include);
+            assert_eq!(endpoints[0], direct(&origins[1]));
+        }
         let (status, created) = store
             .route_with_relay(
                 "POST",
@@ -624,6 +643,7 @@ mod tests {
             .unwrap();
         assert_eq!(status, 201);
         assert_eq!(created["server"]["candidates"], json!([candidate]));
+        assert_eq!(created["server"]["serverId"], candidate["serverId"]);
         let redeemed=store.redeem_relay(&json!({"pairingId":created["pairing"]["id"],"clientKind":"mobile","secret":created["pairing"]["secret"]}));
         assert_eq!(redeemed.0, 200);
         assert!(store.verify_transport(text(&redeemed.1, "clientToken"), true));

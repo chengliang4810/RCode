@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { nativePairingLink } from './deep-links';
+import { parseDirectOrPairingScan } from './mobile-init-model';
+import { encodePairingConnectionPayload, parsePairingConnectionPayload } from './shared/lib/connectionPayload';
 import {
   DEFAULT_PAIRING_RELAY_URL,
   buildCreatePairingRequest,
+  createdPairingPayload,
+  tourPairingRequest,
   defaultPairingTransport,
   devicePlatformBadge,
   initialPairingRelayUrl,
@@ -13,6 +18,64 @@ import {
 } from './desktop-device-pairing-core';
 
 describe('desktop-device-pairing-core', () => {
+  const pairing = { id: 'pair', secret: 'synthetic' };
+  const lan = { type: 'lan', url: 'http://192.168.1.2:3400' };
+  const relay = {
+    type: 'relay', serverId: 'host!~', relayUrl: 'wss://relay.example.invalid/ws',
+    hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'test-x', y: 'test-y' },
+  };
+
+  it('binds desktop QR codes to the server returned by session creation across direct and relay transports', () => {
+    for (const candidates of [[lan], [relay], [lan, relay]]) {
+      const server = { serverId: relay.serverId, label: '主机', candidates };
+      const payload = createdPairingPayload({ pairing, server }, undefined);
+      const link = encodePairingConnectionPayload(payload);
+      expect(parsePairingConnectionPayload(link)).toEqual({ v: 2, serverId: server.serverId, pairingId: pairing.id, secret: pairing.secret, label: server.label, candidates });
+      expect(nativePairingLink(link)).toBe(link);
+      expect(parseDirectOrPairingScan(link)).toEqual({ kind: 'pairing', link });
+    }
+  });
+
+  it('rejects invalid host IDs before candidate filtering, QR creation or native redemption', () => {
+    const invalidHosts = [undefined, null, 1, '', ' ', ' host', 'host ', 'a b', '主机', 'a\n', 'a\x7f'];
+    const servers = [
+      ...invalidHosts.map(serverId => ({ serverId, candidates: [lan] })),
+      ...[undefined, 'other', ' host!~', 'host!~ '].map(serverId => ({
+        serverId: relay.serverId, candidates: [lan, relay, { ...relay, serverId, relayUrl: '' }],
+      })),
+    ];
+    for (const server of servers) {
+      expect(() => createdPairingPayload({ pairing, server }, undefined)).toThrow();
+      const data = JSON.stringify({ v: 2, pairingId: pairing.id, secret: pairing.secret, ...server });
+      const link = 'gcode://connect?v=2&p=' + Buffer.from(data).toString('base64url');
+      expect(nativePairingLink(link)).toBeUndefined();
+      expect(parseDirectOrPairingScan(link)).toEqual({ kind: 'invalid' });
+    }
+  });
+
+  it('rejects ambiguous query parameters on both desktop and mobile', () => {
+    const server = { serverId: relay.serverId, candidates: [lan] };
+    const link = encodePairingConnectionPayload(createdPairingPayload({ pairing, server }, undefined));
+    for (const suffix of ['&v=2', '&p=extra', '&%70=extra', '&%76=2']) {
+      for (const value of [link + suffix, link.replace('?', '?' + suffix.slice(1) + '&')]) {
+        expect(nativePairingLink(value)).toBeUndefined();
+        expect(parseDirectOrPairingScan(value)).toEqual({ kind: 'invalid' });
+      }
+    }
+  });
+
+  it('never substitutes a desktop-only loopback address for a mobile onboarding transport', () => {
+    const local = 'http://127.0.0.1:3000';
+    expect(tourPairingRequest({ local }, true)).toBeNull();
+    expect(tourPairingRequest({ local, relayAvailable: true }, false)).toBeNull();
+    expect(tourPairingRequest({ local, relayAvailable: true }, true)).toEqual({
+      allowedClientKinds: ['mobile', 'desktop'], includeRelay: true, includeDirect: false,
+    });
+    expect(tourPairingRequest({ local, lan: lan.url }, true)).toEqual({
+      allowedClientKinds: ['mobile', 'desktop'], serverUrl: lan.url, includeRelay: false, includeDirect: true,
+    });
+  });
+
   it('normalizes ws/wss relay URLs and rejects invalid or credentialed URLs', () => {
     expect(normalizePairingRelayUrl(' wss://relay.example/ws?token=1#frag ')).toBe('wss://relay.example/ws');
     expect(normalizePairingRelayUrl('ws://127.0.0.1:8787/ws')).toBe('ws://127.0.0.1:8787/ws');

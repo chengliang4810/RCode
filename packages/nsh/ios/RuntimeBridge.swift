@@ -1484,7 +1484,17 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         var failover: PairedRelay?
         defer { if let tunnel = pairingTunnel { Task { await tunnel.close() } } }
         if !pairing.isEmpty {
-            guard pairing.count <= 16384, let components = URLComponents(string: pairing), components.scheme == "gcode", components.host == "connect", components.queryItems?.first(where: { $0.name == "v" })?.value == "2", let encoded = components.queryItems?.first(where: { $0.name == "p" })?.value else { throw NativeFailure.message("invalid_pairing") }
+            guard pairing.utf8.count <= 16384, let separator = pairing.firstIndex(of: "?"),
+                  ["gcode://connect", "gcode://connect/"].contains(pairing[..<separator].lowercased()) else {
+                throw NativeFailure.message("invalid_pairing")
+            }
+            // Check the wire spelling before URLComponents can decode escaped keys or delimiters.
+            let fields = pairing[pairing.index(after: separator)...].split(separator: "&", omittingEmptySubsequences: false)
+            guard fields.count == 2, fields.contains("v=2"),
+                  let encoded = fields.first(where: { $0.hasPrefix("p=") })?.dropFirst(2),
+                  !encoded.isEmpty, encoded.utf8.allSatisfy({
+                      (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
+                  }) else { throw NativeFailure.message("invalid_pairing") }
             var base64 = encoded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
             base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
             guard let data = Data(base64Encoded: base64), let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], payload["v"] as? Int == 2, let candidates = payload["candidates"] as? [[String: Any]], !candidates.isEmpty, candidates.count <= 16, let pairingID = payload["pairingId"] as? String, let secret = payload["secret"] as? String, !pairingID.isEmpty, !secret.isEmpty else { throw NativeFailure.message("invalid_pairing") }
@@ -1500,24 +1510,35 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                 let left = $0.element["priority"] as? Int ?? 100, right = $1.element["priority"] as? Int ?? 100
                 return left == right ? $0.offset < $1.offset : left < right
             }.map(\.element)
-            let expectedServer = candidates.first { $0["type"] as? String == "relay" }?["serverId"] as? String
+            guard let expectedServer = payload["serverId"] as? String, !expectedServer.isEmpty,
+                  expectedServer.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) else {
+                throw NativeFailure.message("invalid_pairing")
+            }
             var directCandidates: [SavedConnection] = []
             var relayCandidates: [(SavedConnection, RelayConfiguration)] = []
             for candidate in ordered {
                 if candidate["type"] as? String == "relay" {
-                    guard let address = candidate["relayUrl"] as? String, let server = candidate["serverId"] as? String, let key = candidate["hostEncPubJwk"] as? [String: String] else { throw NativeFailure.message("invalid_pairing") }
-                    let canonical = try RelayConfiguration.canonicalAddress(address)
-                    let configuration = RelayConfiguration(relayUrl: canonical, serverId: server, hostEncPubJwk: key)
+                    guard candidate["serverId"] as? String == expectedServer else { throw NativeFailure.message("invalid_pairing") }
+                    guard let address = candidate["relayUrl"] as? String, let key = candidate["hostEncPubJwk"] as? [String: String],
+                          let canonical = try? RelayConfiguration.canonicalAddress(address) else { continue }
+                    let configuration = RelayConfiguration(relayUrl: canonical, serverId: expectedServer, hostEncPubJwk: key)
                     // This origin is a routing placeholder; Relay never opens an HTTP connection to it.
                     let temporary = SavedConnection(id: "", label: "", url: URL(string: "https://relay.invalid")!, token: "", lastUsedAt: 0, relay: configuration)
                     relayCandidates.append((temporary, configuration))
                 } else {
                     guard ["lan", "tunnel"].contains(candidate["type"] as? String ?? ""), let address = candidate["url"] as? String else { continue }
-                    let endpoint = try Self.origin(address)
+                    guard let endpoint = try? Self.origin(address) else { continue }
                     directCandidates.append(SavedConnection(id: "", label: "", url: endpoint, token: "", lastUsedAt: 0, relay: nil))
                 }
             }
             guard !directCandidates.isEmpty || !relayCandidates.isEmpty else { throw NativeFailure.message("pairing_unreachable") }
+
+            func verifyHealth(_ status: Int, _ value: Any) throws {
+                guard status == 200, let health = value as? [String: Any], health["status"] as? String == "ok" else {
+                    throw NativeFailure.message("host_unavailable")
+                }
+                guard health["serverId"] as? String == expectedServer else { throw NativeFailure.message("host_mismatch") }
+            }
 
             func probeDirectChain() async throws -> (SavedConnection, RelayTunnel?) {
                 var lastFailure: Error?
@@ -1529,8 +1550,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                         request.timeoutInterval = 3
                         let (healthStatus, health) = try await send(request, connection: temporary, tunnel: nil)
                         try checkCurrent()
-                        guard healthStatus == 200 else { throw NativeFailure.message("host_unavailable") }
-                        if let expectedServer, (health as? [String: Any])?["serverId"] as? String != expectedServer { throw NativeFailure.message("host_mismatch") }
+                        try verifyHealth(healthStatus, health)
                         return (temporary, nil)
                     } catch {
                         if error is CancellationError { throw error }
@@ -1546,16 +1566,15 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                 for (temporary, configuration) in relayCandidates {
                     try Task.checkCancellation()
                     try checkCurrent()
-                    let transport = try RelayTunnel(relayUrl: configuration.relayUrl, serverId: configuration.serverId, hostEncPubJwk: configuration.hostEncPubJwk)
+                    let transport: RelayTunnel
+                    do { transport = try RelayTunnel(relayUrl: configuration.relayUrl, serverId: configuration.serverId, hostEncPubJwk: configuration.hostEncPubJwk) }
+                    catch { lastFailure = error; continue }
                     do {
                         var request = try makeRequest("/health", connection: temporary)
                         request.timeoutInterval = 15
                         let (healthStatus, health) = try await send(request, connection: temporary, tunnel: transport)
                         try checkCurrent()
-                        // Relay Host gate (authorizeRelayRequest) returns 403 for unauthenticated /health
-                        // while the E2EE handshake with pinned hostEncPubJwk already proved Host identity.
-                        guard healthStatus == 200 || healthStatus == 403 else { throw NativeFailure.message("host_unavailable") }
-                        if healthStatus == 200, let expectedServer, (health as? [String: Any])?["serverId"] as? String != expectedServer { throw NativeFailure.message("host_mismatch") }
+                        try verifyHealth(healthStatus, health)
                         return (temporary, transport)
                     } catch {
                         await transport.close()

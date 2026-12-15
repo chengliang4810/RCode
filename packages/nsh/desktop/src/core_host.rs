@@ -2239,6 +2239,10 @@ mod tests {
         .await?;
         assert_eq!(status, 201);
         let candidate = created["server"]["candidates"][0].clone();
+        let (status, health) = send(port, "GET", "/health", "", Value::Null).await?;
+        assert_eq!(status, 200);
+        assert_eq!(health["serverId"], candidate["serverId"]);
+        assert_eq!(created["server"]["serverId"], health["serverId"]);
         let (status,paired) = send(port,"POST","/api/client-auth/pairing/redeem","",
             json!({"pairingId":created["pairing"]["id"],"secret":created["pairing"]["secret"],"clientKind":"desktop"})).await?;
         assert_eq!(status, 200);
@@ -2269,6 +2273,8 @@ mod tests {
         )
         .await?;
         assert_eq!(status, 201);
+        assert_eq!(direct["server"]["serverId"], health["serverId"]);
+        assert_eq!(direct["pairing"]["usesRelay"], false);
         let (status, phone) = send(
             port,
             "POST",
@@ -2516,6 +2522,10 @@ mod tests {
         let req = json!({"pairingId":created["pairing"]["id"],"secret":created["pairing"]["secret"],"clientKind":"mobile"});
         let redeem = "/api/client-auth/pairing/redeem";
         assert_eq!(created["server"]["candidates"][0]["url"], origin);
+        let (status, health) = send(port, "GET", "/health", "", Value::Null).await?;
+        assert_eq!(status, 200);
+        assert!(health["serverId"].is_string());
+        assert_eq!(created["server"]["serverId"], health["serverId"]);
         let (status, paired) = send_to(address, "POST", redeem, "", req.clone()).await?;
         assert_eq!(status, 200);
         assert_eq!(send(port, "POST", redeem, "", req).await?.0, 410);

@@ -31,6 +31,7 @@ export type PairingEndpointCandidate = PairingDirectCandidate | PairingRelayCand
 
 export type PairingConnectionPayload = {
   v: 2;
+  serverId: string;
   pairingId: string;
   secret: string;
   label?: string;
@@ -140,8 +141,8 @@ const normalizePairingCandidate = (value: unknown): PairingEndpointCandidate | n
   if (record.type === 'relay') {
     const relayUrl = normalizeWsUrl(record.relayUrl);
     if (!relayUrl) return null;
-    const serverId = typeof record.serverId === 'string' ? record.serverId.trim() : '';
-    if (!serverId) return null;
+    const serverId = record.serverId;
+    if (!isNonEmptyString(serverId)) return null;
     const hostEncPubJwk = normalizeEcPublicJwk(record.hostEncPubJwk);
     if (!hostEncPubJwk) return null;
     const grant = typeof record.grant === 'string' && record.grant.trim() ? record.grant.trim() : undefined;
@@ -155,12 +156,17 @@ const normalizePairingPayload = (value: unknown): PairingConnectionPayload | nul
   if (!value || typeof value !== 'object') return null;
   const record = value as Record<string, unknown>;
   if (record.v !== 2) return null;
+  const { serverId } = record;
+  if (!isNonEmptyString(serverId) || /[^\x21-\x7e]/.test(serverId)) return null;
+  if (!Array.isArray(record.candidates)) return null;
+  for (const candidate of record.candidates) {
+    if (candidate?.type === 'relay' && candidate.serverId !== serverId) return null;
+  }
   const pairingId = typeof record.pairingId === 'string' ? record.pairingId.trim() : '';
   const secret = typeof record.secret === 'string' ? record.secret.trim() : '';
   if (!pairingId || !secret) return null;
-  const candidates = Array.isArray(record.candidates)
-    ? record.candidates.map(normalizePairingCandidate).filter((candidate): candidate is PairingEndpointCandidate => Boolean(candidate))
-    : [];
+  const candidates = record.candidates.map(normalizePairingCandidate)
+    .filter((candidate): candidate is PairingEndpointCandidate => Boolean(candidate));
   if (candidates.length === 0) return null;
   const expiresAt = typeof record.expiresAt === 'string' && record.expiresAt.trim() ? record.expiresAt.trim() : undefined;
   if (expiresAt) {
@@ -169,18 +175,14 @@ const normalizePairingPayload = (value: unknown): PairingConnectionPayload | nul
   }
   const label = typeof record.label === 'string' && record.label.trim() ? record.label.trim() : undefined;
   const fingerprint = typeof record.fingerprint === 'string' && record.fingerprint.trim() ? record.fingerprint.trim() : undefined;
-  return shake({ v: 2 as const, pairingId, secret, label: label || undefined, fingerprint: fingerprint || undefined, expiresAt: expiresAt || undefined, candidates });
+  return shake({ v: 2 as const, serverId, pairingId, secret, label: label || undefined, fingerprint: fingerprint || undefined, expiresAt: expiresAt || undefined, candidates });
 };
 
-export const buildPairingConnectionPayload = (input: Omit<PairingConnectionPayload, 'v'>): PairingConnectionPayload => shake({
-  v: 2 as const,
-  pairingId: input.pairingId.trim(),
-  secret: input.secret.trim(),
-  label: input.label?.trim() || undefined,
-  fingerprint: input.fingerprint?.trim() || undefined,
-  expiresAt: input.expiresAt?.trim() || undefined,
-  candidates: input.candidates,
-});
+export const buildPairingConnectionPayload = (input: Omit<PairingConnectionPayload, 'v'>): PairingConnectionPayload => {
+  const payload = normalizePairingPayload({ ...input, v: 2 });
+  if (!payload) throw new Error('Invalid pairing connection payload');
+  return payload;
+};
 
 export const encodePairingConnectionPayload = (payload: PairingConnectionPayload): string => {
   const normalized = normalizePairingPayload(payload);
@@ -191,29 +193,15 @@ export const encodePairingConnectionPayload = (payload: PairingConnectionPayload
   return `gcode://connect?${params.toString()}`;
 };
 
-// URL-string-only sibling of parsePairingConnectionPayload. Old Android WebViews
-// (e.g. Chromium 97–114) mis-parse non-special schemes: `new URL('gcode://connect?...')`
-// yields hostname "" and pathname "//connect", so the URL-based parser rejects a
-// perfectly valid pairing link. This parser never touches the URL/URLSearchParams APIs —
-// it matches the head with a regex and reads `v`/`p` straight off the query string.
-// Keeps every existing validation (version, payload length, base64url, candidate
-// normalization).
-export const parsePairingConnectionPayloadString = (value: string): PairingConnectionPayload | null => {
+export const parsePairingConnectionPayload = (value: string): PairingConnectionPayload | null => {
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > MAX_PAIRING_PAYLOAD_LENGTH) return null;
   const question = trimmed.indexOf('?');
   if (question === -1 || !/^gcode:\/\/connect\/?$/i.test(trimmed.slice(0, question))) return null;
-  let version: string | null = null;
-  let encoded: string | null = null;
-  for (const part of trimmed.slice(question + 1).split('&')) {
-    const eq = part.indexOf('=');
-    if (eq === -1) continue;
-    const key = part.slice(0, eq);
-    const raw = part.slice(eq + 1);
-    if (key === 'v') version = raw;
-    else if (key === 'p') encoded = raw;
-  }
-  if (version !== '2' || !encoded || encoded.length > MAX_PAIRING_PAYLOAD_LENGTH) return null;
+  const parts = trimmed.slice(question + 1).split('&');
+  if (parts.length !== 2 || !parts.includes('v=2')) return null;
+  const encoded = parts.find(part => part.startsWith('p='))?.slice(2);
+  if (!encoded || /[^A-Za-z0-9_-]/.test(encoded)) return null;
   const decoded = base64UrlDecode(encoded);
   if (!decoded || decoded.length > MAX_PAIRING_PAYLOAD_LENGTH) return null;
   try {
@@ -221,23 +209,4 @@ export const parsePairingConnectionPayloadString = (value: string): PairingConne
   } catch {
     return null;
   }
-};
-
-export const parsePairingConnectionPayload = (value: string): PairingConnectionPayload | null => {
-  const trimmed = value.trim();
-  if (!trimmed || trimmed.length > MAX_PAIRING_PAYLOAD_LENGTH) return null;
-  try {
-    const url = new URL(trimmed);
-    if (url.protocol === 'gcode:' && url.hostname === 'connect') {
-      if (url.searchParams.get('v') !== '2') return null;
-      const encoded = url.searchParams.get('p') || '';
-      if (!encoded || encoded.length > MAX_PAIRING_PAYLOAD_LENGTH) return null;
-      const decoded = base64UrlDecode(encoded);
-      if (!decoded || decoded.length > MAX_PAIRING_PAYLOAD_LENGTH) return null;
-      return normalizePairingPayload(JSON.parse(decoded) as unknown);
-    }
-  } catch {
-    // Fall through: some WebViews throw on this scheme, others mis-parse it.
-  }
-  return parsePairingConnectionPayloadString(trimmed);
 };

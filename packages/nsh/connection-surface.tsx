@@ -50,6 +50,7 @@ export function resetWelcomeTransient() { welcomeController.resetAll(); pendingP
 
 export async function redeemFromWelcome(link: string) {
   if (welcomeBusy()) return;
+  if (parseDirectOrPairingScan(link).kind !== 'pairing') { welcomeError.set(t('mobile.connect.link.invalid')); return; }
   welcomeBusy.set(true); welcomeError.set(null); scanConnecting.set({ label: scanConnectingLabel({ kind: 'pairing', link }) });
   try {
     const snapshot = await native<ConnectionEditorSnapshot>('connection.connect', { pairingLink: link, url: '', token: '', label: '' });
@@ -149,6 +150,7 @@ export function ReauthorizeConnection(props: { edit: ConnectionEditorMutation })
     if (form.pending() || (form.scanning() && !scanned)) return;
     setForm({ error: '', pasteError: '', pending: true });
     const activePairingLink = scanned?.pairingLink ?? form.link(), activeUrl = scanned?.url ?? form.url();
+    if (activePairingLink && parseDirectOrPairingScan(activePairingLink).kind !== 'pairing') { setForm({ pending: false, error: t('mobile.connect.link.invalid') }); return; }
     if (!activePairingLink && !form.credential().trim()) { setForm({ pending: false, error: t('mobile.connect.error.authRequired') }); return; }
     const target = activePairingLink ? scanConnectingLabel({ kind: 'pairing', link: activePairingLink }) : activeUrl ? scanConnectingLabel({ kind: 'url', url: activeUrl }) : null;
     if (scanned) scanConnecting.set({ label: target ?? (form.label().trim() || null) });

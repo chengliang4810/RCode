@@ -18,6 +18,7 @@ const temporary = await mkdtemp(path.join(os.tmpdir(), 'gcode-nsh-bridge-'));
 const credential = `gcode_client_${randomUUID()}`;
 let directAttachments = 0;
 let redemptions = 0;
+let relayHealth = 0;
 let networkRequests = 0;
 let relayUpgrades = 0;
 let trustedOriginReads = 0;
@@ -29,7 +30,7 @@ const server = createServer(async (req, res) => {
   function json(value, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); }
   if (url.pathname === '/fixture-audit') return json({ requests: networkRequests, relayUpgrades });
   networkRequests += 1;
-  if (url.pathname === '/health') return json({ serverId: 'native_fixture' });
+  if (url.pathname === '/health') return json({ status: 'ok', serverId: 'native_fixture' }, ++relayHealth === 1 ? 200 : 403);
   if (url.pathname === '/api/client-auth/pairing/redeem') { redemptions += 1; return json({ clientToken: credential, server: { label: 'Relay fixture' } }); }
   const directAttachment = url.pathname.startsWith('/api/fs/prompt-attachments/');
   if (directAttachment) {
@@ -174,11 +175,57 @@ const wire = Bun.serve({
     close(socket) { for (const stream of socket.data.streams.values()) stream.controller.abort(); },
   },
 });
-const relayPayload = { v: 2, pairingId: 'native_fixture_pair', secret: 'fixture-one-time-secret', candidates: [
+const relayPayload = { v: 2, serverId: 'native_fixture', pairingId: 'native_fixture_pair', secret: 'fixture-one-time-secret', candidates: [
   { type: 'lan', url: `http://127.0.0.1:${blackhole.address().port}`, priority: 1 },
   { type: 'relay', relayUrl: `ws://127.0.0.1:${wire.port}`, serverId: 'native_fixture', hostEncPubJwk: await exportPublicKeyJwk(keys.publicKey), priority: 30 },
 ] };
 const relayLink = `gcode://connect?v=2&p=${Buffer.from(JSON.stringify(relayPayload)).toString('base64url')}`;
+const probes = [], attempts = [], leaks = [], pairingHosts = [];
+function direct(label, body, status = 200) {
+  const host = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    async fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (path === '/health' && request.method === 'GET') {
+        probes.push(label);
+        if (request.headers.has('authorization') || request.url.includes('?') || request.body) leaks.push(label);
+        return Response.json(body, { status });
+      }
+      if (path !== '/api/client-auth/pairing/redeem' || request.method !== 'POST') {
+        leaks.push(label);
+        return new Response(null, { status: 400 });
+      }
+      attempts.push([label, (await request.json()).pairingId]);
+      if (label === 'lost') return new Response('{', { headers: { 'Content-Type': 'application/json' } });
+      return Response.json({ clientToken: credential });
+    },
+  });
+  pairingHosts.push(host);
+  return { type: 'lan', url: `http://127.0.0.1:${host.port}` };
+}
+const healthy = { status: 'ok', serverId: relayPayload.serverId };
+const valid = direct('valid', healthy), lost = direct('lost', healthy);
+const wrong = [
+  { type: 'lan', url: valid.url + '/invalid/path' },
+  direct('wrong', { ...healthy, serverId: 'other' }), direct('missing', { status: 'ok' }),
+  direct('down', { ...healthy, status: 'down' }), direct('no-status', { serverId: healthy.serverId }),
+  direct('forbidden', healthy, 403),
+];
+const relay = relayPayload.candidates[1];
+const pairingCase = (pairingId, candidates, serverId) => 'gcode://connect?v=2&p=' +
+  Buffer.from(JSON.stringify({ ...relayPayload, pairingId, candidates, serverId })).toString('base64url');
+const rawLink = pairingCase('ambiguous', [valid], healthy.serverId);
+const rejectedLinks = [
+  rawLink + '&v=2', rawLink + '&p=ignored', rawLink + '&extra=true', rawLink + '&', rawLink + '#fragment',
+  rawLink.replace('v=2', '%76=2'), rawLink.replace('v=2', 'v=%32'), rawLink.replace('&p=', '&%70='),
+  rawLink.replace(/&p=(.)/, (_, first) => '&p=%' + first.charCodeAt(0).toString(16)),
+  rawLink.replace('connect?', 'connect/other?'), rawLink.replace('connect?', 'fixture@connect?'),
+  ...[undefined, null, 1, '', ' ', ' native_fixture', 'bad id', '非ASCII', 'bad\x7f'].map(id => pairingCase('invalid', [valid], id)),
+  pairingCase('inconsistent', [valid, relay, { ...relay, serverId: 'other' }], healthy.serverId),
+  pairingCase('relay-denied', [relay], healthy.serverId),
+  pairingCase('uncertain', [lost, valid], healthy.serverId),
+];
+const directLink = pairingCase('direct', [...wrong, valid], healthy.serverId).replace('gcode://connect?v=2&', 'GCODE://CONNECT/?') + '&v=2';
 function run(command, args) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: 'inherit' });
@@ -477,15 +524,26 @@ final class ProbeProtocol: URLProtocol {
         let reconnected = try await call("runtime.request", ["path": "/api/config/settings"]) as? [String: Any]
         try require((reconnected?["body"] as? [String: Any])?["authorized"] as? Bool == true, "relay reconnect failed")
         bridge.stop()
+        let savedBeforeProbes = store.saved
+        for link in CommandLine.arguments.dropFirst(4) {
+            try await rejected("connection.connect", ["pairingLink": link])
+            try require(store.saved == savedBeforeProbes && store.selected?.id == relayID, "rejected pairing changed saved identity")
+        }
+        _ = try await call("connection.connect", ["pairingLink": CommandLine.arguments[3]])
+        try require(store.saved == savedBeforeProbes + 1 && store.selected?.relay == nil, "pure LAN pairing did not persist")
+        bridge.stop()
         print("Native bridge passed: direct and Relay auth, stale scopes, attachments, SSE, authorized media ranges, resource limits and redirects; Relay pairing fallback, one-time redemption, trusted HTTPS discovery and anonymous reachability")
     }
 }
 `);
   await run('xcrun', ['swiftc', '-swift-version', '5', '-parse-as-library', '-I', temporary, '-L', temporary, '-lNativeShell', '-Xlinker', '-rpath', '-Xlinker', temporary, path.join(root, 'ios/RuntimeHostScope.swift'), path.join(root, 'ios/AttachmentUploadPolicy.swift'), path.join(root, 'ios/AttachmentReceiptJournal.swift'), path.join(root, 'ios/VoiceRecognitionCore.swift'), path.join(root, 'ios/VoiceRecognitionRuntime.swift'), path.join(root, 'ios/RuntimeBridge.swift'), path.join(root, 'ios/SessionMessageStream.swift'), path.join(root, 'ios/SessionMessageStreamDirect.swift'), path.join(root, 'ios/connection-editor.swift'), path.join(root, 'ios/ResourceWebPreviewBridge.swift'), path.join(root, 'ios/GuiNetworkWire.swift'), path.join(root, 'ios/GuiNetworkGateway.swift'), path.join(root, 'ios/GuiNetworkLease.swift'), path.join(root, 'ios/RelayTunnel.swift'), path.join(root, 'ios/TerminalBridge.swift'), path.join(root, 'ios/TerminalTransport.swift'), path.join(temporary, 'StoreFixture.swift'), path.join(temporary, 'Check.swift'), '-o', path.join(temporary, 'check')]);
-  await run(path.join(temporary, 'check'), [`http://127.0.0.1:${server.address().port}`, relayLink]);
+  await run(path.join(temporary, 'check'), [`http://127.0.0.1:${server.address().port}`, relayLink, directLink, ...rejectedLinks]);
+  if (leaks.length || relayHealth !== 2 || probes.join(',') !== 'lost,wrong,missing,down,no-status,forbidden,valid') throw new Error('Unexpected pairing probe order or credentials');
+  if (JSON.stringify(attempts) !== JSON.stringify([['lost', 'uncertain'], ['valid', 'direct']])) throw new Error('Wrong destination or repeated pairing redemption');
   if (directAttachments !== 2) throw new Error('Attachment upload did not satisfy direct/Relay target and integrity contracts');
   if (redemptions !== 1) throw new Error(`Pairing must redeem once; observed ${redemptions}`);
 } finally {
+  for (const host of pairingHosts) host.stop(true);
   wire.stop(true);
   for (const socket of sockets) socket.destroy();
   blackhole.close();

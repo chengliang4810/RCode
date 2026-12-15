@@ -1,3 +1,4 @@
+import { nativePairingLink } from './deep-links';
 import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
 import { cleanup, computed, effect, keymap, platform, Scroll, signal, Text, untracked, View, type InputRef, type ScrollRef, type ViewRef } from 'nsh';
 import { Button, Input } from 'nsh/base';
@@ -3831,7 +3832,9 @@ export function DesktopConnectionSurface(props: { modal?: boolean; open?: () => 
     try {
       const link = form.pairingLink().trim();
       if (!link) throw new Error(t('mobile.connect.link.placeholder'));
-      await native('connection.connect', { pairingLink: link });
+      const pairingLink = nativePairingLink(link);
+      if (!pairingLink) throw new Error(t('mobile.connect.link.invalid'));
+      await native('connection.connect', { pairingLink });
       await loadConnections({ forceReconnect: true });
       const snap = await syncHostPoolFromNative();
       const targetId = snap?.selected ?? untracked(app.connection)?.id;

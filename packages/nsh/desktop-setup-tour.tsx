@@ -1,4 +1,3 @@
-import { shake } from 'radashi';
 import {
   Canvas,
   cleanup,
@@ -18,11 +17,8 @@ import {
 } from 'nsh';
 import { hasMacGlass } from './glass-surface';
 import { Button, Switch, Tab, Tabs } from 'nsh/base';
-import {
-  buildPairingConnectionPayload,
-  encodePairingConnectionPayload,
-  type PairingEndpointCandidate,
-} from './shared/lib/connectionPayload';
+import { encodePairingConnectionPayload } from './shared/lib/connectionPayload';
+import { createdPairingPayload, tourPairingRequest } from './desktop-device-pairing-core';
 import { parseSpeechSettings, type SpeechSettings } from './settings-voice-schema';
 import type { I18nKey } from './shared/lib/i18n/messages/en';
 import doubaoIcon from './assets/model-icons/doubao.svg';
@@ -376,52 +372,21 @@ function DesktopTourPairingPanel(props: {
         if (flightId !== myFlight || !lane.current()) return;
 
         const relayAvail = transports.relayAvailable === true;
-        const effectiveRelay = wantRelay && relayAvail;
-        const lan = text(transports.lan).trim() || undefined;
-        const local = text(transports.local).trim() || undefined;
-        const relayUrl = text(transports.relayUrl).trim() || undefined;
-        const label = text(transports.serverName).trim() || undefined;
-
-        const serverUrl = effectiveRelay ? lan : (lan ?? local);
-        const includeDirect = effectiveRelay ? Boolean(lan) : true;
-
-        const created = settingsObject(
-          await lane.request('/api/client-auth/pairing/sessions', 'POST', shake({
-            label,
-            allowedClientKinds: ['mobile', 'desktop'],
-            serverUrl: serverUrl || undefined,
-            includeRelay: effectiveRelay,
-            includeDirect,
-            ...(effectiveRelay && relayUrl ? { relayUrl } : {}),
-          })),
-        );
+        setSt('relayAvailable', relayAvail);
+        const request = tourPairingRequest(transports, wantRelay);
+        if (!request) throw new Error(t('tour.pairUnavailable'));
+        const created = await lane.request('/api/client-auth/pairing/sessions', 'POST', request);
         if (flightId !== myFlight || !lane.current()) return;
 
-        const pairing = record(created.pairing);
-        const server = record(created.server);
-        const pairingId = text(pairing.id);
-        const secret = text(pairing.secret);
-        if (!pairingId || !secret) throw new Error(t('tour.pairUnavailable'));
-
-        const candidates = Array.isArray(server.candidates)
-          ? (server.candidates as PairingEndpointCandidate[])
-          : [];
-        const payload = buildPairingConnectionPayload({
-          pairingId,
-          secret,
-          label: label || text(server.label) || undefined,
-          fingerprint: text(pairing.fingerprint) || undefined,
-          expiresAt: text(pairing.expiresAt) || undefined,
-          candidates,
-        });
+        const payload = createdPairingPayload(created, request.label);
+        const { pairingId } = payload;
         const encoded = encodePairingConnectionPayload(payload);
 
         setSt({
           loading: false,
-          relayAvailable: relayAvail,
           pairingId,
           pairingCode: encoded,
-          fingerprint: text(pairing.fingerprint).trim(),
+          fingerprint: payload.fingerprint ?? '',
         });
 
         // Poll connected clients every 2.5s for redemption confirmation

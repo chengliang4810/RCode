@@ -329,6 +329,159 @@ fn canonical_origin(raw: &str) -> Result<String, String> {
     Ok(origin)
 }
 
+fn pairing_payload(link: &str) -> Option<Value> {
+    let link = link.trim();
+    if link.len() > 16_384 {
+        return None;
+    }
+    let (origin, query) = link.split_once('?')?;
+    if !origin.eq_ignore_ascii_case("gcode://connect")
+        && !origin.eq_ignore_ascii_case("gcode://connect/")
+    {
+        return None;
+    }
+    let encoded = match query.split_once('&')? {
+        ("v=2", part) | (part, "v=2") => part.strip_prefix("p=")?,
+        _ => return None,
+    };
+    let bytes = URL_SAFE_NO_PAD.decode(encoded).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+async fn redeem_pairing(
+    payload: &Value,
+) -> Result<(SavedConnection, Option<RelayTunnel>), &'static str> {
+    let server = payload["serverId"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_graphic()))
+        .ok_or("invalid_pairing")?;
+    let candidates = payload["candidates"].as_array().ok_or("invalid_pairing")?;
+    if payload["v"] != 2
+        || candidates.is_empty()
+        || candidates
+            .iter()
+            .any(|c| c["type"] == "relay" && c["serverId"] != server)
+    {
+        return Err("invalid_pairing");
+    }
+    let pairing_id = payload["pairingId"].as_str().ok_or("invalid_pairing")?;
+    let secret = payload["secret"].as_str().ok_or("invalid_pairing")?;
+    if pairing_id.is_empty() || secret.is_empty() {
+        return Err("invalid_pairing");
+    }
+
+    let mut ordered: Vec<_> = candidates.iter().collect();
+    ordered.sort_by_key(|c| (c["type"] == "relay", c["priority"].as_i64().unwrap_or(100)));
+    for candidate in ordered {
+        let (url, relay) = match candidate["type"].as_str() {
+            Some("lan" | "tunnel") => {
+                let Some(origin) = candidate["url"]
+                    .as_str()
+                    .and_then(|s| canonical_origin(s).ok())
+                else {
+                    continue;
+                };
+                (origin, None)
+            }
+            Some("relay") => {
+                let Some(url) = candidate["relayUrl"]
+                    .as_str()
+                    .and_then(|s| RelayConfiguration::canonical_address(s).ok())
+                else {
+                    continue;
+                };
+                let Ok(key) = serde_json::from_value(candidate["hostEncPubJwk"].clone()) else {
+                    continue;
+                };
+                let cfg = RelayConfiguration {
+                    relay_url: url,
+                    server_id: server.to_owned(),
+                    host_enc_pub_jwk: key,
+                };
+                ("https://relay.invalid".to_owned(), Some(cfg))
+            }
+            _ => continue,
+        };
+        let tunnel = relay.clone().map(RelayTunnel::new);
+        let mut tmp = SavedConnection {
+            id: String::new(),
+            label: String::new(),
+            url,
+            token: String::new(),
+            last_used_at: 0.0,
+            relay,
+            editor_version: None,
+            authorization_id: None,
+            transport_id: None,
+        };
+        let timeout = if tunnel.is_some() { 8 } else { 5 };
+        let health = perform_http(
+            &tmp,
+            tunnel.clone(),
+            "/health",
+            "GET",
+            None,
+            HashMap::new(),
+            timeout,
+        )
+        .await;
+        if !matches!(health, Ok((200, _, bytes)) if serde_json::from_slice::<Value>(&bytes)
+            .is_ok_and(|v| v["status"] == "ok" && v["serverId"] == server))
+        {
+            if let Some(t) = tunnel {
+                t.close().await;
+            }
+            continue;
+        }
+        let redeem_body = json!({
+            "pairingId": pairing_id,
+            "secret": secret,
+            "clientKind": "desktop",
+            "clientLabel": format!("GCode Native {}", platform_name()),
+            "deviceName": format!("GCode Native {}", platform_name()),
+            "devicePlatform": platform_name(),
+            "dedupeKey": format!("gcode-nsh-desktop-{}", platform_name()),
+            "appVersion": "0.1.0",
+        });
+
+        let response = perform_http(
+            &tmp,
+            tunnel.clone(),
+            "/api/client-auth/pairing/redeem",
+            "POST",
+            Some(&redeem_body),
+            HashMap::new(),
+            15,
+        )
+        .await;
+        if let Ok((200, ct, bytes)) = &response {
+            let body = decode_response_body(ct, bytes);
+            if let Some(token) = body["clientToken"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+            {
+                tmp.token = token.to_owned();
+                tmp.label = payload["label"]
+                    .as_str()
+                    .or_else(|| body["server"]["label"].as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_owned();
+                return Ok((tmp, tunnel));
+            }
+        }
+        if let Some(t) = tunnel {
+            t.close().await;
+        }
+        return Err(if matches!(response, Ok((410, _, _))) {
+            "pairing_expired"
+        } else {
+            "pairing_failed"
+        });
+    }
+    Err("pairing_unreachable")
+}
+
 fn is_session_endpoint(path: &str, suffix: &str) -> bool {
     let pathname = path.split_once('?').map_or(path, |(p, _)| p);
     let Some(rest) = pathname.strip_prefix("/api/session/") else {
@@ -1404,196 +1557,22 @@ pub fn register(
                 let mut pairing_tunnel: Option<RelayTunnel> = None;
 
                 if !pairing.is_empty() {
-                    let parsed = match Url::parse(&pairing) {
-                        Ok(u) if u.scheme() == "gcode" && u.host_str() == Some("connect") => u,
-                        _ => {
-                            call.reject("invalid_pairing");
-                            return;
-                        }
-                    };
-                    let mut p_val = None;
-                    for (k, v) in parsed.query_pairs() {
-                        if k == "p" {
-                            p_val = Some(v.into_owned());
-                        }
-                    }
-                    let Some(encoded) = p_val else {
+                    let Some(payload) = pairing_payload(&pairing) else {
                         call.reject("invalid_pairing");
                         return;
                     };
-                    let Ok(raw_bytes) = URL_SAFE_NO_PAD.decode(encoded.trim_end_matches('='))
-                    else {
-                        call.reject("invalid_pairing");
-                        return;
-                    };
-                    let Ok(payload) = serde_json::from_slice::<Value>(&raw_bytes) else {
-                        call.reject("invalid_pairing");
-                        return;
-                    };
-                    let Some(candidates) = payload.get("candidates").and_then(Value::as_array)
-                    else {
-                        call.reject("invalid_pairing");
-                        return;
-                    };
-                    let pairing_id = payload
-                        .get("pairingId")
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    let secret = payload.get("secret").and_then(Value::as_str).unwrap_or("");
-                    if pairing_id.is_empty() || secret.is_empty() {
-                        call.reject("invalid_pairing");
-                        return;
-                    }
-
-                    // Try direct candidates first, then relay
-                    let mut ordered = candidates.clone();
-                    ordered.sort_by_key(|c| {
-                        let is_relay = c.get("type").and_then(Value::as_str) == Some("relay");
-                        let prio = c.get("priority").and_then(Value::as_i64).unwrap_or(100);
-                        (if is_relay { 1 } else { 0 }, prio)
-                    });
-
-                    let mut chosen: Option<(SavedConnection, Option<RelayTunnel>)> = None;
-                    for cand in ordered {
-                        let ctype = cand.get("type").and_then(Value::as_str).unwrap_or("");
-                        if ctype == "relay" {
-                            let Some(rurl) = cand.get("relayUrl").and_then(Value::as_str) else {
-                                continue;
-                            };
-                            let Some(sid) = cand.get("serverId").and_then(Value::as_str) else {
-                                continue;
-                            };
-                            let Ok(jwk) = serde_json::from_value::<HashMap<String, String>>(
-                                cand.get("hostEncPubJwk").cloned().unwrap_or(Value::Null),
-                            ) else {
-                                continue;
-                            };
-                            let Ok(canon) = RelayConfiguration::canonical_address(rurl) else {
-                                continue;
-                            };
-                            let cfg = RelayConfiguration {
-                                relay_url: canon,
-                                server_id: sid.to_owned(),
-                                host_enc_pub_jwk: jwk,
-                            };
-                            let tunnel = RelayTunnel::new(cfg.clone());
-                            let tmp = SavedConnection {
-                                id: String::new(),
-                                label: String::new(),
-                                url: "https://relay.invalid".to_owned(),
-                                token: String::new(),
-                                last_used_at: 0.0,
-                                relay: Some(cfg),
-                                editor_version: None,
-                                authorization_id: None,
-                                transport_id: None,
-                            };
-                            if let Ok((st_code, _, _)) = perform_http(
-                                &tmp,
-                                Some(tunnel.clone()),
-                                "/health",
-                                "GET",
-                                None,
-                                HashMap::new(),
-                                8,
-                            )
-                            .await
-                                && (st_code == 200 || st_code == 403)
-                            {
-                                chosen = Some((tmp, Some(tunnel)));
-                                break;
-                            }
-                            tunnel.close().await;
-                        } else if ctype == "lan" || ctype == "tunnel" {
-                            let Some(addr) = cand.get("url").and_then(Value::as_str) else {
-                                continue;
-                            };
-                            let Ok(origin) = canonical_origin(addr) else {
-                                continue;
-                            };
-                            let tmp = SavedConnection {
-                                id: String::new(),
-                                label: String::new(),
-                                url: origin,
-                                token: String::new(),
-                                last_used_at: 0.0,
-                                relay: None,
-                                editor_version: None,
-                                authorization_id: None,
-                                transport_id: None,
-                            };
-                            if let Ok((200, _, _)) =
-                                perform_http(&tmp, None, "/health", "GET", None, HashMap::new(), 5)
-                                    .await
-                            {
-                                chosen = Some((tmp, None));
-                                break;
-                            }
-                        }
-                    }
-
-                    let Some((tmp, tunnel)) = chosen else {
-                        call.reject("pairing_unreachable");
-                        return;
-                    };
-                    url_str = tmp.url.clone();
-                    relay_cfg = tmp.relay.clone();
-                    pairing_tunnel = tunnel;
-
-                    let redeem_body = json!({
-                        "pairingId": pairing_id,
-                        "secret": secret,
-                        "clientKind": "desktop",
-                        "clientLabel": format!("GCode Native {}", platform_name()),
-                        "deviceName": format!("GCode Native {}", platform_name()),
-                        "devicePlatform": platform_name(),
-                        "dedupeKey": format!("gcode-nsh-desktop-{}", platform_name()),
-                        "appVersion": "0.1.0",
-                    });
-                    match perform_http(
-                        &tmp,
-                        pairing_tunnel.clone(),
-                        "/api/client-auth/pairing/redeem",
-                        "POST",
-                        Some(&redeem_body),
-                        HashMap::new(),
-                        15,
-                    )
-                    .await
-                    {
-                        Ok((410, _, _)) => {
-                            if let Some(t) = pairing_tunnel {
-                                t.close().await;
-                            }
-                            call.reject("pairing_expired");
-                            return;
-                        }
-                        Ok((200, ct, bytes)) => {
-                            let body = decode_response_body(&ct, &bytes);
-                            let Some(cred) = body.get("clientToken").and_then(Value::as_str) else {
-                                call.reject("pairing_failed");
-                                return;
-                            };
-                            token = cred.to_owned();
+                    match redeem_pairing(&payload).await {
+                        Ok((saved, tunnel)) => {
+                            url_str = saved.url;
+                            token = saved.token;
+                            relay_cfg = saved.relay;
+                            pairing_tunnel = tunnel;
                             if label.is_empty() {
-                                label = payload
-                                    .get("label")
-                                    .and_then(Value::as_str)
-                                    .or_else(|| {
-                                        body.get("server")
-                                            .and_then(|s| s.get("label"))
-                                            .and_then(Value::as_str)
-                                    })
-                                    .unwrap_or("")
-                                    .trim()
-                                    .to_owned();
+                                label = saved.label;
                             }
                         }
-                        _ => {
-                            if let Some(t) = pairing_tunnel {
-                                t.close().await;
-                            }
-                            call.reject("pairing_failed");
+                        Err(error) => {
+                            call.reject(error);
                             return;
                         }
                     }
@@ -4140,6 +4119,114 @@ mod tests {
         assert!(!super::is_session_message_page_path("/api/session/ses_123/message/msg_1"));
         assert!(!super::is_session_message_page_path("/api/session//message"));
         assert!(!super::is_session_message_page_path("/api/session/ses_123"));
+    }
+
+    #[tokio::test]
+    async fn pairing_checks_identity_before_redemption_and_never_replays() {
+        use base64::Engine;
+        use serde_json::json;
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = json!({"type":"lan","url":format!("http://{}",listener.local_addr().unwrap())});
+        let mut payload = json!({"v":2,"serverId":"host","pairingId":super::random_uuid(),
+            "secret":super::random_uuid(),"candidates":[endpoint,{"type":"relay","serverId":"different"}]});
+        let encoded = super::URL_SAFE_NO_PAD.encode(payload.to_string());
+        for link in [
+            format!("gcode://connect?v=2&p={encoded}"),
+            format!("GCODE://CONNECT/?p={encoded}&v=2"),
+        ] {
+            assert!(super::pairing_payload(&link).as_ref() == Some(&payload));
+        }
+        for link in [
+            format!("gcode://connect?p={encoded}"),
+            format!("gcode://connect?v=2&p={encoded}&p={encoded}"),
+            format!("gcode://connect?v=2&v=2&p={encoded}"),
+            format!("gcode://connect?v=2&p={encoded}&x=1"),
+            format!("gcode://connect?v=%32&p={encoded}"),
+            format!("gcode://connect?v=2&%70={encoded}"),
+            format!("gcode://connect?v=2&p={encoded}="),
+            format!("gcode://connect?v=2&p={encoded}#fragment"),
+            format!("gcode://connect/path?v=2&p={encoded}"),
+            format!("gcode://user@connect?v=2&p={encoded}"),
+            format!("gcode://connect?v=2&p={}", encoded.repeat(200)),
+        ] {
+            assert!(super::pairing_payload(&link).is_none());
+        }
+        assert_eq!(
+            super::redeem_pairing(&payload).await.err(),
+            Some("invalid_pairing")
+        );
+        payload["candidates"] = json!([endpoint]);
+        for id in [
+            json!(null),
+            json!(""),
+            json!(" host"),
+            json!("host "),
+            json!("ho st"),
+            json!("ho\u{7f}st"),
+            json!("ho\u{200b}st"),
+            json!(8),
+        ] {
+            payload["serverId"] = id;
+            assert_eq!(
+                super::redeem_pairing(&payload).await.err(),
+                Some("invalid_pairing")
+            );
+        }
+        payload["serverId"] = json!("host");
+        payload["candidates"] = json!(vec![endpoint; 6]);
+        let service = tokio::spawn(async move {
+            for (status, body) in [
+                (403, json!({"status":"ok","serverId":"host"})),
+                (200, json!({"status":"ok","serverId":"other"})),
+                (200, json!({"status":"ok"})),
+                (200, json!({"status":"bad","serverId":"host"})),
+                (200, json!({"status":"ok","serverId":"host"})),
+                (410, json!({})),
+            ] {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(socket);
+                let mut line = String::new();
+                reader.read_line(&mut line).await.unwrap();
+                if status == 410 {
+                    assert_eq!(line, "POST /api/client-auth/pairing/redeem HTTP/1.1\r\n");
+                } else {
+                    assert_eq!(line, "GET /health HTTP/1.1\r\n");
+                }
+                let mut length = 0;
+                loop {
+                    line.clear();
+                    assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    let (name, value) = line.split_once(':').unwrap();
+                    assert!(!name.eq_ignore_ascii_case("authorization"));
+                    if name.eq_ignore_ascii_case("content-length") {
+                        length = value.trim().parse::<usize>().unwrap();
+                    }
+                }
+                assert_eq!(length > 0, status == 410);
+                let mut bytes = vec![0; length];
+                reader.read_exact(&mut bytes).await.unwrap();
+                let reply = format!(
+                    "HTTP/1.1 {status} Result\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.to_string().len()
+                );
+                reader.get_mut().write_all(reply.as_bytes()).await.unwrap();
+            }
+            listener
+        });
+        assert_eq!(
+            super::redeem_pairing(&payload).await.err(),
+            Some("pairing_expired")
+        );
+        let listener = service.await.unwrap();
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

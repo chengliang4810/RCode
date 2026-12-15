@@ -1,3 +1,4 @@
+import { encodePairingConnectionPayload } from './shared/lib/connectionPayload';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -5,6 +6,8 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { expect, it, vi } from 'vitest';
 import { connectErrorKey, isCameraScanCancelled, parseDirectOrPairingScan, scanConnectingLabel } from './mobile-init-model';
+
+const fixturePairingLink = encodePairingConnectionPayload({ v: 2, serverId: 'fixture-host', pairingId: 'fixture', secret: 'synthetic', candidates: [{ type: 'lan', url: 'http://192.168.1.2:3456' }] });
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const connectionSurface = ts.createSourceFile('connection-surface.tsx', readFileSync(path.join(root, 'connection-surface.tsx'), 'utf8'), ts.ScriptTarget.ES2023, true, ts.ScriptKind.TSX);
@@ -56,21 +59,21 @@ function fixture(readScan: () => Promise<string>) {
 }
 
 it('connects after the camera permission prompt suspended the runtime mid-scan', async () => {
-  const f = fixture(async () => { f.suspend(); return 'gcode://connect?v=2&p=fixture'; });
+  const f = fixture(async () => { f.suspend(); return fixturePairingLink; });
   await f.scan();
   expect(f.connect).toHaveBeenCalledTimes(1);
 });
 
 it('does not use a scan result after the selected connection changed', async () => {
-  const f = fixture(async () => { f.connection.set({ id: 'other' }); return 'gcode://connect?v=2&p=fixture'; });
+  const f = fixture(async () => { f.connection.set({ id: 'other' }); return fixturePairingLink; });
   await f.scan();
   expect(f.connect).not.toHaveBeenCalled();
 });
 
 it('scanning a pairing code connects immediately from Home without pushing a confirmation form', async () => {
-  const f = fixture(async () => 'gcode://connect?v=2&p=fixture');
+  const f = fixture(async () => fixturePairingLink);
   await f.scan({ fromConnectedHome: true });
-  expect(f.connect).toHaveBeenCalledExactlyOnceWith({ pairingLink: 'gcode://connect?v=2&p=fixture', url: '', token: '', label: '' });
+  expect(f.connect).toHaveBeenCalledExactlyOnceWith({ pairingLink: fixturePairingLink, url: '', token: '', label: '' });
   expect(f.load).toHaveBeenCalledExactlyOnceWith({ forceReconnect: true });
   expect(f.refresh).toHaveBeenCalledTimes(1);
   expect(f.routes.map(route => route.kind)).toEqual(['root']);
@@ -111,7 +114,7 @@ it('ignores duplicate scan taps and returns silently when the camera is cancelle
 });
 
 it('tracks scanConnecting state with parsed device label and pops to root without blocking on refresh', async () => {
-  const encoded = Buffer.from(JSON.stringify({ v: 2, label: 'Studio', pairingId: 'p1', secret: 's1' }), 'utf8').toString('base64url');
+  const encoded = Buffer.from(JSON.stringify({ v: 2, label: 'Studio', serverId: 'fixture-host', pairingId: 'p1', secret: 's1', candidates: [{ type: 'lan', url: 'http://192.168.1.2:3456' }] }), 'utf8').toString('base64url');
   const observed: Array<{ label: string | null } | null> = [];
   let finishConnect!: (value: { connections: never[] }) => void;
   let finishRefresh!: () => void;

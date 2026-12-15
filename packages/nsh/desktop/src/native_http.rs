@@ -188,10 +188,10 @@ async fn handle(
         .to_owned();
     let route = req.uri().path();
     if method == "GET" && route == "/health" {
-        return json_reply(
-            200,
-            json!({"status":"ok","serverId":access.relay.as_ref().and_then(|r|r.candidate()["serverId"].as_str()).unwrap_or_else(||access.pairing.server_id())}),
-        );
+        let server_id = access
+            .pairing
+            .server_id(access.relay.as_ref().map(|r| r.candidate()));
+        return json_reply(200, json!({"status":"ok","serverId":server_id}));
     }
     let relay = if let Some(marker) = req.headers().get("x-gcode-relay-marker") {
         if !local || marker.as_bytes() != access.marker.as_bytes() {

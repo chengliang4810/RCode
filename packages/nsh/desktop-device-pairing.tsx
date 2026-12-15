@@ -15,7 +15,6 @@ import {
 } from 'nsh';
 import { Button, Input } from 'nsh/base';
 import {
-  buildPairingConnectionPayload,
   encodePairingConnectionPayload,
   type PairingEndpointCandidate,
 } from './shared/lib/connectionPayload';
@@ -23,7 +22,6 @@ import { assistantQRMatrix, drawPairingQrModules, pairingQrEdges } from './assis
 import { Icon } from './Icon';
 import { formatRelativeCompact, t } from './i18n';
 import { createInterval, createScopeLane, createStore } from './kit';
-import { record, text } from './model';
 import { NativeActionMenuButton, type NativeActionMenuItem } from './native-action-menu';
 import { SettingsSwitch } from './settings-controls';
 import { settingsObject } from './settings-protocol';
@@ -56,6 +54,7 @@ import {
   RELEASES_URL,
   SELF_HOSTED_RELAY_DOCS_URL,
   buildCreatePairingRequest,
+  createdPairingPayload,
   defaultPairingTransport,
   devicePlatformBadge,
   initialPairingRelayUrl,
@@ -716,24 +715,8 @@ export function DesktopAddDeviceDialog(props: {
       );
       if (!lane.current()) return;
 
-      const pairing = record(created.pairing);
-      const server = record(created.server);
-      const pairingId = text(pairing.id);
-      const secret = text(pairing.secret);
-      if (!pairingId || !secret) throw new Error('Invalid pairing response');
-
-      const candidates = Array.isArray(server.candidates)
-        ? (server.candidates as PairingEndpointCandidate[])
-        : [];
-      const typedLabel = st.label().trim() || undefined;
-      const payload = buildPairingConnectionPayload({
-        pairingId,
-        secret,
-        label: typedLabel || text(server.label) || undefined,
-        fingerprint: text(pairing.fingerprint) || undefined,
-        expiresAt: text(pairing.expiresAt) || undefined,
-        candidates,
-      });
+      const payload = createdPairingPayload(created, st.label().trim());
+      const { pairingId } = payload;
 
       const actualRelay = payload.candidates.find(
         (candidate): candidate is Extract<PairingEndpointCandidate, { type: 'relay' }> =>

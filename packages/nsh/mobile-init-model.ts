@@ -1,3 +1,4 @@
+import { parsePairingConnectionPayload } from './shared/lib/connectionPayload';
 import type { I18nKey } from './shared/lib/i18n/messages/en';
 import { connectionEditorFailureKey } from './connection-editor-core';
 import type { Connection } from './model';
@@ -41,36 +42,16 @@ export function connectErrorKey(error: unknown): I18nKey {
   return CONNECT_ERROR_KEYS[msg] ?? (msg.startsWith('connection_editor_') ? connectionEditorFailureKey(error) : 'mobile.connect.error.unreachable');
 }
 
-const queryParam = (query: string, key: string): string => {
-  const found = query.split('&').find(pair => pair.startsWith(`${key}=`));
-  return found ? found.slice(key.length + 1) : '';
-};
-
 export function parseDirectOrPairingScan(raw: string): { kind: 'pairing'; link: string } | { kind: 'url'; url: string } | { kind: 'invalid' } {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > 16384 || /[\s\u0000-\u001f]/.test(trimmed)) return { kind: 'invalid' };
-  const pairingMatch = /^gcode:\/\/connect\?(.*)$/i.exec(trimmed);
-  if (pairingMatch) return queryParam(pairingMatch[1]!, 'v') === '2' && queryParam(pairingMatch[1]!, 'p').length > 0 ? { kind: 'pairing', link: trimmed } : { kind: 'invalid' };
+  if (parsePairingConnectionPayload(trimmed)) return { kind: 'pairing', link: trimmed };
   if (/^(https?):\/\/([^/?#@]+)(\/?)$/i.test(trimmed) && !trimmed.includes('\\')) return { kind: 'url', url: trimmed.replace(/\/+$/, '') };
   return { kind: 'invalid' };
-}
-
-function decodeBase64UrlUtf8(encoded: string): string | null {
-  try {
-    const norm = encoded.replace(/-/g, '+').replace(/_/g, '/');
-    const binary = atob(norm + '='.repeat((4 - (norm.length % 4)) % 4));
-    return decodeURIComponent(Array.from(binary, ch => '%' + ch.charCodeAt(0).toString(16).padStart(2, '0')).join(''));
-  } catch { return null; }
 }
 
 export function scanConnectingLabel(parsed: ReturnType<typeof parseDirectOrPairingScan>): string | null {
   if (parsed.kind === 'url') return parsed.url.replace(/^https?:\/\//i, '').replace(/\/+$/, '') || null;
   if (parsed.kind !== 'pairing') return null;
-  const q = parsed.link.indexOf('?'), encoded = q >= 0 ? queryParam(parsed.link.slice(q + 1), 'p') : '';
-  if (!encoded) return null;
-  try {
-    const raw = decodeBase64UrlUtf8(decodeURIComponent(encoded));
-    const payload = raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
-    return typeof payload?.label === 'string' && payload.label.trim() ? payload.label.trim() : null;
-  } catch { return null; }
+  return parsePairingConnectionPayload(parsed.link)?.label ?? null;
 }

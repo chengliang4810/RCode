@@ -1,3 +1,5 @@
+import * as pairingCore from './desktop-device-pairing-core';
+import * as payload from './shared/lib/connectionPayload';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +20,14 @@ function runProviderTour(steps: string[]) {
 }
 
 const engineTest = test.skipIf(!process.env.NSH_BIN);
+for (const platform of ['android', 'ios']) {
+  engineTest(`${platform} engine decodes desktop pairing links with UTF-8 and rejects duplicate parameters`, () => {
+    const result = runSettingsEngineFixture(root, 'pairing-scan-fixture.tsx', 'tests/desktop-tour-provider-host.js', [
+      'expect(app.texts()).toContain("function/function/function/pairing/测试主机/invalid");',
+    ], 40000, [], platform);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+  }, 45000);
+}
 engineTest('Windows recovery chooser provides a retry for local startup failures', () => {
   const result = runSettingsEngineFixture(root, 'desktop-onboarding-fixture.tsx', 'tests/desktop-tour-provider-host.js', [
     'await app.waitFor("id:desktop-onboarding-retry-server");',
@@ -84,7 +94,8 @@ function loadPureSetupTourHelpers() {
       View: noop,
     },
     'nsh/base': { Button: noop, Switch: noop, Tab: noop, Tabs: noop },
-    './shared/lib/connectionPayload': { buildPairingConnectionPayload: () => ({}), encodePairingConnectionPayload: () => '' },
+    './shared/lib/connectionPayload': payload,
+    './desktop-device-pairing-core': pairingCore,
     './settings-voice-schema': { parseSpeechSettings: () => ({ configured: false }) },
     './assets/model-icons/doubao.svg': 'doubao.svg',
     './assistants-qr': { assistantQRMatrix: () => [[true]] },

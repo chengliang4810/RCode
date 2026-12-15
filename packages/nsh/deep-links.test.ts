@@ -26,7 +26,7 @@ describe('NSH external deep links', () => {
   });
 
   it('rejects foreign schemes at the native redemption boundary', () => {
-    const pairing = buildDeepLink({ type: 'connect', pairing: { v: 2, pairingId: 'fixture', secret: 'test-only', candidates: [{ type: 'lan', url: 'http://127.0.0.1:3000' }] } });
+    const pairing = buildDeepLink({ type: 'connect', pairing: { v: 2, serverId: 'fixture-host', pairingId: 'fixture', secret: 'test-only', candidates: [{ type: 'lan', url: 'http://127.0.0.1:3000' }] } });
     expect(nativePairingLink(pairing)).toBe(pairing);
     for (const scheme of ['legacylink', 'legacylinky']) {
       expect(nativePairingLink(pairing.replace('gcode://', scheme + '://'))).toBeUndefined();
