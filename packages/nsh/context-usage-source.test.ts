@@ -29,7 +29,7 @@ function delta(id: string, value: string, type = 'session.text.delta'): RuntimeE
 describe('production context source: current loaded Chat, retained received data and unknown usage', () => {
   it('retains full native wire identity and delegates canonical projection to the shared Web normalizer', () => {
     const raw = native(), source = message(raw), entry = contextUsageEntryFromNative(source, scope.sessionID)!;
-    expect(source.contextRaw).toBe(raw); expect(source.tokens).toEqual({ output: 100, reasoning: 20 });
+    expect(source.contextRaw).toBe(raw); expect(source.tokens).toEqual({ input: 1200, output: 100, reasoning: 20, cache: { read: 300, write: 40 } });
     const expected = normalizeSessionProjectionMessage(scope.sessionID, raw)!;
     expect({ info: entry.info, parts: entry.parts }).toEqual(expected);
     expect(contextUsageEntryFromNative(source, scope.sessionID)).toBe(entry);

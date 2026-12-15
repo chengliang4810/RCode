@@ -4,6 +4,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { beforeAll, describe, expect, it } from 'vitest';
+import * as deepLinks from './deep-links';
 import * as model from './model';
 import { normalizePath } from './shared/lib/pathNormalization';
 import { scoreByFuzzyQuery } from './shared/lib/search/fuzzySearch';
@@ -74,6 +75,7 @@ beforeAll(() => {
     });
   };
   const imports: Record<string, unknown> = {
+    './deep-links': deepLinks,
     './desktop-window-keyboard': { desktopWindowAcceptsKeys: () => true },
     nsh: {
       cleanup: noop,
