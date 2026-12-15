@@ -91,7 +91,7 @@ interface DesktopShortcutsModule {
     composing: () => boolean;
     restoreFocus: () => void;
     showProjectAction?: boolean;
-    showBranchAction?: boolean;
+    showBranchAction?: () => boolean;
   }) => {
     type: unknown;
     props: Record<string, unknown>;
@@ -769,7 +769,7 @@ describe('DesktopLeaderKeyHint zero-height floating overlay', () => {
     const { mod } = loadDesktopShortcuts('macos');
     const { desktopLeaderKey } = mod.desktopShortcutsForWindow({});
     desktopLeaderKey.arm();
-    const tree = mod.DesktopLeaderKeyHint({ leader: desktopLeaderKey, active: () => true, inputFocused: () => false, composing: () => false, restoreFocus: vi.fn(), showProjectAction: true, showBranchAction: true });
+    const tree = mod.DesktopLeaderKeyHint({ leader: desktopLeaderKey, active: () => true, inputFocused: () => false, composing: () => false, restoreFocus: vi.fn(), showProjectAction: true, showBranchAction: () => true });
 
     type VNode = { type?: unknown; props?: Record<string, unknown>; children?: unknown[] };
     const findNode = (node: unknown, predicate: (v: VNode) => boolean): VNode | null => {

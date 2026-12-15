@@ -43,6 +43,7 @@ import { language, setWindowLanguageReader, t } from './i18n';
 import {
   createActive,
   createScopeLane,
+  createRuntimeEvent,
   createStore,
   createTimeout,
   type ScopeLaneController,
@@ -55,6 +56,7 @@ import {
   captureHostOperation,
   disconnectConnection,
   loadConnections,
+  invalidateSessionHistoryCache,
   refresh,
   rootErrorActions,
   rootErrorFeedback,
@@ -64,7 +66,6 @@ import {
 import {
   DESKTOP_RETAINED_CHAT_MAX_ENTRIES,
   EMPTY_DESKTOP_RETAINED_CHAT_POOL,
-  desktopChatMountKey,
   desktopChatSessionKey,
   reconcileDesktopRetainedChats,
   type DesktopRetainedChatEntry,
@@ -655,13 +656,6 @@ function GCodeDesktopShell(props: {
     const chat = desktopState.activeChat();
     return chat ? desktopChatSessionKey(chat) : '';
   });
-  const activeChatMountKey = computed(() => {
-    const chat = desktopState.activeChat();
-    if (!chat) return '';
-    const rev = desktopState.sessionSyncRevision()[chat.id] ?? 0;
-    return desktopChatMountKey(chat, rev);
-  });
-
   // Bounded warm LRU pool of recently visited DesktopChat views (max 3 per window).
   // Warm hits toggle `display` without remounting native List/viewport state, while
   // inactive entries pause SSE streams, polling, queries, and shortcuts via `active`.
@@ -669,9 +663,7 @@ function GCodeDesktopShell(props: {
     untracked(() => {
       const chat = desktopState.activeChat();
       if (!chat) return EMPTY_DESKTOP_RETAINED_CHAT_POOL;
-      const rev = desktopState.sessionSyncRevision()[chat.id] ?? 0;
       return reconcileDesktopRetainedChats(EMPTY_DESKTOP_RETAINED_CHAT_POOL, {
-        mountKey: desktopChatMountKey(chat, rev),
         sessionKey: desktopChatSessionKey(chat),
         target: chat,
       });
@@ -679,7 +671,7 @@ function GCodeDesktopShell(props: {
   );
   const retainedChatEntries = computed(() => retainedChats().rendered);
   const sessionTransitionToken = signal(0);
-  let previousSessionStageKey = untracked(() => activeChatMountKey() || 'draft');
+  let previousSessionStageKey = untracked(() => activeChatKey() || 'draft');
 
   // Keep active local session target in sync when `session.moved` relocates it to a new worktree/directory.
   effect(() => {
@@ -709,15 +701,13 @@ function GCodeDesktopShell(props: {
 
   effect(() => {
     const chat = desktopState.activeChat();
-    const rev = chat ? (desktopState.sessionSyncRevision()[chat.id] ?? 0) : 0;
     const nextEntry: DesktopRetainedChatEntry | null = chat
       ? {
-          mountKey: desktopChatMountKey(chat, rev),
           sessionKey: desktopChatSessionKey(chat),
           target: chat,
         }
       : null;
-    const nextStageKey = nextEntry?.mountKey ?? 'draft';
+    const nextStageKey = nextEntry?.sessionKey ?? 'draft';
     untracked(() => {
       if (nextStageKey !== previousSessionStageKey) {
         previousSessionStageKey = nextStageKey;
@@ -779,6 +769,20 @@ function GCodeDesktopShell(props: {
   });
 
   const isAlive = createActive(() => true, false);
+  createRuntimeEvent({ events: ['gcode:session-index-changed'], active: isAlive }, events => {
+    for (const event of events) {
+      if (event.key !== 'global' || event.body.deleted !== true) continue;
+      const pool = untracked(retainedChats);
+      const entry = pool.rendered.find(({ target }) => target.kind === 'session' && target.id === event.body.sessionID && target.directory === event.body.directory);
+      if (!entry) continue;
+      if (untracked(activeChatKey) === entry.sessionKey) desktopOpenNewSession(event.body.worktree === 'removed' ? null : undefined);
+      retainedChats.set({
+        rendered: pool.rendered.filter(item => item !== entry),
+        lruKeys: pool.lruKeys.filter(key => key !== entry.sessionKey),
+      });
+      void invalidateSessionHistoryCache(entry.target);
+    }
+  });
   const bootTimeoutTimer = createTimeout();
   const remoteStartupTimer = createTimeout();
   const deferredCommandTimer = createTimeout();
@@ -1937,14 +1941,6 @@ function GCodeDesktopShell(props: {
               >
                 <View style={sidebarPanel.contentStyle()}>
                   <DesktopSidebar
-                    onOpenFiles={dir => {
-                      desktopState.draftDirectory.set(dir);
-                      desktopOpenRightSidebar('files', { toggle: false });
-                    }}
-                    onOpenChanges={dir => {
-                      desktopState.draftDirectory.set(dir);
-                      desktopOpenRightSidebar('git', { toggle: false });
-                    }}
                     onOpenMiniChat={openMiniChatWindow}
                   />
                 </View>
@@ -2072,13 +2068,12 @@ function GCodeDesktopShell(props: {
                               </If>
                               <Each
                                 of={retainedChatEntries()}
-                                key={entry => entry.mountKey}
+                                key={entry => entry.sessionKey}
                               >
                                 {entry => {
                                   const initialEntry = untracked(entry);
-                                  const mountKey = initialEntry.mountKey;
                                   const targetKey = initialEntry.sessionKey;
-                                  const isEntryVisible = () => activeChatMountKey() === mountKey;
+                                  const isEntryVisible = () => activeChatKey() === targetKey;
                                   const isEntryActive = () => !isExclusive() && isEntryVisible();
                                   const animateEntrance = untracked(sessionTransitionToken) > 0;
                                   let lastW = 0;

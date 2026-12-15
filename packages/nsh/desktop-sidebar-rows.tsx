@@ -6,7 +6,6 @@ import {
 } from './desktop-motion';
 import type { DesktopSessionHoverModel } from './desktop-session-hover-core';
 import { createSessionHoverCardController, DesktopSessionHoverCard } from './desktop-session-hover';
-import type { DesktopDragDropEdge } from './desktop-sidebar-drag';
 import {
   type DesktopSidebarSessionSubtitle,
   type UnifiedProjectRecord,
@@ -86,7 +85,6 @@ export type DesktopSidebarRowEnv = Readonly<{
     badgeRight: number,
   ) => ViewStyle;
   rowDragHandlers: (scopeKey: () => string | null, rowKey: () => string) => Record<string, unknown>;
-  dropEdgeFor: (rowKey: string) => DesktopDragDropEdge;
   cancelDrag: () => void;
   consumeDragClick: (rowKey: string) => boolean;
   onToggleProject: (project: UnifiedProjectRecord) => void;
@@ -168,17 +166,17 @@ function UnifiedSessionHoverActions(props: {
           >
             <Icon name="inbox-archive" size={12} color={p().mutedForeground} />
           </Button>
-        <Button
+        <View role="button" focusable
           accessibilityLabel={t('sessions.sidebar.session.menu.label')}
           style={smallActionBtnStyle()}
           hoverStyle={{ backgroundColor: p().selection }}
-          onPress={() => {
+          onPress={e => {
             props.onAction();
-            props.env.onShowSessionMenu(props.item(), props.pinned(), undefined, { taskView: props.taskView });
+            props.env.onShowSessionMenu(props.item(), props.pinned(), e.pagePosition, { taskView: props.taskView });
           }}
         >
           <Icon name="more-2" size={12} color={p().mutedForeground} />
-        </Button>
+        </View>
       </View>
     </If>
   );
@@ -203,7 +201,6 @@ export function DesktopUnifiedProjectHeaderRow(props: {
     return { flexShrink: 0, ...projectChevronStyle(!collapsed(), animate) };
   };
   const showHoverActions = () => hovered() && !props.env.dragging();
-  const dropEdge = () => props.env.dropEdgeFor(props.rowKey());
   const dragHandlers = props.env.rowDragHandlers(
     () => (props.env.canDragProjects() ? '__projects__' : null),
     props.rowKey,
@@ -235,36 +232,6 @@ export function DesktopUnifiedProjectHeaderRow(props: {
       }}
       hoverStyle={{ backgroundColor: p().hover }}
     >
-      <If when={dropEdge() === 'before'}>
-        <View
-          style={{
-            position: 'absolute',
-            left: 6,
-            right: 6,
-            top: 0,
-            height: 2,
-            borderRadius: 1,
-            backgroundColor: p().primary,
-            pointerEvents: 'none',
-            zIndex: 4,
-          }}
-        />
-      </If>
-      <If when={dropEdge() === 'after'}>
-        <View
-          style={{
-            position: 'absolute',
-            left: 6,
-            right: 6,
-            bottom: 0,
-            height: 2,
-            borderRadius: 1,
-            backgroundColor: p().primary,
-            pointerEvents: 'none',
-            zIndex: 4,
-          }}
-        />
-      </If>
       <View
         {...dragHandlers}
         style={{
@@ -338,17 +305,17 @@ export function DesktopUnifiedProjectHeaderRow(props: {
             >
               <Icon name="add" size={14} color={p().mutedForeground} />
             </Button>
-          <Button
+          <View role="button" focusable
             accessibilityLabel={t('sessions.sidebar.project.actions.projectMenu')}
             style={smallActionBtnStyle()}
             hoverStyle={{ backgroundColor: p().selection }}
-            onPress={() => {
+            onPress={e => {
               setHovered(false);
-              props.env.onShowProjectMenu(props.project());
+              props.env.onShowProjectMenu(props.project(), e.pagePosition);
             }}
           >
             <Icon name="more-2" size={13} color={p().mutedForeground} />
-          </Button>
+          </View>
         </View>
       </If>
     </View>

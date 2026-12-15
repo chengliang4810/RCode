@@ -8,16 +8,14 @@ import type { ChatTarget } from './model';
 import {
   DESKTOP_RETAINED_CHAT_MAX_ENTRIES,
   EMPTY_DESKTOP_RETAINED_CHAT_POOL,
-  desktopChatMountKey,
   desktopChatSessionKey,
   reconcileDesktopRetainedChats,
   type DesktopRetainedChatEntry,
 } from './desktop-session-pool';
 
-function makeEntry(id: string, rev = 0, dir = '/repo'): DesktopRetainedChatEntry {
+function makeEntry(id: string, dir = '/repo'): DesktopRetainedChatEntry {
   const target: ChatTarget = { kind: 'session', id, directory: dir };
   return {
-    mountKey: desktopChatMountKey(target, rev),
     sessionKey: desktopChatSessionKey(target),
     target,
   };
@@ -34,13 +32,13 @@ describe('reconcileDesktopRetainedChats', () => {
     pool = reconcileDesktopRetainedChats(pool, c);
     const renderedRefBeforeHit = pool.rendered;
 
-    expect(pool.rendered.map(entry => entry.mountKey)).toEqual([a.mountKey, b.mountKey, c.mountKey]);
-    expect(pool.lruKeys).toEqual([a.mountKey, b.mountKey, c.mountKey]);
+    expect(pool.rendered.map(entry => entry.sessionKey)).toEqual([a.sessionKey, b.sessionKey, c.sessionKey]);
+    expect(pool.lruKeys).toEqual([a.sessionKey, b.sessionKey, c.sessionKey]);
 
     // Switching back to A is a warm hit: LRU updates, but `rendered` keeps exact reference & order.
     const hitA = reconcileDesktopRetainedChats(pool, a);
     expect(hitA.rendered).toBe(renderedRefBeforeHit);
-    expect(hitA.lruKeys).toEqual([b.mountKey, c.mountKey, a.mountKey]);
+    expect(hitA.lruKeys).toEqual([b.sessionKey, c.sessionKey, a.sessionKey]);
 
     // Re-selecting the already most-recent entry returns the exact same pool reference (no reactive churn).
     expect(reconcileDesktopRetainedChats(hitA, a)).toBe(hitA);
@@ -62,36 +60,21 @@ describe('reconcileDesktopRetainedChats', () => {
     pool = reconcileDesktopRetainedChats(pool, d);
 
     expect(pool.rendered.map(entry => entry.target.id)).toEqual(['s-a', 's-c', 's-d']);
-    expect(pool.lruKeys).toEqual([c.mountKey, a.mountKey, d.mountKey]);
-  });
-
-  it('replaces an older syncRevision for the same logical session in place without consuming a second slot', () => {
-    const a0 = makeEntry('s-a', 0);
-    const b0 = makeEntry('s-b', 0);
-    const c0 = makeEntry('s-c', 0);
-    const a1 = makeEntry('s-a', 1);
-
-    let pool = reconcileDesktopRetainedChats(EMPTY_DESKTOP_RETAINED_CHAT_POOL, a0);
-    pool = reconcileDesktopRetainedChats(pool, b0);
-    pool = reconcileDesktopRetainedChats(pool, c0);
-    pool = reconcileDesktopRetainedChats(pool, a1);
-
-    expect(pool.rendered.map(entry => entry.mountKey)).toEqual([a1.mountKey, b0.mountKey, c0.mountKey]);
-    expect(pool.lruKeys).toEqual([b0.mountKey, c0.mountKey, a1.mountKey]);
+    expect(pool.lruKeys).toEqual([c.sessionKey, a.sessionKey, d.sessionKey]);
   });
 
   it('replaces a prior directory entry in place when a session moves to a new worktree', () => {
-    const oldEntry = makeEntry('s-a', 0, '/repo/main');
-    const other = makeEntry('s-b', 0, '/repo/main');
-    const movedEntry = makeEntry('s-a', 0, '/worktrees/feat');
+    const oldEntry = makeEntry('s-a', '/repo/main');
+    const other = makeEntry('s-b', '/repo/main');
+    const movedEntry = makeEntry('s-a', '/worktrees/feat');
 
     let pool = reconcileDesktopRetainedChats(EMPTY_DESKTOP_RETAINED_CHAT_POOL, oldEntry);
     pool = reconcileDesktopRetainedChats(pool, other);
     pool = reconcileDesktopRetainedChats(pool, movedEntry);
 
-    expect(pool.rendered.map(entry => entry.mountKey)).toEqual([other.mountKey, movedEntry.mountKey].sort());
+    expect(pool.rendered.map(entry => entry.sessionKey)).toEqual([other.sessionKey, movedEntry.sessionKey].sort());
     expect(pool.rendered.some(entry => entry.target.directory === '/repo/main' && entry.target.id === 's-a')).toBe(false);
-    expect(pool.lruKeys).toEqual([other.mountKey, movedEntry.mountKey]);
+    expect(pool.lruKeys).toEqual([other.sessionKey, movedEntry.sessionKey]);
   });
 
   it('preserves warm entries when switching to draft (null active entry)', () => {

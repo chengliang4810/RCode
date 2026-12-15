@@ -618,7 +618,7 @@ export function DesktopLeaderKeyHint(props: {
   composing: () => boolean;
   restoreFocus: () => void;
   showProjectAction?: boolean;
-  showBranchAction?: boolean;
+  showBranchAction?: () => boolean;
 }) {
   const p = () => desktopPalette();
   const leaderDisplay = () =>
@@ -627,7 +627,7 @@ export function DesktopLeaderKeyHint(props: {
   const actions = () => [
     ...LEADER_CORE_ACTIONS,
     ...(props.showProjectAction ? [{ key: 'P', labelKey: 'chat.leaderKey.action.project' as const }] : []),
-    ...(props.showBranchAction ? [{ key: 'B', labelKey: 'chat.leaderKey.action.branch' as const }] : []),
+    ...(props.showBranchAction?.() ? [{ key: 'B', labelKey: 'chat.leaderKey.action.branch' as const }] : []),
   ];
 
   const actionKeycapInk = () =>
