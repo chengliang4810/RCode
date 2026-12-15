@@ -1,3 +1,4 @@
+import { Scroll, View } from 'nsh';
 import { showNativeConfirm } from './confirm-dialog';
 import { BotEditor } from './features';
 import { assistantRequest, assistantScheduledTasks, assistantURL, clearAssistantHistory } from './assistants-core';
@@ -8,6 +9,8 @@ import { scheduleSummary, scheduledStatusLabel } from './schedules-state';
 import { SettingsFeedback, SettingsGroup, SettingsRow } from './settings-controls';
 
 export type AssistantDetailsProps = {
+  panelTab?: 'info' | 'tasks';
+  registerCancel?: (cancel: ((afterLeave: () => void) => Promise<void>) | undefined) => void;
   bot: Row; onDone: () => void; onOpenTask?: (item: Row) => void; active?: boolean;
   /** The owning integration supplies localized copy; history wipe is not Bot deletion. */
   historyActions?: { clearLabel: string; confirmDescription: string; clearedLabel: string };
@@ -47,9 +50,7 @@ export function AssistantDetails(props: AssistantDetailsProps) {
   const tasks = () => tasksQuery.data()?.tasks ?? [], loading = tasksQuery.isFetching, incomplete = () => !!tasksQuery.error() || tasksQuery.data()?.incomplete === true;
   const taskStatus = (task: Row) => task.enabled === false ? t('sessions.scheduledTasks.dialog.taskToggle.paused') : scheduledStatusLabel(record(task.state).lastStatus);
 
-  return <BotEditor bot={props.bot} active={props.active !== false && lane.displayCurrent()} onDone={props.onDone}
-    footerActions={props.historyActions ? [{ id: 'clear-history', testID: 'assistant-clear-history', label: props.historyActions.clearLabel, tone: 'destructive', disabled: clearing() || !lane.current(), onPress: () => { void clearHistory(); } }] : undefined}
-    overlay={<SettingsFeedback testID="assistant-history-feedback" state={{ error: historyError, notice: historyNotice }} />}>
+  const taskList = () => (
     <SettingsGroup testID="assistant-automation" label={t('assistants.settings.scheduledTasks.title')}>
       <Each of={tasks()}>{(entry, idx) => (
         <SettingsRow
@@ -64,5 +65,16 @@ export function AssistantDetails(props: AssistantDetailsProps) {
       <If when={incomplete()}><SettingsRow testID="assistant-tasks-error" description={t('sessions.scheduledTasks.dialog.toast.loadFailed')} /></If>
       <If when={!loading() && !incomplete() && !tasks().length}><SettingsRow testID="assistant-automation-empty" description={t('assistants.settings.scheduledTasks.empty')} /></If>
     </SettingsGroup>
+  );
+  const editor = () => <BotEditor registerCancel={props.registerCancel} bot={props.bot} active={props.active !== false && lane.displayCurrent()} onDone={props.onDone}
+    footerActions={props.historyActions ? [{ id: 'clear-history', testID: 'assistant-clear-history', label: props.historyActions.clearLabel, tone: 'destructive', disabled: clearing() || !lane.current(), onPress: () => { void clearHistory(); } }] : undefined}
+    overlay={<SettingsFeedback testID="assistant-history-feedback" state={{ error: historyError, notice: historyNotice }} />}>
+    {props.panelTab === undefined ? taskList() : null}
   </BotEditor>;
+  return props.panelTab === undefined ? editor() : <>
+    <View style={{ flex: 1, minHeight: 0, display: props.panelTab === 'info' ? 'flex' : 'none' }}>{editor()}</View>
+    <If when={props.panelTab === 'tasks'}>
+      <Scroll testID="assistant-panel-tasks" class="flex-1" contentStyle={{ padding: 12 }}>{taskList()}</Scroll>
+    </If>
+  </>;
 }

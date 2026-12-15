@@ -4,6 +4,14 @@ import { assistantAvatarArtboard, assistantAvatarSvg, createAssistantAvatarPlaye
 import { AVATAR_SHAPES, encodeAssistantAvatar, resolveAssistantAvatar } from './shared/lib/assistant-avatar/recipe';
 import { createInteractiveAssistantFrames, createNativeAssistantFrames, workingAvatarModelSvg } from './assistants-avatar-frame';
 
+it('renders the built-in assistant with the round blue picker avatar until customized', () => {
+  const recipe = resolveAssistantAvatar('builtin_assistant');
+  expect(recipe).toMatchObject({ shape: 'round', eyes: 'capsule', color: 'blue' });
+  expect(assistantAvatarSvg('builtin_assistant')).toContain('#4b8fe8');
+  const custom = encodeAssistantAvatar({ ...recipe, shape: 'heart', color: 'rose' });
+  expect(resolveAssistantAvatar(custom)).toMatchObject({ shape: 'heart', color: 'rose' });
+});
+
 it.each(AVATAR_SHAPES)('native working %s uses the exact reference paths, pigments, cutouts and whole-scene fit', shape => {
   for (const color of ['mint', 'graphite'] as const) {
     const recipe = { ...resolveAssistantAvatar('native-test'), shape, color };

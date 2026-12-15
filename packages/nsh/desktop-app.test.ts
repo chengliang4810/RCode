@@ -11,7 +11,7 @@ const nshRoot = path.dirname(fileURLToPath(import.meta.url));
 mkdirSync(path.join(nshRoot, '.nsh', 'test'), { recursive: true });
 const cli = resolveNshBinSync();
 
-function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; modelDelayMs?: number; assistantDefaultsDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; failLaunch?: 'create' | 'model' | 'mismatch'; commandStarter?: boolean; auditGitStatus?: boolean; auditMiniRetention?: boolean }) {
+function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; modelDelayMs?: number; emptyCatalog?: boolean; assistantDefaultsDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; failLaunch?: 'create' | 'model' | 'mismatch'; commandStarter?: boolean; auditGitStatus?: boolean; auditMiniRetention?: boolean }) {
   const temp = mkdtempSync(path.join(tmpdir(), 'gcode-nsh-desktop-smoke-'));
   const hostPath = path.join(temp, 'desktop-host.js');
   const imagePath = path.join(temp, 'shot.png');
@@ -62,7 +62,9 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
         status: 'success', trigger: 'scheduled', caller: { kind: 'user' }, sessionId: 'ses_desk_1', directory: '/workspace/gcode',
         startedAt: 1700000000000, finishedAt: 1700000000010, durationMs: 10, error: null });
       let createdAssistant;
+      let desktopBot = { id: 'bot_desk_1', name: 'Desktop Bot', effectiveWorkspacePath: '/workspace/gcode', providerID: 'anthropic', modelID: 'claude-4', revision: 1 };
       let terminalCount = 0;
+      let providerSettingsVisits = 0;
       return {
         call(name, input) {
           if (name === 'runtime.stagePastedAttachments') return { staged: [{ uri: 'local-attachment:11111111-1111-4111-8111-111111111111', name: 'shot.png', mime: 'image/png' }], fallbackPaths: [] };
@@ -152,6 +154,8 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
             body = [{ id: name, name, native: true, scope: p === '/api/agent' ? 'user' : 'project' }];
           } else if (p.startsWith('/api/config/agents/metadata')) {
             body = { disabled: [], agents: { 'global-agent': { scope: 'user' }, 'project-agent': { scope: 'project' } } };
+          } else if (p.startsWith('/api/config/agents/global-agent/config')) {
+            body = { scope: 'user', source: 'json', config: {} };
           } else if (p.startsWith('/api/config/agents/project-agent/config')) {
             body = { scope: 'project', source: 'json', config: {} };
           } else if (input.method === 'DELETE' && p === '/api/session/ses_desk_1?directory=%2Fworkspace%2Fgcode&cleanupWorktree=true') {
@@ -214,15 +218,20 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
             body = createdAssistant;
           } else if (p.startsWith('/api/gcode/assistants/bot_created/contact/messages')) {
             body = { messages: [], nextCursor: null, complete: true, generation: 1, revision: 1 };
+          } else if (p === '/api/gcode/assistants/bot_desk_1' && input.method === 'PATCH') {
+            desktopBot = { ...desktopBot, ...input.body, revision: desktopBot.revision + 1 };
+            body = desktopBot;
+          } else if (p === '/api/gcode/assistants/bot_desk_1/scheduled-tasks') {
+            body = { tasks: [] };
           } else if (p === '/api/gcode/assistants/snapshot') {
             body = {
               enabled: true,
-              revision: createdAssistant ? 2 : 1,
+              revision: desktopBot.revision + (createdAssistant ? 1 : 0),
               assistants: [
                 ...(${JSON.stringify(options?.pinnedAssistant === true)}
                   ? [{ id: 'bot_desk_pinned', name: 'Pinned Bot', pinnedAt: Date.now() - 1000, effectiveWorkspacePath: '/workspace/gcode', modelID: 'claude-4' }]
                   : []),
-                { id: 'bot_desk_1', name: 'Desktop Bot', effectiveWorkspacePath: '/workspace/gcode', modelID: 'claude-4' },
+                desktopBot,
                 ...(createdAssistant ? [createdAssistant] : []),
               ],
             };
@@ -413,10 +422,13 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
           } else if (p === '/api/session/ses_desk_1' || p.startsWith('/api/session/ses_desk_1?')) {
             if (input.method === 'PATCH' && input.body?.title) sessionTitle = input.body.title;
             body = { data: { id: 'ses_desk_1', title: sessionTitle, location: { directory: '/workspace/gcode' }, execution: { type: 'idle' }, model: sessionModel, contextUsage: { percentage: 24, totalTokens: 48000, contextLimit: 200000 } } };
+          } else if (p.startsWith('/api/config/providers/sources')) {
+            providerSettingsVisits++;
+            body = { providers: [] };
           } else if (p.startsWith('/api/config/catalog/providers')) {
             body = {
               schemaVersion: 1,
-              providers: [
+              providers: ${options?.emptyCatalog === true} && providerSettingsVisits < 2 ? [] : [
                 { id: 'anthropic', name: 'Anthropic', models: { 'claude-4': { id: 'claude-4', name: 'Claude 4' } } },
                 { id: 'openai', name: 'OpenAI', models: { 'gpt-5': { id: 'gpt-5', name: 'GPT 5', variants: { high: {}, default: {}, low: {} } } } },
               ],
@@ -842,6 +854,38 @@ test("steps", async () => {
 }
 
 describe('GCode NSH Desktop PC client', () => {
+  test('assistant sidebar keeps the conversation and the info draft across task tabs', () => {
+    runDesktopSmoke(`
+      await app.waitFor('Desktop smoke session');
+      await app.press('id:desktop-nav-assistants');
+      await app.waitFor('id:assistant-panel-open');
+      await app.setViewport(1700, 900);
+      await app.press('id:assistant-panel-open');
+      await app.waitFor('id:assistant-panel');
+      await app.waitFor('id:features-bot-name');
+      await app.waitFor('id:desktop-settings-window', { state: 'gone' });
+      await app.waitFor('id:desktop-assistant-header-identity');
+      await app.waitUntil(() => app.enabled('id:features-bot-name'));
+      await app.press('id:assistant-panel-close');
+      await app.waitFor('id:assistant-panel', { state: 'gone' });
+      await app.press('id:desktop-assistant-header-identity');
+      await app.waitUntil(() => app.enabled('id:features-bot-name'));
+      await app.type('id:features-bot-name', 'Edited');
+      const draft = app.value('id:features-bot-name');
+      expect(draft.includes('Edited')).toBe(true);
+      await app.press('id:assistant-panel-tasks-tab');
+      await app.waitFor('id:assistant-automation-empty');
+      await app.setViewport(960, 720);
+      await app.waitUntil(() => app.layout('id:assistant-panel').x + app.layout('id:assistant-panel').width <= 960);
+      await app.press('id:assistant-panel-info-tab');
+      await app.waitFor('id:features-bot-name');
+      expect(app.value('id:features-bot-name')).toBe(draft);
+      await app.press('id:features-bot-save');
+      await app.waitFor('id:assistant-panel', { state: 'gone' });
+      await app.waitFor('id:desktop-assistant-header-identity >> text:' + draft);
+      await app.waitFor('id:desktop-settings-window', { state: 'gone' });
+    `, { platform: 'windows', localConnection: true });
+  }, 60000);
   test('assistant creation stays inline, cancels and selects the created chat', () => {
     runDesktopSmoke(`
       await app.waitFor('Desktop smoke session');
@@ -948,6 +992,27 @@ describe('GCode NSH Desktop PC client', () => {
       }
     `, { platform: 'macos', localConnection: true, savedInstances: true });
   }, 30000);
+
+  test('empty catalog opens model management directly in both composers', () => {
+    runDesktopSmoke(`
+      await app.waitFor('Desktop smoke session');
+      await app.press('id:desktop-nav-new-session');
+      await app.waitFor('id:desktop-new-session-model-button >> text:Manage models');
+      await app.press('id:desktop-new-session-model-button');
+      await app.waitFor('id:settings-provider-add');
+      await app.press('id:desktop-settings-close');
+      await app.waitFor('id:desktop-settings-window', { state: 'gone' });
+      await app.press('Desktop smoke session');
+      await app.waitFor('id:desktop-composer-model-button >> text:Manage models');
+      await app.press('id:desktop-composer-model-button');
+      await app.waitFor('id:settings-provider-add');
+      // The fixture makes the configured models available on the second settings visit.
+      await app.press('id:desktop-settings-close');
+      await app.waitFor('id:desktop-composer-model-button >> text:Claude 4');
+      await app.press('id:desktop-composer-model-button');
+      await app.waitFor('id:model-picker-add-provider');
+    `, { platform: 'windows', localConnection: true, emptyCatalog: true });
+  }, 60_000);
 
   test('desktop effort stays at the newest choice through delayed session writes', () => {
     runDesktopSmoke(`
@@ -1215,37 +1280,22 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'windows' });
   }, 60_000);
 
-  test('switches desktop Settings scope next to Close', () => {
+  test('opens global Settings details without a project switcher', () => {
     runDesktopSmoke(`
       await app.setViewport(1280, 800);
       await app.waitFor("GCode Workspace");
       await app.press("id:desktop-footer-settings");
       await app.press("id:desktop-settings-nav-agents");
       await app.waitFor("global-agent");
-      const scope = "id:desktop-settings-project-scope";
-      const close = "id:desktop-settings-close";
-      const checkPlacement = () => expect(app.layout(scope).x + app.layout(scope).width <= app.layout(close).x).toBe(true);
-      checkPlacement();
-      await app.press(scope);
-      await app.press("GCode Workspace");
-      await app.waitFor("project-agent");
-      await app.press("id:desktop-settings-master-list >> text:project-agent >> nth=0");
       await app.waitFor("id:settings-description");
-      checkPlacement();
-      await app.type("id:settings-description", "Unsaved draft");
-      await app.waitUntil(() => app.enabled(scope));
-      const dialogsBefore = app.dialogs().length;
-      app.onDialog(() => "Cancel");
-      await app.press(scope);
-      await app.press("Global");
-      expect(app.dialogs().length).toBe(dialogsBefore + 1);
-      expect(app.value("id:settings-description")).toContain("Unsaved draft");
-      app.onDialog(() => "Discard");
-      await app.press(scope);
-      await app.press("Global");
-      expect(app.dialogs().length).toBe(dialogsBefore + 2);
-      await app.waitFor("global-agent");
-      await app.waitFor("id:desktop-settings-master-detail-empty");
+      expect(app.shows("id:desktop-settings-project-scope")).toBe(false);
+      expect(app.shows("id:desktop-settings-close")).toBe(true);
+      await app.press("id:desktop-settings-nav-commands");
+      await app.waitFor("id:magic-actions");
+      expect(app.shows("id:desktop-settings-project-scope")).toBe(false);
+      await app.press("id:desktop-settings-nav-providers");
+      await app.waitFor("id:desktop-settings-master-detail-providers");
+      await app.waitUntil(() => !app.shows("id:desktop-settings-master-detail-empty"));
     `, { platform: 'macos' });
   }, 60_000);
 

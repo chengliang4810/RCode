@@ -22,7 +22,7 @@ import { assistantPanelColor } from './assistants-presentation';
 import { assistantPanelShadow, AssistantWallpaper } from './assistants-workspace';
 import { assistantChatTarget } from './assistants';
 import { showNativeConfirm } from './confirm-dialog';
-import { settingsPageContent } from './settings-controls';
+import { SettingsCompactPaneProvider, settingsPageContent } from './settings-controls';
 import { BotEditor } from './features';
 import { Icon } from './Icon';
 import { t } from './i18n';
@@ -44,6 +44,8 @@ import {
 } from './desktop-state';
 import {
   DESKTOP_GEOMETRY,
+  desktopIconButtonStyle,
+  desktopIconButtonHoverStyle,
   desktopColorWithAlpha,
   desktopGlassActiveFill,
   desktopGlassHoverFill,
@@ -77,7 +79,6 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
   const {
     desktopCurrentDirectory,
     desktopOpenMainTab,
-    desktopOpenSettings,
     desktopRequestComposerFocus,
     desktopState,
   } = useDesktopWindowActions();
@@ -109,6 +110,8 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
   const lane = createScopeLane({ requireLifecycleActive: false });
   const alive = createActive(undefined, false);
   const [ui, setUi] = createStore({
+    panel: null as 'info' | 'tasks' | null,
+    width: 0,
     markingAllRead: false,
     mutating: false,
     headerHovered: false,
@@ -133,29 +136,39 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
 
   let cancelCreation: ((afterLeave: () => void) => Promise<void>) | undefined;
 
+  let cancelEdit: typeof cancelCreation;
+  const panelVisible = () => !!ui.panel() && !!selectedBot() && !desktopState.creatingBot();
+  const overlay = () => ui.width() - catalogWidth() - collapsedLeftPad() < 880;
+  const panelTop = () => Math.max(16, Math.ceil(windowsCaption().height / desktopState.zoomFactor()));
+
+  function leaveEditor(next: () => void) {
+    if (panelVisible() && cancelEdit) void cancelEdit(next);
+    else next();
+  }
+
   function openCreateAssistant() {
     if (desktopState.creatingBot()) return;
-    assistantDoubleClick.reset();
-    desktopState.editingBot.set(null);
-    desktopState.creatingBot.set(true);
+    leaveEditor(() => {
+      assistantDoubleClick.reset();
+      setUi('panel', null);
+      desktopState.creatingBot.set(true);
+    });
   }
 
   function selectAssistant(id: string) {
     desktopState.selectedAssistantId.set(id);
-    desktopState.editingBot.set(null);
     desktopState.creatingBot.set(false);
     desktopRequestComposerFocus(`assistant:${id}`);
   }
 
   function openEditAssistant(bot: Row) {
     assistantDoubleClick.reset();
-    desktopState.editingBot.set(null);
-    desktopState.creatingBot.set(false);
-    desktopOpenSettings({
-      page: 'assistants',
-      entity: text(bot.id),
-      directory: desktopCurrentDirectory(app.projects()) || undefined,
-    });
+    const open = () => {
+      desktopState.selectedAssistantId.set(text(bot.id));
+      setUi('panel', 'info');
+    };
+    if (bot.id === selectedBot()?.id) open();
+    else leaveEditor(open);
   }
 
   function handleAssistantContactPress(assistantId: string, event: PressEvent) {
@@ -170,7 +183,8 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
       void cancelCreation?.(() => selectAssistant(assistantId));
       return;
     }
-    selectAssistant(assistantId);
+    if (assistantId !== selectedBot()?.id) leaveEditor(() => selectAssistant(assistantId));
+    else selectAssistant(assistantId);
   }
 
   async function handleMarkAllRead() {
@@ -288,6 +302,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
   return (
     <View
       testID="desktop-assistants-view"
+      onLayout={event => setUi('width', event.bounds.size.width)}
       onMouseMove={e => reportDesktopAvatarPointer(e.pagePosition.x, e.pagePosition.y)}
       onMouseLeave={() => clearDesktopAvatarPointer()}
       style={{
@@ -649,11 +664,11 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
           position: 'relative',
           backgroundColor: 'transparent',
           overflow: 'hidden',
-          paddingRight: desktopState.creatingBot() || desktopState.editingBot() !== null ? 16 : 0,
+          paddingRight: desktopState.creatingBot() ? 16 : 0,
           flexDirection: 'column',
         }}
       >
-        <If when={desktopState.creatingBot() || desktopState.editingBot() !== null}>
+        <If when={desktopState.creatingBot()}>
           <View
             testID="desktop-assistant-editor"
             style={{
@@ -662,7 +677,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
               width: '100%',
               maxWidth: 800,
               alignSelf: 'center',
-              marginTop: Math.max(16, Math.ceil(windowsCaption().height / desktopState.zoomFactor())),
+              marginTop: panelTop(),
               marginBottom: 16,
               borderRadius: DESKTOP_GEOMETRY.assistantPanelRadius,
               backgroundColor: p().background,
@@ -670,53 +685,18 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
             }}
           >
             <DesktopNavPageProvider suppressBack showTitle headerInset={settingsPageContent().paddingHorizontal}>
-              <Each
-                of={[desktopState.editingBot() ? text(desktopState.editingBot()!.id) : 'new']}
-                key={k => k}
-              >
-                {() => (
-                  <If
-                    when={desktopState.editingBot() !== null}
-                    else={() => (
-                      <BotEditor
-                        bot={undefined}
-                        headerBackVisible={false}
-                        defaultContext={
-                          desktopCurrentDirectory(app.projects())
-                            ? { directory: desktopCurrentDirectory(app.projects()) }
-                            : undefined
-                        }
-                        registerCancel={cancel => { cancelCreation = cancel; }}
-                        onCreated={selectAssistant}
-                        onDone={() => desktopState.creatingBot.set(false)}
-                      />
-                    )}
-                  >
-                    <AssistantDetails
-                      bot={desktopState.editingBot()!}
-                      historyActions={historyActions()}
-                      onOpenTask={item => {
-                        desktopState.editingBot.set(null);
-                        desktopState.selectedScheduleTask.set(item);
-                        desktopOpenMainTab('schedule');
-                      }}
-                      onHistoryCleared={() => {
-                        void run(refresh);
-                      }}
-                      onDone={() => {
-                        desktopState.creatingBot.set(false);
-                        desktopState.editingBot.set(null);
-                        void run(refresh);
-                      }}
-                    />
-                  </If>
-                )}
-              </Each>
+              <BotEditor
+                headerBackVisible={false}
+                defaultContext={{ directory: desktopCurrentDirectory(app.projects()) || undefined }}
+                registerCancel={cancel => { cancelCreation = cancel; }}
+                onCreated={selectAssistant}
+                onDone={() => desktopState.creatingBot.set(false)}
+              />
             </DesktopNavPageProvider>
           </View>
         </If>
 
-        <If when={!desktopState.creatingBot() && desktopState.editingBot() === null}>
+        <If when={!desktopState.creatingBot()}>
           <If
             when={selectedBot() !== null}
             else={() => (
@@ -865,12 +845,68 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
                 </Button>
               </View>
 
-              {/* Keep the identity clear of native caption buttons in narrow windows. */}
-              <View desktop={{ windowDrag: true }} style={{ flex: 1, minWidth: Math.max(48, titleBarRightInset()), height: 48 }} />
+              <View desktop={{ windowDrag: true }} style={{ flex: 1, minWidth: 48, height: 48 }} />
+              <If when={!panelVisible()}>
+                <Button
+                  testID="assistant-panel-open"
+                  accessibilityLabel={t('assistants.panel.info')} tooltip={t('assistants.panel.info')}
+                  style={{ ...desktopIconButtonStyle('glass', 'md'), position: 'absolute', top: 10, right: titleBarRightInset() + 12 }}
+                  hoverStyle={desktopIconButtonHoverStyle('glass')}
+                  onPress={() => openEditAssistant(selectedBot()!)}
+                ><Icon name="layout-right" size={16} color={p().foreground} /></Button>
+              </If>
             </View>
           </If>
         </If>
       </View>
+      <If when={panelVisible()}>
+        <If when={overlay()}>
+          <Button accessibilityLabel={t('contextPanel.actions.closePanel')}
+            style={{ position: 'absolute', top: panelTop(), left: 0, right: 0, bottom: 0, zIndex: 29, backgroundColor: desktopColorWithAlpha(p().foreground, 0.10) }}
+            onPress={() => leaveEditor(() => setUi('panel', null))} />
+        </If>
+        <View testID="assistant-panel" style={{
+          ...(overlay()
+            ? { position: 'absolute', right: 12, top: panelTop(), bottom: 12, width: Math.min(420, Math.max(0, ui.width() - 24)), zIndex: 30 }
+            : { width: 420, marginTop: panelTop(), marginRight: 16, marginBottom: 16 }),
+          borderRadius: DESKTOP_GEOMETRY.assistantPanelRadius, backgroundColor: p().background,
+          overflow: 'hidden', boxShadow: assistantPanelShadow(),
+        }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', padding: 12, gap: 6 }}>
+            <Each of={['info', 'tasks'] as const}>{tab => (
+              <Button testID={`assistant-panel-${tab()}-tab`} selected={ui.panel() === tab()}
+                style={{ flex: 1, minHeight: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: ui.panel() === tab() ? desktopGlassActiveFill() : 'transparent' }}
+                hoverStyle={{ backgroundColor: ui.panel() === tab() ? desktopGlassActiveFill() : desktopGlassHoverFill() }}
+                onPress={() => setUi('panel', tab())}>
+                <Text style={{ fontSize: 13, fontWeight: '500', color: ui.panel() === tab() ? p().foreground : p().mutedForeground }}>
+                  {t(tab() === 'info' ? 'assistants.panel.info' : 'assistants.settings.scheduledTasks.title')}
+                </Text>
+              </Button>
+            )}</Each>
+            <Button testID="assistant-panel-close" accessibilityLabel={t('contextPanel.actions.closePanel')} tooltip={t('contextPanel.actions.closePanel')}
+              style={desktopIconButtonStyle('ghost', 'md')} hoverStyle={desktopIconButtonHoverStyle('ghost')}
+              onPress={() => leaveEditor(() => setUi('panel', null))}>
+              <Icon name="close" size={16} color={p().mutedForeground} />
+            </Button>
+          </View>
+          <SettingsCompactPaneProvider value>
+            <DesktopNavPageProvider suppressBack headerInset={12}>
+              <Each of={selectedBot() ? [selectedBot()!] : []} key={b => text(b.id)}>{bot => (
+                <AssistantDetails bot={bot()} active={viewActive()} panelTab={ui.panel() ?? 'info'}
+                  registerCancel={cancel => { cancelEdit = cancel; }}
+                  historyActions={historyActions()}
+                  onOpenTask={item => leaveEditor(() => {
+                    desktopState.selectedScheduleTask.set(item);
+                    desktopOpenMainTab('schedule');
+                  })}
+                  onHistoryCleared={() => { void run(refresh); }}
+                  onDone={() => setUi('panel', null)}
+                />
+              )}</Each>
+            </DesktopNavPageProvider>
+          </SettingsCompactPaneProvider>
+        </View>
+      </If>
     </View>
   );
 }

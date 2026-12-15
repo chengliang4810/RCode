@@ -1,4 +1,4 @@
-import { computed, context, effect, Image, platform, signal, Text, View, type JSX } from 'nsh';
+import { computed, effect, Image, platform, signal, Text, View } from 'nsh';
 import { Button } from 'nsh/base';
 import { assistantAvatarPigment, assistantAvatarSvg } from './shared/lib/assistant-avatar/engine';
 import { AVATAR_COLORS, AVATAR_PICKER_SHAPES, createRandomAssistantAvatarSeed, encodeAssistantAvatar, resolveAssistantAvatar } from './shared/lib/assistant-avatar/recipe';
@@ -17,18 +17,8 @@ import { createTimeout } from './kit';
 import { SettingsGroup, SettingsRow, settingsAction } from './settings-controls';
 
 const avatarUri = (seed: string) => 'data:image/svg+xml,' + encodeURIComponent(assistantAvatarSvg(seed));
-const assistantAvatarDirtyContext = typeof context === 'function' ? context<(() => void) | null>(null) : null;
-
-/** Optional desktop settings hook so picking an avatar shape/color marks the editor dirty. */
-export function AssistantAvatarDirtyProvider(props: { onDirty: () => void; children?: JSX.Element }): JSX.Element {
-  if (!assistantAvatarDirtyContext) return (props.children ?? null) as JSX.Element;
-  const Provider = assistantAvatarDirtyContext.Provider;
-  return <Provider value={props.onDirty}>{props.children}</Provider>;
-}
-
 function DesktopAssistantAvatarPicker(props: { seed: string; disabled: boolean; onChange: (value: string) => void }) {
   const p = () => desktopPalette();
-  const notifyDirty = assistantAvatarDirtyContext?.() ?? null;
   const recipe = computed(() => resolveAssistantAvatar(props.seed));
   const previewBot = computed<Row>(() => ({ id: 'avatar-picker-preview', avatarSeed: props.seed }));
   // Cold shape geometry is expensive. Keep the grid stable and yield between thumbnails.
@@ -40,7 +30,6 @@ function DesktopAssistantAvatarPicker(props: { seed: string; disabled: boolean; 
   };
   timer.schedule(revealNext, 16);
   const emit = (next: string) => {
-    notifyDirty?.();
     props.onChange(next);
   };
 

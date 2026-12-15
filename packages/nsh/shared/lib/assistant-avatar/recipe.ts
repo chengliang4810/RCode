@@ -32,6 +32,10 @@ const hashSeed = (seed: string): number => {
  * never interpreted as markup, URLs, expressions, or arbitrary engine config. */
 export function resolveAssistantAvatar(seed = 'default'): AssistantAvatarRecipe {
   seed = seed || 'default';
+  // The built-in contact uses its ID as the seed until the user picks an avatar.
+  if (seed === 'builtin_assistant') {
+    return { shape: 'round', eyes: 'capsule', color: 'blue', expression: 'neutral', animate: true };
+  }
   if (seed.startsWith(PREFIX)) {
     const [shape, eyes, color, expression, animate, nonce, ...rest] = seed.slice(PREFIX.length).split(':');
     if (!rest.length && isChoice(shape, AVATAR_SHAPES) && isChoice(eyes, AVATAR_EYES)
