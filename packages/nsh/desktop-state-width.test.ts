@@ -46,32 +46,17 @@ vi.mock('./desktop-motion', () => ({
 
 import {
   desktopState,
-  desktopWorkStatusFits,
+  desktopToggleWorkStatus,
 } from './desktop-state';
 
 describe('desktop work status layout', () => {
-  it('reacts to available logical width and yields to the context panel', ({ onTestFinished }) => {
-    const open = desktopState.sidebarOpen();
+  it('toggles only the overview overlay', () => {
     const width = desktopState.sidebarWidth();
-    const context = desktopState.contextPanelOpen();
-    const os = nshStub.platform.os;
-    onTestFinished(() => {
-      nshStub.platform.os = os;
-      desktopState.sidebarOpen.set(open);
-      desktopState.sidebarWidth.set(width);
-      desktopState.contextPanelOpen.set(context);
-    });
-    desktopState.sidebarOpen.set(true);
-    desktopState.sidebarWidth.set(260);
-    expect(desktopWorkStatusFits(1280)).toBe(false);
-    nshStub.platform.os = 'windows';
-    expect(desktopWorkStatusFits(1280)).toBe(true);
-    desktopState.sidebarWidth.set(400);
-    expect(desktopWorkStatusFits(1280)).toBe(false);
-    desktopState.sidebarOpen.set(false);
-    expect(desktopWorkStatusFits(1010)).toBe(true);
-    expect(desktopWorkStatusFits(1009)).toBe(false);
-    desktopState.contextPanelOpen.set(true);
-    expect(desktopWorkStatusFits(1920)).toBe(false);
+    expect(desktopState.workStatusOverlayOpen()).toBe(false);
+    desktopToggleWorkStatus();
+    expect(desktopState.workStatusOverlayOpen()).toBe(true);
+    desktopToggleWorkStatus();
+    expect(desktopState.workStatusOverlayOpen()).toBe(false);
+    expect(desktopState.sidebarWidth()).toBe(width);
   });
 });

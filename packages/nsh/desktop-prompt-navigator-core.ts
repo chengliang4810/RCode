@@ -290,12 +290,10 @@ export function resolvePromptCarouselDirection(
 export function resolvePromptNarrowGutter(
   viewportWidth: number,
   maxColumnWidth: number,
-  workStatusReserve = 0,
 ): boolean {
   if (!(viewportWidth > 0)) return false;
   const columnLeft = resolveDesktopChatColumnLeft(viewportWidth, {
     maxWidth: maxColumnWidth,
-    rightReserve: workStatusReserve,
   });
   const fullGutterRight = PROMPT_NAV_GUTTER_LEFT_OFFSET_PX + PROMPT_NAV_GUTTER_WIDTH_PX;
   return columnLeft < fullGutterRight;

@@ -217,7 +217,6 @@ describe('desktop-illustrations artwork rendering', () => {
         description: '构建机 C++',
         overlay: true,
         bottomInset: 64,
-        rightReserve: 240,
       }),
     );
     const img = nodes.find(n => n.type === 'Image');

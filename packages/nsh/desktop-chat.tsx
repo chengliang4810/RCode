@@ -179,7 +179,6 @@ import {
 import { parseLoopbackHttpUrl } from './desktop-browser-url';
 import {
   desktopComposerFocusTargetKey,
-  desktopWorkStatusFits,
   useDesktopWindowState,
   type DesktopContextUsage,
   useDesktopWindowActions,
@@ -424,7 +423,6 @@ function DesktopTranscriptSkeleton(props: {
   bottomInset?: number;
   maxWidth?: number;
   paddingInline?: number;
-  rightReserve?: number;
 }) {
   const p = () => desktopPalette();
   const pulse = createMotion();
@@ -445,7 +443,6 @@ function DesktopTranscriptSkeleton(props: {
       style={{
         flex: 1,
         alignItems: 'center',
-        paddingRight: props.rightReserve ?? 0,
         paddingTop: props.assistantSurface && !props.miniChat ? 112 : props.contextPanel ? 24 : 64,
         paddingBottom: props.bottomInset ?? 0,
       }}
@@ -653,15 +650,6 @@ export function DesktopChat(props: DesktopChatProps) {
   const session = props.target.kind === 'session';
   const assistantSurface = () => props.assistantSurface === true;
   const contextPanel = () => props.contextPanel === true;
-  const workStatusInline = computed(
-    () =>
-      session &&
-      !assistantSurface() &&
-      !props.miniChat &&
-      !contextPanel() &&
-      desktopWorkStatusFits(windowSize().width) &&
-      desktopState.workStatusPanelEnabled(),
-  );
   const chatLayout = computed(() =>
     resolveDesktopChatColumnLayout({
       windowWidth: windowSize().width,
@@ -670,12 +658,10 @@ export function DesktopChat(props: DesktopChatProps) {
       assistantSurface: assistantSurface(),
       contextPanel: contextPanel(),
       miniChat: props.miniChat,
-      workStatusInline: workStatusInline(),
     }),
   );
   const chatMaxWidth = () => chatLayout().maxWidth;
   const chatPaddingInline = () => chatLayout().paddingInline;
-  const workStatusReserve = () => chatLayout().rightReserve;
   // The tall assistant identity header only exists in the main window; MiniChat floats a 48px header.
   const tallHeader = () => assistantSurface() && !props.miniChat;
   const resolvedContactBot = computed<Row>(
@@ -1388,7 +1374,7 @@ export function DesktopChat(props: DesktopChatProps) {
     }
     return next;
   });
-  // Defer secondary peripheral rails (PromptNavigator + WorkStatus inline body) by one animation frame
+  // Defer secondary peripheral rails (PromptNavigator + session overview) by one animation frame
   // after listRevealed so they never contend with Frame 0 of the transcript reveal transition.
   const postRevealReady = signal(Boolean(initialFirstSend));
   let postRevealRaf: number | undefined;
@@ -3962,7 +3948,6 @@ export function DesktopChat(props: DesktopChatProps) {
             bottomInset={ui.composerHeight()}
             maxWidth={chatMaxWidth()}
             paddingInline={chatPaddingInline()}
-            rightReserve={workStatusReserve()}
           />
         </If>
 
@@ -3974,7 +3959,7 @@ export function DesktopChat(props: DesktopChatProps) {
               alignItems: 'center',
               justifyContent: 'center',
               paddingLeft: chatPaddingInline(),
-              paddingRight: chatPaddingInline() + workStatusReserve(),
+              paddingRight: chatPaddingInline(),
               paddingTop: tallHeader() ? 120 : contextPanel() ? 16 : 64,
               paddingBottom: ui.composerHeight(),
               gap: 10,
@@ -4100,7 +4085,6 @@ export function DesktopChat(props: DesktopChatProps) {
                     <View
                       style={{
                         alignItems: 'center',
-                        paddingRight: workStatusReserve(),
                         paddingTop: tallHeader() ? 120 : contextPanel() ? 16 : 64,
                       }}
                     >
@@ -4111,7 +4095,6 @@ export function DesktopChat(props: DesktopChatProps) {
                     <View
                       style={{
                         alignItems: 'center',
-                        paddingRight: workStatusReserve(),
                       }}
                     >
                       <View
@@ -4328,7 +4311,6 @@ export function DesktopChat(props: DesktopChatProps) {
                                       flexShrink: 0,
                                       minHeight: streaming() && floor() > 0 ? floor() : undefined,
                                       alignItems: 'center',
-                                      paddingRight: workStatusReserve(),
                                     }}
                                     onLayout={
                                       streaming() || sendFlight.reserves(row().head.id)
@@ -4690,7 +4672,6 @@ export function DesktopChat(props: DesktopChatProps) {
               overlay
               testID="desktop-chat-connecting-state"
               bottomInset={ui.composerHeight()}
-              rightReserve={workStatusReserve()}
               title={
                   t('common.loading')
               }
@@ -4707,7 +4688,7 @@ export function DesktopChat(props: DesktopChatProps) {
               !chat.sending()
             }
           >
-            <DesktopChatEmptyState bottomInset={ui.composerHeight()} rightReserve={workStatusReserve()} />
+            <DesktopChatEmptyState bottomInset={ui.composerHeight()} />
           </If>
           </View>
         </If>
@@ -4718,7 +4699,7 @@ export function DesktopChat(props: DesktopChatProps) {
             position: 'absolute',
             top: tallHeader() || contextPanel() ? 12 : 60,
             left: 0,
-            right: workStatusReserve(),
+            right: 0,
             alignItems: 'center',
             gap: 8,
             pointerEvents: 'box-none',
@@ -4774,7 +4755,7 @@ export function DesktopChat(props: DesktopChatProps) {
             position: 'absolute',
             bottom: ui.composerHeight() + 12,
             left: 0,
-            right: workStatusReserve(),
+            right: 0,
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'center',
@@ -4816,7 +4797,6 @@ export function DesktopChat(props: DesktopChatProps) {
             viewportWidth={() => ui.viewportWidth()}
             viewportHeight={() => ui.viewportHeight()}
             maxColumnWidth={chatMaxWidth}
-            workStatusReserve={workStatusReserve}
             topInset={() => DESKTOP_GEOMETRY.headerHeight}
             bottomInset={() => Math.max(0, ui.composerHeight())}
             active={() => viewActive() && chat.active() && showPromptNavigator()}
@@ -4833,7 +4813,6 @@ export function DesktopChat(props: DesktopChatProps) {
           left: 0,
           right: 0,
           bottom: 0,
-          paddingRight: workStatusReserve(),
           paddingTop: 6,
           paddingBottom: 16,
           alignItems: 'center',

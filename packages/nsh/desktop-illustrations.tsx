@@ -462,7 +462,6 @@ export function DesktopChatEmptyState(props: {
   testID?: string;
   logoTestID?: string;
   bottomInset?: number;
-  rightReserve?: number;
   errorTitle?: string;
   errorMessage?: string;
 }) {
@@ -474,7 +473,7 @@ export function DesktopChatEmptyState(props: {
         position: 'absolute',
         top: 0,
         left: 0,
-        right: props.rightReserve ?? 0,
+        right: 0,
         bottom: 0,
         alignItems: 'center',
         justifyContent: 'center',
@@ -527,7 +526,6 @@ export function DesktopConnectingState(props: {
   size?: 'default' | 'compact';
   overlay?: boolean;
   bottomInset?: number;
-  rightReserve?: number;
   style?: ViewStyle;
 }) {
   const p = () => desktopPalette();
@@ -545,7 +543,7 @@ export function DesktopConnectingState(props: {
           position: 'absolute',
           top: 0,
           left: 0,
-          right: props.rightReserve ?? 0,
+          right: 0,
           bottom: 0,
           alignItems: 'center',
           justifyContent: 'center',

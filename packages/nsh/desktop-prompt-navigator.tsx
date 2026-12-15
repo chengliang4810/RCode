@@ -63,7 +63,6 @@ export type DesktopPromptNavigatorRailProps = {
   viewportWidth: () => number;
   viewportHeight: () => number;
   maxColumnWidth: () => number;
-  workStatusReserve?: () => number;
   topInset: () => number;
   bottomInset: () => number;
   active: () => boolean;
@@ -99,7 +98,7 @@ export function DesktopPromptNavigatorRail(props: DesktopPromptNavigatorRailProp
   const hasMoreBelow = computed(() => windowEnd() < props.entries().length);
   const gutterHeight = computed(() => visibleCount() * PROMPT_NAV_TICK_PITCH_PX);
   const isNarrowGutter = computed(() =>
-    resolvePromptNarrowGutter(props.viewportWidth(), props.maxColumnWidth(), props.workStatusReserve?.() ?? 0),
+    resolvePromptNarrowGutter(props.viewportWidth(), props.maxColumnWidth()),
   );
   const hitWidth = computed(() =>
     isNarrowGutter() && highlightedIndex() === null ? PROMPT_NAV_GUTTER_NARROW_WIDTH_PX : PROMPT_NAV_GUTTER_WIDTH_PX,

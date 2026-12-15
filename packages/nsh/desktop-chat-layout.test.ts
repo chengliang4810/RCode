@@ -6,7 +6,6 @@ import {
   DESKTOP_CHAT_COLUMN_MAX_WIDTH_LARGE,
   DESKTOP_CHAT_COLUMN_WIDE_MAX_WIDTH,
   DESKTOP_CHAT_COLUMN_WIDE_MAX_WIDTH_LARGE,
-  DESKTOP_WORK_STATUS_RESERVE,
   quantizeDesktopChatContentWidth,
   resolveDesktopChatColumnLayout,
   resolveDesktopChatColumnLeft,
@@ -54,33 +53,21 @@ describe('desktop-chat-layout responsive parity with Electron', () => {
     expect(resolveDesktopChatPaddingInline({ windowWidth: 0 })).toBe(24);
   });
 
-  it('applies 210px WorkStatus inline reserve only on primary desktop session surface', () => {
-    const inline = resolveDesktopChatColumnLayout({ windowWidth: 1600, workStatusInline: true });
-    expect(inline).toEqual({ maxWidth: 960, paddingInline: 24, rightReserve: DESKTOP_WORK_STATUS_RESERVE });
-
-    expect(resolveDesktopChatColumnLayout({ windowWidth: 1600, workStatusInline: false }).rightReserve).toBe(0);
-    expect(resolveDesktopChatColumnLayout({ windowWidth: 1600, workStatusInline: true, miniChat: true }).rightReserve).toBe(0);
-    expect(resolveDesktopChatColumnLayout({ windowWidth: 1600, workStatusInline: true, contextPanel: true }).rightReserve).toBe(0);
-    expect(resolveDesktopChatColumnLayout({ windowWidth: 1600, workStatusInline: true, assistantSurface: true }).rightReserve).toBe(0);
-  });
-
   it('computes border-box content width, bucketed quantization, and column left offset consistently with Electron', () => {
     // 1280 window with 260 sidebar => paneWidth 1020, no reserve => box 800, inner 752
-    const normal = resolveDesktopChatColumnLayout({ windowWidth: 1280, workStatusInline: false });
+    const normal = resolveDesktopChatColumnLayout({ windowWidth: 1280 });
     expect(resolveDesktopChatContentWidth(1020, normal)).toBe(752);
     expect(quantizeDesktopChatContentWidth(1020, normal)).toBe(752);
     expect(resolveDesktopChatColumnLeft(1020, normal)).toBe(110);
 
-    // 1600 window with 260 sidebar => paneWidth 1340, inline WorkStatus reserve 210 => available 1130, box 960, inner 912
-    const largeInline = resolveDesktopChatColumnLayout({ windowWidth: 1600, workStatusInline: true });
-    expect(resolveDesktopChatContentWidth(1340, largeInline)).toBe(912);
-    expect(quantizeDesktopChatContentWidth(1340, largeInline)).toBe(912);
-    expect(resolveDesktopChatColumnLeft(1340, largeInline)).toBe(85);
+    const large = resolveDesktopChatColumnLayout({ windowWidth: 1600 });
+    expect(resolveDesktopChatContentWidth(1340, large)).toBe(912);
+    expect(quantizeDesktopChatContentWidth(1340, large)).toBe(912);
+    expect(resolveDesktopChatColumnLeft(1340, large)).toBe(190);
 
-    // Tight pane with WorkStatus inline (pane 1000 - 210 = 790 < 960) => box shrinks to 790, inner 742, left 0 (zero overlap!)
-    expect(resolveDesktopChatContentWidth(1000, largeInline)).toBe(742);
-    expect(quantizeDesktopChatContentWidth(1000, largeInline)).toBe(Math.round(742 / 24) * 24);
-    expect(resolveDesktopChatColumnLeft(1000, largeInline)).toBe(0);
+    expect(resolveDesktopChatContentWidth(1000, large)).toBe(912);
+    expect(quantizeDesktopChatContentWidth(1000, large)).toBe(Math.round(912 / 24) * 24);
+    expect(resolveDesktopChatColumnLeft(1000, large)).toBe(20);
   });
 
   it('parses optional wideChatLayoutEnabled from Host appearance settings without adding extra keys when absent', async () => {

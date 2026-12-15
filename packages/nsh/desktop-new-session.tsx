@@ -155,7 +155,6 @@ import { hasDesktopEscapeBlocker } from './desktop-abort-escape';
 import { hasNativeConfirmation } from './confirm-dialog';
 import {
   desktopState,
-  desktopWorkStatusFits,
   runWithDesktopWindowState,
   useDesktopWindowState,
   type DesktopFirstSendHandoff,
@@ -932,25 +931,12 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
   });
   const previewStatusPresentation = createNativeReplyStatusPresentation(previewReplyStatus, alive);
 
-  const sendWorkStatusInline = computed(
-    () => !miniChat && desktopWorkStatusFits(windowSize().width) && desktopState.workStatusPanelEnabled(),
-  );
   const welcomeLayout = computed(() =>
     resolveDesktopChatColumnLayout({
       windowWidth: windowSize().width,
       paddingPercent: nativeAppearance.current()?.padding,
       wideChatLayout: nativeAppearance.current()?.wideChatLayoutEnabled === true,
       miniChat,
-      workStatusInline: false,
-    }),
-  );
-  const sendPreviewLayout = computed(() =>
-    resolveDesktopChatColumnLayout({
-      windowWidth: windowSize().width,
-      paddingPercent: nativeAppearance.current()?.padding,
-      wideChatLayout: nativeAppearance.current()?.wideChatLayoutEnabled === true,
-      miniChat,
-      workStatusInline: sendWorkStatusInline(),
     }),
   );
   const welcomePaneWidth = signal(0);
@@ -964,14 +950,14 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
         ? untracked(() => desktopState.contextPanelWidth())
         : 0;
     const paneW = Math.max(240, winW - sidebarW - rightW);
-    return resolveDesktopChatContentWidth(paneW, untracked(sendPreviewLayout));
+    return resolveDesktopChatContentWidth(paneW, untracked(welcomeLayout));
   };
 
   const previewColumnWidth = signal<number | undefined>(estimatePreviewColumnWidth());
   effect(() => {
     const paneW = welcomePaneWidth();
     if (!(paneW > 0)) return;
-    const next = resolveDesktopChatContentWidth(paneW, sendPreviewLayout());
+    const next = resolveDesktopChatContentWidth(paneW, welcomeLayout());
     if (next !== untracked(previewColumnWidth)) previewColumnWidth.set(next);
   });
   const launchTransitionActive = signal(false);
@@ -1463,12 +1449,17 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     });
   });
 
+  const localHour = signal(new Date().getHours());
+  const greetingTimer = setInterval(() => localHour.set(new Date().getHours()), 60_000);
+  cleanup(() => clearInterval(greetingTimer));
   const headingText = computed(() => {
-    const label = draftProjectLabel();
-    if (label) {
-      return t('chat.emptyState.draftTitleWithProject', { project: label });
-    }
-    return t('chat.emptyState.draftTitle');
+    const hour = localHour();
+    if (hour < 5 || hour >= 23) return t('chat.greeting.lateNight');
+    if (hour < 9) return t('chat.greeting.earlyMorning');
+    if (hour < 12) return t('chat.greeting.morning');
+    if (hour < 14) return t('chat.greeting.noon');
+    if (hour < 18) return t('chat.greeting.afternoon');
+    return t('chat.greeting.evening');
   });
 
   function cycleThinkingVariant() {
@@ -3130,7 +3121,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
           backgroundColor: 'transparent',
           alignItems: 'center',
           justifyContent: 'center',
-          paddingRight: launchTransitionActive() ? sendPreviewLayout().rightReserve : 0,
           paddingTop: DESKTOP_GEOMETRY.headerHeight + (miniChat ? 8 : 0),
           paddingBottom: miniChat ? 16 : 56,
         }}
@@ -4536,7 +4526,6 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
               overflow: 'hidden',
               backgroundColor: 'transparent',
               alignItems: 'center',
-              paddingRight: sendPreviewLayout().rightReserve,
               paddingTop: DESKTOP_CHAT_TRANSCRIPT_TOP_PADDING,
               paddingBottom: 24,
             }}
@@ -4544,8 +4533,8 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
             <View
               style={{
                 width: '100%',
-                maxWidth: sendPreviewLayout().maxWidth,
-                paddingHorizontal: sendPreviewLayout().paddingInline,
+                maxWidth: welcomeLayout().maxWidth,
+                paddingHorizontal: welcomeLayout().paddingInline,
                 flex: 1,
                 minWidth: 0,
               }}

@@ -3,7 +3,7 @@
  * `packages/nsh/shared/index.css`, and `packages/nsh/shared/components/views/ChatView.tsx`).
  *
  * Uses CSS border-box semantics: `paddingInline` sits inside `maxWidth` so total column outer width
- * never exceeds `min(paneWidth - rightReserve, maxWidth)`.
+ * never exceeds `min(paneWidth, maxWidth)`.
  */
 
 export const DESKTOP_CHAT_COLUMN_MAX_WIDTH = 800;
@@ -13,9 +13,6 @@ export const DESKTOP_CHAT_COLUMN_WIDE_MAX_WIDTH_LARGE = 1152; // 72rem at viewpo
 const DESKTOP_CHAT_LARGE_VIEWPORT_MIN_WIDTH = 1600;
 const DESKTOP_CHAT_DESKTOP_PADDING_MIN_WIDTH = 1024;
 
-const DESKTOP_WORK_STATUS_INLINE_WIDTH = 196;
-const DESKTOP_WORK_STATUS_SCROLLBAR_LANE = 14;
-export const DESKTOP_WORK_STATUS_RESERVE = DESKTOP_WORK_STATUS_INLINE_WIDTH + DESKTOP_WORK_STATUS_SCROLLBAR_LANE;
 
 export const DESKTOP_ASSISTANT_CHAT_MAX_WIDTH = 728; // 45.5rem (--contact-column-width)
 export const DESKTOP_CHAT_COLUMN_WIDTH_BUCKET_PX = 24;
@@ -25,8 +22,6 @@ export type DesktopChatColumnLayout = {
   maxWidth: number;
   /** Horizontal padding inside the column (matches typography.css `padding-inline`). */
   paddingInline: number;
-  /** Right inset reserved for inline WorkStatusPanel + scrollbar lane (0 or 210). */
-  rightReserve: number;
 };
 
 function resolvePaddingScale(paddingPercent?: number): number {
@@ -77,30 +72,25 @@ export function resolveDesktopChatColumnLayout(options: {
   assistantSurface?: boolean;
   contextPanel?: boolean;
   miniChat?: boolean;
-  workStatusInline?: boolean;
 }): DesktopChatColumnLayout {
   const maxWidth = resolveDesktopChatMaxWidth(options);
   const paddingInline = resolveDesktopChatPaddingInline(options);
-  const rightReserve =
-    !options.assistantSurface && !options.contextPanel && !options.miniChat && options.workStatusInline
-      ? DESKTOP_WORK_STATUS_RESERVE
-      : 0;
-  return { maxWidth, paddingInline, rightReserve };
+  return { maxWidth, paddingInline };
 }
 
 export function resolveDesktopChatContentWidth(
   paneWidth: number,
-  layout: Pick<DesktopChatColumnLayout, 'maxWidth' | 'paddingInline' | 'rightReserve'>,
+  layout: Pick<DesktopChatColumnLayout, 'maxWidth' | 'paddingInline'>,
 ): number {
   if (!(Number.isFinite(paneWidth) && paneWidth > 0)) return 0;
-  const available = Math.max(0, paneWidth - Math.max(0, layout.rightReserve));
+  const available = paneWidth;
   const columnBoxWidth = Math.min(available, layout.maxWidth);
   return Math.max(0, columnBoxWidth - layout.paddingInline * 2);
 }
 
 export function quantizeDesktopChatContentWidth(
   paneWidth: number,
-  layout: Pick<DesktopChatColumnLayout, 'maxWidth' | 'paddingInline' | 'rightReserve'>,
+  layout: Pick<DesktopChatColumnLayout, 'maxWidth' | 'paddingInline'>,
   bucketPx = DESKTOP_CHAT_COLUMN_WIDTH_BUCKET_PX,
 ): number {
   const contentWidth = resolveDesktopChatContentWidth(paneWidth, layout);
@@ -111,10 +101,10 @@ export function quantizeDesktopChatContentWidth(
 
 export function resolveDesktopChatColumnLeft(
   paneWidth: number,
-  layout: Pick<DesktopChatColumnLayout, 'maxWidth' | 'rightReserve'>,
+  layout: Pick<DesktopChatColumnLayout, 'maxWidth'>,
 ): number {
   if (!(Number.isFinite(paneWidth) && paneWidth > 0)) return 0;
-  const available = Math.max(0, paneWidth - Math.max(0, layout.rightReserve));
+  const available = paneWidth;
   const columnBoxWidth = Math.min(available, layout.maxWidth);
   return Math.max(0, (available - columnBoxWidth) / 2);
 }

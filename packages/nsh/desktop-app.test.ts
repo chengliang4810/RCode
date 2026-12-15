@@ -2346,7 +2346,7 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'windows' });
   }, 60_000);
 
-  test('adapts session and welcome column widths responsively across viewports and avoids inline WorkStatus overlap', () => {
+  test('adapts session and welcome column widths responsively across viewports with a floating session overview', () => {
     runDesktopSmoke(`
       await app.setViewport(1280, 800);
       await app.waitFor("GCode Workspace");
@@ -2368,40 +2368,14 @@ describe('GCode NSH Desktop PC client', () => {
       await app.waitUntil(() => Math.abs(app.layout("id:desktop-composer-card").width - 752) <= 2);
       expect(app.shows("id:desktop-work-status-panel")).toBe(false);
 
-      // Resize to 1440px: inline WorkStatus appears and composer stays centered clear of it
-      await app.setViewport(1440, 900);
-      await app.waitFor("id:desktop-work-status-panel");
-      await app.waitUntil(() => {
-        const c = app.layout("id:desktop-composer-card");
-        const ws = app.layout("id:desktop-work-status-panel");
-        return c && ws && Math.abs(c.width - 752) <= 2 && c.x + c.width <= ws.x;
-      });
-
-      // Resize to 1680px (>=1600px): column widens to 960px (912px inner) and stays clear of inline WorkStatus
-      await app.setViewport(1680, 960);
-      await app.waitUntil(() => {
-        const c = app.layout("id:desktop-composer-card");
-        const ws = app.layout("id:desktop-work-status-panel");
-        return c && ws && Math.abs(c.width - 912) <= 2 && c.x + c.width <= ws.x;
-      });
-      const comp1680 = app.layout("id:desktop-composer-card");
-      const ws1680 = app.layout("id:desktop-work-status-panel");
-      expect(comp1680.x + comp1680.width).toBeLessThanOrEqual(ws1680.x);
-
-      // Toggling inline WorkStatus off re-centers the column across the full pane without resizing
-      await app.press("id:desktop-header-work-status-toggle");
-      await app.waitFor("id:desktop-work-status-panel", { state: "gone" });
-      await app.waitUntil(() => {
-        const c = app.layout("id:desktop-composer-card");
-        return c && Math.abs(c.width - 912) <= 2 && c.x > comp1680.x + 80;
-      });
+      await app.setViewport(1680, 900);
+      await app.waitUntil(() => Math.abs(app.layout("id:desktop-composer-card").width - 912) <= 2);
+      const before = app.layout("id:desktop-composer-card");
       await app.press("id:desktop-header-work-status-toggle");
       await app.waitFor("id:desktop-work-status-panel");
-      await app.waitUntil(() => {
-        const c = app.layout("id:desktop-composer-card");
-        const ws = app.layout("id:desktop-work-status-panel");
-        return c && ws && Math.abs(c.x - comp1680.x) <= 2 && c.x + c.width <= ws.x;
-      });
+      expect(app.layout("id:desktop-composer-card")).toEqual(before);
+      await app.press("id:desktop-header-work-status-toggle");
+      await app.waitFor("id:desktop-work-status-backdrop", { state: "gone" });
 
       // Resize to narrow 900px (<1024px): shrinks smoothly with 16px responsive padding and no overflow
       await app.setViewport(900, 800);
