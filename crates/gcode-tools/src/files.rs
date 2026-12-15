@@ -209,15 +209,19 @@ fn unique(text: &str, pattern: &str) -> io::Result<Option<usize>> {
 }
 
 fn locate(content: &str, old: &str, cache: &mut Option<String>) -> io::Result<(usize, usize)> {
-    if let Some(start) = unique(content, old)? {
-        return Ok((start, start + old.len()));
-    }
+    let exact = unique(content, old)?;
     let pattern = folded(old);
     if pattern.trim().is_empty() {
-        return Err(invalid("oldText not found"));
+        return exact
+            .map(|start| (start, start + old.len()))
+            .ok_or_else(|| invalid("oldText not found"));
     }
     let normalized = cache.get_or_insert_with(|| folded(content));
-    let start = unique(normalized, &pattern)?.ok_or_else(|| invalid("oldText not found"))?;
+    let fuzzy = unique(normalized, &pattern)?;
+    if let Some(start) = exact {
+        return Ok((start, start + old.len()));
+    }
+    let start = fuzzy.ok_or_else(|| invalid("oldText not found"))?;
     // Locate original byte boundaries so normalization never rewrites unrelated text.
     let mut pos = 0;
     let mut from = None;
@@ -257,37 +261,41 @@ fn normalize_lines(text: &str) -> std::borrow::Cow<'_, str> {
 }
 
 fn line_ending(content: &str, offset: usize) -> &'static str {
-    let next = content[offset..].find(['\r', '\n']).map(|i| offset + i);
-    let Some(i) = next.or_else(|| content[..offset].rfind(['\r', '\n'])) else {
-        return "\n";
-    };
-    if content[i..].starts_with("\r\n")
-        || content[i..].starts_with('\n') && content[..i].ends_with('\r')
-    {
-        "\r\n"
-    } else if content[i..].starts_with('\r') {
-        "\r"
-    } else {
-        "\n"
+    let next = content[offset..].find('\n').map(|i| offset + i);
+    match next.or_else(|| content[..offset].rfind('\n')) {
+        Some(i) if content[..i].ends_with('\r') => "\r\n",
+        None if content.contains('\r') => "\r",
+        _ => "\n",
     }
 }
 
-fn replace(mut content: String, edits: Vec<Edit>) -> io::Result<(String, Value)> {
+fn append_part(output: &mut String, part: &str) {
+    // A lone CR and a separate LF must not collapse into one line break after a splice.
+    if output.ends_with('\r') && part.starts_with('\n') {
+        output.push('\n');
+    }
+    output.push_str(part);
+}
+
+fn replace(source: String, edits: Vec<Edit>) -> io::Result<(String, Value)> {
     if edits.is_empty() {
         return Err(invalid("empty edits"));
     }
+    let content = source.strip_prefix('\u{feff}').unwrap_or(&source);
+    let bom = &source[..source.len() - content.len()];
     let mut changes = Vec::new();
     let mut details = Vec::new();
     let mut cache = None;
-    let normalized = normalize_lines(&content);
+    let normalized = normalize_lines(content);
     let has_crlf = content.len() != normalized.len();
     for e in edits {
         let old = normalize_lines(&e.old_text);
         let new = normalize_lines(&e.new_text);
-        if old.is_empty() || old == new {
-            return Err(invalid("empty or unchanged edit"));
+        if old.is_empty() {
+            return Err(invalid("empty oldText"));
         }
         let (mut start, mut end) = locate(&normalized, &old, &mut cache)?;
+        let unchanged = &normalized[start..end] == new.as_ref();
         let line = normalized[..start].bytes().filter(|b| *b == b'\n').count() + 1;
         if has_crlf {
             for (at, _) in content.match_indices("\r\n") {
@@ -298,11 +306,12 @@ fn replace(mut content: String, edits: Vec<Edit>) -> io::Result<(String, Value)>
                 end += 1;
             }
         }
-        let new = new.replace('\n', line_ending(&content, start));
         let matched = &content[start..end];
-        if matched == new {
-            return Err(invalid("unchanged edit"));
-        }
+        let new = if unchanged {
+            matched.to_owned()
+        } else {
+            new.replace('\n', line_ending(content, start))
+        };
         details.push(json!({"line":line,"oldText":matched,"newText":new}));
         changes.push((start, end, new));
     }
@@ -310,8 +319,17 @@ fn replace(mut content: String, edits: Vec<Edit>) -> io::Result<(String, Value)>
     if changes.windows(2).any(|pair| pair[0].1 > pair[1].0) {
         return Err(invalid("overlapping edits"));
     }
-    for (start, end, new) in changes.into_iter().rev() {
-        content.replace_range(start..end, &new)
+    let mut output = String::with_capacity(source.len());
+    output.push_str(bom);
+    let mut cursor = 0;
+    for (start, end, new) in changes {
+        append_part(&mut output, &content[cursor..start]);
+        append_part(&mut output, &new);
+        cursor = end;
     }
-    Ok((content, json!({"edits":details})))
+    append_part(&mut output, &content[cursor..]);
+    if normalize_lines(&output[bom.len()..]) == normalized {
+        return Err(invalid("unchanged edit"));
+    }
+    Ok((output, json!({"edits":details})))
 }

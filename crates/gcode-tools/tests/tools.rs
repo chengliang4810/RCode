@@ -154,7 +154,7 @@ fn read_counts_selected_lines_and_returns_a_safe_continuation() {
 }
 
 #[test]
-fn fuzzy_edits_use_unique_original_spans_and_prefer_exact_matches() {
+fn fuzzy_edits_require_unique_original_and_folded_spans() {
     let p = Project::open();
     let path = p.0.join("a");
     let edit = |edits: Value| p.run("edit", json!({"path":"a","edits":edits}));
@@ -169,8 +169,8 @@ fn fuzzy_edits_use_unique_original_spans_and_prefer_exact_matches() {
         "前文“原样”  \r\nnew\r\nline\r\n尾部  "
     );
     fs::write(&path, "“old” \"old\"").unwrap();
-    edit(json!([{"oldText":"\"old\"","newText":"done"}])).unwrap();
-    assert_eq!(fs::read_to_string(&path).unwrap(), "“old” done");
+    assert!(edit(json!([{"oldText":"\"old\"","newText":"done"}])).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "“old” \"old\"");
     fs::write(&path, "before\r\n“old”\r\n").unwrap();
     edit(json!([{"oldText":"\n\"old\"","newText":"\nnew"}])).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "before\r\nnew\r\n");
@@ -206,8 +206,8 @@ fn latin_ligatures_match_only_whole_unique_original_spans() {
         "前ﬂ“邻”  \r\n新\r\n行 和 ﬃ  \r\n"
     );
     fs::write(&path, "ﬁle file").unwrap();
-    edit(json!([{"oldText":"file","newText":"ok"}])).unwrap();
-    assert_eq!(fs::read_to_string(&path).unwrap(), "ﬁle ok");
+    assert!(edit(json!([{"oldText":"file","newText":"ok"}])).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "ﬁle file");
     fs::write(&path, "file").unwrap();
     edit(json!([{"oldText":"ﬁle","newText":"ok"}])).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "ok");
