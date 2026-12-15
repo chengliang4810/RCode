@@ -81,10 +81,11 @@ import {
 } from './desktop-window-manager';
 import { Icon } from './Icon';
 import { language, localClock, t } from './i18n';
-import { createQuery, createTimeout } from './kit';
+import { createQuery, createScopeLane, createTimeout } from './kit';
 import { createLazyComponent } from './lazy-component';
 import { nameOf, record, text, type ChatTarget, type Project, type Row, type Session } from './model';
 import { app, refresh } from './state';
+import { createRetentionProtection } from './settings-retention-protection';
 import { createNativeContactDateFormatter } from './transcript-time-core';
 
 const LazyDesktopChat = createLazyComponent<DesktopChatProps>(() =>
@@ -466,6 +467,17 @@ type MiniChatSurfaceProps = {
   deps: DesktopMiniChatDeps;
 };
 
+function MiniChatRetention(props: { sessionId: () => string }) {
+  const protection = createRetentionProtection();
+  const scope = createScopeLane({ requireLifecycleActive: false });
+  effect(() => {
+    const lane = scope.lane(), id = props.sessionId();
+    untracked(() => protection.update(lane, new Set(id ? [id] : [])));
+  });
+  cleanup(() => protection.dispose());
+  return <></>;
+}
+
 export function DesktopMiniChatSurface(props: MiniChatSurfaceProps) {
   const { desktopState } = useDesktopWindowActions();
   const p = () => desktopPalette();
@@ -751,6 +763,7 @@ export function DesktopMiniChatSurface(props: MiniChatSurfaceProps) {
 
   return (
     <Viewport testID={props.testID} backgroundColor={() => p().background} flexDirection="column">
+      <If when={!assistantMode}><MiniChatRetention sessionId={sessionId} /></If>
       <View style={{ flex: 1, minHeight: 0, position: 'relative' }}>
         <View style={{ flex: 1, minHeight: 0 }}>
           <Each of={[viewKey()]} key={k => k}>

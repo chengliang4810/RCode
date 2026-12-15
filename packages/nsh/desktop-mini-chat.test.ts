@@ -7,6 +7,7 @@ import { normalizePath } from './shared/lib/pathNormalization';
 import { scoreByFuzzyQuery } from './shared/lib/search/fuzzySearch';
 import { formatContextTokens } from './shared/mobile/chat/mobileContextUsage';
 import * as draftTarget from './desktop-draft-target';
+import * as retentionProtection from './settings-retention-protection';
 import * as shortcutRegistry from './desktop-shortcut-registry';
 import { createTestNshRuntime } from './kit/test-signals';
 import * as model from './model';
@@ -113,6 +114,7 @@ function load() {
     './shared/lib/search/fuzzySearch': { scoreByFuzzyQuery },
     './shared/mobile/chat/mobileContextUsage': { formatContextTokens },
     './desktop-draft-target': draftTarget,
+    './settings-retention-protection': retentionProtection,
     './desktop-shortcut-registry': { ...shortcutRegistry, desktopShortcutOverrides: runtime.signal({}), safeBindDesktopKeymap: (keystroke: string, handler: () => void, options: Record<string, unknown>) => (modules.nsh as { keymap: { bind: (...args: unknown[]) => () => void } }).keymap.bind(keystroke, handler, options) },
     './model': model,
     './desktop-host-pool': {

@@ -11,7 +11,7 @@ const nshRoot = path.dirname(fileURLToPath(import.meta.url));
 mkdirSync(path.join(nshRoot, '.nsh', 'test'), { recursive: true });
 const cli = resolveNshBinSync();
 
-function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; commandStarter?: boolean; auditGitStatus?: boolean }) {
+function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; commandStarter?: boolean; auditGitStatus?: boolean; auditMiniRetention?: boolean }) {
   const temp = mkdtempSync(path.join(tmpdir(), 'gcode-nsh-desktop-smoke-'));
   const hostPath = path.join(temp, 'desktop-host.js');
   const imagePath = path.join(temp, 'shot.png');
@@ -128,6 +128,10 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
           if (name !== 'runtime.request') return null;
 
           const p = input.path;
+          if (${options?.auditMiniRetention === true} && p === '/api/session/retention/protect') {
+            const bound = input.expectedHost?.hostID === connectionId && input.expectedHost?.lease === runtimeScope.lease;
+            console.log('desktop-retention-mini:' + JSON.stringify({ ...input.body, bound }));
+          }
           if (p.startsWith('/api/github/auth')) console.log('desktop-test-unexpected-account-request');
           if (${options?.auditGitStatus === true} && p.startsWith('/api/git/status')) console.log('desktop-test-git-status-request');
           let body = {};
@@ -786,6 +790,7 @@ test("steps", async () => {
       const snapshot = (result.stdout + '\n' + result.stderr).split(/\r?\n/).filter(line => line.startsWith('desktop-test-drafts:')).at(-1);
       if (snapshot) writeFileSync(draftFile, snapshot.slice('desktop-test-drafts:'.length), 'utf8');
     }
+    return trace;
   } finally {
     rmSync(temp, { recursive: true, force: true });
     if (macTestDir) rmSync(macTestDir, { recursive: true, force: true });
@@ -1744,6 +1749,43 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'windows', windowModeControls: true });
   }, 60_000);
 
+  test('mini chat protects its own session, releases a draft and follows the newly created session until close', () => {
+    const trace = runDesktopSmoke(`
+      await app.waitFor("id:desktop-session-row-ses_desk_1");
+      await app.press("id:desktop-session-row-ses_desk_1");
+      await app.waitFor("Welcome to GCode Desktop NSH");
+      await app.wait(450);
+      await app.press("id:desktop-session-row-ses_desk_1");
+      await app.press("id:desktop-session-row-ses_desk_1");
+      const id = "mini-chat:desktop-fixture:ses_desk_1";
+      await app.waitUntil(() => app.windowIds().includes(id));
+      await app.waitFor("id:desktop-mini-chat-title-button");
+      await app.press("id:desktop-mini-chat-title-button");
+      await app.waitFor("id:desktop-mini-chat-session-row-ses_desk_run");
+      await app.press("id:desktop-mini-chat-session-row-ses_desk_run");
+      await app.waitUntil(() => !app.shows("id:desktop-mini-chat-session-switcher"));
+      await app.press("id:desktop-mini-chat-title-button");
+      await app.waitFor("id:desktop-mini-chat-new-session-button");
+      await app.press("id:desktop-mini-chat-new-session-button");
+      await app.waitFor("id:desktop-new-session-input");
+      await app.type("id:desktop-new-session-input", "mini retention");
+      await app.press("id:desktop-new-session-send-button");
+      await app.waitFor("mini retention");
+      await app.waitUntil(() => !app.shows("id:desktop-new-session-input"));
+      await app.window(id).pressClose();
+      await app.waitUntil(() => !app.windowIds().includes(id));
+    `, { platform: 'windows', auditMiniRetention: true });
+    const owners = new Map<string, string[][]>();
+    for (const [, raw] of trace.matchAll(/desktop-retention-mini:([^\r\n]+)/g)) {
+      const { ownerID, protectedIDs, bound } = JSON.parse(raw);
+      expect(bound).toBe(true);
+      owners.set(ownerID, [...(owners.get(ownerID) ?? []), protectedIDs]);
+    }
+    const windows = [...owners.values()].filter(rows => rows[0]?.includes('ses_desk_1'));
+    expect(windows).toHaveLength(2);
+    expect(windows).toContainEqual([['ses_desk_1'], ['ses_desk_run'], [], ['ses_desk_new_1'], []]);
+  }, 60_000);
+
   test('keeps Windows setup and mini chat actions clear of the caption and closes each child independently', () => {
     runDesktopSmoke(`
       await app.waitFor("GCode Workspace");
@@ -1761,6 +1803,9 @@ describe('GCode NSH Desktop PC client', () => {
       await app.type("id:desktop-command-palette-input", "onboarding");
       await app.press("id:desktop-palette-item-cmd:open-setup-tour");
       await checkChild("gcode-setup-tour", "desktop-tour-stage-header", "desktop-tour-step-tab-4");
+      await app.press("id:desktop-session-row-ses_desk_1");
+      await app.waitFor("Welcome to GCode Desktop NSH");
+      await app.wait(450);
       await app.press("id:desktop-session-row-ses_desk_1");
       await app.press("id:desktop-session-row-ses_desk_1");
       await checkChild("mini-chat:desktop-fixture:ses_desk_1", "desktop-mini-chat-header", "desktop-mini-chat-open-main-button");
