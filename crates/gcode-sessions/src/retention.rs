@@ -96,9 +96,15 @@ pub struct Receipt {
     directory: PathBuf,
     action: Action,
     status: Status,
+    #[serde(rename = "archivedAt", skip_serializing_if = "Option::is_none")]
+    archived_at: Option<i64>,
 }
 
 impl Receipt {
+    pub fn archived_at(&self) -> Option<i64> {
+        self.archived_at
+    }
+
     pub fn value(&self) -> Value {
         json!({"id":self.id,"directory":self.directory,"action":self.action,"status":self.status})
     }
@@ -357,6 +363,7 @@ impl Repository {
             directory: candidate.cwd.clone(),
             action,
             status: Status::Uncertain,
+            archived_at: None,
         };
         if revision != plan.revision
             || plan.protects(&candidate.id, protected)
@@ -399,13 +406,14 @@ impl Repository {
         {
             return receipt.persist(&path, Status::Skipped);
         }
-        let intent = receipt.persist(&path, Status::Uncertain)?;
+        let mut intent = receipt.persist(&path, Status::Uncertain)?;
         if action == Action::Delete {
             return self.remove_session(op, &paths, intent);
         }
         if session.archive_at(now, Some(0)).is_err() {
             return Ok(intent);
         }
+        intent.archived_at = Some(now);
         intent.persist(&path, Status::Completed)
     }
 
@@ -474,6 +482,7 @@ impl Repository {
             directory: directory.to_owned(),
             action: Action::Delete,
             status: Status::Uncertain,
+            archived_at: None,
         }
         .persist(&path, Status::Uncertain)?;
         let receipt = self.remove_session(&op, &paths, intent)?;

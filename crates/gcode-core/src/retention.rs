@@ -453,23 +453,38 @@ impl Application {
                         .apply_retention(&op, &preview.plan, item, millis()?, protected)
                 })
             };
-            match receipt {
-                Ok(receipt) => *row = receipt.value(),
+            let receipt = match receipt {
+                Ok(receipt) => receipt,
                 Err(_) => match self.sessions.retention_receipt(&op) {
-                    Ok(Some(receipt)) => *row = receipt.value(),
-                    Ok(None) => row["status"] = json!("failed"),
-                    Err(_) => {}
+                    Ok(Some(receipt)) => receipt,
+                    Ok(None) => {
+                        row["status"] = json!("failed");
+                        continue;
+                    }
+                    Err(_) => continue,
                 },
+            };
+            *row = receipt.value();
+            if row["status"] != "completed" {
+                continue;
             }
-            if row["status"] == "completed" {
-                let directory = item.cwd.to_string_lossy();
-                let created = millis()?;
-                emit(
-                    &directory,
-                    json!({"id":op,"type":"gcode:session-index-changed","created":created,
-                    "properties":{"sessionID":item.id,"directory":directory,"occurredAt":created}}),
-                );
+            let directory = item.cwd.to_string_lossy();
+            let created = millis()?;
+            let mut properties =
+                json!({"sessionID":item.id,"directory":directory,"occurredAt":created});
+            match action {
+                Action::Delete => properties["deleted"] = json!(true),
+                Action::Archive => {
+                    if let Some(at) = receipt.archived_at() {
+                        properties["archivedAt"] = json!(at);
+                    }
+                }
             }
+            emit(
+                &directory,
+                json!({"id":op,"type":"gcode:session-index-changed","created":created,
+                "properties":properties}),
+            );
         }
         settings::write(&path, &journal)?;
         Ok(status(&journal))

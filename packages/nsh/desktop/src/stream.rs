@@ -75,24 +75,33 @@ fn is_urgent_sse_payload(data: &str) -> bool {
         || data.contains("\"form.")
 }
 
-fn coalesce_tip_kind(data: &str) -> Option<&'static str> {
-    if data.contains("\"gcode:session-index-changed\"") {
-        Some("session-index")
-    } else if data.contains("\"gcode:session-unread-changed\"") {
-        Some("session-unread")
-    } else {
-        None
-    }
-}
-
-fn push_coalesced_sse(batch: &mut Vec<String>, data: String) {
-    if let Some(kind) = coalesce_tip_kind(&data)
-        && let Some(pos) = batch.iter().rposition(|item| coalesce_tip_kind(item) == Some(kind))
-    {
-        batch[pos] = data;
+fn coalesce_tips(batch: &mut Vec<String>) {
+    if batch.len() < 2 {
         return;
     }
-    batch.push(data);
+    let mut index_seen = false;
+    let mut unread_seen = false;
+    batch.reverse();
+    batch.retain(|data| {
+        if !data.contains("gcode:session-") {
+            return true;
+        }
+        let Ok(event) = serde_json::from_str::<Value>(data) else {
+            return true;
+        };
+        let Some(properties) = event["properties"].as_object() else {
+            return true;
+        };
+        if properties.keys().any(|key| key != "revision") {
+            return true;
+        }
+        match event["type"].as_str() {
+            Some("gcode:session-index-changed") => !std::mem::replace(&mut index_seen, true),
+            Some("gcode:session-unread-changed") => !std::mem::replace(&mut unread_seen, true),
+            _ => true,
+        }
+    });
+    batch.reverse();
 }
 
 pub struct Subscription {
@@ -153,6 +162,7 @@ pub fn spawn_event_stream(
                 let _ = host.send("runtime.event", msg);
             };
             let flush_batch = |batch: &mut Vec<String>| {
+                coalesce_tips(batch);
                 if batch.is_empty() {
                     return;
                 }
@@ -216,7 +226,7 @@ pub fn spawn_event_stream(
                                                 if is_urgent_sse_payload(&data) {
                                                     urgent = true;
                                                 }
-                                                push_coalesced_sse(&mut batch, data);
+                                                batch.push(data);
                                             });
                                             if urgent || batch.len() >= max_batch {
                                                 flush_batch(&mut batch);
@@ -304,7 +314,7 @@ pub fn spawn_event_stream(
                                         if is_urgent_sse_payload(&data) {
                                             urgent = true;
                                         }
-                                        push_coalesced_sse(&mut batch, data);
+                                        batch.push(data);
                                     });
                                     if urgent || batch.len() >= max_batch {
                                         flush_batch(&mut batch);
@@ -828,28 +838,40 @@ mod tests {
 
     #[test]
     fn coalesces_duplicate_session_tips_within_batch() {
-        let mut batch = Vec::new();
-        push_coalesced_sse(&mut batch, r#"{"type":"session.status","id":"s1"}"#.into());
-        push_coalesced_sse(
-            &mut batch,
-            r#"{"type":"gcode:session-index-changed","properties":{"revision":1}}"#.into(),
-        );
-        push_coalesced_sse(
-            &mut batch,
-            r#"{"type":"gcode:session-unread-changed","properties":{"revision":1}}"#.into(),
-        );
-        push_coalesced_sse(
-            &mut batch,
-            r#"{"type":"gcode:session-index-changed","properties":{"revision":2}}"#.into(),
-        );
-        push_coalesced_sse(
-            &mut batch,
-            r#"{"type":"gcode:session-unread-changed","properties":{"revision":3}}"#.into(),
-        );
+        let mut batch = [
+            r#"{"type":"session.status","id":"s1"}"#,
+            r#"{"type":"gcode:session-index-changed","properties":{"revision":1}}"#,
+            r#"{"type":"gcode:session-unread-changed","properties":{"revision":1}}"#,
+            r#"{"type":"gcode:session-index-changed","properties":{"revision":2}}"#,
+            r#"{"type":"gcode:session-unread-changed","properties":{"revision":3}}"#,
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect::<Vec<_>>();
+        coalesce_tips(&mut batch);
         assert_eq!(batch.len(), 3);
         assert!(batch[0].contains("session.status"));
         assert!(batch[1].contains("\"revision\":2"));
         assert!(batch[2].contains("\"revision\":3"));
+    }
+
+    #[test]
+    fn preserves_ordered_session_changes_interleaved_with_refresh_tips() {
+        let mut batch = [
+            json!({"type":"gcode:session-index-changed","properties":{"revision":1}}),
+            json!({"type":"gcode:session-index-changed","properties":{"sessionID":"a","archivedAt":123}}),
+            json!({"type":"session.message","properties":{"text":"gcode:session-index-changed"}}),
+            json!({"type":"gcode:session-index-changed","properties":{"sessionID":"b","deleted":true}}),
+            json!({"type":"gcode:session-index-changed","properties":{"revision":2}}),
+            json!({"type":"gcode:session-index-changed","properties":{"sessionID":"a","archivedAt":0}}),
+            json!({"type":"gcode:session-unread-changed","properties":{}}),
+        ]
+        .into_iter()
+        .map(|event| event.to_string())
+        .collect::<Vec<_>>();
+        let expected = batch[1..].to_vec();
+        coalesce_tips(&mut batch);
+        assert_eq!(batch, expected);
     }
 
     #[test]

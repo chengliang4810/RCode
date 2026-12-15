@@ -162,6 +162,71 @@ fn prefs() -> Value {
 }
 
 #[test]
+fn completed_retention_events_match_reopened_sessions() -> io::Result<()> {
+    for (automatic, action) in [
+        (true, "archive"),
+        (false, "archive"),
+        (true, "delete"),
+        (false, "delete"),
+    ] {
+        let home = Home::new()?;
+        let app = home.open()?;
+        app.settings(
+            "PUT",
+            &json!({
+                "autoDeleteEnabled":automatic,
+                "sessionRetentionAction":action,
+                "expectedRetention":prefs()
+            }),
+        )?;
+        let keep: BTreeSet<_> = recent(&app, &home)?.into_iter().collect();
+        let mut targets = BTreeSet::from([old(&app, &home, 1)?, old(&app, &home, 2)?]);
+        let events = std::cell::RefCell::new(Vec::new());
+        let emit = |directory: &str, event: Value| {
+            assert_eq!(event["type"], "gcode:session-index-changed");
+            assert_eq!(event["properties"]["directory"], directory);
+            events.borrow_mut().push(event);
+        };
+        if automatic {
+            assert!(app.check_retention(emit)?.is_some());
+            assert!(app.check_retention(emit)?.is_none());
+        } else {
+            let plan = preview(&app)?;
+            let body = json!({"planID":plan["planID"],"protectedIDs":[]});
+            for _ in 0..2 {
+                app.retention_request("POST", "/api/session/retention/run", &body, emit)?;
+            }
+        }
+        drop(app);
+        let app = home.open()?;
+        assert_eq!(ids(&app, false)?, keep);
+        let archived = ids(&app, true)?;
+        for event in events.into_inner() {
+            let properties = &event["properties"];
+            let id = properties["sessionID"].as_str().unwrap();
+            assert!(targets.remove(id));
+            if action == "delete" {
+                assert_eq!(properties["deleted"], true);
+                assert!(properties.get("archivedAt").is_none());
+                assert!(!archived.contains(id));
+                assert!(app.sessions.snapshot(id).is_err());
+            } else {
+                assert!(properties.get("deleted").is_none());
+                assert!(archived.contains(id));
+                let session = app.sessions.snapshot(id)?;
+                let info = gcode_sessions::projection::session_info(&session)?;
+                assert!(properties["archivedAt"].as_i64().unwrap() > 0);
+                assert_eq!(properties["archivedAt"], info["time"]["archived"]);
+                let receipt = app.sessions.retention_receipt(event["id"].as_str().unwrap())?;
+                assert_eq!(receipt.unwrap().archived_at(), properties["archivedAt"].as_i64());
+            }
+        }
+        assert!(targets.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn retention_rechecks_scheduled_bindings_during_each_batch() -> io::Result<()> {
     use gcode_automation::{Schedule, SessionPolicy, Status, Task};
     for action in ["archive", "delete"] {
