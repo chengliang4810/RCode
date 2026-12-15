@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { admitAssistantMutation, assistantContacts, assistantPreview, assistantRequest, assistantScheduledTasks, clearAssistantHistory, markAssistantCatalogRead, mutateAssistant, toggleAssistantPin, orderedAssistants, readAssistantSnapshot, type AssistantFence } from './assistants-core';
+import { createContactReadGate, admitAssistantMutation, assistantContacts, assistantPreview, assistantRequest, assistantScheduledTasks, clearAssistantHistory, markAssistantCatalogRead, mutateAssistant, toggleAssistantPin, orderedAssistants, readAssistantSnapshot, type AssistantFence } from './assistants-core';
 import { record, type Row } from './model';
 
 const bot = { id: 'bot/a', revision: 7, name: 'Research', pinnedAt: null };
@@ -15,6 +15,14 @@ function setup(responses: unknown[]) {
   return { fence, request, stale: () => { current = false; } };
 }
 describe('native assistant contracts', () => {
+  it('acknowledges open and repeat clicks before history loads, but preserves arrivals while scrolled up', () => {
+    const read = createContactReadGate();
+    expect(read(false, 0, () => true)).toBe(false);
+    expect(read(true, 1, () => false)).toBe(true);
+    expect(read(true, 1, () => false)).toBe(false);
+    expect(read(true, 2, () => false)).toBe(true);
+    expect(read(true, 2, () => true)).toBe(true);
+  });
   it('keeps newest single Host pin, returns legacy extra pins to recency order, does not mutate source', () => {
     const source = [
       { id: 'old', pinnedAt: 2, latestMessagePreview: { createdAt: 8 } },

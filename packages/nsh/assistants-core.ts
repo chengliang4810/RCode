@@ -87,6 +87,16 @@ export function orderedAssistants(bots: Row[]) {
   return pinned ? [pinned, ...others] : others;
 }
 
+// Opening a contact acknowledges its current tip. Later arrivals require following the transcript.
+export function createContactReadGate() {
+  let previous: number | undefined;
+  return (active: boolean, selection: number, following: () => boolean) => {
+    const opened = active && previous !== selection;
+    previous = active ? selection : undefined;
+    return active && (opened || following());
+  };
+}
+
 export async function markAssistantCatalogRead(fence: AssistantFence, bots: Row[]) {
   await admitAssistantMutation(fence);
   const targets = bots.filter(b => Number(b.unreadCount) > 0 && typeof record(b.readTip).generation === 'number');

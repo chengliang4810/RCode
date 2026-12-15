@@ -112,6 +112,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
   const [ui, setUi] = createStore({
     panel: null as 'info' | 'tasks' | null,
     width: 0,
+    contactSelection: 0,
     markingAllRead: false,
     mutating: false,
     headerHovered: false,
@@ -158,6 +159,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
   function selectAssistant(id: string) {
     desktopState.selectedAssistantId.set(id);
     desktopState.creatingBot.set(false);
+    setUi('contactSelection', ui.contactSelection() + 1);
     desktopRequestComposerFocus(`assistant:${id}`);
   }
 
@@ -736,6 +738,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
                     animateEntrance={animateEntrance}
                     target={assistantChatTarget(bot())}
                     contactBot={() => selectedBot()}
+                    contactSelection={ui.contactSelection}
                   />
                 );
               }}

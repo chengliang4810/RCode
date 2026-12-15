@@ -270,6 +270,7 @@ import {
   loadDesktopFileContent,
 } from './desktop-file-preview';
 import { bindContactAttachmentRead, bindResourceRead } from './resources-request';
+import { createContactReadGate } from './assistants-core';
 import { assistantPath, native, query, sessionPath } from './runtime';
 import type { TranscriptViewport } from './send-flight-plan';
 import {
@@ -622,6 +623,7 @@ export type DesktopChatProps = {
   /** Monotonic session-switch token for warm-retained views returning from hidden state. */
   transitionToken?: () => number;
   contactBot?: () => Row | null;
+  contactSelection?: () => number;
   onTitleChange?: (title: string) => void;
   onContextUsageChange?: (usage: DesktopContextUsage | null) => void;
   onOpenFile?: (path: string, directory: string) => void;
@@ -2062,7 +2064,7 @@ export function DesktopChat(props: DesktopChatProps) {
     });
   });
 
-  // Mark assistant contact read once visible & following at bottom (deduplicated per watermark).
+  const shouldReadContact = createContactReadGate();
   let lastMarkedReadKey = '';
   const markReadMutation = createMutation<{ botID: string; tip: Row; readKey: string }, unknown>({
     lane,
@@ -2075,16 +2077,17 @@ export function DesktopChat(props: DesktopChatProps) {
   });
 
   effect(() => {
-    if (!assistantSurface() || !statusCurrent() || openingHistory() || !ui.listRevealed() || !scroll.following() || lifecycle() !== 'active' || !desktopWindow.windowFocused()) {
-      return;
-    }
+    if (!assistantSurface()) return;
+    const visible = viewActive();
+    if (visible && (lifecycle() !== 'active' || !(props.windowFocused?.() ?? desktopWindow.windowFocused()) || !lane.current())) return;
+    if (!shouldReadContact(visible, props.contactSelection?.() ?? 0,
+      () => statusCurrent() && !openingHistory() && ui.listRevealed() && scroll.following())) return;
     const bot = resolvedContactBot();
     const botID = text(bot.id) || props.target.id;
     const tip = record(bot.readTip);
     if (!botID || !(Number(bot.unreadCount ?? 0) > 0) || typeof tip.generation !== 'number') return;
     const readKey = JSON.stringify([botID, tip.generation, tip.ordinal ?? null, tip.messageID ?? null]);
     if (readKey === lastMarkedReadKey || markReadMutation.isPending()) return;
-    if (!lane.current()) return;
     lastMarkedReadKey = readKey;
     markReadMutation.mutate({ botID, tip, readKey });
   });
