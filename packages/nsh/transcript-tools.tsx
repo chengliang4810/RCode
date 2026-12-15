@@ -4,8 +4,8 @@ import { Button, TextView, type TextViewImage } from 'nsh/base';
 import { createActive, createInterval, createStore } from './kit';
 import { chatPressFeedback } from './chat-haptics';
 import { t } from './i18n';
-import { record, text, type ChatTarget, type Row } from './model';
-import { app, sessionWork } from './state';
+import { record, text, unwrap, type ChatTarget, type Row } from './model';
+import { app, captureHostOperation, sessionWork } from './state';
 import { CODE_EXEC_TOOLS, DIFF_FILE_TOOLS, DIRECT_FILE_TOOLS, SHELL_TOOLS, TODO_TOOLS, isFileSearchToolName, isPathToolName, isWebMarkdownToolName, nativeMultiFileEntries, nativeQuestionBody, nativeQuestionCount, nativeReadImagePath, nativeReadImageResult, nativeSearchOutput, nativeToolDescription, nativeToolDescriptionIsPath, nativeToolDetails, nativeToolDuration, nativeToolLineDiffTotals, type NativeQuestionBody, type NativeToolFile } from './transcript-tools-model';
 import { toolIconSpec } from './shared/components/chat/message/parts/toolIconModel';
 import { getSkillNameFromToolPart } from './shared/components/chat/message/parts/skillToolGrouping';
@@ -102,7 +102,7 @@ export function NativeToolRow(props: NativeToolRowProps) {
   const desktop = platform?.desktop === true;
   const fileActionClass = desktop ? 'h-7 px-2.5 rounded-md hover:bg-accent active:bg-accent disabled:opacity-40 items-center justify-center' : action;
   const localExpanded = signal(false), disclosure = computed(() => props.disclosure ?? localExpanded), expanded = () => disclosure()(), setExpanded = (v: boolean) => disclosure().set(v);
-  const [ui, setUi] = createStore({ pendingOpen: false, skillPreview: null as { title: string; markdown: string } | null, skillOpen: false, shellOpen: false, shellMounted: false, codeOpen: false, codeMounted: false, searchOpen: false, searchMounted: false, toolMaterializing: false, toolMaterializeFailed: false, readPreview: null as { src: string; path: string; scope: RuntimeScope; toolID: Row['id'] } | null });
+  const [ui, setUi] = createStore({ shellAction: '', shellError: '', pendingOpen: false, skillPreview: null as { title: string; markdown: string } | null, skillOpen: false, shellOpen: false, shellMounted: false, codeOpen: false, codeMounted: false, searchOpen: false, searchMounted: false, toolMaterializing: false, toolMaterializeFailed: false, readPreview: null as { src: string; path: string; scope: RuntimeScope; toolID: Row['id'] } | null });
   const skillPreview = ui.skillPreview, now = signal(Date.now()), current = createActive(() => props.current(), false);
   const details = computed(() => nativeToolDetails(props.tool)), multi = computed(() => nativeMultiFileEntries(details())), question = computed(() => nativeQuestionBody(details()));
   const renderImage = (image: TextViewImage) => <NativeAttachmentCard
@@ -111,6 +111,26 @@ export function NativeToolRow(props: NativeToolRowProps) {
     current={current}
   />;
   const isTodo = () => TODO_TOOLS.has(details().name), todoDone = () => details().todos.filter(x => x.status === 'completed').length, active = () => details().active, shell = () => SHELL_TOOLS.has(details().name), codeExec = () => CODE_EXEC_TOOLS.has(details().name), fileSearch = () => isFileSearchToolName(details().name), sheetInspector = () => shell() || codeExec() || fileSearch(), toolID = () => String(props.tool.id || details().name);
+  async function controlShell(action: 'background' | 'stop') {
+    if (!current() || ui.shellAction()) return;
+    const op = captureHostOperation();
+    const id = toolID(), session = props.target.id;
+    const path = '/api/session/' + encodeURIComponent(session) + '/commands';
+    const valid = () => current() && op.current() && toolID() === id && props.target.id === session;
+    setUi({ shellAction: action, shellError: '' });
+    try {
+      const rows = record(unwrap(await op.request(path + '/status'))).commands;
+      if (!valid()) return;
+      const job = Array.isArray(rows) && rows.find(row => row.callID === id && row.status === 'running' && !row.background);
+      if (!job || !active()) throw new Error('Command ended');
+      const result = record(unwrap(await op.request(path + '/' + action, 'POST', { id: job.id })));
+      if (result[action === 'stop' ? 'stopping' : 'background'] !== true) throw new Error('Action not confirmed');
+    } catch {
+      if (valid()) setUi('shellError', action === 'stop' ? t('chat.workStatus.shell.stopFailed') : t('chat.overview.detachFailed'));
+    } finally {
+      if (valid()) setUi('shellAction', '');
+    }
+  }
   let openingReadImage = false, previousToolID: string | undefined;
   // Reset transient per-tool state when a recycled List cell switches to another tool.
   effect(() => { const id = toolID(); if (previousToolID !== undefined && id !== previousToolID) untracked(() => { localExpanded.set(false); setUi.reset(); openingReadImage = false; }); previousToolID = id; });
@@ -223,8 +243,21 @@ export function NativeToolRow(props: NativeToolRowProps) {
           </If>
           <If when={!navigation()}><NativeToolChevron expanded={sheetInspector() ? false : expanded()} /></If>
         </Button>
+        <If when={desktop && props.target.kind === 'session' && details().name === 'bash' && details().status === 'running' && active() && details().input.run_in_background !== true}>
+          <Button testID={`tool-background-${toolID()}`} class={fileActionClass}
+            disabled={!!ui.shellAction()} onPress={() => void controlShell('background')}>
+            <Text class="text-xs text-muted-foreground">{t('chat.overview.detach')}</Text>
+          </Button>
+          <Button testID={`tool-stop-${toolID()}`} class={fileActionClass} accessibilityLabel={t('chat.workStatus.shell.stop')}
+            tooltip={t('chat.workStatus.shell.stop')} disabled={!!ui.shellAction()} onPress={() => void controlShell('stop')}>
+            <Icon name="stop" size={14} color={palette()?.mutedForeground ?? token('muted-foreground')} />
+          </Button>
+        </If>
         <If when={navigation() && details().task}><Button testID={`tool-details-${toolID()}`} class="min-h-0 h-6 w-6 items-end justify-center rounded-lg" activeStyle={{ backgroundColor: `color-mix(in srgb, ${token('foreground')} 6%, transparent)` }} hitSlop={8} accessibilityLabel={t('chat.toolPart.output')} disabled={!current()} onPress={() => setExpanded(!expanded())}><NativeToolChevron expanded={expanded()} /></Button></If>
       </View>
+      <If when={!!ui.shellError() && active()}>
+        <Text class="text-xs text-muted-foreground">{ui.shellError()}</Text>
+      </If>
       <If when={expanded() && !sheetInspector()}>
         <If when={isTodo() && details().todos.length > 0}><Scroll testID={`tool-todo-scroll-${toolID()}`} style={{ maxHeight: maxScroll(.46) }} contentClass="ml-2 pl-3 border-l py-0.5" contentStyle={nativeToolRailStyle()}><Each of={details().todos}>{(todo, index) => <NativeTodoItemRow testID={`tool-todo-${toolID()}-${index()}`} content={String(todo().content || '')} status={toTodoStatus(text(todo().status))} divider={index() > 0} textStyle={rowStyle()} current={current} />}</Each></Scroll></If>
         <If when={!(isTodo() && details().todos.length > 0)}>

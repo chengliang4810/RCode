@@ -5885,7 +5885,8 @@ export function DesktopChat(props: DesktopChatProps) {
       </DesktopModalOverlay>
 
       <If when={session && !assistantSurface() && !props.miniChat && !contextPanel()}>
-        <DesktopWorkStatusPanel target={props.target} messages={rawMessages} todos={chat.tasks} busy={chat.busy} active={viewActive} ready={postRevealReady} />
+        <DesktopWorkStatusPanel
+          target={props.target} messages={rawMessages} busy={chat.busy} active={viewActive} ready={postRevealReady} />
       </If>
 
       <DesktopSelectionActionMenu

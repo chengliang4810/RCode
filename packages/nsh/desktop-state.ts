@@ -9,7 +9,6 @@ import { normalizeSettingsPage } from './settings-entries';
 import { desktopConfigureDisclosureLayout, type DesktopToastAction, type DesktopToastMessage } from './desktop-motion';
 import type { DesktopLastDraftTarget } from './desktop-draft-target';
 import { DESKTOP_GEOMETRY } from './desktop-theme';
-import { DESKTOP_CHAT_COLUMN_MAX_WIDTH, DESKTOP_WORK_STATUS_RESERVE } from './desktop-chat-layout';
 
 export type DesktopMainTab = 'chat' | 'assistant' | 'schedule' | 'usage';
 export type DesktopSidebarView = 'tasks' | 'projects';
@@ -140,7 +139,6 @@ type PersistedDesktopLayout = {
   rightSidebarOpen?: boolean;
   rightSidebarTab?: DesktopRightSidebarTab;
   rightSidebarWidth?: number;
-  workStatusPanelEnabled?: boolean;
   promptNavigatorEnabled?: boolean;
   collapsedProjects?: string[];
   zoomFactor?: number;
@@ -517,8 +515,7 @@ function createDefaultDesktopStateFields(inherited?: PersistedDesktopLayout) {
 
     // Bottom Terminal Dock
 
-    // Work-status column / overlay (aligned with Electron WorkStatusPanel)
-    workStatusPanelEnabled: inherited?.workStatusPanelEnabled ?? true,
+    // Transient session overview
     workStatusOverlayOpen: false,
 
     // Prompt navigator rail (aligned with Electron PromptNavigatorRail)
@@ -807,7 +804,6 @@ function inheritedLayoutFromMain(): PersistedDesktopLayout | undefined {
     rightSidebarOpen: s.rightSidebarOpen,
     rightSidebarTab: s.rightSidebarTab,
     rightSidebarWidth: s.rightSidebarWidth,
-    workStatusPanelEnabled: s.workStatusPanelEnabled,
     promptNavigatorEnabled: s.promptNavigatorEnabled,
     zoomFactor: s.zoomFactor,
   };
@@ -905,7 +901,6 @@ function buildDesktopWindowState(
       rightSidebarOpen: s.rightSidebarOpen,
       rightSidebarTab: s.rightSidebarTab,
       rightSidebarWidth: s.rightSidebarWidth,
-      workStatusPanelEnabled: s.workStatusPanelEnabled,
       promptNavigatorEnabled: s.promptNavigatorEnabled,
       collapsedProjects: [...untracked(collapsedMirror.keySet.values)],
       zoomFactor: s.zoomFactor,
@@ -1019,7 +1014,6 @@ function buildDesktopWindowState(
           patch.contextPanelOpen = false;
           patch.contextPanelExpanded = false;
         }
-        if (typeof data.workStatusPanelEnabled === 'boolean') patch.workStatusPanelEnabled = data.workStatusPanelEnabled;
         if (typeof data.promptNavigatorEnabled === 'boolean') patch.promptNavigatorEnabled = data.promptNavigatorEnabled;
         if (Array.isArray(data.collapsedProjects)) {
           patch.collapsedProjects = new Set(data.collapsedProjects.filter((v): v is string => typeof v === 'string'));
@@ -1228,6 +1222,7 @@ function createWindowActions(win: DesktopWindowState) {
     desktopOpenShortcutsHelp: bind(desktopOpenShortcutsHelp),
     desktopOpenSubagentTab: bind(desktopOpenSubagentTab),
     desktopOpenTurnDiff: bind(desktopOpenTurnDiff),
+    desktopOpenWorkingDiff: bind(desktopOpenWorkingDiff),
     desktopRequestComposerFocus: bind(desktopRequestComposerFocus),
     desktopResetForHostSwitch: bind(desktopResetForHostSwitch),
     desktopResetZoom: bind(desktopResetZoom),
@@ -1885,30 +1880,19 @@ export function desktopOpenTurnDiff(
   });
 }
 
-export function desktopOpenWorkingDiff(
-  directory: string,
-  title: string,
-  options?: {
-    path?: string;
-    staged?: boolean;
-    scope?: DesktopDiffScope;
-    targetLine?: number;
-    sessionID?: string;
-  },
-) {
+export function desktopOpenWorkingDiff(directory: string, title: string, staged: boolean) {
   if (!directory) return;
-  const scope = options?.scope ?? (options?.staged ? 'staged' : 'working');
+  // Keep the live workspace separate from pinned turn snapshots and individual file diffs.
+  const id = `working-diff:${directory}`;
+  const existing = untracked(desktopState.contextTabs).find(tab => tab.id === id);
+  if (existing?.kind === 'diff' && existing.title === title && existing.scope === (staged ? 'staged' : 'working')) {
+    desktopOpenContextTab(existing);
+    return;
+  }
   desktopOpenContextTab({
-    id: `diff:${directory}`,
-    kind: 'diff',
-    mode: 'diff',
-    scope,
-    title,
-    directory,
-    path: options?.path,
-    staged: scope === 'staged',
-    targetLine: options?.targetLine,
-    sessionID: options?.sessionID,
+    id, kind: 'diff', mode: 'diff', title, directory,
+    scope: staged ? 'staged' : 'working',
+    staged,
     navigationKey: ++diffNavigationSeq,
   });
 }
@@ -2150,21 +2134,8 @@ export function desktopToggleContextPanel() {
 }
 
 
-export function desktopWorkStatusFits(viewportWidth: number): boolean {
-  if (desktopState.contextPanelOpen()) return false;
-  if (nshModule.platform.os !== 'windows') return viewportWidth >= 1440;
-  const sidebar = desktopState.sidebarOpen() ? desktopState.sidebarWidth() : 0;
-  return viewportWidth - sidebar >= DESKTOP_CHAT_COLUMN_MAX_WIDTH + DESKTOP_WORK_STATUS_RESERVE;
-}
-
-export function desktopToggleWorkStatus(fits: boolean) {
-  const s = setDesktopState.peek();
-  setDesktopState(
-    !fits
-      ? { workStatusPanelEnabled: true, workStatusOverlayOpen: !s.workStatusOverlayOpen }
-      : { workStatusOverlayOpen: false, workStatusPanelEnabled: !s.workStatusPanelEnabled },
-  );
-  schedulePersistDesktopLayout();
+export function desktopToggleWorkStatus() {
+  desktopState.workStatusOverlayOpen.set(!untracked(desktopState.workStatusOverlayOpen));
 }
 
 export function desktopSetPromptNavigatorPanelOpen(open: boolean) {

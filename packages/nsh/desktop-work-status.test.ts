@@ -3,8 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { describe, expect, test } from 'vitest';
-import { summarizeWorkStatusTasks, type NativeTask } from './chat-tasks-model';
+import { describe, expect, test, vi } from 'vitest';
+import { inChangeGroup } from './chat-changes-model';
 
 type Element = { type: unknown; props: Record<string, unknown>; children: unknown[] };
 
@@ -15,10 +15,10 @@ function renderWorkStatus(options: {
   gitResponse: Record<string, unknown> | Error;
   busy?: boolean;
   active?: boolean;
-  fits?: boolean;
+
   overlayOpen?: boolean;
+  commands?: {background: boolean; status: string; id: string; command: string; output: string; stopping: boolean; seconds: number}[];
   subagents?: readonly { key: string; sessionID?: string; label: string; seed: string; phase: 'working' | 'done' }[];
-  todos?: readonly NativeTask[];
   sharedQueryCache?: Map<string, unknown>;
   deferRequests?: boolean;
 }) {
@@ -49,14 +49,14 @@ function renderWorkStatus(options: {
     children,
   });
 
+  const openWorkingDiff = vi.fn();
   const requests: string[] = [];
   const gitStatusRevision = signal(0);
   const busy = signal(options.busy ?? false);
   const active = signal(options.active ?? true);
-  const workStatusOverlayOpen = signal(options.overlayOpen ?? false);
+  const workStatusOverlayOpen = signal(options.overlayOpen ?? true);
   const messages = signal<readonly unknown[]>([]);
   const subagents = signal<readonly { key: string; sessionID?: string; label: string; seed: string; phase: 'working' | 'done' }[]>(options.subagents ?? []);
-  const todos = signal<readonly NativeTask[]>(options.todos ?? []);
   let queryData: unknown = null;
 
   let sharedStore: [Record<string, ReturnType<typeof signal>>, (keyOrPatch: string | Record<string, unknown>, value?: unknown) => void] | null = null;
@@ -79,6 +79,9 @@ function renderWorkStatus(options: {
 
   const request = async (requestPath: string) => {
     requests.push(requestPath);
+    if (requestPath.endsWith('/commands/status')) return { commands: options.commands ?? [] };
+    if (requestPath.endsWith('/commands')) return { commands: options.commands ?? [] };
+    if (requestPath.endsWith('/commands/stop')) return { stopping: true };
     if (requestPath.startsWith('/api/git/status?')) {
       if (options.gitResponse instanceof Error) throw options.gitResponse;
       return options.gitResponse;
@@ -95,7 +98,7 @@ function renderWorkStatus(options: {
   const createQuery = <T>(config: {
     key: () => readonly unknown[] | null;
     initialData?: T;
-    queryFn: (ctx: { request: typeof request; previous: T | undefined }) => Promise<T>;
+    queryFn: (ctx: { current: () => boolean; request: typeof request; previous: T | undefined }) => Promise<T>;
   }) => {
     const rawKey = config.key();
     const slotKey = rawKey ? JSON.stringify(rawKey) : `null:${querySignals.size}`;
@@ -107,7 +110,7 @@ function renderWorkStatus(options: {
     }
     const run = async () => {
       if (options.deferRequests) return;
-      const next = await config.queryFn({ request, previous: data!() });
+      const next = await config.queryFn({ request, previous: data!(), current: () => true });
       queryData = next;
       if (rawKey) queryCache.set(slotKey, next);
       data!.set(next);
@@ -118,6 +121,7 @@ function renderWorkStatus(options: {
     }
     return {
       data,
+      error: () => '',
       isFetching: () => false,
       refetch: async () => {
         queryRefetches.push(slotKey);
@@ -194,31 +198,23 @@ function renderWorkStatus(options: {
     './shared/lib/pathNormalization': {
       normalizeDirectoryKey: (p: string) => p.replace(/\/+$/, ''),
     },
+    './chat-changes-model': { inChangeGroup },
     './chat-background-work': { messageWork: () => ({ tasks: [] }) },
     './chat-identity': {
       NativeAgentAvatar: 'NativeAgentAvatar',
       NativeAgentAvatarStack: avatarExports.NativeAgentAvatarStack,
     },
-    './chat-tasks': {
-      NativeTaskCompleteMark: 'NativeTaskCompleteMark',
-      NativeTaskGlyph: 'NativeTaskGlyph',
-      NativeTaskProgress: 'NativeTaskProgress',
-    },
-    './chat-tasks-model': {
-      summarizeWorkStatusTasks,
-    },
     './desktop-motion': { DESKTOP_BTN_TRANSITION: {} },
     './desktop-state': {
       useDesktopWindowActions: () => imports['./desktop-state'],
-      desktopOpenRightSidebar: () => {},
+      desktopOpenWorkingDiff: openWorkingDiff,
       desktopOpenSession: () => {},
       desktopOpenSubagentTab: () => {},
       desktopState: {
-        workStatusPanelEnabled: () => true,
         workStatusOverlayOpen,
         gitStatusRevision,
       },
-      desktopWorkStatusFits: () => options.fits ?? true,
+
     },
     './desktop-theme': {
       DESKTOP_GEOMETRY: { headerHeight: 48 },
@@ -234,9 +230,10 @@ function renderWorkStatus(options: {
     },
     './kit': {
       createActive: () => () => true,
+      createQueryClient: () => ({ clear() {} }),
       createQuery,
       createScopeLane: (opts?: { active?: () => boolean }) => ({
-        lane: () => null,
+        lane: () => ({ request, current: () => true }),
         active: () => opts?.active?.() ?? true,
       }),
       createStore,
@@ -330,7 +327,6 @@ function renderWorkStatus(options: {
           title: 'Test',
         },
         messages,
-        todos,
         busy,
         active,
       }),
@@ -339,6 +335,7 @@ function renderWorkStatus(options: {
 
   return {
     requests,
+    openWorkingDiff,
     renderTree,
     bumpGitRevision: () => gitStatusRevision.set(gitStatusRevision() + 1),
     setBusy: (next: boolean) => busy.set(next),
@@ -346,7 +343,6 @@ function renderWorkStatus(options: {
     setOverlayOpen: (next: boolean) => workStatusOverlayOpen.set(next),
     setMessages: (next: readonly unknown[]) => messages.set(next),
     setSubagents: (next: readonly { key: string; sessionID?: string; label: string; seed: string; phase: 'working' | 'done' }[]) => subagents.set(next),
-    setTodos: (next: readonly NativeTask[]) => todos.set(next),
     refetchCount: () => queryRefetches.length,
     refetchedKeys: () => [...queryRefetches],
     lastSnapshot: () => queryData,
@@ -355,9 +351,23 @@ function renderWorkStatus(options: {
 }
 
 describe('DesktopWorkStatusPanel git diff stats parity', () => {
+  test.each([
+    ['M', ' ', true], [' ', 'M', false], ['M', 'M', false], ['?', '?', false],
+  ] as const)('opens the workspace diff for status %s%s', async (index, working_dir, staged) => {
+    const f = renderWorkStatus({ gitResponse: { isGitRepository: true, files: [{ path: 'a.ts', index, working_dir }] } });
+    try {
+      f.renderTree();
+      await settle();
+      const changes = f.renderTree().find(node => node.props.testID === 'desktop-work-status-changes')!;
+      (changes.props.onPress as () => void)();
+      expect(f.openWorkingDiff).toHaveBeenCalledWith('/workspace/gcode', 'chat.workStatus.compact.changes', staged);
+      expect(f.renderTree().some(node => node.props.testID === 'desktop-work-status-backdrop')).toBe(false);
+    } finally { f.dispose(); }
+  });
+
   test('keeps the last branch on failure and retries from the overlay', async () => {
     const options: Parameters<typeof renderWorkStatus>[0] = {
-      fits: false,
+
       overlayOpen: true,
       gitResponse: { isGitRepository: true, current: 'main', files: [] },
     };
@@ -442,6 +452,7 @@ describe('DesktopWorkStatusPanel git diff stats parity', () => {
       f.setBusy(false);
       await settle();
       expect(f.refetchedKeys()).toEqual([
+        JSON.stringify(['shell-status', 'ses_1']),
         JSON.stringify(['desktop-work-status-dir', '/workspace/gcode']),
         JSON.stringify(['desktop-work-status-children', '/workspace/gcode', 'ses_1']),
       ]);
@@ -453,7 +464,7 @@ describe('DesktopWorkStatusPanel git diff stats parity', () => {
 
   test('warms overlay panel on first open, hides with display:none on close while backgrounded', async () => {
     const f = renderWorkStatus({
-      fits: false,
+
       overlayOpen: false,
       gitResponse: { isGitRepository: true, current: 'main', files: [] },
     });
@@ -491,6 +502,75 @@ describe('DesktopWorkStatusPanel git diff stats parity', () => {
     }
   });
 
+  test('keeps active agents visible and groups inactive agents under completed', () => {
+    const f = renderWorkStatus({ gitResponse: {}, subagents: [
+      { key: 'a', label: 'Active', seed: 'a', phase: 'working' },
+      { key: 'b', label: 'Finished', seed: 'b', phase: 'done' },
+    ] });
+    try {
+      const names = () => f.renderTree().filter(n => n.type === 'Text').map(n => n.children.join(''));
+      expect(names()).toContain('Active');
+      expect(names()).toContain('Finished');
+      (f.renderTree().find(n => n.props.testID === 'desktop-work-status-completed-toggle')!.props.onPress as () => void)();
+      expect(names()).not.toContain('Finished');
+      f.setOverlayOpen(false);
+      f.renderTree();
+      f.setOverlayOpen(true);
+      expect(names()).toContain('Finished');
+    } finally { f.dispose(); }
+  });
+
+  test('shows live commands before subagents without duplicating composer tasks and removes completed commands', async () => {
+    const commands = [{background: true, status: 'running', id: 'cmd1', command: 'cargo build', seconds: 71, output: 'Compiling', stopping: false}];
+    const f = renderWorkStatus({
+      busy: true, commands, gitResponse: { isGitRepository: false },
+      subagents: [{ key: 'a', sessionID: 'child', label: 'Reviewer', seed: 'a', phase: 'working' }],
+    });
+    try {
+      f.renderTree();
+      await settle();
+      const nodes = f.renderTree();
+      const labels = nodes.filter(n => n.type === 'Text').map(n => n.children.join(''));
+      expect(labels.filter(l => ['chat.overview.todos', 'chat.workStatus.section.background', 'chat.workStatus.section.subagents'].includes(l)))
+        .toEqual(['chat.workStatus.section.background', 'chat.workStatus.section.subagents']);
+      expect(labels).not.toContain('chat.workStatus.ariaLabel');
+      expect(labels).toContain('1:11');
+      const press = (id: string) => (nodes.find(n => n.props.testID === id)!.props.onPress as () => void)();
+      press('desktop-work-status-commands-toggle');
+      press('desktop-work-status-subagents-toggle');
+      const collapsed = f.renderTree();
+      expect(collapsed.some(n => n.props.testID === 'desktop-work-status-command-cmd1')).toBe(false);
+      expect(collapsed.some(n => n.type === 'Text' && n.children.join('') === 'Reviewer')).toBe(false);
+      f.setOverlayOpen(false);
+      f.setOverlayOpen(true);
+      const reopened = f.renderTree();
+      expect(reopened.some(n => n.props.testID === 'desktop-work-status-command-cmd1')).toBe(true);
+      expect(reopened.some(n => n.type === 'Text' && n.children.join('') === 'Reviewer')).toBe(true);
+      press('desktop-work-status-command-cmd1');
+      expect(f.renderTree().some(n => n.type === 'Text' && n.children.join('') === 'Compiling')).toBe(true);
+      commands.length = 0;
+      press('desktop-work-status-stop-cmd1');
+      await settle();
+      expect(f.requests).toContain('/api/session/ses_1/commands/stop');
+      expect(f.renderTree().some(n => n.props.testID === 'desktop-work-status-commands')).toBe(false);
+    } finally { f.dispose(); }
+  });
+
+  test('shows only running detached commands after the chat turn ends', async () => {
+    const item = { background: true, status: 'running', id: 'a', command: 'server', seconds: 8, output: '', stopping: false };
+    const f = renderWorkStatus({busy: false, gitResponse: {}, commands: [
+      item, {...item, id:'b', background:false, command:'foreground'}, {...item, id:'c', status:'failed', command:'ended'},
+    ]});
+    try {
+      f.renderTree();
+      await settle();
+      const rows = f.renderTree().filter(n => n.type === 'Text').map(n => n.children.join(''));
+      expect(rows).toContain('server');
+      expect(rows).not.toContain('foreground');
+      expect(rows).not.toContain('ended');
+    } finally { f.dispose(); }
+  });
+
   test('excludes historical background shells', async () => {
     const f = renderWorkStatus({
       gitResponse: { isGitRepository: true, current: 'main', files: [] },
@@ -525,7 +605,7 @@ describe('DesktopWorkStatusPanel git diff stats parity', () => {
       await settle();
 
       let nodes = f.renderTree();
-      expect(nodes.some(node => node.props.testID === 'desktop-work-status-background-toggle')).toBe(false);
+      expect(nodes.some(node => node.props.testID === 'desktop-work-status-subagents-toggle')).toBe(false);
       expect(nodes.some(node => node.props.testID === 'desktop-work-status-shell-sh_running')).toBe(false);
 
       // Completed subagents still show with their own exact done count (excluding completed shells).
@@ -533,9 +613,9 @@ describe('DesktopWorkStatusPanel git diff stats parity', () => {
         { key: 'sub_1', sessionID: 'ses_child_1', label: 'Reviewer', seed: 'Reviewer', phase: 'done' },
       ]);
       nodes = f.renderTree();
-      expect(nodes.some(node => node.props.testID === 'desktop-work-status-background-toggle')).toBe(true);
+      expect(nodes.some(node => node.props.testID === 'desktop-work-status-subagents-toggle')).toBe(true);
       expect(nodes.filter(node => node.type === 'Text').map(node => node.children.join(''))).toContain(
-        'chat.workStatus.subagent.doneCount:1',
+        'chat.todo.completed (1)',
       );
       expect(nodes.some(node => node.props.testID === 'desktop-work-status-shell-history-sh_done')).toBe(false);
     } finally {
@@ -552,7 +632,7 @@ describe('DesktopWorkStatusPanel git diff stats parity', () => {
     ];
 
     const inlineFixture = renderWorkStatus({
-      fits: true,
+
       gitResponse: { isGitRepository: true, current: 'main', files: [] },
       subagents,
     });
@@ -575,22 +655,22 @@ describe('DesktopWorkStatusPanel git diff stats parity', () => {
         width: 19,
         height: 19,
         borderRadius: 6,
-        backgroundColor: '#151515',
+        backgroundColor: '#242424',
         marginLeft: 0,
       });
       expect(faces[1]?.props.style).toMatchObject({
         zIndex: 2,
         marginLeft: -7,
-        backgroundColor: '#151515',
+        backgroundColor: '#242424',
       });
       expect(faces[2]?.props.style).toMatchObject({
         zIndex: 1,
         marginLeft: -7,
-        backgroundColor: '#151515',
+        backgroundColor: '#242424',
       });
 
       const avatars = nodes.filter(node => node.type === 'NativeAgentAvatar');
-      expect(avatars).toHaveLength(3);
+      expect(avatars).toHaveLength(3 + subagents.length);
       for (const avatar of avatars) {
         expect(avatar.props).toMatchObject({ size: 15, radius: 4 });
       }
@@ -599,7 +679,7 @@ describe('DesktopWorkStatusPanel git diff stats parity', () => {
     }
 
     const overlayFixture = renderWorkStatus({
-      fits: false,
+
       overlayOpen: true,
       gitResponse: { isGitRepository: true, current: 'main', files: [] },
       subagents,
@@ -618,7 +698,7 @@ describe('DesktopWorkStatusPanel git diff stats parity', () => {
     const longBranch = 'feat/very-long-branch-name-that-must-truncate-inside-work-status-panel';
     const longSubagent = 'Fix Stream A: Attachments, Deduplication, and Long Title';
     const f = renderWorkStatus({
-      fits: true,
+
       gitResponse: { isGitRepository: true, current: longBranch, files: [] },
       subagents: [{ key: 'sub_long', sessionID: 'ses_child_long', label: longSubagent, seed: 'sub_long', phase: 'done' }],
     });
@@ -627,20 +707,19 @@ describe('DesktopWorkStatusPanel git diff stats parity', () => {
       await settle();
 
       let nodes = f.renderTree();
+      const values = nodes.filter(n => n.type === 'Text').map(n => n.children.join(''));
+      expect(values).not.toContain('layout.mainTab.terminal');
+      expect(f.requests.some(path => path.startsWith('/api/mcp'))).toBe(false);
+
       const panel = nodes.find(node => node.props.testID === 'desktop-work-status-panel');
       const scroll = nodes.find(node => node.props.testID === 'desktop-work-status-scroll');
-      expect(panel?.props.style).toMatchObject({ width: 196, overflow: 'hidden' });
+      expect(panel?.props.style).toMatchObject({ width: 312, overflow: 'hidden' });
       expect(scroll?.props.style).toMatchObject({ width: '100%', minWidth: 0 });
 
       const projectRow = nodes.find(node => node.type === 'View' && node.props.tooltip === 'chat.workStatus.section.project: /workspace/gcode');
       expect(projectRow?.props.style).toMatchObject({ width: '100%', minWidth: 0, overflow: 'hidden' });
       const branchRow = nodes.find(node => node.type === 'View' && node.props.tooltip === `gitView.branch.currentBranchTooltip: ${longBranch}`);
       expect(branchRow?.props.style).toMatchObject({ width: '100%', minWidth: 0, overflow: 'hidden' });
-
-      const toggle = nodes.find(node => node.props.testID === 'desktop-work-status-background-toggle');
-      (toggle!.props.onPress as () => void)();
-      nodes = f.renderTree();
-
 
       const subagentRow = nodes.find(node => node.type === 'Button' && node.props.tooltip === longSubagent);
       expect(subagentRow?.props.style).toMatchObject({ width: '100%', minWidth: 0, overflow: 'hidden' });
@@ -649,8 +728,6 @@ describe('DesktopWorkStatusPanel git diff stats parity', () => {
       for (const expectedText of ['gcode', longBranch, longSubagent]) {
         const textNode = texts.find(node => node.children.join('') === expectedText);
         expect(textNode?.props.style).toMatchObject({
-          flex: 1,
-          minWidth: 0,
           numberOfLines: 1,
           textOverflow: 'ellipsis',
         });
@@ -700,88 +777,6 @@ describe('DesktopWorkStatusPanel git diff stats parity', () => {
       expect(texts.indexOf('+20')).toBeLessThan(texts.indexOf('chat.workStatus.subagent.workingCount:1'));
     } finally {
       second.dispose();
-    }
-  });
-
-  test('renders todos matching Electron WorkStatusTodos header, shared glyphs, alignment, strikethrough, and all-complete mark', async () => {
-    const f = renderWorkStatus({
-      busy: true,
-      gitResponse: { isGitRepository: true, current: 'main', files: [] },
-      todos: [
-        { id: 't1', content: 'Confirm tool mounted', status: 'completed', priority: 'medium' },
-        { id: 't2', content: 'Test session todo list', status: 'in_progress', priority: 'medium' },
-        { id: 't3', content: 'Wait for user task', status: 'pending', priority: 'medium' },
-        { id: 't4', content: 'Dropped step', status: 'cancelled', priority: 'medium' },
-      ],
-    });
-    try {
-      let nodes = f.renderTree();
-      await settle();
-
-      const header = nodes.find(node => node.props.testID === 'desktop-work-status-todos-toggle');
-      expect(header).toBeDefined();
-      expect(header?.props.style).toMatchObject({ paddingHorizontal: 8, gap: 8 });
-      expect(header?.props.accessibilityState).toEqual({ expanded: true });
-
-      // Header uses shared NativeTaskProgress + Tasks title + tabular done/total (no chevron arrow).
-      const progress = nodes.find(node => node.type === 'NativeTaskProgress');
-      expect(progress?.props).toMatchObject({ completed: 1, total: 4, spinning: true, active: true, size: 14, color: '#f0f0f0' });
-      expect(nodes.some(node => node.type === 'NativeTaskCompleteMark')).toBe(false);
-      const texts = nodes.filter(node => node.type === 'Text');
-      expect(texts.some(node => node.children.join('') === 'chat.workStatus.todos.title' && (node.props.style as Record<string, unknown>)?.color === '#f0f0f0')).toBe(true);
-      expect(texts.some(node => node.children.join('') === '1/4' && Array.isArray((node.props.style as Record<string, unknown>)?.fontVariant))).toBe(true);
-      expect(header?.children.some(child => typeof child === 'object' && child !== null && (child as Element).type === 'Icon')).toBe(false);
-
-      // List rows share the exact 8px horizontal inset and 8px gap with the header for vertical glyph alignment.
-      const list = nodes.find(node => node.props.testID === 'desktop-work-status-todos-list');
-      expect(list?.props.style).not.toHaveProperty('paddingLeft');
-      const rows = ['t1:0', 't2:1', 't3:2', 't4:3'].map(key => nodes.find(node => node.props.testID === `desktop-work-status-todo-${key}`));
-      for (const row of rows) {
-        expect(row?.props.style).toMatchObject({ paddingHorizontal: 8, gap: 8, alignItems: 'flex-start' });
-      }
-
-      // Shared NativeTaskGlyph statuses and colors match Electron TodoList.
-      const glyphs = nodes.filter(node => node.type === 'NativeTaskGlyph');
-      expect(glyphs.map(g => [g.props.status, g.props.size, g.props.color])).toEqual([
-        ['completed', 14, '#888888'],
-        ['in_progress', 14, '#f0f0f0'],
-        ['pending', 14, '#888888'],
-        ['cancelled', 14, '#888888'],
-      ]);
-
-      // In-progress item uses NativeShimmerText; completed and cancelled items have strikethrough + 0.6 opacity; no 2-line clamp.
-      const shimmer = nodes.find(node => node.type === 'NativeShimmerText');
-      expect(shimmer?.props).toMatchObject({
-        active: true,
-        text: 'Test session todo list',
-        shimmerBaseColor: '#888888',
-        highlightColor: '#f0f0f0',
-      });
-      const completedText = texts.find(node => node.children.join('') === 'Confirm tool mounted');
-      const pendingText = texts.find(node => node.children.join('') === 'Wait for user task');
-      const cancelledText = texts.find(node => node.children.join('') === 'Dropped step');
-      expect(completedText?.props.style).toMatchObject({ textDecorationLine: 'line-through', opacity: 0.6, color: '#888888' });
-      expect(completedText?.props.style).not.toHaveProperty('numberOfLines');
-      expect(pendingText?.props.style).toMatchObject({ textDecorationLine: 'none', opacity: 1, color: '#888888' });
-      expect(cancelledText?.props.style).toMatchObject({ textDecorationLine: 'line-through', opacity: 0.6, color: '#888888' });
-
-      // Clicking header toggles collapse/expand.
-      (header!.props.onPress as () => void)();
-      nodes = f.renderTree();
-      expect(nodes.some(node => node.props.testID === 'desktop-work-status-todos-list')).toBe(false);
-      (nodes.find(node => node.props.testID === 'desktop-work-status-todos-toggle')!.props.onPress as () => void)();
-
-      // Once all items are completed or cancelled, header switches to green NativeTaskCompleteMark.
-      f.setTodos([
-        { id: 't1', content: 'Confirm tool mounted', status: 'completed', priority: 'medium' },
-        { id: 't4', content: 'Dropped step', status: 'cancelled', priority: 'medium' },
-      ]);
-      nodes = f.renderTree();
-      const completeMark = nodes.find(node => node.type === 'NativeTaskCompleteMark');
-      expect(completeMark?.props).toMatchObject({ size: 14, color: '#74b6a5', foregroundColor: '#000000' });
-      expect(nodes.some(node => node.type === 'NativeTaskProgress')).toBe(false);
-    } finally {
-      f.dispose();
     }
   });
 });

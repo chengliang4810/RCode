@@ -2324,26 +2324,57 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'macos' });
   }, 60_000);
 
-  test('shows inline Git changes at Windows scaled desktop widths and switches to a popover on narrow windows', () => {
+  test('session overview opens one working diff tab alongside the file tree', () => {
     runDesktopSmoke(`
       await app.setViewport(1280, 800);
       await app.waitFor("GCode Workspace");
       await app.press("Desktop smoke session");
-      await app.waitFor("id:desktop-work-status-changes");
-      await app.waitUntil(() => {
-        const card = app.layout("id:desktop-composer-card");
-        const panel = app.layout("id:desktop-work-status-panel");
-        return card && panel && card.x + card.width <= panel.x;
-      });
-      await app.setViewport(900, 800);
-      await app.waitFor("id:desktop-work-status-panel", { state: "gone" });
-      await app.press("id:desktop-header-work-status-toggle");
-      await app.waitFor("id:desktop-work-status-backdrop");
-      await app.waitFor("id:desktop-work-status-changes");
-      await app.setViewport(1280, 800);
-      await app.waitFor("id:desktop-work-status-backdrop", { state: "gone" });
-      await app.waitFor("id:desktop-work-status-changes");
-    `, { platform: 'windows' });
+      await app.waitFor("id:desktop-composer-card");
+      await app.press("id:desktop-header-files-button");
+      await app.waitFor("GUIDE.md");
+      await app.press("GUIDE.md");
+      await app.waitFor("id:desktop-file-editor-pane");
+      for (let i = 0; i < 2; i++) {
+        await app.press("id:desktop-header-work-status-toggle");
+        await app.waitFor("id:desktop-work-status-changes");
+        await app.press("id:desktop-work-status-changes");
+        await app.waitFor("id:desktop-diff-pane");
+        await app.waitFor("id:desktop-diff-scope-selector");
+        expect(app.shows("id:desktop-files-tree")).toBe(true);
+        expect(app.shows("id:desktop-git-sidebar")).toBe(false);
+        await app.waitUntil(() => {
+          const saved = JSON.parse(app.storage()["gcode.nsh.desktop.layout.v1"] || "{}");
+          return saved.contextTabs?.filter(tab => tab.kind === "diff").length === 1 &&
+            saved.contextTabs.some(tab => tab.kind === "file") &&
+            saved.activeContextTabId?.startsWith("working-diff:");
+        });
+      }
+    `, { platform: 'windows', localConnection: true });
+  }, 60_000);
+
+  test('keeps the composer fixed when opening the session overview on Windows', () => {
+    runDesktopSmoke(`
+      await app.waitFor("GCode Workspace");
+      await app.press("Desktop smoke session");
+      await app.waitFor("id:desktop-composer-card");
+      for (const width of [1280, 900, 1680]) {
+        await app.setViewport(width, 800);
+        const launcher = app.layout("id:desktop-header-open-in-app");
+        const overview = app.layout("id:desktop-header-work-status-toggle");
+        expect(launcher.x + launcher.width).toBeLessThanOrEqual(overview.x);
+        const before = app.layout("id:desktop-composer-card");
+        await app.press("id:desktop-header-work-status-toggle");
+        await app.waitFor("id:desktop-work-status-changes");
+        expect(app.layout("id:desktop-work-status-panel").width).toBe(312);
+        const project = app.layout("id:desktop-work-status-project-name");
+        const directory = app.layout("id:desktop-work-status-directory");
+        expect(Math.abs(project.x - directory.x)).toBeLessThanOrEqual(1);
+        expect(directory.y).toBeGreaterThanOrEqual(project.y + project.height - 1);
+        expect(app.layout("id:desktop-composer-card")).toEqual(before);
+        await app.keyboard.press("escape");
+        await app.waitFor("id:desktop-work-status-backdrop", { state: "gone" });
+      }
+    `, { platform: 'windows', localConnection: true });
   }, 60_000);
 
   test('adapts session and welcome column widths responsively across viewports with a floating session overview', () => {
@@ -2361,7 +2392,6 @@ describe('GCode NSH Desktop PC client', () => {
       await app.waitUntil(() => Math.abs(app.layout("id:desktop-new-session-composer").width - 912) <= 2);
 
       // Open existing session at 1280px: 800 - 48 = 752px composer, no inline WorkStatus
-      await app.setViewport(1280, 800);
       await app.press("Desktop smoke session");
       await app.waitFor("Welcome to GCode Desktop NSH");
       await app.waitFor("id:desktop-composer-card");
