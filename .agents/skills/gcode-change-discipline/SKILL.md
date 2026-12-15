@@ -104,7 +104,16 @@ For type-only shared contracts, validate compile-time consumers. Add runtime ser
 - Keep refactor tests resilient to equivalent internal implementations.
 - For behavior-preserving refactors, establish the current behavior before changing structure.
 
+## 前端开发与验收
+
+- 新增功能、修改已有页面或共享控件前，逐条对照 [前端布局与交互约束](../../../AGENTS.md#前端布局与交互约束)，将适用规则落实到交互设计和测试场景。共享控件要检查各使用入口，不能只验收首个页面。
+- 优先复用已有控件和交互模式。确需例外时，在对应模块文档写清适用范围与原因。
+- 交付前按受影响的平台验证实际操作和布局，NSH 遵循 [原生布局验收](../../../packages/nsh/DOCUMENTATION.md#原生布局验收)。可自动验证的关键行为补充回归测试。完成说明应区分已验证的行为、未覆盖的平台与例外，不用编译通过代替交互验收。
+
 ## Completion Standard
+
+- 每次处理问题反馈，主动向报告人说明适合哪种防回归检查。先找现有规则或测试为什么没有发现它，再决定补强原检查、增加 Lint 正反例、增加行为测试或记录可复现的人工验收。不要只把问题写进提示词，也不要为单个业务例外禁止一整类合法写法。
+- 前端改动运行 `bun run lint:ui`，规则改动运行 `bun run test:ui-lint`。检查历史问题用 `bun run lint:ui:audit`，清理已消除的记录用 `bun run lint:ui:prune`。
 
 - Implement the behavior end to end, including rollback and cleanup.
 - Run focused regression tests for the changed contract.

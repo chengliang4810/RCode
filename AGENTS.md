@@ -61,6 +61,12 @@ GCode 为 OpenCode 提供共享的 Web、桌面与原生移动端 UI 界面。
 - 保持入口与桥接层轻薄；领域逻辑放在职责明确的模块中。
 - 当模块所有权、契约或不变量变化时，更新对应文档。
 
+## 问题反馈与预防复发
+
+用户、开发者或评审指出问题时，先复现或核实，再排查共享实现和同类入口。主动提出一条能防止同类问题再次出现的具体检查建议，说明检查对象、触发条件和验证方法。已有检查漏报时优先补强原检查。一次性或无法可靠自动判断的问题，说明原因并给出可重复的人工验收步骤。
+
+修复任务中，能用语法精确判断的约束补 Lint 规则及正反例，涉及状态、时序、布局或交互的补行为回归测试。只要求解释时给出建议即可。交付时简要区分本次修复、已验证的防回归检查和仍需人工确认的范围。适用于所有模块和贡献者。
+
 ## 前端布局与交互约束
 
 所有新增或修改的界面都要遵守以下规则。按改动范围验证受影响的平台，NSH 参见 [原生布局验收](packages/nsh/DOCUMENTATION.md#原生布局验收)。
@@ -76,6 +82,8 @@ GCode 为 OpenCode 提供共享的 Web、桌面与原生移动端 UI 界面。
 7. **列表排序统一采用整行拖拽。** 所有前端列表排序遵循 [拖拽排序规范](.agents/skills/drag-to-reorder/SKILL.md#列表排序交互规范)。整行含留白可起拖，不显示专用拖拽图标。拖动时保持列表原位，用浮动预览和插入线表示落点，松手后一次提交。保留点击和触屏滚动。
 
 8. **禁止临时信息造成布局偏移（Layout Shift）。** 悬停、点击问号、聚焦、复制和保存反馈不得改变原控件、相邻行、滚动位置或可点击区域。简短悬停说明使用工具提示（Tooltip），可点击或触屏说明使用锚定浮层（Popover），短暂操作反馈使用轻提示（Toast）。禁止在普通文档流中临时插入说明、改变行高或扩宽按钮。必须常驻的状态预留稳定空间。主动展开的内容和带恢复操作的持久错误应保留可达入口。验收时对比显示前、显示中、关闭后相邻控件的位置与尺寸，覆盖窄窗口、长文本、触屏和键盘关闭。
+
+9. **可独立生效的编辑默认自动保存（Autosave）。** 不显示常驻“保存”按钮。开关、单选、下拉、颜色等在用户确认选择时立即保存（Save on Change）。文本、数字、多行输入和代码编辑器在失去焦点时保存（Save on Blur），输入和输入法组词期间只更新草稿。初始加载、回填和未修改的失焦不写入。切换详情、返回或关闭时不得静默丢失修改。校验或写入失败保留草稿并提供重试，旧请求不得覆盖新值。创建、发布、不可逆操作和必须整体校验的表单可保留明确提交，按钮应说明操作目的。
 
 ## 正确性不变量
 
@@ -167,8 +175,9 @@ Vitest 项目名（`vitest.config.ts`）：`@jimuqu/ui`、`@jimuqu/gateway`、`@
 ## 验证
 
 - 品牌审计：`bun run check:brand` 必须保持通过（无已移除的身份标记）。
+- 前端变更运行 `bun run lint:ui`，规则改动另运行 `bun run test:ui-lint`。不得通过扩充历史基线或禁用规则绕过检查。见 [UI Lint 指南](scripts/eslint-plugin-gcode/README.md)。
 - 以 `package.json` 脚本作为命令的权威来源，注意当前覆盖边界：
-  - **Lint（`bun run lint`）**：运行 `check:brand` 与定义了 `lint` 脚本的 workspace 的 ESLint/lint（`ui`、`web` `src/`、`relay-native`）。它**不**覆盖 `packages/gateway`、`packages/nsh`、`packages/gateway-native` 或 `packages/nsh/desktop`。请直接用 `bun run --cwd packages/gateway type-check`、`bun run --cwd packages/nsh nsh:check` 与 `cargo clippy --manifest-path <Cargo.toml> --all-targets -- -D warnings` 验证。
+  - **Lint（`bun run lint`）**：运行品牌审计、UI Lint、Rust 工作区 Clippy、NSH 检查与 relay-native lint。静态检查通过仍需按变更范围验证原生布局和交互。
   - **死代码（`bun run dead-code`）**：在 JS/TS workspace（`ui`、`web` 与 `nsh` 的 TS 部分）上运行 `knip`。它**不**覆盖 `packages/gateway`、`packages/gateway-native`、`packages/relay-native` 或 Rust 代码（Rust 使用 `cargo clippy` / `rustc` 的 `dead_code` lint）。在覆盖的 TS/JS workspace 中新增/删除/重命名文件或导出时，把 `bun run dead-code` 视为建议性检查。
 - 优先对触及面运行聚焦的 Vitest / `cargo test`，契约更广时再运行所属包的 `test` 脚本。
 - 仅文档或孤立配置变更时，运行最窄的相关验证（`bun run check:brand`；`packages/docs/` 变更时运行 `bun run docs:validate`）。

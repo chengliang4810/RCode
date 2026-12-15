@@ -11,6 +11,12 @@ nvm use
 bun install
 ```
 
+## 问题反馈与防回归
+
+所有贡献者处理缺陷时，请说明如何复现、哪些入口共用同一实现、怎样防止复发。优先补强漏报的检查。语法问题配 Lint 正反例，交互和状态问题配行为测试。难以自动验证的情况请给出设备、操作和预期结果，便于他人复验。
+
+前端改动遵循 [前端布局与交互约束](AGENTS.md#前端布局与交互约束)。安装依赖后，提交前检查暂存的 UI 文件。运行 `bun run lint:ui` 检查整个 UI 范围，运行 `bun run test:ui-lint` 验证规则。编辑器、历史问题和 CI 配置见 [UI Lint 指南](scripts/eslint-plugin-gcode/README.md)。
+
 ## 开发脚本
 
 ### 仓库布局
@@ -69,18 +75,6 @@ macOS 构建生成 `dmg` 与 `zip` 文件；公证打包与图标资源制作需
 
 Windows 构建生成 NSIS 安装包；未设置签名环境变量时，构建脚本生成未签名安装包。
 
-### 共享 UI（`packages/ui`）
-
-没有独立应用服务，它是供 Web、桌面与移动端使用的源码级库。
-
-常用包命令：
-
-```bash
-bun run build:ui
-bun run type-check:ui
-bun run lint:ui
-```
-
 ## 构建与打包命令
 
 | 命令 | 作用 |
@@ -112,7 +106,7 @@ Linux 支持 Web/CLI 开发；Linux 桌面应用仍在计划中。
 ## 提交前
 
 ```bash
-bun run lint                               # 品牌审计与覆盖的 TS/JS ESLint
+bun run lint                               # 品牌、UI 规则、Rust、NSH 和 Relay 检查
 bun run --cwd packages/gateway type-check  # 修改 packages/gateway 时
 bun run --cwd packages/nsh nsh:check       # 修改 packages/nsh 时
 bun run build                              # 构建 workspace 包
