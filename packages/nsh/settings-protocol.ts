@@ -144,13 +144,16 @@ export async function readSettingsCollection(send: SettingsRequest, domain: Sett
 }
 
 const MUTATION_KEYS = {
-  agents: ['description', 'model', 'prompt', 'steps', 'hidden', 'disabled', 'color'],
+  agents: ['description', 'model', 'prompt', 'steps', 'loadProjectAgents', 'hidden', 'disabled', 'color'],
   mcp: ['type', 'command', 'url', 'environment', 'headers', 'description', 'timeout', 'enabled'],
 } as const;
 
 /** Only documented domain fields cross the wire; never serialize a whole catalog row. */
 export function settingsMutation(domain: SettingsDomain, name: string, draft: Row, create: boolean, directory?: string) {
-  if (domain === 'agents' && subagentScope(draft.scope) === 'builtin') throw new Error('Built-in subagents are read-only');
+  if (domain === 'agents' && subagentScope(draft.scope) === 'builtin' &&
+      (create || typeof draft.loadProjectAgents !== 'boolean' || Object.keys(draft).some(key => key !== 'scope' && key !== 'loadProjectAgents'))) {
+    throw new Error('Built-in subagents are read-only except for project instructions');
+  }
   if (domain === 'skills.installed' && settingsSkillReadOnly(draft)) throw new Error('Built-in skills are read-only');
   const pick = (keys: readonly string[]) => Object.fromEntries(keys.filter(key => draft[key] !== undefined).map(key => [key, draft[key]]));
   let path = `/api/config/${domain === 'skills.installed' ? 'skills' : domain}/${encodeURIComponent(name)}`;

@@ -500,6 +500,7 @@ export const settingsDict = {
   "settings.agents.page.section.runtime": "Виконання",
   "settings.agents.page.field.steps": "Ліміт кроків",
   "settings.agents.page.field.stepsHint": "Порожнє поле означає без ліміту. На ліміті наступний запит може відповісти лише текстом.",
+  'settings.agents.page.field.loadProjectAgents': 'Завантажувати AGENTS.md проєкту',
   "settings.agents.page.field.hidden": "Прихований",
   "settings.agents.page.field.hiddenHint": "Приховати цього субагента у списку згадок через @.",
   "settings.agents.page.field.disabled": "Вимкнений",

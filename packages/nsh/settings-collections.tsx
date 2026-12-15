@@ -93,7 +93,10 @@ export function SettingsCollection(props: Props) {
   };
   const readOnly = () => builtInAgent(s.original()) || builtInCommand(s.original()) || domain === 'skills.installed' && settingsSkillReadOnly(s.original());
   const value = (key: string) => typeof s.draft()[key] === 'number' ? String(s.draft()[key]) : text(s.draft()[key]);
-  const locked = () => !current() || state.busy() || !state.ready() || s.committed() || readOnly();
+  const busy = () => !current() || state.busy() || !state.ready() || s.committed();
+  const locked = () => busy() || readOnly();
+  const canEditRules = () => builtInAgent(s.original());
+  const saveLocked = () => busy() || (readOnly() && !canEditRules());
   const changes = () => nativeCollectionChanges(s.draft(), s.initial(), s.changed());
   const dirty = () => editing && !s.committed() && (creating || Object.keys(changes()).length > 0);
 
@@ -105,7 +108,7 @@ export function SettingsCollection(props: Props) {
     untracked(() => props.onCollectionNavigation?.({ blocked, back: () => { void back(); }, changeDirectory: canSwitch ? next => { void changeDirectory(next); } : undefined }));
   });
   const set = (key: string, val: unknown) => {
-    if (locked()) return;
+    if (key === 'loadProjectAgents' ? saveLocked() : locked()) return;
     setS({ draft: { ...s.draft(), [key]: val }, changed: { ...s.changed(), [key]: val } });
   };
 
@@ -157,7 +160,7 @@ export function SettingsCollection(props: Props) {
   state.observeOperation(op => { for (const j of renameJournals.values()) j.operation.replaceLane(op); if (op) void load(op); });
 
   async function save(operation: SettingsOperation | null = state.operation()) {
-    if (!operation?.current() || locked() || s.importing() || state.busy() || !current()) return;
+    if (!operation?.current() || saveLocked() || s.importing() || state.busy() || !current()) return;
     await state.perform(async op => {
       if (!s.name().trim()) throw new Error(t('settings.mcp.page.toast.nameRequired'));
       const edits = domain === 'agents' ? nativeAgentPatch(changes()) : changes();
@@ -262,12 +265,12 @@ export function SettingsCollection(props: Props) {
     if (op.current() && current()) { invalidate(); props.onBack(); }
   });
 
-  const canSaveEntity = () => !locked() && !s.importing() && (
+  const canSaveEntity = () => !saveLocked() && !s.importing() && (
     creating || Object.keys(changes()).length > 0);
 
   const entityAction = (reload?: JSX.Element) => {
     const confirm = <>
-      <If when={!s.committed() && !readOnly()}><SettingsConfirmButton inNavigationBar={!!props.registerHeader} label={t('sidebarFilesTree.menu.save')} status={state.busy() ? 'saving' : undefined} disabled={!canSaveEntity()} onPress={() => { void save(); }} /></If>
+      <If when={!s.committed() && (!readOnly() || canEditRules())}><SettingsConfirmButton inNavigationBar={!!props.registerHeader} label={t('sidebarFilesTree.menu.save')} status={state.busy() ? 'saving' : undefined} disabled={!canSaveEntity()} onPress={() => { void save(); }} /></If>
       <If when={s.committed()}><SettingsConfirmButton inNavigationBar={!!props.registerHeader} label={t('gitView.common.done')} onPress={props.onBack} /></If>
     </>;
     if (creating && !reload) return confirm;
@@ -318,7 +321,9 @@ export function SettingsCollection(props: Props) {
         </SettingsGroup>
         <SettingsGroup label={t('settings.agents.page.section.modelParameters')}>
           {target('agents.model', () => <SettingsCollectionPicker value={value('model')} directory={directory} disabled={locked()} current={current} onChange={n => set('model', n)} />)}
-          {target('agents.steps', () => input('steps', 'settings.agents.page.field.steps', true))}{toggle('hidden', 'settings.agents.page.field.hidden')}{toggle('disabled', 'settings.agents.page.field.disabled')}
+          {target('agents.steps', () => input('steps', 'settings.agents.page.field.steps', true))}
+          {target('agents.project-rules', () => <SettingsToggleRow testID="settings-load-project-agents" label={t('settings.agents.page.field.loadProjectAgents')} checked={s.draft().loadProjectAgents === true} disabled={saveLocked()} separated onChange={n => set('loadProjectAgents', n)} />)}
+          {toggle('hidden', 'settings.agents.page.field.hidden')}{toggle('disabled', 'settings.agents.page.field.disabled')}
         </SettingsGroup>
         {editor('agents.system-prompt', 'prompt', 'settings.agents.page.section.systemPrompt')}
       </If>

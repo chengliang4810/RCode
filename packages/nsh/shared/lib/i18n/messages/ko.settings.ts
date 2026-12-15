@@ -500,6 +500,7 @@ export const settingsDict = {
   'settings.agents.page.section.runtime': '실행',
   'settings.agents.page.field.steps': '단계 한도',
   'settings.agents.page.field.stepsHint': '비우면 제한이 없습니다. 한도에 도달하면 다음 요청은 텍스트만 답할 수 있습니다.',
+  'settings.agents.page.field.loadProjectAgents': '프로젝트 AGENTS.md 불러오기',
   'settings.agents.page.field.hidden': '숨김',
   'settings.agents.page.field.hiddenHint': '@ 멘션 목록에서 이 하위 에이전트를 숨깁니다.',
   'settings.agents.page.field.disabled': '사용 안 함',

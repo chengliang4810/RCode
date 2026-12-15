@@ -533,6 +533,7 @@ export const settingsDict = {
   'settings.agents.page.section.runtime': 'Runtime',
   'settings.agents.page.field.steps': 'Step limit',
   'settings.agents.page.field.stepsHint': 'Empty means no limit. At the limit, the next request can only answer in text.',
+  'settings.agents.page.field.loadProjectAgents': 'Load project AGENTS.md',
   'settings.agents.page.field.hidden': 'Hidden',
   'settings.agents.page.field.hiddenHint': 'Hide this subagent from @ mentions.',
   'settings.agents.page.field.disabled': 'Disabled',

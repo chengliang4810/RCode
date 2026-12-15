@@ -10,14 +10,17 @@ function run(steps: string[], platform: 'macos' | 'android' = 'macos') {
     expect(result.status, result.stdout + result.stderr).toBe(0);
 }
 // Prepared only: this file launches NSH. Do not include it in pure Vitest commands.
-test('built-in subagent displays its localized purpose without write actions', () => run([
+test('built-in subagent only allows changing project instruction loading', () => run([
   'await app.waitFor("text:Search code and gather context");',
   'await app.press("text:scout");',
   'await app.waitFor("id:settings-description");',
   'expect(app.value("id:settings-description")).toBe("Search code and gather context");',
   'expect(app.enabled("id:settings-description")).toBe(false);',
   'expect(app.shows("id:settings-entity-delete")).toBe(false);',
-  'expect(app.shows("label:Save")).toBe(false);',
+  'expect(app.enabled("label:Save")).toBe(false);',
+  'await app.press("id:settings-load-project-agents-on");',
+  'await app.waitUntil(() => app.enabled("label:Save")); await app.press("label:Save");',
+  'await app.waitFor("label:Done");',
 ]), 75_000);
 
 test('production subagent editor displays model and variant and stored prompt; patches one field', () => run([

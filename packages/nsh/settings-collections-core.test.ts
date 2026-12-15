@@ -24,8 +24,8 @@ describe('subagent config uses a single stored prompt and model identifier', () 
     await expect(nativeAgentEditor(async () => { throw new Error('Offline'); }, { name: 'agent' })).rejects.toThrow('Offline');
   });
   test('disabled metadata without catalog model can display its stored string without resubmitting it', async () => {
-    const initial = await nativeAgentEditor(async () => ({ scope: 'project', source: 'json', config: { disabled: true, model: 'p/m#stored', prompt: 'Stored disabled prompt', steps: 8, hidden: true } }), { name: 'disabled', disabled: true, scope: 'project' }, '/workspace');
-    expect(initial.model).toBe('p/m#stored'); expect(initial.steps).toBe(8); expect(initial.hidden).toBe(true);
+    const initial = await nativeAgentEditor(async () => ({ scope: 'project', source: 'json', config: { disabled: true, model: 'p/m#stored', prompt: 'Stored disabled prompt', steps: 8, loadProjectAgents: true, hidden: true } }), { name: 'disabled', disabled: true, scope: 'project' }, '/workspace');
+    expect(initial.model).toBe('p/m#stored'); expect(initial.steps).toBe(8); expect(initial.loadProjectAgents).toBe(true); expect(initial.hidden).toBe(true);
     expect(nativeAgentPatch(nativeCollectionChanges({ ...initial, disabled: false }, initial, { disabled: false }))).toEqual({ disabled: false });
   });
   test('reverting a field omits it; explicit clear is null, not a guessed catalog replacement', () => {

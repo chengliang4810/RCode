@@ -500,6 +500,7 @@ export const settingsDict = {
   "settings.agents.page.section.runtime": "Ejecución",
   "settings.agents.page.field.steps": "Límite de pasos",
   "settings.agents.page.field.stepsHint": "Vacío significa sin límite. Al llegar al límite, la siguiente petición solo puede responder con texto.",
+  'settings.agents.page.field.loadProjectAgents': 'Cargar AGENTS.md del proyecto',
   "settings.agents.page.field.hidden": "Oculto",
   "settings.agents.page.field.hiddenHint": "Oculta este subagente en las menciones con @.",
   "settings.agents.page.field.disabled": "Desactivado",

@@ -192,6 +192,7 @@ export const settingsDict = {
   'settings.agents.page.section.runtime': 'Działanie',
   'settings.agents.page.field.steps': 'Limit kroków',
   'settings.agents.page.field.stepsHint': 'Puste pole oznacza brak limitu. Po jego osiągnięciu następne żądanie może odpowiedzieć tylko tekstem.',
+  'settings.agents.page.field.loadProjectAgents': 'Wczytaj AGENTS.md projektu',
   'settings.agents.page.field.hidden': 'Ukryty',
   'settings.agents.page.field.hiddenHint': 'Ukryj tego subagenta na liście wzmianek @.',
   'settings.agents.page.field.disabled': 'Wyłączony',

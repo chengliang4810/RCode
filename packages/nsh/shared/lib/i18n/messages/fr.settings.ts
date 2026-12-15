@@ -426,6 +426,7 @@ export const settingsDict = {
   'settings.agents.page.section.runtime': 'Exécution',
   'settings.agents.page.field.steps': 'Limite d\'étapes',
   'settings.agents.page.field.stepsHint': 'Vide signifie sans limite. À la limite, la requête suivante ne peut répondre qu’en texte.',
+  'settings.agents.page.field.loadProjectAgents': 'Charger le fichier AGENTS.md du projet',
   'settings.agents.page.field.hidden': 'Masqué',
   'settings.agents.page.field.hiddenHint': 'Masquer ce sous-agent dans les mentions avec @.',
   'settings.agents.page.field.disabled': 'Désactivé',

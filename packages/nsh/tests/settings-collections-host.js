@@ -52,6 +52,11 @@ export function createHost() {
       { id: 'scout', name: 'scout', scope: 'builtin', builtin: true, native: true },
     ]);
     if (path === '/api/config/agents/scout/config' + directoryQuery && method === 'GET') return ok({ source: 'builtin', scope: 'builtin', config: { description: 'Explore', prompt: 'Read the project' } });
+    if (path === '/api/config/agents/scout' + directoryQuery && method === 'PATCH') {
+      if (body.scope !== 'builtin' || body.native.loadProjectAgents !== true || Object.keys(body.native).length !== 1) throw new Error('Unexpected built-in agent patch');
+      agentWrites++;
+      return ok({ ok: true });
+    }
     if (path === '/api/config/agents/build/config' + directoryQuery && method === 'GET') return ok({ source: 'json', scope: 'project', config: { steps: 3 } });
     if (path === '/api/config/agents/build' + directoryQuery && method === 'PATCH') {
       if (body.scope !== 'project' || body.native.steps !== null || Object.keys(body.native).length !== 1) throw new Error('Clearing a step limit must preserve other fields');

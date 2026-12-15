@@ -533,6 +533,7 @@ export const settingsDict = {
   'settings.agents.page.section.runtime': '実行',
   'settings.agents.page.field.steps': 'ステップ上限',
   'settings.agents.page.field.stepsHint': '空欄は無制限です。上限に達すると、次のリクエストはテキストのみになります。',
+  'settings.agents.page.field.loadProjectAgents': 'プロジェクトの AGENTS.md を読み込む',
   'settings.agents.page.field.hidden': '非表示',
   'settings.agents.page.field.hiddenHint': 'このサブエージェントを @ メンションの候補から非表示にします。',
   'settings.agents.page.field.disabled': '無効',

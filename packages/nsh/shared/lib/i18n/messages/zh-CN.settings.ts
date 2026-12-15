@@ -500,6 +500,7 @@ export const settingsDict = {
   'settings.agents.page.section.runtime': '运行',
   'settings.agents.page.field.steps': '步数上限',
   'settings.agents.page.field.stepsHint': '留空表示不限制。达到上限后，下一次请求只能输出文字。',
+  'settings.agents.page.field.loadProjectAgents': '加载项目 AGENTS.md',
   'settings.agents.page.field.hidden': '隐藏',
   'settings.agents.page.field.hiddenHint': '在 @ 提及列表中隐藏此子智能体。',
   'settings.agents.page.field.disabled': '停用',

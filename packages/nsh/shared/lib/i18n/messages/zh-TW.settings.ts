@@ -499,6 +499,7 @@ export const settingsDict = {
   'settings.agents.page.section.runtime': '執行',
   'settings.agents.page.field.steps': '步數上限',
   'settings.agents.page.field.stepsHint': '留空表示不限制。達到上限後，下一次請求只能輸出文字。',
+  'settings.agents.page.field.loadProjectAgents': '載入專案 AGENTS.md',
   'settings.agents.page.field.hidden': '隱藏',
   'settings.agents.page.field.hiddenHint': '在 @ 提及清單中隱藏此子智能體。',
   'settings.agents.page.field.disabled': '停用',
