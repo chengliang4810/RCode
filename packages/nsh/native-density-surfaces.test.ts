@@ -33,10 +33,33 @@ function opening(file: string, tag: string, match: string | RegExp) {
   visit(source); if (!result) throw new Error(`Missing ${file} ${tag} ${match}`);
   return result;
 }
-function render(source: string, environment: Record<string, unknown>) {
+function renderInScope(source: string, environment: Record<string, unknown>) {
   const exports: { render?: () => Node } = {};
-  vm.runInNewContext(compile(`exports.render = () => (${source});`), { exports, jsx, Scroll: 'Scroll', Input: 'Input', View: 'View', List: 'List', ...environment });
-  return exports.render!();
+  const scope: Record<string, unknown> = { exports, jsx, Scroll: 'Scroll', Input: 'Input', View: 'View', List: 'List', ...environment };
+  vm.runInNewContext(compile(`exports.render = () => (${source});`), scope);
+  return { scope, draw: exports.render! };
+}
+function render(source: string, environment: Record<string, unknown>) {
+  return renderInScope(source, environment).draw();
+}
+function editorRows() {
+  const source = ts.createSourceFile('features.tsx', read('features.tsx'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const rows = new Map<string, string>();
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && node.expression.getText(source) === 'textRow') {
+      const opts = node.arguments[4];
+      if (opts && ts.isObjectLiteralExpression(opts)) {
+        for (const prop of opts.properties) {
+          if (ts.isPropertyAssignment(prop) && prop.name.getText(source) === 'testID' && ts.isStringLiteral(prop.initializer)) {
+            rows.set(prop.initializer.text, node.getText(source));
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return rows;
 }
 function binding(file: string, name: string, environment: Record<string, unknown>, within?: string) {
   const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -93,11 +116,38 @@ describe('real Settings outer Scroll density props', () => {
     for (const file of settingsPages) {
       const source = opening(file + '.tsx', 'Scroll', /contentClass="p-5 gap-5 pb-10"|contentStyle=\{settingsPageContent\(/);
       const adopted = source.includes('contentStyle={settingsPageContent(');
-      const node = render(source, { nativeDensity: () => density, settingsPageContent: () => density.settings.page, settingsPullToRefresh: () => ({}), refreshFromPull: () => { throw new Error('refreshFromPull must not run during render'); }, safeArea: () => ({ top: 0, bottom: 0, left: 0, right: 0 }), scroll, navigation });
+      const environment = { nativeDensity: () => density, settingsPageContent: () => density.settings.page, settingsPullToRefresh: () => ({}), refreshFromPull: () => { throw new Error('refreshFromPull must not run during render'); }, safeArea: () => ({ top: 0, bottom: 0, left: 0, right: 0 }), scroll, navigation };
+      let dragging = false, cancellations = 0;
+      const { scope, draw } = renderInScope(source, file === 'settings-providers' ? {
+        ...environment, listView: null, offset: 0, maxOffset: 0, s: { dragging: () => dragging },
+        untracked: (read: () => boolean) => read(), drag: { cancel: () => { cancellations++; } },
+      } : environment);
+      const node = draw();
       const entity = file === 'settings-projects' || file === 'settings-providers', scale = Math.sqrt(padding / 100);
       expect(node.props.contentStyle).toEqual(adopted
         ? density.settings.page
         : { paddingHorizontal: entity ? 18 + 12 * scale : 18, paddingTop: 12 * scale, paddingBottom: entity ? 12 * scale : 24, gap: 20 });
+      if (file === 'settings-providers') {
+        const ref = node.props.ref as (value: unknown) => void;
+        ref(scroll);
+        expect(scope.listView).toBe(scroll);
+        const move = node.props.onScroll as (event: unknown) => void;
+        move({ offset: { y: 47 }, contentSize: { height: 850 }, size: { height: 600 } });
+        expect([scope.offset, scope.maxOffset]).toEqual([47, 250]);
+        move({ offset: { y: -5 }, contentSize: { height: 150 }, size: { height: 600 } });
+        expect([scope.offset, scope.maxOffset]).toEqual([0, 0]);
+        expect(node.props.scrollable).toBe(true);
+        (node.props.onScrollDragStart as () => void)();
+        expect(cancellations).toBe(1);
+        dragging = true;
+        const active = draw();
+        expect(active.props.scrollable).toBe(false);
+        (active.props.onScrollDragStart as () => void)();
+        expect(cancellations).toBe(1);
+        ref(null);
+        expect(scope.listView).toBeNull();
+        continue;
+      }
       if (node.props.onScroll) {
         const event = { contentOffset: { y: 47 } };
         (node.props.onScroll as (event: unknown) => void)(event);
@@ -157,18 +207,41 @@ describe('real Bot/Task fields and list props', () => {
 
   it.each([50, 100, 105, 200])('keeps fields, exact edit callbacks, list keys/rows/ref and prior reader at %s%%', padding => {
     const density = nativeLayoutDensity(padding), { SettingsTextInput } = settingsControls(density);
-    // Render through the shared SettingsTextInput to reach the real Input.
-    for (const [id, signalName] of [['features-bot-name', 'name'], ['features-task-name', 'name'], ['features-timezone', 'timezone'], ['features-cron', 'cron']]) {
-      let value = 'original'; const set = vi.fn((next: string) => { value = next; });
-      const row = binding('features.tsx', 'textRow', { jsx, SettingsRow: 'SettingsRow', SettingsTextInput }) as unknown as
-        (label: string, read: () => string, disabled: () => boolean, edit: (value: string) => void, opts: { testID: string }) => Node;
-      expect(read('features.tsx')).toContain("f." + signalName + ", disabled, v => form.setField('" + signalName + "', v), { testID: '" + id + "'");
-      const element = row(signalName, () => value, () => false, set, { testID: id }).children[0] as Node;
-      const node = (element.type as (props: Node['props']) => Node)(element.props);
+    const fields = editorRows();
+    const textRow = binding('features.tsx', 'textRow', { jsx, SettingsRow: 'SettingsRow', SettingsTextInput });
+    let busy = false;
+    const state = { interactive: () => true, busy: () => busy, restoring: () => false, committed: () => false, uncertain: () => false };
+    const inputDisabled = binding('features.tsx', 'inputDisabled', { state }, 'BotEditor');
+    const botDisabled = binding('features.tsx', 'disabled', { inputDisabled, meta: { defaultsLoading: () => true } }, 'BotEditor');
+    const taskDisabled = binding('features.tsx', 'disabled', { state }, 'TaskEditor');
+    expect(botDisabled()).toBe(true);
+    for (const [id, signalName] of [['features-bot-name', 'name'], ['features-task-name', 'name'], ['features-timezone', 'timezone'], ['features-cron', 'cron']] as const) {
+      let value = 'original';
+      const edits: [string, string][] = [];
+      const form = { setField: (key: string, next: string) => { edits.push([key, next]); value = next; } };
+      const { draw } = renderInScope(fields.get(id)!, {
+        textRow, f: { [signalName]: () => value }, form, inputDisabled,
+        disabled: id === 'features-bot-name' ? botDisabled : taskDisabled,
+        t: (key: string) => key, If: 'If', Text: 'Text', cronValidation: () => null,
+      });
+      const input = () => {
+        const element = draw().children[0] as Node;
+        return (element.type as (props: Node['props']) => Node)(element.props);
+      };
+      const node = input();
       expect(node.props.value).toBe('original'); expect(node.props.testID).toBe(id);
+      expect(node.props.disabled).toBe(false);
+      if (signalName !== 'name') {
+        expect(node.props.autoCapitalize).toBe('none');
+        expect(node.props.autoCorrect).toBe(false);
+      }
       // SETTINGS-DESIGN.md specifies a compact 36pt baseline for SettingsTextInput.
       expect((node.props.style as { minHeight: number }).minHeight).toBe(density.settings.control.minHeight);
-      (node.props.onChange as (event: unknown) => void)({ value: '编辑中' }); expect(set).toHaveBeenCalledExactlyOnceWith('编辑中');
+      (node.props.onChange as (event: unknown) => void)({ value: '编辑中' });
+      expect(edits).toEqual([[signalName, '编辑中']]);
+      busy = true;
+      expect(input().props).toMatchObject({ value: '编辑中', disabled: true });
+      busy = false;
     }
     const rows = [{ id: 'run-b' }, { id: 'run-a' }], load = vi.fn(), reader = { runs: () => rows, loading: () => false, load };
     const source = ['kit/primitives.ts', 'schedules-script.ts'].map(file => read(file).match(/export function (?:createPullToRefresh|foldRuns)\([\s\S]*?\n\}/)![0]).join('\n');

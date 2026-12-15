@@ -1096,7 +1096,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
               <Text style={{ ...settingsType('label'), color: mp().label }}>{t('settings.providers.custom.baseURL')}</Text>
               <Popover placement="top" align="start" margin={12} offset={6}
                 open={s.showURL()} onOpenChange={e => setS('showURL', e.open)}
-                popupClass="rounded-xl border border-border bg-card shadow-md p-3"
+                popupClass="rounded-xl border border-border bg-card shadow-md android:shadow-none p-3"
                 popupStyle={{ width: Math.min(320, Math.max(1, windowSize().width - 24)) }}
                 trigger={<View testID="settings-provider-url-info" role="button" focusable
                   class="size-6 items-center justify-center rounded-full hover:bg-accent active:opacity-70"

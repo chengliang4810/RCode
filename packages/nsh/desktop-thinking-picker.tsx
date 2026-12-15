@@ -1,5 +1,5 @@
 import { effortWheel, snapEase } from './effort-slider';
-import { cleanup, computed, effect, keymap, lifecycle, reduceMotion, signal, Text, View, type WheelEvent } from 'nsh';
+import { cleanup, computed, effect, keymap, lifecycle, platform, reduceMotion, signal, Text, View, type WheelEvent } from 'nsh';
 import { Popover, Slider } from 'nsh/base';
 import { colorScheme, token } from './appearance-colors';
 import { desktopGlassActiveFill, desktopGlassDividerColor, desktopGlassHoverFill, desktopGlassInsetFill, desktopGlassPopoverStyle } from './desktop-theme';
@@ -96,7 +96,7 @@ export function DesktopThinkingPicker(props: {
     dark() ? '0 2px 6px rgba(0,0,0,.28)' : '0 2px 8px rgba(0,0,0,.16)',
     'inset 0 1px 1px rgba(255,255,255,.85)',
   ].join(', ');
-  return <If when={last() >= 0}>
+  return <If when={platform.desktop && last() >= 0}>
     <If when={last() > 0} else={<Text testID={props.testID} style={{ fontSize: 13, color: token('muted-foreground'), maxWidth: 116, numberOfLines: 1, textOverflow: 'ellipsis' }}>{label()}</Text>}>
       <Popover open={open()} placement={props.placement ?? 'top'} align="end" offset={6} margin={12} closeOnEscape closeOnPressOutside
         onOpenChange={e => open.set(!props.disabled && e.open)}
