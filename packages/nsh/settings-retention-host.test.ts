@@ -118,6 +118,25 @@ test('a lost reply is reconciled by reading status after reopening, without repl
   expect(audit().runs).toBe(1);
 });
 
+test('foreground lease renewal protects the same visible session again without a navigation change', async () => {
+  const { audit, lane } = await fixture();
+  const protection = createRetentionProtection(), visible = new Set(['viewed']);
+  try {
+    protection.update(lane, visible);
+    await expect.poll(() => audit().requests.length).toBe(3);
+    protection.update(null, new Set());
+    const renewed = { ...lane };
+    protection.update(renewed, visible);
+    await expect.poll(() => audit().requests.length).toBe(4);
+    protection.update(renewed, new Set());
+    await expect.poll(() => audit().requests.length).toBe(5);
+    const leases = audit().requests.slice(2).map((r: { body: { ownerID: string; protectedIDs: string[] } }) => r.body);
+    expect(leases[0]).toEqual(leases[1]);
+    expect(leases[1].protectedIDs).toEqual(['viewed']);
+    expect(leases[2]).toEqual({ ...leases[1], protectedIDs: [] });
+  } finally { protection.dispose(); }
+});
+
 test('each window registers a separate lease and sends an empty list on release', async () => {
   const { audit, lane } = await fixture();
   const a = createRetentionProtection(), b = createRetentionProtection();

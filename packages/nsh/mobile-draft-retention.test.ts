@@ -86,6 +86,30 @@ test('a late acknowledgment cannot erase another change with the same revision',
   await owner.wake();
 });
 
+test('resuming the same host rechecks pending writes after an old lease replies and isolates a replacement authorization', async () => {
+  const f = await fixture(), sync = f.create();
+  const save = sync.capture('host', 'device', 'session', '/one')!;
+  const release = f.hold();
+  const disconnect = f.connect(sync);
+  try {
+    await save(1, () => f.storage.setItem('session', 'draft'));
+    await expect.poll(f.ids).toContain('session');
+    disconnect();
+    await save(2, () => f.storage.setItem('session', ''));
+    const replacement = f.connect(sync, 'other-device');
+    release();
+    await sync.wake();
+    await sync.wake();
+    expect(f.methods).toEqual(['GET', 'PUT']);
+    replacement();
+    f.connect(sync);
+    disconnect();
+    await expect.poll(f.ids).toEqual(['unopened']);
+    await sync.wake();
+    expect(f.methods).toEqual(['GET', 'PUT', 'GET', 'PUT']);
+  } finally { release(); }
+});
+
 test('unreadable records keep protection and do not block a different saved draft', async () => {
   const f = await fixture(), owner = f.create();
   await owner.capture('host', 'device', 'unopened', '/one')!(1);

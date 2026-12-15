@@ -128,15 +128,20 @@ function Home() {
   </NavPage>;
 }
 
-function NativeRetentionRoot(props: { hostID: string; generation: number }) {
-  const current = () => app.connection()?.id === props.hostID && epoch() === props.generation;
+function NativeRetentionRoot(props: { connection: Connection }) {
+  // A foreground resume rotates the lease without replacing the selected connection.
+  const identity = connectionKey(props.connection);
+  const current = () => {
+    const selected = app.connection();
+    return !!selected && connectionKey(selected) === identity;
+  };
   const active = () => current() && lifecycle() === 'active';
   const protectedIDs = () => new Set(nav.routes().map(displayedRoute).flatMap(route => route?.kind === 'chat' && route.target.kind === 'session' ? [route.target.id] : []));
-  const protection = createRetentionProtection(), scope = createScopeLane({ requireLifecycleActive: false });
+  const protection = createRetentionProtection(), scope = createScopeLane();
   effect(() => {
-    const lane = scope.lane(), authorization = app.connection()?.authorizationID;
-    if (current() && lane && authorization) {
-      const disconnect = mobileDraftRetention.connect(props.hostID, authorization, lane);
+    const lane = scope.lane(), selected = app.connection();
+    if (current() && lane?.current() && selected?.authorizationID) {
+      const disconnect = mobileDraftRetention.connect(selected.id, selected.authorizationID, lane);
       cleanup(disconnect);
     }
   });
@@ -345,7 +350,7 @@ export function GCodeNativeApp() {
 
   return <View class="flex-1 bg-background">
     <Each of={app.connection() ? [app.connection()!] : []} key={connectionKey}>{() => <NativeSetupTourOwners />}</Each>
-    <Each of={app.connection() ? [{ hostID: app.connection()!.id, generation: epoch() }] : []} key={s => JSON.stringify([s.hostID, s.generation])}>{s => <NativeRetentionRoot hostID={s().hostID} generation={s().generation} />}</Each>
+    <Each of={app.connection() ? [app.connection()!] : []} key={connectionKey}>{s => <NativeRetentionRoot connection={s()} />}</Each>
     <NativeAppearanceSync /><NativeDeviceChatPreferences />
     <NavStack state={nav} class="flex-1">{createRouteRenderer(nav, routes)}</NavStack>
     <If when={!!scanConnecting()}><Overlay testID="scan-connecting-overlay" margin={0} onCancel={() => {}} style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}><StartupConnectionSplash connecting surface={{ phase: 'splash', connectingLabel: scanConnecting()!.label, recovery: 'none' }} /></Overlay></If>
