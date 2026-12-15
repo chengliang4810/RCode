@@ -5,6 +5,8 @@ import { nativeLayoutDensity } from './native-density';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
+import { dict as en } from './shared/lib/i18n/messages/en';
+import * as timeFormat from './shared/lib/time-format-core';
 import * as model from './model';
 import * as modelIdentifier from './shared/lib/modelIdentifier';
 import * as protocol from './settings-protocol';
@@ -53,7 +55,9 @@ function productionPages() {
     './native-switch': { NativeSwitch: 'Switch' },
     './appearance': { nativeCodeTextViewStyles: () => ({}), nativeChatTextStyle: () => ({}), nativeDensity: () => nativeLayoutDensity(100) },
     './native-editor-style': { nativeEditorTextStyle: () => ({}) },
-    './i18n': { t: (key: string) => key }, './model': model, './settings-protocol': protocol,
+    './shared/lib/i18n/messages/en': { dict: en },
+    './shared/lib/time-format-core': timeFormat,
+    './model': model, './settings-protocol': protocol,
     './state': { captureHostRequest, epoch: () => generation, app: { connection: () => ({ id: connection }) } },
     './runtime-scope': runtimeScope,
     './Icon': { Icon: 'Icon' }, './settings-collections-core': collections,
@@ -110,6 +114,9 @@ function productionPages() {
       return { status: 200, body: await respond(call) };
     },
   } });
+  const intl = new Intl.DateTimeFormat('en', { hour: 'numeric' }).resolvedOptions();
+  Object.assign(modules.nsh as object, { locale: () => intl.locale, localeSettings: () => intl });
+  modules['./i18n'] = evaluate<typeof import('./i18n')>('i18n.ts');
   runtime = evaluate<typeof import('./runtime')>('runtime.ts');
   modules['./runtime'] = runtime;
   const captureHostOperation = vi.fn(() => {
@@ -220,15 +227,15 @@ describe('Settings constructor-captured request migration', () => {
     const component = page.evaluate<typeof import('./settings-collections')>('settings-collections.tsx').SettingsCollection;
     const props = { page: 'commands' as const, create: true, directory: '/actual/worktree', onOpen() {}, onBack() {} };
     component(props); await flush();
-    page.input('settings.commands.page.field.commandName')('example'); page.input('settings-template')('preserved draft');
-    const oldSave = page.button('sidebarFilesTree.menu.save');
+    page.input(en['settings.commands.page.field.commandName'])('example'); page.input('settings-template')('preserved draft');
+    const oldSave = page.button(en['sidebarFilesTree.menu.save']);
     page.select('B'); oldSave(); await flush();
     page.select('A'); oldSave(); await flush();
     expect(page.calls).toEqual([]);
     expect(page.captureHostOperation).toHaveBeenCalledTimes(2);
     component(props); await flush();
-    page.input('settings.commands.page.field.commandName')('example'); page.input('settings-template')('preserved draft');
-    page.button('sidebarFilesTree.menu.save')(); await flush();
+    page.input(en['settings.commands.page.field.commandName'])('example'); page.input('settings-template')('preserved draft');
+    page.button(en['sidebarFilesTree.menu.save'])(); await flush();
     expect(page.calls).toEqual([{ scope: page.scope(), path: '/api/config/commands/example?directory=%2Factual%2Fworktree', method: 'POST', body: { template: 'preserved draft', scope: 'user' } }]);
     expect(page.captureHostOperation).toHaveBeenCalledTimes(4);
     page.dispose();
@@ -264,9 +271,9 @@ describe('Settings constructor-captured request migration', () => {
     const back = vi.fn();
     page.evaluate<typeof import('./settings-archive')>('settings-archive.tsx').SettingsArchive({ page: 'archived-sessions', entity: 'archived', directory: '/route/context', onOpen() {}, onBack: back });
     await flush();
-    page.button('settings.gcode.archivedSessions.actions.restore')(); await flush();
+    page.button(en['settings.gcode.archivedSessions.actions.restore'])(); await flush();
     expect(back).not.toHaveBeenCalled();
-    page.button('settings.gcode.archivedSessions.actions.restore')(); await flush();
+    page.button(en['settings.gcode.archivedSessions.actions.restore'])(); await flush();
     const writes = page.calls.filter(call => call.method !== 'GET');
     expect(writes).toEqual([{ scope: page.scope(), path: '/api/gcode/sessions/archived/archive', method: 'PUT', body: { archivedAt: 0, expectedArchivedAt: 123, directory: '/session/own-directory' } }]);
     expect(page.calls.slice(-2).map(call => [call.method, call.path])).toEqual([
@@ -318,7 +325,7 @@ describe('Settings constructor-captured request migration', () => {
     expect(page.calls.map(call => call.path)).toEqual(['/api/config/settings', '/api/session/retention/status']);
     expect(controller.snapshot()).toMatchObject({ ready: true, error: '', count: null });
 
-    const refresh = page.button('settings.gcode.sessionRetention.actions.scan');
+    const refresh = page.button(en['settings.gcode.sessionRetention.actions.scan']);
     refresh(); await flush();
     expect(page.calls.slice(2).map(call => call.path)).toEqual(['/api/session/retention/preview']);
     expect(controller.snapshot()).toMatchObject({ error: '', count: 0 });
