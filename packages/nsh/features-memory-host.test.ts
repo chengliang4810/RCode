@@ -68,11 +68,12 @@ it('memory Host empty session index is authoritative and accepted by the product
   expect(host.call('features.fixture.audit', {}).requests.every(call => call.method === 'GET')).toBe(true);
 });
 
-it('both engine fixtures explicitly isolate the macOS headless surface and wait for picker dismissal', () => {
+it('isolates the macOS read and Android write surfaces and waits for picker dismissal', () => {
   const root = path.dirname(fileURLToPath(import.meta.url));
   for (const name of ['features-ui.test.ts', 'features-write-ui.test.ts']) {
     const source = readFileSync(path.join(root, name), 'utf8');
-    expect(source).toContain("platform: 'macos', storage: {}, network: {}");
+    const platform = name === 'features-ui.test.ts' ? 'macos' : 'android';
+    expect(source).toContain(`platform: '${platform}', storage: {}, network: {}`);
     expect(source).toContain('finally { app.dispose(); }');
     expect(source).not.toContain('input: steps');
     expect(source).toContain('await app.waitUntil(() => !app.shows("id:features-model-sheet"))');
@@ -112,7 +113,8 @@ it('both authored runners generate valid isolated test scripts without launching
     expect(launches[0].args).toContain('--web-host');
     expect(launches[0].args[1]).toMatch(/features-engine\.test\.tsx$/);
     expect(launches[0].options.input).toBeUndefined();
-    expect(generated).toContain("platform: 'macos', storage: {}, network: {}");
+    const platform = name === 'features-ui.test.ts' ? 'macos' : 'android';
+    expect(generated).toContain(`platform: '${platform}', storage: {}, network: {}`);
     // Parse the actual generated script, including every engine step, without
     // importing nsh/test or executing the script's open/press/write callbacks.
     const parsed = ts.transpileModule(generated, { reportDiagnostics: true, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
@@ -153,7 +155,7 @@ it('both authored runners generate valid isolated test scripts without launching
       expect(readFileSync(path.join(root, 'tests/features-write/App.tsx'), 'utf8').replaceAll('\r\n', '\n')).toBe("import './fixture';\n");
       expect(readFileSync(path.join(root, 'tests/features-write/fixture.tsx'), 'utf8')).toContain("import '../../features-write-ui-app'");
       const runNotice = generated.indexOf('await app.waitFor("text:Schedule started")');
-      const historyPress = generated.indexOf('await app.press("id:features-task-more-item-history")', runNotice);
+      const historyPress = generated.indexOf('await app.press("id:features-task-more-sheet-option-history")', runNotice);
       expect(generated.slice(runNotice, historyPress)).toContain('await app.waitUntil(() => app.enabled("id:features-task-more"))');
       expect(generated.match(/app\.onDialog\(/g)).toHaveLength(1);
       expect(historyPress).toBeGreaterThan(runNotice);
