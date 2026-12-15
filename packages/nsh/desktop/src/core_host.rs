@@ -283,6 +283,15 @@ impl CoreHost {
         path: &str,
         body: &Value,
     ) -> Option<Value> {
+        if method == "PUT" && path.split('?').next() == Some("/api/config/providers/custom") {
+            let Ok(core) = self.open().await else {
+                return Some(json!({"status":503,"body":{"code":"CORE_UNAVAILABLE"}}));
+            };
+            return Some(match core.update_local_provider(body).await {
+                Ok(body) => json!({"status":200,"body":body}),
+                Err(error) => json!({"status":error.status,"body":{"code":error.code}}),
+            });
+        }
         self.request(method, path, body).await.or_else(|| {
             if !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE")
                 || !path.starts_with("/api/")
@@ -399,7 +408,6 @@ impl CoreHost {
             || route.starts_with("/api/config/skills");
         let change = match route {
             "/api/gcode/message-queue/worktrees/order" => Some("gcode:message-queue-changed"),
-            "/api/session-folders" => Some("gcode:session-folders-changed"),
             "/api/session-folders/order" => Some("gcode:session-order-changed"),
             p if p.starts_with("/api/gcode/session-unread") => Some("gcode:session-unread-changed"),
             _ => None,
@@ -524,6 +532,21 @@ impl CoreHost {
                             &method,
                             &path,
                             &body,
+                            |dir, event| publish(&history_events, dir, event),
+                        ));
+                    }
+                    if method == "DELETE"
+                        && let Some((route, query)) = path.split_once('?')
+                        && let Some(sid) = route.strip_prefix("/api/session/")
+                            .filter(|s| !s.is_empty() && !s.contains('/'))
+                    {
+                        let params = url::form_urlencoded::parse(query.as_bytes())
+                            .collect::<std::collections::HashMap<_, _>>();
+                        let directory = params.get("directory")?;
+                        return Some(core.app.delete_session(
+                            sid,
+                            std::path::Path::new(directory.as_ref()),
+                            params.get("cleanupWorktree").is_some_and(|v| v == "true"),
                             |dir, event| publish(&history_events, dir, event),
                         ));
                     }
@@ -1339,6 +1362,36 @@ mod tests {
         assert!(host.network.get().is_none());
         drop(peer);
         drop(host);
+        std::fs::remove_dir_all(dir)
+    }
+
+    #[tokio::test]
+    async fn permanent_session_deletion_requires_matching_directory() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(crate::os::random_uuid());
+        std::fs::create_dir(&dir)?;
+        let desktop = Arc::new(Desktop::open(&dir)?);
+        let id = desktop.app.sessions.create(&dir)?.header().id.clone();
+        let host = test_host(desktop.clone());
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("directory", &dir.to_string_lossy())
+            .finish();
+        let url = format!("/api/session/{id}?{query}&cleanupWorktree=true");
+        let wrong = format!("/api/session/{id}?directory=elsewhere&cleanupWorktree=true");
+        let denied = host
+            .local_request("DELETE", &wrong, &Value::Null)
+            .await
+            .unwrap();
+        assert_ne!(denied["status"], 200);
+        let result = host
+            .local_request("DELETE", &url, &Value::Null)
+            .await
+            .unwrap();
+        assert_eq!(result["status"], 200, "{result}");
+        assert_eq!(result["body"]["id"], id);
+        assert_eq!(result["body"]["success"], true);
+        assert!(desktop.app.sessions.resolve(&id).is_err());
+        drop(host);
+        drop(desktop);
         std::fs::remove_dir_all(dir)
     }
 

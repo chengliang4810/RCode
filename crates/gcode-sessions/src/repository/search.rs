@@ -121,6 +121,12 @@ pub(super) struct Documents {
     entries: HashMap<String, Transcript>,
 }
 
+impl Documents {
+    pub(super) fn forget(&mut self, id: &str) {
+        self.entries.remove(id);
+    }
+}
+
 fn snippet(text: &str, folded_offset: usize) -> String {
     let mut remaining = folded_offset;
     let mut center = 0;

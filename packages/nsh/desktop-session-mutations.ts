@@ -11,12 +11,13 @@ import {
   type DesktopWindowState,
 } from './desktop-state';
 import { t } from './i18n';
+import { removeSessionDraft } from './drafts';
 import type { ScopeLane } from './kit';
 import { query } from './runtime';
-import { app, refresh, sessionIndexPins, sessionIndexSupportsTaskSettle } from './state';
+import { app, invalidateSessionHistoryCache, refresh, sessionIndexPins, sessionIndexSupportsTaskSettle } from './state';
 import type { Session } from './model';
 
-/** Matches Electron `SESSION_DELETE_UNDO_MS`. */
+/** Undo interval for archive operations. */
 export const DESKTOP_SESSION_UNDO_MS = 5_000;
 
 type MutationLane = Pick<ScopeLane, 'request' | 'current'>;
@@ -34,12 +35,6 @@ type ArchiveBatch = MutationScope & {
   deadline: number;
 };
 
-type DeleteBatch = MutationScope & {
-  rows: Session[];
-  activeRow: Session | null;
-  timer: ReturnType<typeof setTimeout> | undefined;
-};
-
 const pendingDeletesByHost = new WeakMap<object, ReturnType<typeof createPendingDeletes>>();
 function createPendingDeletes() {
   return signal<ReadonlySet<string>>(new Set<string>());
@@ -54,11 +49,10 @@ function pendingDeletes() {
   return ids;
 }
 const archiveBatches = new WeakMap<DesktopWindowState, ArchiveBatch>();
-const deleteBatches = new WeakMap<DesktopWindowState, DeleteBatch>();
 const pendingPinWrites = new WeakMap<object, Set<string>>();
 const sidebarOrders = new WeakMap<DesktopWindowState, () => readonly Session[]>();
 
-/** Sessions removed optimistically while their delete is pending or done; a refresh must not revive them. */
+/** Hide pending deletions until the host acknowledges or rejects them. */
 export const desktopPendingDeletedSessionIds = () => pendingDeletes()();
 
 export function collectDesktopSessionDescendants(sessions: readonly Session[], rootId: string): Session[] {
@@ -277,84 +271,80 @@ export async function unarchiveDesktopSession(lane: MutationLane, session: Sessi
   await restoreArchivedDesktopSessions(captureScope(lane), [session], new Set());
 }
 
-function restoreDeleted(batch: DeleteBatch, rows: readonly Session[]) {
-  hideSessions(rows.map(row => row.id), false);
-  if (!batch.lane.current()) return;
-  reinsertSessions(rows);
-  if (batch.activeRow && rows.some(row => row.id === batch.activeRow?.id)) desktopOpenSession(batch.activeRow);
-}
-
-function undoDelete(batch: DeleteBatch) {
-  if (batch.timer === undefined) return;
-  clearTimeout(batch.timer);
-  batch.timer = undefined;
-  if (deleteBatches.get(batch.window) === batch) deleteBatches.delete(batch.window);
-  batch.run(() => restoreDeleted(batch, batch.rows));
-}
-
-async function commitDelete(batch: DeleteBatch): Promise<void> {
-  batch.timer = undefined;
-  if (deleteBatches.get(batch.window) === batch) deleteBatches.delete(batch.window);
-  const deleted = new Set<string>();
-  const failed: Session[] = [];
-  for (const row of batch.rows) {
-    if (!batch.lane.current()) break;
-    try {
-      await batch.lane.request(`/api/session/${encodeURIComponent(row.id)}?${query(row.directory)}`, 'DELETE');
-      deleted.add(row.id);
-    } catch (error) {
-      // The server cascades to child sessions, so a child may already be gone.
-      if ((error as { status?: number } | null)?.status === 404) deleted.add(row.id);
-      else failed.push(row);
+/** The sidebar only has a bounded subset. Include archived children in the confirmation. */
+export async function loadDeletionChildren(lane: MutationLane, root: Session): Promise<Session[]> {
+  const rows = [root], seen = new Set([root.id]);
+  for (const parent of rows) {
+    for (const archived of [false, true]) {
+      const cursors = new Set<string>();
+      let cursor = '';
+      do {
+        if (!lane.current()) throw new Error('Session host changed');
+        const path = '/api/session?parentID=' + encodeURIComponent(parent.id) + '&archived=' + archived + '&limit=100' +
+          (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+        const page = await lane.request(path) as { data: Session[]; errors?: string[]; cursor?: { next?: string } };
+        if (!Array.isArray(page.data) || page.errors?.length) throw new Error('Incomplete session list');
+        for (const row of page.data) {
+          if (row.parentID !== parent.id || typeof row.id !== 'string' || !row.id || typeof row.directory !== 'string' || !row.directory || seen.has(row.id)) {
+            throw new Error('Invalid child session');
+          }
+          seen.add(row.id);
+          rows.push(row);
+        }
+        cursor = page.cursor?.next ?? '';
+        if (cursor && cursors.has(cursor)) throw new Error('Repeated session cursor');
+        cursors.add(cursor);
+      } while (cursor);
     }
   }
-  // Rows never sent because the Host lease retired become visible again.
-  const unresolved = batch.rows.filter(row => !deleted.has(row.id));
-  batch.run(() => {
-    if (batch.lane.current()) {
-      removeSessions(deleted);
-      restoreDeleted(batch, failed);
-      refreshQuietly();
-    } else {
-      hideSessions(unresolved.map(row => row.id), false);
-    }
-    if (unresolved.length > 0) desktopShowToast(t('sessions.sidebar.session.delete.error'), 'error');
-  });
+  return rows.slice(1);
 }
 
-/** Hides the sessions now and deletes them on the Host once the undo window closes. */
-export function deleteDesktopSessionsWithUndo(lane: MutationLane, sessions: readonly Session[]): void {
-  const hidden = desktopPendingDeletedSessionIds();
-  const rows = sessions.filter(row => !hidden.has(row.id));
-  if (rows.length === 0 || !lane.current()) return;
+/** A missing endpoint or stale lease is not a deletion receipt. */
+export async function deleteDesktopSessions(lane: MutationLane, sessions: readonly Session[]): Promise<void> {
   const scope = captureScope(lane);
-  const activeId = activeLocalSessionId();
-  const activeRow = rows.find(row => row.id === activeId) ?? null;
-
-  const previous = deleteBatches.get(scope.window);
-  const merged = previous && previous.lane === lane && previous.timer !== undefined ? previous : null;
-  const batch: DeleteBatch = merged ?? { ...scope, rows: [], activeRow: null, timer: undefined };
-  if (batch.timer !== undefined) clearTimeout(batch.timer);
-  batch.rows = [...batch.rows, ...rows];
-  batch.activeRow = activeRow ?? batch.activeRow;
-  batch.timer = setTimeout(() => { void commitDelete(batch); }, DESKTOP_SESSION_UNDO_MS);
-  deleteBatches.set(scope.window, batch);
-
+  const rows = sessions.filter(row => !desktopPendingDeletedSessionIds().has(row.id));
+  if (!lane.current() || !rows.length) return;
   const ids = rows.map(row => row.id);
+  const hostID = app.connection()?.id;
   hideSessions(ids, true);
-  removeSessions(new Set(ids));
-  if (activeRow) desktopOpenNewSession();
-
-  const count = batch.rows.length;
-  desktopShowToast(
-    count === 1 ? t('sessions.sidebar.session.delete.success') : t('sessions.sidebar.bulkActions.deletedPlural', { count }),
-    'success',
-    {
-      durationMs: DESKTOP_SESSION_UNDO_MS,
-      countdown: true,
-      action: { label: t('sessions.sidebar.undo'), onPress: () => undoDelete(batch) },
-    },
-  );
+  const shared = new Set<string>();
+  let deleted = 0, partial = false, unmerged = false;
+  for (const row of rows) {
+    if (!lane.current()) break;
+    try {
+      const result = await lane.request('/api/session/' + encodeURIComponent(row.id) + '?' + query(row.directory) + '&cleanupWorktree=true', 'DELETE') as {
+        success?: boolean; id?: string; layout?: boolean; worktree?: string;
+      };
+      if (result.success !== true || result.id !== row.id) break;
+      deleted++;
+      if (!result.layout || !['none', 'removed', 'shared', 'unmerged'].includes(result.worktree ?? '')) partial = true;
+      if (result.worktree === 'shared') shared.add(row.directory);
+      if (result.worktree === 'removed') shared.delete(row.directory);
+      if (result.worktree === 'unmerged') unmerged = true;
+      const target = { kind: 'session' as const, id: row.id, directory: row.directory, title: row.title };
+      if (lane.current()) scope.run(() => {
+        removeSessions(new Set([row.id]));
+        applySessionIndexPin(row.id, false);
+        if (activeLocalSessionId() === row.id) desktopOpenNewSession(result.worktree === 'removed' ? null : undefined);
+        void invalidateSessionHistoryCache(target);
+      });
+      if (hostID) await removeSessionDraft(hostID, target).catch(() => { partial = true; });
+    } catch { break; }
+  }
+  scope.run(() => {
+    hideSessions(ids, false);
+    if (!lane.current()) return;
+    refreshQuietly();
+    if (deleted !== rows.length) {
+      const failure = t('sessions.sidebar.session.delete.error');
+      const completed = deleted === 0 ? '' : t(deleted === 1 ? 'sessions.sidebar.bulkActions.deletedSingle' : 'sessions.sidebar.bulkActions.deletedPlural', { count: deleted });
+      desktopShowToast(completed ? completed + ' · ' + failure : failure, 'error');
+    } else if (partial) desktopShowToast(t('sessions.sidebar.session.delete.partial'), 'error');
+    else if (unmerged) desktopShowToast(t('sessions.sidebar.session.delete.unmerged'), 'info');
+    else if (shared.size) desktopShowToast(t('sessions.sidebar.session.delete.shared'), 'info');
+    else desktopShowToast(t('sessions.sidebar.session.delete.success'), 'success');
+  });
 }
 
 function applySessionIndexPin(sessionId: string, pinned: boolean) {

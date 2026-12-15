@@ -664,6 +664,10 @@ impl Session {
 
     fn copy_path(&self, leaf: Option<usize>) -> Result<Self> {
         self.validate_tool_boundary(leaf)?;
+        let _guard = self.storage.as_ref().map(|s| s.retention_guard()).transpose()?;
+        if !self.path.try_exists()? {
+            return Err(invalid("source session no longer exists"));
+        }
         let original = self
             .path
             .parent()

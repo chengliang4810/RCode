@@ -18,7 +18,8 @@ type Lane = { current: () => boolean; request: (path: string, method?: string, b
 type Mutations = {
   DESKTOP_SESSION_UNDO_MS: number;
   archiveDesktopSessions(lane: Lane, sessions: Session[], options?: { settle?: boolean }): Promise<void>;
-  deleteDesktopSessionsWithUndo(lane: Lane, sessions: Session[]): void;
+  loadDeletionChildren(lane: Lane, root: Session): Promise<Session[]>;
+  deleteDesktopSessions(lane: Lane, sessions: Session[]): Promise<void>;
   provideDesktopSidebarSessionOrder(read: () => Session[]): void;
   desktopPendingDeletedSessionIds(): ReadonlySet<string>;
   toggleDesktopSessionPinned(lane: Lane, sessionId: string, currentlyPinned?: boolean): Promise<void>;
@@ -60,7 +61,7 @@ function fixture() {
         });
         throw err;
       }
-      return {};
+      return { success: true, id: url.split("?")[0].split("/").pop(), layout: true, worktree: "none" };
     },
   };
   const imports: Record<string, unknown> = {
@@ -84,8 +85,10 @@ function fixture() {
     },
     './i18n': { t: (key: string) => key },
     './runtime': { query: () => 'directory=%2Frepo' },
+    './drafts': { removeSessionDraft: async () => {} },
     './state': {
-      app: { sessions },
+      app: { sessions, connection: () => ({ id: 'local' }) },
+      invalidateSessionHistoryCache: async () => {},
       refresh: async () => { refreshes.count += 1; },
       sessionIndexPins: pins,
       sessionIndexSupportsTaskSettle: () => true,
@@ -101,7 +104,7 @@ function fixture() {
   return { ...exports, archiveWrites, runtime, chat, sessions, pins, toasts, settings, requests, refreshes, lane, lease, failing, failureStatus, deferred, visible };
 }
 
-describe('desktop session archive and delete undo', () => {
+describe('desktop session archive undo and permanent deletion', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
@@ -161,55 +164,53 @@ describe('desktop session archive and delete undo', () => {
     expect(f.requests).toHaveLength(before);
   });
 
-  it('does not hide a matching session id on another Host', () => {
+  it('includes archived descendants outside the visible sidebar and rejects an unrelated row', async () => {
     const f = fixture();
+    f.lane.request = async url => ({ data: url.includes('parentID=a&archived=true') ? [{ ...session('b'), parentID: 'a' }] : [] });
+    expect((await f.loadDeletionChildren(f.lane, session('a'))).map(row => row.id)).toEqual(['b']);
+    f.lane.request = async () => ({ data: [session('other')] });
+    await expect(f.loadDeletionChildren(f.lane, session('a'))).rejects.toThrow();
+  });
+
+  it('deletes immediately after confirmation without an undo action', async () => {
+    const f = fixture();
+    const pending = f.deleteDesktopSessions(f.lane, [session('a')]);
+    expect(f.requests).toEqual(['DELETE /api/session/a']);
     const first = f.runtime.current;
-    f.deleteDesktopSessionsWithUndo(f.lane, [session('a')]);
-    expect(f.desktopPendingDeletedSessionIds().has('a')).toBe(true);
     f.runtime.current = {};
     expect(f.desktopPendingDeletedSessionIds().has('a')).toBe(false);
-    f.toasts[0].options?.action?.onPress();
     f.runtime.current = first;
-    expect(f.desktopPendingDeletedSessionIds().has('a')).toBe(false);
-  });
-
-  it('delays deletion and sends nothing when undone inside the window', async () => {
-    const f = fixture();
-    f.deleteDesktopSessionsWithUndo(f.lane, [f.sessions()[0]]);
+    await pending;
     expect(f.visible()).toEqual(['b', 'c']);
-    f.toasts[0].options?.action?.onPress();
-    await vi.advanceTimersByTimeAsync(f.DESKTOP_SESSION_UNDO_MS * 2);
-    expect(f.requests).toEqual([]);
-    expect(f.visible()).toEqual(['a', 'b', 'c']);
-    expect(f.desktopPendingDeletedSessionIds().size).toBe(0);
+    expect(f.toasts.at(-1)?.options?.action).toBeUndefined();
   });
 
-  it('commits every delete made inside one window, including the first one', async () => {
-    const f = fixture();
-    f.deleteDesktopSessionsWithUndo(f.lane, [f.sessions()[0]]);
-    await vi.advanceTimersByTimeAsync(1_000);
-    f.deleteDesktopSessionsWithUndo(f.lane, [f.sessions()[0]]);
-    await vi.advanceTimersByTimeAsync(f.DESKTOP_SESSION_UNDO_MS);
-    expect(f.requests).toEqual(['DELETE /api/session/a', 'DELETE /api/session/b']);
-    expect(f.visible()).toEqual(['c']);
-  });
-
-  it('restores a session whose delayed delete fails', async () => {
+  it('keeps the session on 404 and stops before deleting its parent', async () => {
     const f = fixture();
     f.failing.add('DELETE /api/session/a');
-    f.deleteDesktopSessionsWithUndo(f.lane, [f.sessions()[0]]);
-    await vi.advanceTimersByTimeAsync(f.DESKTOP_SESSION_UNDO_MS);
+    f.failureStatus.set('DELETE /api/session/a', 404);
+    await f.deleteDesktopSessions(f.lane, [session('a'), session('b')]);
+    expect(f.requests).toEqual(['DELETE /api/session/a']);
     expect(f.visible()).toEqual(['a', 'b', 'c']);
     expect(f.toasts.at(-1)?.title).toBe('sessions.sidebar.session.delete.error');
   });
 
-  it('does not delete through a Host lease that retired during the window', async () => {
+  it('does not accept a mismatched receipt and reports retained worktrees', async () => {
     const f = fixture();
-    f.deleteDesktopSessionsWithUndo(f.lane, [f.sessions()[0]]);
+    f.lane.request = async () => ({ success: true, id: 'other' });
+    await f.deleteDesktopSessions(f.lane, [session('a')]);
+    expect(f.visible()).toEqual(['a', 'b', 'c']);
+    f.lane.request = async () => ({ success: true, id: 'a', layout: true, worktree: 'shared' });
+    await f.deleteDesktopSessions(f.lane, [session('a')]);
+    expect(f.visible()).toEqual(['b', 'c']);
+    expect(f.toasts.at(-1)?.title).toBe('sessions.sidebar.session.delete.shared');
+  });
+
+  it('does not submit a delete on a retired lease', async () => {
+    const f = fixture();
     f.lease.current = false;
-    await vi.advanceTimersByTimeAsync(f.DESKTOP_SESSION_UNDO_MS);
+    await f.deleteDesktopSessions(f.lane, [session('a')]);
     expect(f.requests).toEqual([]);
-    expect(f.desktopPendingDeletedSessionIds().size).toBe(0);
   });
 
   it('pins and unpins sessions against the Host session-index with optimistic updates and refresh', async () => {
