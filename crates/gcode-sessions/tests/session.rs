@@ -1871,6 +1871,102 @@ fn independent_copies_require_all_parallel_tool_results() -> Result<()> {
 }
 
 #[test]
+fn whole_session_copies_stop_before_staged_input_without_committing_it() -> Result<()> {
+    let scratch = Scratch::create()?;
+    let repo = Repository::open(&scratch.0)?;
+    let mut source = repo.create(&scratch.0)?;
+    let base = format!("/api/session/{}", source.header().id);
+    let first = source.append_message(json!({"role":"user","content":"first"}))?;
+    let visible = source.append_message(json!({"role":"assistant","content":"visible"}))?;
+    let hidden = source.append_message(json!({"role":"user","content":"hidden input"}))?;
+    let last = source.append_message(json!({"role":"assistant","content":"hidden reply"}))?;
+    let path = source.path().to_owned();
+    drop(source);
+    repo.route(
+        "POST",
+        &format!("{base}/revert/stage"),
+        &json!({"messageID":hidden}),
+    )
+    .unwrap()?;
+    let original = fs::read(&path)?;
+    drop(repo);
+    let repo = Repository::open(&scratch.0)?;
+    let post = |action: &str, body| {
+        repo.route("POST", &format!("{base}/{action}"), &body)
+            .unwrap()
+    };
+    for action in ["clone", "fork"] {
+        let info = post(action, json!({}))?;
+        assert!(info["revert"].is_null() && info["selectedText"].is_null());
+        let copy = repo.snapshot(info["id"].as_str().unwrap())?;
+        assert_eq!(copy.entries().len(), 2);
+        assert_eq!(copy.leaf().unwrap().id, visible);
+        assert_eq!(history(&copy)?.len(), 2);
+        assert!(!fs::read_to_string(copy.path())?.contains("hidden"));
+    }
+    let explicit = post("fork", json!({"entryID":last,"position":"at"}))?;
+    assert_eq!(
+        repo.snapshot(explicit["id"].as_str().unwrap())?
+            .leaf()
+            .unwrap()
+            .id,
+        last
+    );
+    assert_eq!(fs::read(&path)?, original);
+    assert_eq!(
+        repo.route("GET", &base, &json!({})).unwrap()?["revert"]["messageID"],
+        hidden
+    );
+    repo.route(
+        "DELETE",
+        &format!("{base}/revert"),
+        &json!({"expectedMessageID":hidden}),
+    )
+    .unwrap()?;
+    let full = post("clone", json!({}))?;
+    assert_eq!(
+        repo.snapshot(full["id"].as_str().unwrap())?
+            .leaf()
+            .unwrap()
+            .id,
+        last
+    );
+    post("revert/stage", json!({"messageID":first}))?;
+    for action in ["clone", "fork"] {
+        assert_eq!(
+            post(action, json!({})).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn staged_first_input_preserves_only_preceding_model_selection() -> Result<()> {
+    let scratch = Scratch::create()?;
+    let repo = Repository::open(&scratch.0)?;
+    let mut source = repo.create(&scratch.0)?;
+    let sid = source.header().id.clone();
+    let model = source.append(Body::ModelChange {
+        provider: "local".into(),
+        model_id: "example".into(),
+    })?;
+    let first = source.append_message(json!({"role":"user","content":"hidden input"}))?;
+    drop(source);
+    repo.route(
+        "POST",
+        &format!("/api/session/{sid}/revert/stage"),
+        &json!({"messageID":first}),
+    )
+    .unwrap()?;
+    let copy = repo.snapshot(&sid)?.clone_branch()?;
+    assert_eq!(copy.entries().len(), 1);
+    assert_eq!(copy.leaf().unwrap().id, model);
+    assert!(history(&copy)?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn fork_returns_editable_input_and_clone_copies_only_active_path() -> Result<()> {
     let scratch = Scratch::create()?;
     let mut s = scratch.start()?;

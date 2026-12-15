@@ -236,10 +236,7 @@ impl Session {
 
     fn stage(&mut self, target: Option<&str>) -> Result<Value> {
         if let Some(target) = target {
-            self.user_turn(target)?;
-            if !self.branch().iter().any(|e| e.id == target) {
-                return Err(invalid("message outside branch"));
-            }
+            self.active_user_turn(target)?;
         }
         self.persist_control(Entry {
             id: id()?,

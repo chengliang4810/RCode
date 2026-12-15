@@ -547,11 +547,16 @@ impl Session {
         Ok((self.tree.lookup(entry.parent_id.as_deref())?, message))
     }
 
-    pub fn revert_to(&mut self, id: &str) -> Result<Value> {
-        let (parent, draft) = self.user_turn(id)?;
+    fn active_user_turn(&self, id: &str) -> Result<(Option<usize>, &Value)> {
+        let turn = self.user_turn(id)?;
         if !self.branch().iter().any(|e| e.id == id) {
             return Err(invalid("message outside current branch"));
         }
+        Ok(turn)
+    }
+
+    pub fn revert_to(&mut self, id: &str) -> Result<Value> {
+        let (parent, draft) = self.active_user_turn(id)?;
         let draft = draft.clone();
         let target = parent.map(|i| self.tree.entries[i].id.clone());
         self.switch_to(target.as_deref())?;
@@ -641,9 +646,11 @@ impl Session {
     }
 
     pub fn clone_branch(&self) -> Result<Self> {
-        if self.leaf().is_none() {
-            return Err(invalid("nothing to clone"));
-        }
-        self.copy_path(self.tree.leaf)
+        let leaf = match self.tree.staged.as_deref() {
+            Some(id) => self.active_user_turn(id)?.0,
+            None => self.tree.leaf,
+        };
+        let leaf = leaf.ok_or_else(|| invalid("nothing to clone"))?;
+        self.copy_path(Some(leaf))
     }
 }
