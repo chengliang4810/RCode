@@ -1285,6 +1285,7 @@ export function createChat(target: ChatTarget, dependencies: {
 
   const olderCursors = new Set<string>();
   let catchup: { page: ReturnType<typeof messagesFrom>; anchors: Set<string>; visited: Set<string> } | undefined;
+  let runRevision = 0;
   let observedRun: { lane: OperationLane; id: string } | undefined;
   let liveRevision = 0, blockingRevision = 0, activation = 0, streamRevision = 0, tasksDirty = false;
   const streaming = new Map<string, { message: Message; revision: number }>();
@@ -2479,7 +2480,8 @@ export function createChat(target: ChatTarget, dependencies: {
     const request = lane.request, curr = () => laneCurrent(lane), fg = () => laneForeground(lane), refCurr = () => curr() && app.connection()?.id === connectionID;
     const retained = retryPending && firstSendLease?.inputID === pendingSend()?.id ? firstSendLease : undefined;
     const retainedCurrent = () => !!retained && retained === firstSendLease && firstSendCurrent();
-    const startedBeforeStop = stopRevision;
+    const startedBeforeStop = stopRevision, pressedRevision = runRevision;
+    const queueExpired = () => !pub.busy() || runRevision !== pressedRevision;
     const canDispatch = () => startedBeforeStop === stopRevision && (retained ? curr() && retainedCurrent() : fg());
     if (stopFlight || (!pub.active() && !retainedCurrent()) || pub.sending() || !curr()) return false;
     if (!lane.scope) { pub.error.set('scope_required'); return false; }
@@ -2493,7 +2495,7 @@ export function createChat(target: ChatTarget, dependencies: {
     try {
       const capturedDraft = (options.onDraftCaptured || options.delivery === 'queue') && durable.status() === 'ready' && !retryPending && !pendingSend()
         ? { revision: durable.draftRevision(), document: referenceSnapshot(), files: attachments().map(f => ({ ...f })) } : undefined;
-      const pressedRun = observedRun?.lane === lane ? observedRun.id : undefined, pressedRevision = liveRevision;
+      const pressedRun = observedRun?.lane === lane ? observedRun.id : undefined;
       if (durable.status() !== 'ready' || retryPending) await durable.whenReady();
       if (!curr()) return false;
       const stopped = durable.stopRecovery();
@@ -2511,9 +2513,9 @@ export function createChat(target: ChatTarget, dependencies: {
       const newInput = !submission;
       let expectedRunID: string | undefined;
       if (options.delivery === 'queue' && newInput) {
-        if (!isSession || !pub.busy() || pub.stagedEdit() || pressedRevision !== liveRevision) return false;
+        if (!isSession || queueExpired() || pub.stagedEdit()) return false;
         expectedRunID = pressedRun || activeRunID(await request('/api/session/active'), target.id);
-        if (!curr() || !expectedRunID || pressedRevision !== liveRevision || startedBeforeStop !== stopRevision) return false;
+        if (!curr() || !expectedRunID || queueExpired() || startedBeforeStop !== stopRevision) return false;
       }
       editMessageID = !goalAction && newInput && isSession ? pub.stagedEdit() : null;
       if (newInput && !(isSession && !priv.parentAuthority().fresh ? await admitNewInput(lane) : checkSendAdmission())) return false;
@@ -2654,7 +2656,7 @@ export function createChat(target: ChatTarget, dependencies: {
         if (!curr() || isSession && !canDispatch() || (nativeGoal || references.references.length) && !refCurr()) throw new Error('Connection changed');
         const admission = resolveSendAdmission(retainedCurrent());
         if (admission !== 'allowed') throw new Error(admission);
-        if (options.delivery === 'queue' && !pub.busy()) throw new Error(t('chat.chatInput.toast.queueOperationStatusUnknown'));
+        if (options.delivery === 'queue' && queueExpired()) throw new Error(t('chat.chatInput.toast.queueOperationStatusUnknown'));
         invalidateSessionValidation(); dispatched = true;
       };
       const queueGuard = submission.requireRunning ? { requireRunning: true as const, expectedRunID: submission.expectedRunID } : {};
@@ -2707,7 +2709,7 @@ export function createChat(target: ChatTarget, dependencies: {
         const status = record(failure).status;
         if (submission?.requireRunning && status === 409) observedRun = undefined;
         if (submission && pendingSend()) {
-          if (!dispatched && ((editMessageID && !editCommitted) || (historyFailed && status === 409) || (!submission.uncertain && (startedBeforeStop !== stopRevision || submission.requireRunning && !pub.busy())))) pendingSend.set(null);
+          if (!dispatched && ((editMessageID && !editCommitted) || (historyFailed && status === 409) || (!submission.uncertain && (startedBeforeStop !== stopRevision || submission.requireRunning && queueExpired())))) pendingSend.set(null);
           else if (!historyFailed && typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429) pendingSend.set(retained ? { ...submission, uncertain: false } : null);
           else pendingSend.set({ ...submission, uncertain: dispatched || submission.uncertain });
         }
@@ -2949,7 +2951,7 @@ export function createChat(target: ChatTarget, dependencies: {
     }
     const status = eventBusy(event);
     if (status !== undefined && (event.created === undefined || event.created >= latestStatusClock)) {
-      if (!status || event.type === 'session.execution.started') observedRun = undefined;
+      if (!status || event.type === 'session.execution.started') { observedRun = undefined; runRevision++; }
       idleConfirmed = !status;
       if (status) { invalidateSessionValidation(); if (cacheKey && isSession && warmOpening) pendingRefresh.add('messages'); }
       latestStatusClock = event.created ?? latestStatusClock; liveRevision++;
@@ -3035,7 +3037,7 @@ export function createChat(target: ChatTarget, dependencies: {
     streamDisconnected = true; nativeStreamReady = false; idleConfirmed = false;
     invalidateHistoryMetadata(); invalidateSessionValidation(); resetAssistantQueue(); pub.streamState.set('disconnected');
     // Preserve last-known activity, but an older in-flight snapshot cannot settle it.
-    observedRun = undefined;
+    observedRun = undefined; runRevision++;
     liveRevision++; blockingRevision++;
   });
 

@@ -28,7 +28,8 @@ async fn staged_revert_blocks_other_windows_until_commit() -> io::Result<()> {
     session.append_message(json!({"role":"assistant","content":"answer"}))?;
     let target = session.append_message(json!({"role":"user","content":"hidden turn"}))?;
     drop(session);
-    let other = Arc::new(Application::open(&dir.0)?);
+    let app = Arc::new(app);
+    let other = Arc::clone(&app);
     stage(&app, &sid, &target)?;
     let file = app.sessions.resolve(&sid)?;
     let before = fs::read(&file)?;
