@@ -122,7 +122,8 @@ struct SessionStreamURLToken {
     private var ready = false
     private var readyAt: TimeInterval = 0
     private var failures = 0
-    init(transport: SessionStreamTransport, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, wait: @escaping (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }, emit: @escaping (Output) -> Void) {
+    init(transport: SessionStreamTransport, cursor: String? = nil, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, wait: @escaping (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }, emit: @escaping (Output) -> Void) {
+        self.cursor = cursor
         self.transport = transport; self.now = now; self.wait = wait; self.emit = emit
     }
     func run(mode: SessionStreamMode) async {

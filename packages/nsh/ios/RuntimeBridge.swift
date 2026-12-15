@@ -72,13 +72,14 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private var streamTokens: [String: UUID] = [:]
     private var streamScopes: [String: RuntimeHostScope] = [:]
     private var chatStreamOwner: String?
+    private var chatSubscription: (path: String, mode: SessionStreamMode, controller: SessionMessageStream)?
     private let pathMonitor = NWPathMonitor()
     private let pathMonitorQueue = DispatchQueue(label: "gcode.nsh.runtime.network-monitor")
     private var lastNetworkSignature: String?
     private var retryWakeups: [UUID: () -> Void] = [:]
     private var generation = 0
     private var connectionAttempt = 0
-    private var tunnels: [String: RelayTunnel] = [:]
+    private var tunnels: [RelayConfiguration: RelayTunnel] = [:]
     /// Network signature when shared tunnels were parked for background; a different network on return closes them.
     private var parkedNetworkSignature: String??
     private var resourceTasks: [UUID: Task<(status: Int, mime: String, data: Data), Error>] = [:]
@@ -232,7 +233,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             if self.streamScopes[key] == expected {
                 self.streamScopes.removeValue(forKey: key); self.streamTokens.removeValue(forKey: key)
                 self.streams.removeValue(forKey: key)?.cancel()
-                if key == "chat" { self.chatStreamOwner = nil }
+                if key == "chat" { self.chatStreamOwner = nil; self.chatSubscription = nil }
             }
             return true
         }
@@ -300,6 +301,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         generation += 1; connectionAttempt += 1; streams.values.forEach { $0.cancel() }; streams.removeAll(); streamTokens.removeAll()
         streamScopes.removeAll()
         chatStreamOwner = nil
+        chatSubscription = nil
         runtimeRequests.values.forEach { $0.cancel() }; runtimeRequests.removeAll()
         resourceTasks.values.forEach { $0.cancel() }; resourceTasks.removeAll()
         speechTasks.values.forEach { $0.cancel() }; speechTasks.removeAll()
@@ -375,9 +377,9 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         }
     }
     private func tunnel(for relay: RelayConfiguration) throws -> RelayTunnel {
-        if let value = tunnels[relay.scope] { return value }
+        if let value = tunnels[relay] { return value }
         let value = try RelayTunnel(relayUrl: relay.relayUrl, serverId: relay.serverId, hostEncPubJwk: relay.hostEncPubJwk)
-        tunnels[relay.scope] = value
+        tunnels[relay] = value
         return value
     }
     private func string(_ input: Any?, _ key: String) throws -> String {
@@ -1462,6 +1464,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         var label = (args["label"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var relay: RelayConfiguration?
         var pairingTunnel: RelayTunnel?
+        var failover: PairedRelay?
         defer { if let tunnel = pairingTunnel { Task { await tunnel.close() } } }
         if !pairing.isEmpty {
             guard pairing.count <= 16384, let components = URLComponents(string: pairing), components.scheme == "gcode", components.host == "connect", components.queryItems?.first(where: { $0.name == "v" })?.value == "2", let encoded = components.queryItems?.first(where: { $0.name == "p" })?.value else { throw NativeFailure.message("invalid_pairing") }
@@ -1641,6 +1644,9 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             if status == 410 { throw NativeFailure.message("pairing_expired") }
             guard status == 200, let body = response as? [String: Any], let credential = body["clientToken"] as? String, !credential.isEmpty else { throw NativeFailure.message("pairing_failed") }
             token = credential
+            if relay == nil {
+                failover = PairedRelay(candidates: relayCandidates.map { $0.1 }, pairingID: pairingID, receipt: body)
+            }
             let payloadLabel = (payload["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let serverLabel = ((body["server"] as? [String: Any])?["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !payloadLabel.isEmpty { label = payloadLabel }
@@ -1662,13 +1668,13 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         // Persist only after validation succeeds; failed writes preserve the selected connection.
         if let editingID, let editingVersion {
             let requestedLabel = (args["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            try store.replace(id: editingID, version: editingVersion, url: url, token: token, label: requestedLabel.isEmpty ? label : requestedLabel, relay: relay)
-        } else { try store.save(url: url, token: token, label: label, relay: relay) }
+            try store.replace(id: editingID, version: editingVersion, url: url, token: token, label: requestedLabel.isEmpty ? label : requestedLabel, relay: relay, failover: failover)
+        } else { try store.save(url: url, token: token, label: label, relay: relay, failover: failover) }
         if invalidated {
             stop()
             // Adopt the live pairing Relay tunnel so the initial refresh reuses it directly.
-            if let relay, let tunnel = pairingTunnel, store.selected?.relay == relay, tunnels[relay.scope] == nil {
-                tunnels[relay.scope] = tunnel
+            if let relay, let tunnel = pairingTunnel, store.selected?.relay == relay, tunnels[relay] == nil {
+                tunnels[relay] = tunnel
                 pairingTunnel = nil
             }
         }
@@ -1677,6 +1683,53 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         value["runtimeInvalidated"] = invalidated
         return value
     }
+    private enum RelayTransition { case unavailable, unauthorized, switched }
+
+    private func switchToPairedRelay(_ admission: HostAdmission, ticket: UUID) async throws -> RelayTransition {
+        let original = admission.connection
+        let expected = admission.expectedHost
+        guard original.relay == nil, let fallback = original.failover, !original.token.isEmpty else { return .unavailable }
+        let attempt = connectionAttempt
+        let relay = fallback.relay
+        let probe = try RelayTunnel(relayUrl: relay.relayUrl, serverId: relay.serverId, hostEncPubJwk: relay.hostEncPubJwk)
+        var adopted = false
+        defer { if !adopted { Task { await probe.close() } } }
+        let path = "/api/client-auth/connection/candidates"
+        let request = try makeRequest(path, connection: original, authentication: true)
+        let response = try await probe.request(path: path, headers: request.allHTTPHeaderFields ?? [:], timeout: 8)
+        try checkHost(original, generation: admission.generation, expected: expected)
+        guard streamTokens["global"] == ticket, streamScopes["global"] == expected,
+              attempt == connectionAttempt else { return .unavailable }
+        let mime = response.headers.first { $0.key.lowercased() == "content-type" }?.value
+        if PairedRelay.revoked(status: response.status, contentType: mime, body: response.body) { return .unauthorized }
+        guard response.status == 200, response.body.count <= 65536,
+              let body = try JSONSerialization.jsonObject(with: response.body) as? [String: Any],
+              store.activateRelay(for: original, response: body) else { return .unavailable }
+
+        let chat = chatSubscription, owner = chatStreamOwner
+        // Keep this task alive through synchronous read-stream replacement. Retire all direct I/O.
+        streams.removeValue(forKey: "global")
+        retireResources(preserveAppearance: true)
+        tunnels[relay] = probe
+        adopted = true
+        let next: HostAdmission
+        do {
+            next = try admit(expected, required: true)
+            try stream(path: "/api/gcode/events", key: "global", admission: next)
+        } catch {
+            app?.send("runtime.disconnected", ["key": "global", "expectedHost": expected.publicValue])
+            return .switched
+        }
+        if let chat, let owner {
+            do {
+                try sessionStream(path: chat.path, mode: chat.mode, ownerID: owner, admission: next, cursor: chat.controller.cursor)
+            } catch {
+                app?.send("runtime.disconnected", ["key": "chat", "ownerID": owner, "expectedHost": expected.publicValue])
+            }
+        }
+        return .switched
+    }
+
     private func stream(path: String, key: String, admission: HostAdmission) throws {
         let connection = admission.connection, scope = admission.generation, expected = admission.expectedHost
         guard key == "global", path == "/api/gcode/events" else {
@@ -1685,7 +1738,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         try checkHost(connection, generation: scope, expected: expected)
         var request = try makeRequest(path, connection: connection)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.timeoutInterval = 3600
+        request.timeoutInterval = connection.relay == nil && connection.failover != nil ? 45 : 3600
         // Parsing, synchronous admission, route and request validation all precede
         // cancellation of a previously authorized same-key stream.
         streams.removeValue(forKey: key)?.cancel()
@@ -1696,6 +1749,15 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             return (try? self.checkHost(connection, generation: scope, expected: expected)) != nil
         }
         enum StreamAuthFailure: Error { case unauthorized }
+        @MainActor final class RejectedStream {
+            var body: Data?
+            func consume(_ data: Data) throws -> Bool {
+                guard let count = body?.count else { return false }
+                guard data.count <= 512 - count else { throw NativeFailure.message("事件连接失败") }
+                body?.append(data)
+                return true
+            }
+        }
         @MainActor final class StreamBackoff {
             var delay: UInt64 = 1
             var openedAt: TimeInterval?
@@ -1712,6 +1774,8 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         streams[key] = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled && current() {
+                var idleTimeout = false
+                var rejected = false
                 do {
                     let parser = SSEEvents { [weak self] data in
                         guard let self, current(), !Task.isCancelled else { return }
@@ -1721,9 +1785,13 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                     guard current() else { return }
                     if let relay = connection.relay {
                         let transport = try self.tunnel(for: relay)
-                        _ = try await transport.stream(path: path, headers: request.allHTTPHeaderFields ?? [:], onResponse: { [self] status, headers in
+                        let denial = RejectedStream()
+                        let result = try await transport.stream(path: path, headers: request.allHTTPHeaderFields ?? [:], onResponse: { [self] status, headers in
                             try Task.checkCancellation()
-                            if status == 401 || status == 403 { throw StreamAuthFailure.unauthorized }
+                            if status == 401 {
+                                await MainActor.run { denial.body = Data() }
+                                return
+                            }
                             guard status == 200, headers.first(where: { $0.key.lowercased() == "content-type" })?.value.lowercased().contains("text/event-stream") == true else { throw NativeFailure.message("事件连接失败") }
                             try await MainActor.run {
                                 guard current() else { throw CancellationError() }
@@ -1734,16 +1802,38 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                             try Task.checkCancellation()
                             try await MainActor.run {
                                 guard current() else { throw CancellationError() }
+                                if try denial.consume(data) { return }
                                 try parser.consume(data)
                             }
                         })
+                        if let body = denial.body {
+                            let mime = result.headers.first { $0.key.lowercased() == "content-type" }?.value
+                            if PairedRelay.revoked(status: result.status, contentType: mime, body: body) { throw StreamAuthFailure.unauthorized }
+                            throw NativeFailure.message("事件连接失败")
+                        }
                     } else {
                     let (bytes, response) = try await self.session.bytes(for: request)
                     defer { bytes.task.cancel() }
                     try Task.checkCancellation()
                     guard current() else { return }
                     guard let http = response as? HTTPURLResponse else { throw NativeFailure.message("事件连接失败") }
-                    if http.statusCode == 401 || http.statusCode == 403 { throw StreamAuthFailure.unauthorized }
+                    if http.statusCode == 401 {
+                        rejected = true
+                        let deadline = Task {
+                            try await Task.sleep(nanoseconds: 2_000_000_000)
+                            bytes.task.cancel()
+                        }
+                        defer { deadline.cancel() }
+                        var body = Data()
+                        for try await byte in bytes {
+                            guard body.count < 512 else { throw NativeFailure.message("事件连接失败") }
+                            body.append(byte)
+                        }
+                        if PairedRelay.revoked(status: http.statusCode, contentType: http.value(forHTTPHeaderField: "Content-Type"), body: body) {
+                            throw StreamAuthFailure.unauthorized
+                        }
+                        throw NativeFailure.message("事件连接失败")
+                    }
                     guard http.statusCode == 200, http.value(forHTTPHeaderField: "Content-Type")?.lowercased().contains("text/event-stream") == true else { throw NativeFailure.message("事件连接失败") }
                     backoff.openedAt = ProcessInfo.processInfo.systemUptime
                     self.app?.send("runtime.event", ["type": "reconnected", "key": key, "expectedHost": expected.publicValue])
@@ -1757,6 +1847,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                         while !Task.isCancelled {
                             do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
                             if ProcessInfo.processInfo.systemUptime - activity.last > 60 {
+                                idleTimeout = true
                                 bytes.task.cancel()
                                 return
                             }
@@ -1770,6 +1861,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                         activity.last = ProcessInfo.processInfo.systemUptime
                         try parser.consume(byte)
                     }
+                    if idleTimeout { throw URLError(.timedOut) }
                     }
                     if !Task.isCancelled && current() { self.app?.send("runtime.disconnected", ["key": key, "expectedHost": expected.publicValue]) }
                 } catch {
@@ -1783,6 +1875,17 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                         return
                     }
                     self.app?.send("runtime.disconnected", ["key": key, "expectedHost": expected.publicValue])
+                    if !rejected, idleTimeout || (error as? URLError).map({ PairedRelay.isTransportLoss($0.code) }) == true,
+                       let result = try? await self.switchToPairedRelay(admission, ticket: ticket) {
+                        switch result {
+                        case .switched: return
+                        case .unauthorized:
+                            self.app?.send("runtime.disconnected", ["key": key, "reason": "unauthorized", "expectedHost": expected.publicValue])
+                            return
+                        case .unavailable: break
+                        }
+                    }
+                    guard current() else { return }
                 }
                 let wait = backoff.nextDelay()
                 do { try await self.sleepUntilRetry(seconds: TimeInterval(wait)) } catch { return }
@@ -1799,7 +1902,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         if omitReasoning { items.append(URLQueryItem(name: "includeReasoning", value: "false")) }
         return items
     }
-    private func sessionStream(path: String, mode: SessionStreamMode, ownerID: String, admission: HostAdmission) throws {
+    private func sessionStream(path: String, mode: SessionStreamMode, ownerID: String, admission: HostAdmission, cursor: String? = nil) throws {
         // `directory`, optionally followed by `includeReasoning=false` (Host-side reasoning projection).
         guard let parts = URLComponents(string: path), parts.scheme == nil, parts.host == nil, parts.fragment == nil,
               parts.path == "/api/event", let items = parts.queryItems, items.count == 1 || items.count == 2,
@@ -1899,7 +2002,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                 for try await byte in bytes { try Task.checkCancellation(); guard current() else { throw CancellationError() }; try parser.consume(byte) }
             }
         })
-        let controller = SessionMessageStream(transport: transport, wait: { [weak self] seconds in
+        let controller = SessionMessageStream(transport: transport, cursor: cursor, wait: { [weak self] seconds in
             guard let self else { throw CancellationError() }
             try await self.sleepUntilRetry(seconds: seconds)
         }) { [weak self] output in
@@ -1911,6 +2014,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             case .disconnected: self.app?.send("runtime.disconnected", envelope)
             }
         }
+        chatSubscription = (path, mode, controller)
         streams["chat"] = Task { await controller.run(mode: mode) }
     }
 }

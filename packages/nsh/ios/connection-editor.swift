@@ -127,6 +127,11 @@ struct ConnectionEditorRecords: Codable {
         for connection in connections {
             guard let version = connection.editorVersion, !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   version != "legacy", let authorization = connection.authorizationID else { throw ConnectionEditorFailure.invalid }
+            if let fallback = connection.failover {
+                guard connection.relay == nil, !fallback.clientID.isEmpty, !fallback.pairingID.isEmpty,
+                      !fallback.relay.hostEncPubJwk.isEmpty else { throw ConnectionEditorFailure.invalid }
+                _ = try ConnectionTransport(url: connection.url, relay: fallback.relay)
+            }
             _ = try AuthorizationRetirement(connectionID: connection.id, authorizationID: authorization)
         }
         guard partitions.count <= Self.transportPartitionLimit,
@@ -214,7 +219,7 @@ struct ConnectionEditorRecords: Codable {
         guard !collision else { throw ConnectionEditorFailure.duplicate }
         var next = self
         let index = next.connections.firstIndex(where: { $0.id == id })!
-        next.connections[index] = SavedConnection(id: id, label: candidate.label, url: candidate.url, token: candidate.token, lastUsedAt: previous.lastUsedAt, relay: candidate.relay, editorVersion: UUID().uuidString, authorizationID: UUID().uuidString.lowercased())
+        next.connections[index] = SavedConnection(id: id, label: candidate.label, url: candidate.url, token: candidate.token, lastUsedAt: previous.lastUsedAt, relay: candidate.relay, editorVersion: UUID().uuidString, authorizationID: UUID().uuidString.lowercased(), failover: candidate.failover)
         return next
     }
     /// Persist first; failed writes leave both selection and every record untouched.
@@ -227,7 +232,8 @@ struct ConnectionEditorRecords: Codable {
             guard let authorizationID = previous.authorizationID else { continue }
             let replacement = next.connections.first { $0.id == previous.id }
             if let replacement, replacement.authorizationID == authorizationID {
-                guard replacement.token == previous.token, replacement.url == previous.url, replacement.relay == previous.relay else { throw AuthorizationRetirementFailure.invalid }
+                guard replacement.token == previous.token, replacement.url == previous.url, replacement.relay == previous.relay,
+                      replacement.failover == previous.failover else { throw AuthorizationRetirementFailure.invalid }
                 continue
             }
             let retired = try AuthorizationRetirement(connectionID: previous.id, authorizationID: authorizationID)

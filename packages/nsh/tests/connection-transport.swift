@@ -7,7 +7,68 @@ import Foundation
     static func rejects(_ work: () throws -> Void) {
         do { try work(); fatalError("Expected rejection") } catch { }
     }
+    @MainActor static func checkFailover() throws {
+        let host = URL(string: "http://192.0.2.3:4040")!
+        let relay = RelayConfiguration(relayUrl: "wss://relay.example.invalid/ws", serverId: "server-a", hostEncPubJwk: ["x": "synthetic-a"])
+        let client: [String: Any] = ["id": "phone-a", "pairingId": "pair-a", "usesRelay": true]
+        let candidate: [String: Any] = ["type": "relay", "relayUrl": relay.relayUrl, "serverId": relay.serverId, "hostEncPubJwk": relay.hostEncPubJwk]
+        let metadata: [String: Any] = ["serverId": relay.serverId, "client": client, "candidates": [["type": "lan", "url": "http://unrelated.example.invalid"], candidate]]
+        let value = try JSONSerialization.jsonObject(with: JSONSerialization.data(withJSONObject: metadata)) as! [String: Any]
+        let fallback = PairedRelay(candidates: [relay], pairingID: "pair-a", receipt: value)!
+        require(PairedRelay(candidates: [relay, relay], pairingID: "pair-a", receipt: value) == nil, "Accepted ambiguous QR")
+        require(PairedRelay(candidates: [relay], pairingID: "pair-b", receipt: value) == nil, "Accepted another pairing")
+        let store = try ConnectionStore()
+        try store.save(url: host, token: "synthetic-paired", label: "Paired", failover: fallback)
+        let cold = try ConnectionStore(memoryData: store.persisted)
+        let original = cold.selected!
+        require(original.failover == fallback && original.relay == nil, "Cold restore must start direct")
+        require(original.publicValue["failover"] == nil && original.editorValue["clientID"] == nil, "Exposed pairing metadata")
+        var wrong = value
+        let invalidClients: [(String, Any)] = [("id", "phone-b"), ("pairingId", "pair-b"), ("usesRelay", false), ("usesRelay", 1)]
+        for (key, replacement) in invalidClients {
+            var invalid = client
+            invalid[key] = replacement
+            wrong["client"] = invalid
+            let decoded = try JSONSerialization.jsonObject(with: JSONSerialization.data(withJSONObject: wrong)) as! [String: Any]
+            require(!cold.activateRelay(for: original, response: decoded), "Accepted wrong authorization")
+        }
+        wrong = value
+        wrong["serverId"] = "server-b"
+        require(!cold.activateRelay(for: original, response: wrong), "Accepted another host")
+        wrong = value
+        wrong["candidates"] = [candidate, candidate]
+        require(!cold.activateRelay(for: original, response: wrong), "Accepted ambiguous discovery")
+        let invalidCandidates: [(String, Any)] = [("serverId", "server-b"), ("relayUrl", "wss://other.example.invalid/ws"), ("hostEncPubJwk", ["x": "other"])]
+        for (key, replacement) in invalidCandidates {
+            var invalid = candidate
+            invalid[key] = replacement
+            wrong["candidates"] = [invalid]
+            require(!cold.activateRelay(for: original, response: wrong), "Accepted substituted relay")
+        }
+        require(cold.activateRelay(for: original, response: value), "Failed authorized switch")
+        require(!cold.activateRelay(for: original, response: value), "Repeated switch")
+        let current = cold.selected!
+        let attachment = try cold.attachmentConnection(connectionID: original.id, transportID: original.transportID!, authorizationID: original.authorizationID!, version: original.editorVersion!)
+        require(current.relay == relay && attachment.relay == relay && current.url == host, "Unexpected routing")
+        require(current.authorizationID == original.authorizationID && current.transportID == original.transportID, "Changed host identity")
+        require(cold.persisted == store.persisted, "Transient switch rewrote storage")
+        try cold.unselect()
+        require(!cold.activateRelay(for: original, response: value), "Disconnected selection accepted")
+        try cold.select(original.id)
+        require(cold.selected?.relay == nil, "Switched a different selection")
+        try cold.save(url: host, token: "synthetic-new", label: "New")
+        require(cold.selected?.failover == nil && !cold.activateRelay(for: original, response: value), "Reused old authorization")
+        require(PairedRelay.isTransportLoss(.cannotConnectToHost) && PairedRelay.isTransportLoss(.timedOut), "Cold start unavailable")
+        require(!PairedRelay.isTransportLoss(.cancelled) && !PairedRelay.isTransportLoss(.serverCertificateUntrusted), "Switched on trust failure or cancellation")
+        let unauthorized = Data(#"{"code":"unauthorized"}"#.utf8)
+        require(PairedRelay.revoked(status: 401, contentType: "application/json; charset=utf-8", body: unauthorized), "Missed revocation")
+        require(PairedRelay.revoked(status: 401, contentType: nil, body: unauthorized), "Dropped revocation without MIME")
+        require(!PairedRelay.revoked(status: 403, contentType: "application/json", body: unauthorized), "Forbidden treated as revocation")
+        require(!PairedRelay.revoked(status: 401, contentType: "text/html", body: unauthorized), "Wrong MIME treated as revocation")
+        require(!PairedRelay.revoked(status: 401, contentType: "application/json", body: Data("{}".utf8)), "Missing revocation code")
+    }
     @MainActor static func main() throws {
+        try checkFailover()
         let direct = URL(string: "https://host.example.invalid")!
         let store = try ConnectionStore()
         try store.save(url: direct, token: "synthetic-token", label: "Kept")
