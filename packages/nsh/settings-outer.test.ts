@@ -341,8 +341,10 @@ test('Settings search shows the localized reasoning description and opens its Ge
 test('Settings hardware arrows wrap and Enter opens the selected measured target', () => {
   nativeTest([
     'await app.type("id:settings-search", "AGENTS.md");',
+    'await app.waitFor("id:settings-search-agents.project-rules");',
     'await app.waitFor("id:settings-search-behavior.system-prompt");',
     'await app.keyboard.press("up");',
+    'await app.keyboard.press("down");',
     'await app.keyboard.press("down");',
     'await app.keyboard.press("enter");',
     'await app.waitFor("id:settings-target-behavior.system-prompt");',
