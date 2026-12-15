@@ -141,6 +141,7 @@ pub enum Event {
     CompactEnded(String, String),
     CompactFailed(String, String),
     Enqueued(serde_json::Value),
+    InboxChanged,
     Contact {
         assistant: String,
         turn: String,

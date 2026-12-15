@@ -17,7 +17,7 @@ import { runtimeScopeFrom, sameRuntimeScope, type RuntimeScope } from './runtime
 import { openDraft, sameAttachment } from './drafts';
 export { openForkDraft } from './drafts';
 import { appendPromptAttachmentReminders, contactDescriptor, contactSendParts, filePathFromUri, isOversizedHostFileReference, isOversizedImageAttachment, localAttachmentURI, partitionSessionPromptFiles, pickedAttachmentFrom, pickedAttachmentsFrom, sessionFiles, validateSessionDraftFiles } from './attachments';
-import { inboxDraft, inboxRequeueBody, planInboxReorder, stoppedInboxDraft } from './inbox';
+import { inboxDraft, planInboxReorder, stoppedInboxDraft } from './inbox';
 import { deliverAttachmentCitations } from './composer-attachments';
 import { openNativeHistoryLane } from './transcript-actions-lane';
 import { nativeRevertFrom, type NativeRevert, type NativeSessionHistorySnapshot } from './transcript-actions-core';
@@ -2088,10 +2088,6 @@ export function createChat(target: ChatTarget, dependencies: {
   }
   function terminalInbox(inboxID: string, reason: 'delivered' | 'cancelled') {
     if (inboxTerminals.get(inboxID) === 'delivered') return;
-    if (reason === 'cancelled' && reorderingInbox) {
-      boundedSet(inboxTerminals, inboxID, reason, 4096); blockingRevision++;
-      return;
-    }
     const item = reason === 'delivered' && foreground() ? pub.inbox().find(r => r.id === inboxID) : undefined;
     if (item) { try { dependencies.beforeInboxDelivery?.(item); } catch { /* Presentation does not own inbox reconciliation. */ } }
     boundedSet(inboxTerminals, inboxID, reason, 4096); blockingRevision++;
@@ -2174,52 +2170,34 @@ export function createChat(target: ChatTarget, dependencies: {
   const reorderInbox = (activeID: string, overID: string) => mutateInbox(activeID, async lane => {
     const curr = () => laneCurrent(lane);
     if (queueEdit() || pub.compactionBarrier()) return false;
-    const rev = blockingRevision;
-    const rows = inboxFrom(await lane.request(scoped('inbox'))).filter(i => !inboxTerminals.has(text(i.id)));
-    if (!curr() || subagentPromptReadOnly()) return false;
-    if (rev === blockingRevision) pub.inbox.set(rows);
+    const rows = pub.inbox();
     const plan = planInboxReorder(rows, activeID, overID);
-    if (!plan) return false;
-    const moves = plan.toMove.map(item => ({ oldID: text(item.id), body: inboxRequeueBody(item) }));
-    const rollbackNew = async (newID: string) => {
-      try {
-        await lane.request(inboxPath(newID), 'DELETE');
-        boundedSet(inboxTerminals, newID, 'cancelled', 4096);
-      } catch { /* Leave visible on authoritative refresh if rollback failed. */ }
-    };
+    if (!plan || subagentPromptReadOnly()) return false;
     reorderingInbox = true;
     blockingRevision++;
     pub.inbox.set(plan.reorderedAll);
+    let acknowledged = false;
     try {
-      for (const move of moves) {
-        if (!curr() || subagentPromptReadOnly()) return false;
-        if (inboxTerminals.get(move.oldID) === 'delivered') return false;
-        const newID = id();
-        await lane.request(scoped('prompt'), 'POST', { id: newID, ...move.body });
-        if (inboxTerminals.get(move.oldID) === 'delivered') {
-          await rollbackNew(newID);
-          return false;
-        }
-        try {
-          await lane.request(inboxPath(move.oldID), 'DELETE');
-          boundedSet(inboxTerminals, move.oldID, 'cancelled', 4096);
-        } catch (deleteError) {
-          await rollbackNew(newID);
-          throw deleteError;
-        }
-      }
-      return true;
+      const result = await lane.request(scoped('inbox'), 'PATCH', { expectedIDs: plan.expectedIDs, activeID, overID });
+      if (unwrap(result) !== true) throw new Error(t('chat.chatInput.toast.queueOperationStatusUnknown'));
+      acknowledged = true;
+      return curr();
     } finally {
       reorderingInbox = false;
       if (curr()) {
         try {
+          const revision = blockingRevision;
           const fresh = inboxFrom(await lane.request(scoped('inbox'))).filter(i => !inboxTerminals.has(text(i.id)));
-          if (curr()) {
+          if (curr() && revision !== blockingRevision) schedule(['inbox']);
+          else if (curr()) {
             blockingRevision++;
             pub.inbox.set(fresh);
           }
         } catch {
-          if (curr()) schedule(['inbox']);
+          if (curr()) {
+            if (!acknowledged && pub.inbox() === plan.reorderedAll) pub.inbox.set(rows);
+            schedule(['inbox']);
+          }
         }
       }
     }
@@ -2855,6 +2833,7 @@ export function createChat(target: ChatTarget, dependencies: {
       }
       return;
     }
+    if (isSession && event.type === 'session.inbox.changed') { blockingRevision++; schedule(['inbox']); return; }
     if (isSession && compactAction.observe(event.type, event.body)) schedule(['inbox', 'status']);
     if (event.type === 'session.inbox.delivered' || event.type === 'session.inbox.cancelled') {
       const inboxID = text(event.body.inboxID), delivered = event.type.endsWith('.delivered');

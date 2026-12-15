@@ -113,6 +113,7 @@ impl Realtime {
                 "session.compaction.failed",
                 json!({"inputID":id,"error":{"message":error}}),
             ),
+            Event::InboxChanged => batch.push("session.inbox.changed", json!({})),
             Event::Enqueued(item) => batch.push("session.inbox.enqueued", json!({"item":item})),
             Event::Inference(id) => {
                 if let Some(previous) = active.remove(&session_id) {

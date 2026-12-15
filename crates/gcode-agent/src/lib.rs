@@ -36,6 +36,49 @@ impl<T> Inbox<T> {
         self.pending.iter()
     }
 
+    pub fn move_follow_up(
+        &mut self,
+        expected: &[String],
+        active: &str,
+        over: &str,
+        id: impl Fn(&T) -> &str,
+    ) -> bool {
+        let slots: Vec<_> = self
+            .pending
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (mode, item))| {
+                (*mode == Delivery::FollowUp).then_some((index, id(item)))
+            })
+            .collect();
+        if active == over
+            || !slots
+                .iter()
+                .map(|(_, key)| *key)
+                .eq(expected.iter().map(String::as_str))
+        {
+            return false;
+        }
+        let position = |key: &str| slots.iter().position(|(_, value)| *value == key);
+        let (Some(from), Some(to)) = (position(active), position(over)) else {
+            return false;
+        };
+        let indices: Vec<_> = slots[from.min(to)..=from.max(to)]
+            .iter()
+            .map(|(index, _)| *index)
+            .collect();
+        if from < to {
+            for pair in indices.windows(2) {
+                self.pending.swap(pair[0], pair[1]);
+            }
+        } else {
+            for pair in indices.windows(2).rev() {
+                self.pending.swap(pair[0], pair[1]);
+            }
+        }
+        true
+    }
+
     pub fn steer(&mut self, matches: impl Fn(&T) -> bool) -> Option<&T> {
         let (delivery, item) = self.pending.iter_mut().find(|(_, item)| matches(item))?;
         *delivery = Delivery::Steer;

@@ -231,6 +231,7 @@ impl Application {
                     };
                 }
                 let args = body["text"].as_str().unwrap_or_default();
+                payload["draftText"] = json!(format!("/{name} {args}").trim_end());
                 payload["text"] = if name == "plan" || name.starts_with("skill:") {
                     json!(format!("/{name} {args}"))
                 } else {
@@ -246,11 +247,19 @@ impl Application {
                 None => Err(Error::new(ErrorKind::InvalidInput, "missing run ID")),
             }),
             ("POST", "ack-stopped-inbox") => Some(self.ack_stopped(sid, body, emit)),
-            ("GET", "inbox") => Some(self.edit_inbox(sid, action, method, body)),
+            ("GET" | "PATCH", "inbox") => {
+                let result = self.edit_inbox(sid, action, method, body);
+                if result.is_ok() && method == "PATCH" {
+                    emit(sid.into(), Event::InboxChanged);
+                }
+                Some(result)
+            }
             ("PATCH" | "DELETE", a) if a.starts_with("inbox/") => {
                 let result = self.edit_inbox(sid, action, method, body);
                 if result.is_ok() && method == "DELETE" {
                     emit(sid.into(), Event::Cancelled(a[6..].into()));
+                } else if result.is_ok() {
+                    emit(sid.into(), Event::InboxChanged);
                 }
                 Some(result)
             }
@@ -342,6 +351,7 @@ impl Application {
         if payload.get("id").is_none() {
             payload["id"] = json!(gcode_sessions::new_message_id()?);
         }
+        payload["draftText"] = json!(format!("/goal {text}"));
         payload["text"] = json!(goal.objective);
         self.admit(Source::Coding, sid, &payload, Some(goal), emit)
             .await?;
@@ -366,6 +376,29 @@ impl Application {
                 }));
             }
             return Ok(Value::Array(entries));
+        }
+        if action == "inbox" {
+            let expected: Vec<String> = serde_json::from_value(body["expectedIDs"].clone())
+                .map_err(|_| Error::from(ErrorKind::InvalidInput))?;
+            let active_id = body["activeID"].as_str().ok_or(ErrorKind::InvalidInput)?;
+            let over = body["overID"].as_str().ok_or(ErrorKind::InvalidInput)?;
+            let stale = || Error::new(ErrorKind::WouldBlock, "queue changed");
+            let run = run.ok_or_else(stale)?;
+            let mut queue = lock(&run.control.inbox)?;
+            if run.control.stopped()
+                || !queue.accepting
+                || queue.compacting
+                || queue
+                    .pending
+                    .pending()
+                    .any(|(_, item)| item.input.is_none())
+                || !queue
+                    .pending
+                    .move_follow_up(&expected, active_id, over, |item| &item.id)
+            {
+                return Err(stale());
+            }
+            return Ok(json!(true));
         }
         let id = &action["inbox/".len()..];
         if method == "DELETE" {
@@ -543,6 +576,8 @@ impl Application {
                     },
                     Some(mode),
                 );
+                drop(queue);
+                emit(sid.into(), Event::InboxChanged);
             } else if let Some((current, item)) =
                 queue.pending.pending().find(|(_, item)| item.id == id)
             {

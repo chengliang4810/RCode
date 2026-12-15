@@ -158,6 +158,9 @@ fn tool_lifecycle_and_usage_preserve_identity_and_terminal_errors() {
 fn inbox_events_only_affect_the_selected_queue_entry() {
     let rt = Realtime::default();
     let emit = |event| rt.accept("s".into(), event);
+    let changed = emit(Event::InboxChanged);
+    assert_eq!(changed[0]["type"], "session.inbox.changed");
+    assert_eq!(changed[0]["properties"], json!({"sessionID":"s"}));
     let arrived = emit(Event::Delivered("one".into()));
     let stopped = emit(Event::Cancelled("two".into()));
     assert_eq!(arrived[0]["type"], "session.inbox.delivered");

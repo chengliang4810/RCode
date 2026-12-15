@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { inboxRequeueBody, planInboxReorder } from './inbox';
+import { inboxDraft, stoppedInboxDraft, planInboxReorder } from './inbox';
 import type { Row } from './model';
 import { captureIssuedStream, issuedStream, resetIssuedStreams } from './tests/session-stream-fixture';
 
@@ -110,39 +110,31 @@ const queueRow = (id: string, text: string, extra?: Record<string, unknown>): Ro
   payload: { text, ...extra },
 });
 
-describe('planInboxReorder & inboxRequeueBody', () => {
-  it('computes the minimal suffix to move for swaps, downward moves, upward moves, and mixed steer rows', () => {
+describe('planInboxReorder & inboxDraft', () => {
+  it('compares the original follow-up IDs for swaps, downward moves, upward moves, and mixed steer rows', () => {
     const a = queueRow('a', 'A');
     const b = queueRow('b', 'B');
     const c = queueRow('c', 'C');
     const d = queueRow('d', 'D');
     const steer: Row = { id: 'st', sessionID: 's', type: 'user', delivery: 'steer', payload: { text: 'Steer' } };
 
-    // 2-item swap only moves the first item
     const swap = planInboxReorder([a, b], 'a', 'b');
     expect(swap?.targetQueue.map(i => i.id)).toEqual(['b', 'a']);
-    expect(swap?.toMove.map(i => i.id)).toEqual(['a']);
 
-    // Dragging top to bottom only moves the dragged item
     const down = planInboxReorder([a, b, c], 'a', 'c');
     expect(down?.targetQueue.map(i => i.id)).toEqual(['b', 'c', 'a']);
-    expect(down?.toMove.map(i => i.id)).toEqual(['a']);
 
-    // Dragging bottom to top keeps bottom untouched and re-enqueues the prefix
     const up = planInboxReorder([a, b, c], 'c', 'a');
     expect(up?.targetQueue.map(i => i.id)).toEqual(['c', 'a', 'b']);
-    expect(up?.toMove.map(i => i.id)).toEqual(['a', 'b']);
 
-    // Swapping middle pair keeps A and C untouched, moves B and D
     const mid = planInboxReorder([a, b, c, d], 'c', 'b');
     expect(mid?.targetQueue.map(i => i.id)).toEqual(['a', 'c', 'b', 'd']);
-    expect(mid?.toMove.map(i => i.id)).toEqual(['b', 'd']);
 
     // Steering item remains anchored in place while queued items reorder around it
     const mixed = planInboxReorder([steer, a, b], 'a', 'b');
     expect(mixed?.reorderedAll.map(i => i.id)).toEqual(['st', 'b', 'a']);
-    expect(mixed?.toMove.map(i => i.id)).toEqual(['a']);
 
+    expect(mixed?.expectedIDs).toEqual(['a', 'b']);
     const suspended = { ...c, suspended: true };
     expect(planInboxReorder([a, suspended, b], 'a', 'c')).toBeNull();
     expect(planInboxReorder([a, suspended, b], 'b', 'a')?.reorderedAll.map(i => i.id)).toEqual(['b', 'c', 'a']);
@@ -153,31 +145,15 @@ describe('planInboxReorder & inboxRequeueBody', () => {
     expect(planInboxReorder([steer, a], 'st', 'a')).toBeNull();
   });
 
-  it('losslessly converts files (uri, source.uri, inline base64), agents, skills, and metadata', () => {
-    const body = inboxRequeueBody(queueRow('a', 'Check @explore [skill:review]', {
-      files: [
-        { uri: 'media:abc123', name: 'shot.png', mime: 'image/png', mention: { start: 0, end: 5, text: 'shot' } },
-        { source: { type: 'uri', uri: 'file:///repo/a.ts' }, name: 'a.ts', description: 'source file' },
-        { data: 'aGVsbG8=', mime: 'text/plain', source: { type: 'inline' }, name: 'note.txt' },
-      ],
-      agents: [{ name: 'explore', mention: { start: 6, end: 14, text: '@explore' } }],
-      skills: [{ id: 'review', name: 'Review', text: 'Full body', mention: { start: 15, end: 29, text: '[skill:review]' } }],
-      metadata: { customFlag: true },
-    }));
-    expect(body).toEqual({
-      text: 'Check @explore [skill:review]',
-      delivery: 'queue',
-      files: [
-        { uri: 'media:abc123', name: 'shot.png', mention: { start: 0, end: 5, text: 'shot' } },
-        { uri: 'file:///repo/a.ts', name: 'a.ts', description: 'source file' },
-        { uri: 'data:text/plain;base64,aGVsbG8=', name: 'note.txt' },
-      ],
-      agents: [{ name: 'explore', mention: { start: 6, end: 14, text: '@explore' } }],
-      skills: [{ id: 'review', mention: { start: 15, end: 29, text: '[skill:review]' } }],
-      metadata: { customFlag: true },
-    });
-
-    expect(() => inboxRequeueBody(queueRow('bad', 'x', { files: [{ source: { type: 'inline' } }] }))).toThrow();
+  it('keeps slash commands in edited and stopped drafts with attachments', () => {
+    const goal = queueRow('x', 'fix', { name: 'goal', draftText: '/goal fix', files: [{ uri: 'file:///repo/file', name: 'file' }] });
+    const command = queueRow('y', '[command:test] text', { draftText: '/test text' });
+    const scope = { directory: '/repo', sessions: [] };
+    expect(inboxDraft(goal, scope).text).toBe('/goal fix');
+    expect(inboxDraft(command, scope).text).toBe('/test text');
+    const restored = stoppedInboxDraft([goal, command], { text: '', files: [], references: [] }, scope);
+    expect(restored.text).toBe('/goal fix\n\n/test text');
+    expect(restored.files[0]?.uri).toBe('file:///repo/file');
   });
 });
 
@@ -191,180 +167,65 @@ describe('createChat().reorderInbox', () => {
     return { chat, onQueueError };
   }
 
-  it('reorders queued messages using minimal POST-then-DELETE and preserves attachments/metadata', async () => {
-    let serverInbox: Row[] = [
-      queueRow('q1', '提交推送', { files: [{ source: { type: 'uri', uri: 'file:///repo/patch.diff' }, name: 'patch.diff' }], metadata: { custom: 1 } }),
-      queueRow('q2', '把耗时的都砍掉哦'),
-      queueRow('q3', '最后发版'),
+  it.each(['down', 'up', 'stale', 'consumed', 'lost-response'])('moves original IDs once and refreshes after %s', async scenario => {
+    const items = [
+      queueRow('q1', 'goal', { draftText: '/goal goal', name: 'goal', files: [{ uri: 'file:///a' }], metadata: { custom: 1 } }),
+      queueRow('q2', 'second'), queueRow('q3', 'third'),
     ];
-    const ops: Array<{ method: string; path: string; body?: unknown }> = [];
-    handle = (reqPath, method, body) => {
-      if (reqPath.includes('/inbox?') && method === 'GET') return [...serverInbox];
-      if (reqPath.includes('/prompt?') && method === 'POST') {
-        ops.push({ method, path: reqPath, body });
-        const b = body as Record<string, unknown>;
-        const added: Row = {
-          id: String(b.id),
-          sessionID: 's',
-          type: 'user',
-          delivery: 'queue',
-          payload: { text: String(b.text), ...(b.files ? { files: b.files } : {}), ...(b.metadata ? { metadata: b.metadata } : {}) },
-        };
-        serverInbox = [...serverInbox, added];
-        return added;
+    let server = [...items];
+    const ops: unknown[] = [];
+    const up = scenario === 'up';
+    const activeID = up ? 'q3' : 'q1', overID = up ? 'q1' : 'q3';
+    handle = (path, method, body) => {
+      if (method !== 'GET') ops.push([method, path.split('?')[0], body]);
+      if (path.includes('/inbox?')) {
+        if (method === 'GET') return [...server];
+        if (method === 'PATCH') {
+          if (scenario === 'stale') throw new Error('queue changed');
+          if (scenario === 'consumed') {
+            server.shift();
+            emit('session.inbox.delivered', { sessionID: 's', inboxID: 'q1' });
+            throw new Error('consumed');
+          }
+          server = up ? [items[2]!, items[0]!, items[1]!] : [items[1]!, items[2]!, items[0]!];
+          if (scenario === 'lost-response') throw new Error('timeout');
+          return true;
+        }
       }
-      if (reqPath.includes('/inbox/') && method === 'DELETE') {
-        ops.push({ method, path: reqPath });
-        const delId = decodeURIComponent(reqPath.split('/inbox/')[1]!.split('?')[0]!);
-        serverInbox = serverInbox.filter(i => i.id !== delId);
-        return null;
-      }
-      if (reqPath === '/api/session/active') return { s: { type: 'running' } };
-      if (/^\/api\/session\/s\?/.test(reqPath)) return { id: 's' };
+      if (path === '/api/session/active') return { s: { type: 'running' } };
+      if (/^\/api\/session\/s\?/.test(path)) return { id: 's' };
       return [];
     };
-
     const { chat, onQueueError } = await openSession();
-    expect(chat.inbox().map(i => (i.payload as { text: string }).text)).toEqual(['提交推送', '把耗时的都砍掉哦', '最后发版']);
-
-    expect(await chat.reorderInbox('q1', 'q3')).toBe(true);
-    expect(onQueueError).not.toHaveBeenCalled();
-    // Moving q1 to end only requires 1 POST + 1 DELETE
-    expect(ops).toHaveLength(2);
-    expect(ops[0]!.method).toBe('POST');
-    expect(ops[0]!.body).toMatchObject({
-      text: '提交推送',
-      delivery: 'queue',
-      files: [{ uri: 'file:///repo/patch.diff', name: 'patch.diff' }],
-      metadata: { custom: 1 },
-    });
-    expect(ops[1]!.method).toBe('DELETE');
-    expect(ops[1]!.path).toContain('/inbox/q1?');
-    expect(chat.inbox().map(i => (i.payload as { text: string }).text)).toEqual(['把耗时的都砍掉哦', '最后发版', '提交推送']);
-    expect(serverInbox.map(i => (i.payload as { text: string }).text)).toEqual(['把耗时的都砍掉哦', '最后发版', '提交推送']);
+    const success = up || scenario === 'down';
+    expect(await chat.reorderInbox(activeID, overID)).toBe(success);
+    expect(onQueueError).toHaveBeenCalledTimes(success ? 0 : 1);
+    expect(ops).toEqual([['PATCH', '/api/session/s/inbox', { expectedIDs: ['q1','q2','q3'], activeID, overID }]]);
+    expect(chat.inbox()).toEqual(server);
   });
 
-  it('never deletes original items if POST fails and restores authoritative order', async () => {
-    const serverInbox: Row[] = [queueRow('q1', 'First'), queueRow('q2', 'Second')];
-    const deletes: string[] = [];
-    handle = (reqPath, method) => {
-      if (reqPath.includes('/inbox?') && method === 'GET') return [...serverInbox];
-      if (reqPath.includes('/prompt?') && method === 'POST') throw new Error('HTTP 503: upstream busy');
-      if (reqPath.includes('/inbox/') && method === 'DELETE') {
-        deletes.push(reqPath);
-        return null;
+  it('reconciles another device’s change and preserves the last confirmed order on a failed reorder and refresh', async () => {
+    let server = [queueRow('a', 'A'), queueRow('b', 'B')];
+    let offline = false;
+    handle = (path, method) => {
+      if (path.includes('/inbox?')) {
+        if (offline || method !== 'GET') { offline = true; throw new Error('offline'); }
+        return [...server];
       }
-      if (reqPath === '/api/session/active') return { s: { type: 'running' } };
-      if (/^\/api\/session\/s\?/.test(reqPath)) return { id: 's' };
+      if (path === '/api/session/active') return { s: { type: 'running' } };
+      if (/^\/api\/session\/s\?/.test(path)) return { id: 's' };
       return [];
     };
-
-    const { chat, onQueueError } = await openSession();
-    expect(await chat.reorderInbox('q1', 'q2')).toBe(false);
-    expect(deletes).toEqual([]);
-    expect(onQueueError).toHaveBeenCalledWith('failed');
-    expect(chat.inbox().map(i => i.id)).toEqual(['q1', 'q2']);
-  });
-
-  it('rolls back the replacement item if DELETE fails or the original item is delivered mid-flight', async () => {
-    let serverInbox: Row[] = [queueRow('q1', 'First'), queueRow('q2', 'Second')];
-    const deletedIDs: string[] = [];
-    handle = (reqPath, method, body) => {
-      if (reqPath.includes('/inbox?') && method === 'GET') return [...serverInbox];
-      if (reqPath.includes('/prompt?') && method === 'POST') {
-        const b = body as Record<string, unknown>;
-        const added = queueRow(String(b.id), String(b.text));
-        serverInbox = [...serverInbox, added];
-        // Simulate runner delivering q1 right while POST was in flight
-        serverInbox = serverInbox.filter(i => i.id !== 'q1');
-        emit('session.inbox.delivered', { sessionID: 's', inboxID: 'q1' });
-        return added;
-      }
-      if (reqPath.includes('/inbox/') && method === 'DELETE') {
-        const delId = decodeURIComponent(reqPath.split('/inbox/')[1]!.split('?')[0]!);
-        deletedIDs.push(delId);
-        serverInbox = serverInbox.filter(i => i.id !== delId);
-        return null;
-      }
-      if (reqPath === '/api/session/active') return { s: { type: 'running' } };
-      if (/^\/api\/session\/s\?/.test(reqPath)) return { id: 's' };
-      return [];
-    };
-
     const { chat } = await openSession();
-    expect(await chat.reorderInbox('q1', 'q2')).toBe(false);
-    // Replacement item was immediately rolled back; only q2 remains, zero duplicates!
-    expect(deletedIDs).toHaveLength(1);
-    expect(deletedIDs[0]).not.toBe('q1');
-    expect(serverInbox.map(i => i.id)).toEqual(['q2']);
-    expect(chat.inbox().map(i => i.id)).toEqual(['q2']);
-  });
-
-  it('rolls back replacement on HTTP DELETE error and reports failure without duplicating', async () => {
-    let serverInbox: Row[] = [queueRow('q1', 'First'), queueRow('q2', 'Second')];
-    const deletedIDs: string[] = [];
-    handle = (reqPath, method, body) => {
-      if (reqPath.includes('/inbox?') && method === 'GET') return [...serverInbox];
-      if (reqPath.includes('/prompt?') && method === 'POST') {
-        const b = body as Record<string, unknown>;
-        const added = queueRow(String(b.id), String(b.text));
-        serverInbox = [...serverInbox, added];
-        return added;
-      }
-      if (reqPath.includes('/inbox/') && method === 'DELETE') {
-        const delId = decodeURIComponent(reqPath.split('/inbox/')[1]!.split('?')[0]!);
-        deletedIDs.push(delId);
-        if (delId === 'q1') throw Object.assign(new Error('Conflict'), { status: 409 });
-        serverInbox = serverInbox.filter(i => i.id !== delId);
-        return null;
-      }
-      if (reqPath === '/api/session/active') return { s: { type: 'running' } };
-      if (/^\/api\/session\/s\?/.test(reqPath)) return { id: 's' };
-      return [];
-    };
-
-    const { chat, onQueueError } = await openSession();
-    expect(await chat.reorderInbox('q1', 'q2')).toBe(false);
-    expect(deletedIDs).toHaveLength(2);
-    expect(deletedIDs[0]).toBe('q1');
-    expect(onQueueError).toHaveBeenCalledWith('failed');
-    expect(serverInbox.map(i => i.id)).toEqual(['q1', 'q2']);
-    expect(chat.inbox().map(i => i.id)).toEqual(['q1', 'q2']);
-  });
-
-  it('reorders bottom-to-top by keeping the target front item untouched and re-enqueuing only the displaced prefix', async () => {
-    let serverInbox: Row[] = [queueRow('q1', 'First'), queueRow('q2', 'Second'), queueRow('q3', 'Third')];
-    const ops: Array<{ method: string; text?: string; delId?: string }> = [];
-    handle = (reqPath, method, body) => {
-      if (reqPath.includes('/inbox?') && method === 'GET') return [...serverInbox];
-      if (reqPath.includes('/prompt?') && method === 'POST') {
-        const b = body as Record<string, unknown>;
-        ops.push({ method, text: String(b.text) });
-        const added = queueRow(String(b.id), String(b.text));
-        serverInbox = [...serverInbox, added];
-        return added;
-      }
-      if (reqPath.includes('/inbox/') && method === 'DELETE') {
-        const delId = decodeURIComponent(reqPath.split('/inbox/')[1]!.split('?')[0]!);
-        ops.push({ method, delId });
-        serverInbox = serverInbox.filter(i => i.id !== delId);
-        return null;
-      }
-      if (reqPath === '/api/session/active') return { s: { type: 'running' } };
-      if (/^\/api\/session\/s\?/.test(reqPath)) return { id: 's' };
-      return [];
-    };
-
-    const { chat } = await openSession();
-    expect(await chat.reorderInbox('q3', 'q1')).toBe(true);
-    expect(ops).toEqual([
-      { method: 'POST', text: 'First' },
-      { method: 'DELETE', delId: 'q1' },
-      { method: 'POST', text: 'Second' },
-      { method: 'DELETE', delId: 'q2' },
-    ]);
-    expect(serverInbox[0]!.id).toBe('q3');
-    expect(chat.inbox().map(i => (i.payload as { text: string }).text)).toEqual(['Third', 'First', 'Second']);
+    expect(chat.inbox()).toEqual(server);
+    for (const listener of harness.listeners.get('runtime.event') ?? []) listener({ ...issuedStream(harness.call), type: 'reconnected' });
+    await vi.advanceTimersByTimeAsync(700);
+    server = [...server].reverse();
+    emit('session.inbox.changed', { sessionID: 's' });
+    await vi.advanceTimersByTimeAsync(700);
+    expect(chat.inbox()).toEqual(server);
+    expect(await chat.reorderInbox('b', 'a')).toBe(false);
+    expect(chat.inbox()).toEqual(server);
   });
 
   it('blocks reorderInbox when compaction barrier or read-only subagent is active', async () => {

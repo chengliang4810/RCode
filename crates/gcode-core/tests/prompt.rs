@@ -334,8 +334,16 @@ async fn native_prompts_use_stable_ids_and_prioritize_steering() -> io::Result<(
         )
         .await?;
     assert_eq!(retry, inbox[1]);
+    let tail = json!({"id":"msg_e","text":"msg_e","delivery":"queue"});
+    client.call("POST", "prompt", tail).await?;
+    let order = json!({"expectedIDs":["msg_b","msg_e"],"activeID":"msg_e","overID":"msg_b"});
+    client.call("PATCH", "inbox", order.clone()).await?;
+    let current = client.call("GET", "inbox", Value::Null).await?;
+    assert_eq!(current[0]["id"], "msg_e");
+    assert_eq!(current[1], inbox[1]);
+    assert_eq!(current[2], inbox[0]);
     let server = tokio::task::spawn_blocking(move || -> io::Result<()> {
-        for expected in ["第一轮", "msg_c", "msg_b"] {
+        for expected in ["第一轮", "msg_c", "msg_e", "msg_b"] {
             let (stream, req) = receive(&listener)?;
             assert!(
                 req["messages"].as_array().unwrap().last().unwrap()["content"]
@@ -346,7 +354,18 @@ async fn native_prompts_use_stable_ids_and_prioritize_steering() -> io::Result<(
         }
         Ok(())
     });
-    assert_eq!(finished(&mut rx, false).await?, ["msg_a", "msg_c", "msg_b"]);
+    assert_eq!(
+        finished(&mut rx, false).await?,
+        ["msg_a", "msg_c", "msg_e", "msg_b"]
+    );
+    assert_eq!(
+        client
+            .call("PATCH", "inbox", order)
+            .await
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::WouldBlock
+    );
     server.await??;
     assert_eq!(client.call("GET", "active", Value::Null).await?, json!({}));
     let entries = client.app.sessions.snapshot(&client.id)?.entries().len();
@@ -1186,5 +1205,94 @@ async fn interrupted_queue_is_recoverable_once_without_replaying_into_a_new_turn
         .contains("PRIVATE_ATTACHMENT_XR55"));
     respond(third, json!({"content":"done"}))?;
     assert_eq!(finished(&mut rx, false).await?, ["edited"]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reorder_keeps_goal_and_steering_and_rejects_stale_requests() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let client = Client {
+        id: app.sessions.create(&dir.0)?.header().id.clone(),
+        app: Arc::new(app),
+        events,
+    };
+    client
+        .call("POST", "prompt", json!({"id":"first","text":"start"}))
+        .await?;
+    let (blocked, _) = receive(&listener)?;
+    let goal = client
+        .call(
+            "POST",
+            "command",
+            json!({"id":"task","name":"goal","text":"objective","delivery":"queue"}),
+        )
+        .await?;
+    assert!(goal.is_null());
+    let goal = client.call("GET", "inbox", Value::Null).await?[0].clone();
+    assert_eq!(goal["id"], "task");
+    assert_eq!(goal["payload"]["draftText"], "/goal objective");
+    let steer = client
+        .call(
+            "POST",
+            "prompt",
+            json!({"id":"now","text":"now","delivery":"steer"}),
+        )
+        .await?;
+    let last = client
+        .call(
+            "POST",
+            "prompt",
+            json!({"id":"last","text":"last","delivery":"queue","metadata":{"custom":1}}),
+        )
+        .await?;
+    let order = json!({"expectedIDs":["task","last"],"activeID":"task","overID":"last"});
+    assert_eq!(client.call("PATCH", "inbox", order.clone()).await?, true);
+    for stale in [
+        order.clone(),
+        json!({"expectedIDs":["last","task"],"activeID":"now","overID":"last"}),
+    ] {
+        assert_eq!(
+            client
+                .call("PATCH", "inbox", stale)
+                .await
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
+    assert_eq!(
+        client.call("GET", "inbox", Value::Null).await?,
+        json!([last, steer, goal])
+    );
+    let reverse = json!({"expectedIDs":["last","task"],"activeID":"task","overID":"last"});
+    assert_eq!(client.call("PATCH", "inbox", reverse.clone()).await?, true);
+    assert_eq!(
+        client.call("GET", "inbox", Value::Null).await?,
+        json!([goal, steer, last])
+    );
+    let run = client.call("GET", "active", Value::Null).await?;
+    let result = client
+        .call(
+            "POST",
+            "interrupt",
+            json!({"runID":run[&client.id]["runID"],"recoveryID":"owner"}),
+        )
+        .await?;
+    drop(blocked);
+    assert_eq!(finished(&mut rx, true).await?, ["first"]);
+    assert_eq!(result["stoppedInbox"][0]["payload"], goal["payload"]);
+    assert_eq!(
+        client
+            .call("PATCH", "inbox", reverse)
+            .await
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::WouldBlock
+    );
+    assert_eq!(
+        client.call("GET", "inbox", Value::Null).await?,
+        result["stoppedInbox"]
+    );
     Ok(())
 }
