@@ -128,15 +128,32 @@ it('provider visibility preflight fails only after explicit arming, makes zero P
 
 it('model exact INVALID_MODEL wire does not mutate catalog; second explicit PUT returns exact receipt and merged model', async () => {
   const f = fixture(outerHost), before = await readSettingsCollection(f.send, 'providers', '/fixture/project');
-  const body = { providerId: 'fixture', revision: 'fixture-revision', modelId: 'model', name: ' Native model edit ', tools: true, vision: true, inputModalities: ['text'], context: 16000, output: 4000 };
+  const fields = { providerId: 'fixture', revision: 'fixture-revision', modelId: 'model', name: ' Native model edit ', tools: true, vision: true, inputModalities: ['text'] };
+  const body = { ...fields, context: 16000, output: 4000 };
   await expect(f.transaction('/api/config/providers/model', 'PUT', body)).rejects.toMatchObject({ status: 400, message: 'HTTP 400: Unable to save provider model' });
   expect(await f.send('/fixture/providers/audit')).toEqual({ visibilityAttempts: 0, modelAttempts: 1 });
   expect(await readSettingsCollection(f.send, 'providers', '/fixture/project')).toEqual(before);
   expect(await f.transaction('/api/config/providers/model', 'PUT', body)).toEqual({ providerId: 'fixture', modelId: 'model' });
   expect((await readSettingsCollection(f.send, 'providers', '/fixture/project'))[0].models).toEqual({ model: { name: 'Native model edit', variants: { high: {} }, limit: { context: 16000, output: 4000 }, capabilities: { tools: true, input: ['text', 'image'] } } });
   expect(await f.send('/fixture/providers/audit')).toEqual({ visibilityAttempts: 0, modelAttempts: 2 });
+  const readModel = async () => (await readSettingsCollection(f.send, 'providers', '/fixture/project'))[0].models;
+  const renamed = { ...fields, name: 'Renamed model' };
+  await f.transaction('/api/config/providers/model', 'PUT', renamed);
+  expect(await readModel()).toMatchObject({ model: { name: renamed.name, limit: { context: 16000, output: 4000 } } });
+  await f.transaction('/api/config/providers/model', 'PUT', { ...renamed, output: 8000 });
+  expect(await readModel()).toMatchObject({ model: { limit: { context: 16000, output: 8000 } } });
+  await f.transaction('/api/config/providers/model', 'PUT', { ...renamed, context: 12000 });
+  const updated = await readModel();
+  expect(updated).toMatchObject({ model: { limit: { context: 12000, output: 8000 } } });
+  for (const invalid of [{ context: 7999 }, { output: 12001 }, { context: null, output: 200001 }]) {
+    await expect(f.transaction('/api/config/providers/model', 'PUT', { ...fields, ...invalid })).rejects.toThrow('payload');
+    expect(await readModel()).toEqual(updated);
+  }
+  expect(await f.send('/fixture/providers/audit')).toEqual({ visibilityAttempts: 0, modelAttempts: 5 });
+  await f.transaction('/api/config/providers/model', 'PUT', { ...renamed, context: null, output: 200000 });
+  expect(await readModel()).toMatchObject({ model: { limit: { context: null, output: 200000 } } });
   await f.transaction('/api/config/providers/model', 'PUT', { ...body, context: null, output: null, vision: false, tools: false });
-  expect((await readSettingsCollection(f.send, 'providers', '/fixture/project'))[0].models).toEqual({ model: { name: 'Native model edit', variants: { high: {} }, limit: {}, capabilities: { tools: false, input: ['text'] } } });
+  expect(await readModel()).toEqual({ model: { name: 'Native model edit', variants: { high: {} }, limit: { context: null, output: null }, capabilities: { tools: false, input: ['text'] } } });
   for (const invalid of [{ ...body, directory: '/other' }, { ...body, extra: true }, { ...body, output: 20000 }, { ...body, inputModalities: ['unknown'] }]) {
     await expect(f.transaction('/api/config/providers/model', 'PUT', invalid)).rejects.toThrow('payload');
   }
@@ -144,7 +161,7 @@ it('model exact INVALID_MODEL wire does not mutate catalog; second explicit PUT 
   for (const route of ['/api/config/providers/sources?directory=%2Fother', '/api/provider?directory=%2Ffixture%2Fproject', '/api/integration?location%5Bdirectory%5D=%2Fother']) {
     await expect(f.send(route)).rejects.toThrow('Unexpected outer settings request');
   }
-  expect(await f.send('/fixture/providers/audit')).toEqual({ visibilityAttempts: 0, modelAttempts: 3 });
+  expect(await f.send('/fixture/providers/audit')).toEqual({ visibilityAttempts: 0, modelAttempts: 7 });
 });
 
 it('visibility failure staging rejects malformed payloads, methods and query/scope changes before arming', async () => {

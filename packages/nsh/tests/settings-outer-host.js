@@ -5,7 +5,7 @@ export function createHost({ nativePicker = false } = {}) {
   let projectAttempts = 0, documentWrites = 0, visibilityAttempts = 0, modelAttempts = 0;
   let behaviorDocumentReadbackMissed = false;
   let documentOnlyReadback = false;
-  let model = { ...(nativePicker ? { id: 'model' } : {}), name: 'Fixture model', variants: { high: {} }, capabilities: { tools: false, input: ['text'] }, limit: {} };
+  let model = { ...(nativePicker ? { id: 'model' } : {}), name: 'Fixture model', variants: { high: {} }, capabilities: { tools: false, input: ['text'] }, limit: { context: null, output: null } };
   let failVisibilityPreflight = false, visibilityPreflightArmed = false;
   let notificationWrites = 0, notificationConfigurations = 0, authorization = 'denied';
   let instanceSelectAttempts = 0;
@@ -136,15 +136,17 @@ export function createHost({ nativePicker = false } = {}) {
     if (path === '/api/config/providers/sources') return { status: 200, body: { fixture: { files: [{ path: 'models.json', scope: 'user' }], origin: 'config' } } };
     if (path === '/api/config/themes') return { status: 200, body: { themes: [] } };
     if (path === '/api/config/providers/model' && method === 'PUT') {
-      if (Object.keys(body).sort().join(',') !== 'context,inputModalities,modelId,name,output,providerId,revision,tools,vision' || body.revision !== 'fixture-revision' || body.providerId !== 'fixture' || body.modelId !== 'model'
+      const limit = { ...model.limit };
+      for (const key of ['context', 'output']) {
+        if (Object.hasOwn(body, key)) limit[key] = body[key];
+      }
+      if (Object.keys(body).filter(key => key !== 'context' && key !== 'output').sort().join(',') !== 'inputModalities,modelId,name,providerId,revision,tools,vision' || body.revision !== 'fixture-revision' || body.providerId !== 'fixture' || body.modelId !== 'model'
         || typeof body.name !== 'string' || typeof body.tools !== 'boolean' || typeof body.vision !== 'boolean'
         || !Array.isArray(body.inputModalities) || body.inputModalities.some(value => !['text', 'image', 'audio', 'video', 'pdf'].includes(value))
-        || [body.context, body.output].some(value => value !== null && (!Number.isSafeInteger(value) || value <= 0))
-        || body.context && body.output && body.output > body.context) throw new Error('Model editor changed its target scope or payload');
+        || Object.values(limit).some(value => value !== null && (!Number.isSafeInteger(value) || value <= 0))
+        || limit.output !== null && limit.output > (limit.context ?? 200_000)) throw new Error('Model editor changed its target scope or payload');
       modelAttempts++;
       if (modelAttempts === 1) return { status: 400, body: { error: 'Unable to save provider model' } };
-      const limit = { ...model.limit };
-      for (const key of ['context', 'output']) { if (body[key] === null) delete limit[key]; else limit[key] = body[key]; }
       const input = model.capabilities.input.filter(value => value !== 'image');
       model = { ...model, name: body.name.trim() || body.modelId, limit, capabilities: { ...model.capabilities, tools: body.tools, input: body.vision ? [...input, 'image'] : input } };
       return { status: 200, body: { providerId: body.providerId, modelId: body.modelId } };
