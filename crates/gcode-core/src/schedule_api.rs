@@ -478,7 +478,7 @@ impl Application {
             }
         }
     }
-    fn scheduled_task(
+    pub(super) fn scheduled_task(
         &self,
         scope: &str,
         projects: &[Value],

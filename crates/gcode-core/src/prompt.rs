@@ -211,7 +211,9 @@ impl Application {
                     self.shell.background(sid, id)
                 };
                 Some(if ok {
-                    Ok(json!({"stopping":action == "commands/stop", "background":action == "commands/background"}))
+                    Ok(
+                        json!({"stopping":action == "commands/stop", "background":action == "commands/background"}),
+                    )
                 } else {
                     Err(ErrorKind::NotFound.into())
                 })
@@ -633,7 +635,14 @@ impl Application {
             );
             return Ok(result);
         }
-        let session_selection = self.session_model(&session).await?;
+        let session_selection = if !coding {
+            match self.contacts.organizer_model(&session)? {
+                Some(model) => model,
+                None => self.session_model(&session).await?,
+            }
+        } else {
+            self.session_model(&session).await?
+        };
         let target = match selected.filter(|_| coding) {
             Some(model) => self.selected_model(&model, "invalid command model").await?,
             None => session_selection.clone(),
