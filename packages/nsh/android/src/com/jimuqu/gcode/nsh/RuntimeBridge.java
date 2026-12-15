@@ -81,7 +81,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
     private final Set<RelayTunnel> pairingTunnels = ConcurrentHashMap.newKeySet();
     private final Set<StreamJob> openStreams = new LinkedHashSet<>();
 
-    private final Map<String, RelayTunnel> tunnels = new LinkedHashMap<>();
+    private final Map<ConnectionEditorRelay, RelayTunnel> tunnels = new LinkedHashMap<>();
     private final Map<String, StreamJob> streams = new LinkedHashMap<>();
     private final Map<String, HostLease.Scope> streamScopes = new LinkedHashMap<>();
     private final Map<String, String> streamTokens = new LinkedHashMap<>();
@@ -144,29 +144,40 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             return snapshot();
         }));
         target.handle("connection.select", (data, reply) -> async(reply, () -> {
-            requireForeground();
-            store.select(string(data, "id"));
+            RetiredResources retired;
+            synchronized (stateLock) {
+                requireForeground();
+                store.select(string(data, "id"));
+                retired = retireSelection();
+            }
             GCodeNotificationService.stop(activity);
-            stop();
+            retired.close();
             warmupSelectedRelay();
             return snapshot();
         }));
         target.handle("connection.disconnect", (data, reply) -> async(reply, () -> {
-            requireForeground();
-            store.unselect();
+            RetiredResources retired;
+            synchronized (stateLock) {
+                requireForeground();
+                store.unselect();
+                retired = retireSelection();
+            }
             GCodeNotificationService.stop(activity);
-            stop();
+            retired.close();
             return snapshot();
         }));
         target.handle("connection.remove", (data, reply) -> async(reply, () -> {
-            requireForeground();
             String id = string(data, "id");
-            ConnectionEditorConnection selected = store.selected();
-            boolean current = selected != null && selected.id.equals(id);
-            store.remove(id);
-            if (current) {
+            RetiredResources retired;
+            synchronized (stateLock) {
+                requireForeground();
+                boolean current = id.equals(selectedID());
+                store.remove(id);
+                retired = current ? retireSelection() : null;
+            }
+            if (retired != null) {
                 GCodeNotificationService.stop(activity);
-                stop();
+                retired.close();
             }
             retryAuthorizationRetirementsBlocking();
             return snapshot();
@@ -217,10 +228,14 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         RetiredResources retired;
         synchronized (stateLock) {
             if (destroyed) return;
-            authority.rotate(selectedID());
-            retired = detachResources(false, false);
+            retired = retireSelection();
         }
         retired.close();
+    }
+
+    private RetiredResources retireSelection() {
+        authority.rotate(selectedID());
+        return detachResources(false, false);
     }
 
     /** Permanently closes admission and releases the Activity's runtime. */
@@ -262,9 +277,9 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             return null;
         }
         String url = selected.url == null ? "" : selected.url;
-        boolean hasDirect = url.startsWith("http://") || url.startsWith("https://");
+        boolean hasDirect = selected.relay == null && (url.startsWith("http://") || url.startsWith("https://"));
         if (!hasDirect && selected.relay == null) return null;
-        boolean preferRelay = !hasDirect;
+        boolean preferRelay = selected.relay != null;
         return new NotificationStreamConfig(selected.id, selected.authorizationID,
                 hasDirect ? url : "", selected.token, selected.relay, language, preferRelay);
     }
@@ -489,7 +504,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             wire.timeoutMs = 120000;
             wire.headers.put("Content-Type", "application/json");
             applyHeaders(wire, request.headers);
-            HostLease.JsonResponse response = executeJSON(wire, original, null);
+            HostLease.JsonResponse response = executeReceipt(wire, original);
             return new AttachmentUploadPolicy.Response(response.status, response.body);
         };
         return new AttachmentRuntime.Operation(
@@ -543,7 +558,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             if (request.data.length > 0) wire.body = request.data;
             wire.timeoutMs = 120000;
             applyHeaders(wire, request.headers);
-            HostLease.JsonResponse response = executeJSON(wire, original, null);
+            HostLease.JsonResponse response = executeReceipt(wire, original);
             store.attachmentConnection(saved.connectionID, saved.transportID, saved.authorizationID,
                 saved.connectionVersion);
             return new AttachmentUploadPolicy.Response(response.status, response.body);
@@ -637,7 +652,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         ConnectionEditorConnection connection = admission.connection;
         int leaseGeneration = admission.generation;
         RuntimeHostScope expected = admission.expectedHost;
-        String key = "local:" + connection.id + ":" + leaseGeneration;
+        String key = "local:" + connection.id + ":" + leaseGeneration + (connection.relay == null ? ":direct" : ":relay");
         Set<String> direct = guiNetworkDirectTargets(connection);
         java.util.function.BooleanSupplier current = () -> {
             try { checkHost(connection, leaseGeneration, expected); return true; }
@@ -657,6 +672,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                 cancel.accept(tunnel::close);
                 try {
                     String tokenValue = mintSocketUrlToken(connection, tunnel, 15000);
+                    bridge.check();
                     RelayTunnel.WebSocket opened = tunnel.openWebSocket(GuiNetworkGateway.PATH, tokenValue, 20);
                     bridge.check();
                     return new RelaySocket(opened, bridge, leaseGeneration, tunnel::close);
@@ -869,7 +885,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             checkHost(connection, leaseGeneration, RuntimeHostScope.fromLeaseScope(scope));
             if (connection.relay != null) {
                 final java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
-                RelayTunnel.Response response = tunnelFor(connection.relay).stream(route(request), request.method,
+                RelayTunnel.Response response = tunnelFor(connection).stream(route(request), request.method,
                     request.headers, request.body, request.timeoutMs / 1000, (status, headers) -> {
                         if (range != null && status != 206) throw RuntimeHostScopeFailure.stale();
                         String declared = header(headers, "content-length");
@@ -952,7 +968,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             checkHost(connection, leaseGeneration, RuntimeHostScope.fromLeaseScope(scope));
             if (connection.relay != null) {
                 final java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
-                RelayTunnel.Response response = tunnelFor(connection.relay).stream(route(request), "POST",
+                RelayTunnel.Response response = tunnelFor(connection).stream(route(request), "POST",
                     request.headers, body, Math.max(1, timeoutMs / 1000), (status, received) -> {
                         String declared = header(received, "content-length");
                         if (declared != null) {
@@ -1009,9 +1025,12 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             };
             bridge.listener = listener;
             if (connection.relay != null) {
-                String tokenValue = mintSocketUrlToken(connection, tunnelFor(connection.relay), 10000);
-                RelayTunnel.WebSocket socket = tunnelFor(connection.relay)
-                    .openWebSocket(path, tokenValue, 20);
+                RelayTunnel tunnel = tunnelFor(connection);
+                String tokenValue = mintSocketUrlToken(connection, tunnel, 10000);
+                bridge.check();
+                RelayTunnel.WebSocket socket = tunnel.openWebSocket(path, tokenValue, 20);
+                try { bridge.check(); }
+                catch (RuntimeBridgeFailure stale) { socket.close(); throw stale; }
                 return new RelaySocket(socket, bridge, leaseGeneration);
             }
             var headers = new LinkedHashMap<String, String>();
@@ -1200,7 +1219,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             try {
                 checkHost(admission.connection, admission.generation, admission.expectedHost);
                 if (admission.connection.relay != null) {
-                    tunnelFor(admission.connection.relay).stream(route(request), request.method, request.headers, null,
+                    tunnelFor(admission.connection).stream(route(request), request.method, request.headers, null,
                         Math.max(1, timeoutMs / 1000), (status, received) -> {
                             if (!job.active()) throw new RelayTunnelFailure(RelayTunnelFailure.Kind.CLOSED);
                             listener.onOpen(status, received);
@@ -1292,7 +1311,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         CompletableFuture<HostLease.JsonResponse> flight;
         boolean startsRead;
         synchronized (stateLock) {
-            if (generation != scope) throw RuntimeHostScopeFailure.stale();
+            checkHost(connection, scope);
             startsRead = voiceSettingsFlight == null || voiceSettingsGeneration != scope;
             if (startsRead) {
                 voiceSettingsGeneration = scope;
@@ -1439,6 +1458,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         while (job.active() && current(token, key, expected)) {
             GlobalStreamAccess access = new GlobalStreamAccess();
             Throwable streamFailure = null;
+            boolean canFailOver = connection.relay == null && connection.failoverRelay != null;
             SessionMessageStream.SSEEvents parser = new SessionMessageStream.SSEEvents((data, id) -> {
                 if (!job.active() || !current(token, key, expected)) return;
                 Map<String, Object> envelope = new LinkedHashMap<>();
@@ -1450,7 +1470,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             try {
                 checkHost(connection, scope, expected);
                 if (connection.relay != null) {
-                    tunnelFor(connection.relay).stream(route(request), "GET", request.headers, null, 3600,
+                    tunnelFor(connection).stream(route(request), "GET", request.headers, null, 3600,
                         (status, headers) -> {
                             String mime = header(headers, "content-type");
                             if (access.begin(status, mime)) return;
@@ -1472,9 +1492,11 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                         }, job::attach);
                 } else {
                     RuntimeBridgeHttp.Stream stream = RuntimeBridgeHttp.open(request.url, "GET", request.headers,
-                        null, CONNECT_TIMEOUT, 3600000, socket -> job.attach(() -> closeSocket(socket)));
+                        null, canFailOver ? 4000 : CONNECT_TIMEOUT, canFailOver ? 30000 : 3600000,
+                        socket -> job.attach(() -> closeSocket(socket)));
                     response: try {
                         if (!job.active() || !current(token, key, expected)) return;
+                        if (stream.status != 200) canFailOver = false;
                         String mime = stream.header("content-type");
                         if (access.begin(stream.status, mime)) {
                             access.read(stream);
@@ -1509,8 +1531,74 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             String reason = access.reason(streamFailure);
             sendDisconnected(key, expected, reason);
             if (reason != null) return;
+            if (canFailOver && streamFailure instanceof java.io.IOException
+                    && !(streamFailure instanceof javax.net.ssl.SSLException)) {
+                try {
+                    ConnectionEditorConnection latest = store.selected();
+                    if (connection.sameBackupIdentity(latest) && latest.relay == null) connection = latest.copy();
+                    ConnectionEditorConnection active = activatePairedRelay(connection, scope, expected, job, token, key);
+                    if (!job.active() || !current(token, key, expected)) return;
+                    if (active != null) {
+                        connection = active;
+                        delay = 1;
+                        continue;
+                    }
+                } catch (Exception unavailable) {
+                    if (!job.active() || !current(token, key, expected)) return;
+                }
+            }
             if (!sleep(delay * 1000)) return;
             delay = Math.min(delay * 2, 30);
+        }
+    }
+
+    private ConnectionEditorConnection activatePairedRelay(ConnectionEditorConnection original, int scope,
+            RuntimeHostScope expected, StreamJob job, String token, String key) throws Exception {
+        ConnectionEditorConnection candidate = original.relayCandidate();
+        if (candidate == null) return null;
+        ConnectionEditorRelay pinned = candidate.relay;
+        RelayTunnel probe = new RelayTunnel(pinned.relayUrl, pinned.serverId, pinned.hostEncPubJwk);
+        boolean adopted = false;
+        try {
+            job.attach(probe::close);
+            if (!job.active() || !current(token, key, expected)) return null;
+            checkHost(original, scope, expected);
+            Request request = makeRequest(PairedRelayRoute.PATH, candidate, "GET", null, true);
+            request.timeoutMs = PAIRING_RELAY_PROBE_TIMEOUT_MS;
+            HostLease.JsonResponse response = executeJSON(request, candidate, probe);
+            Map<String, Object> body = RuntimeBridgeJson.object(response.body);
+            boolean revoked = response.status == 401 && body != null && "unauthorized".equals(body.get("code"));
+            if (!revoked && (response.status != 200 || !PairedRelayRoute.matches(original, body))) return null;
+            ConnectionEditorConnection active;
+            RetiredResources retired;
+            NotificationStreamConfig notification;
+            synchronized (stateLock) {
+                if (!job.active() || !current(token, key, expected)) return null;
+                checkHost(original, scope, expected);
+                if (revoked) {
+                    job.attach(() -> {});
+                    sendDisconnected(key, expected, "unauthorized");
+                    job.cancel();
+                    return null;
+                }
+                if (tunnels.containsKey(pinned)) return null;
+                active = store.activateRelay(original);
+                if (active == null) return null;
+                job.attach(() -> {});
+                tunnels.put(pinned, probe);
+                adopted = true;
+                voiceSettingsFlight = null;
+                retired = new RetiredResources(new ArrayList<>(openStreams), new ArrayList<>(leases),
+                    List.of(), guiNetworkLeases, null);
+                openStreams.clear();
+                leases.clear();
+                notification = notificationStreamConfig("en");
+            }
+            retired.close();
+            GCodeNotificationService.routeChanged(activity, notification);
+            return active;
+        } finally {
+            if (!adopted) probe.close();
         }
     }
 
@@ -1595,16 +1683,22 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
 
     private void sessionStream(Request request, SessionMessageStream.Mode mode, ChatStreamRegistry.Start start,
                                HostAdmission admission) throws Exception {
-        ConnectionEditorConnection connection = admission.connection;
         RuntimeHostScope expected = admission.expectedHost;
         final boolean omitReasoning = queryItems(request.query).size() == 2;
         StreamJob previous;
         synchronized (stateLock) {
             if (!chatStreams.isPending(start)) return;
-            checkHost(connection, admission.generation, expected);
+            checkHost(admission.connection, admission.generation, expected);
             StreamJob job = new StreamJob();
             SessionMessageStream.Transport transport = new SessionMessageStream.Transport() {
-                @Override public boolean relay() { return connection.relay != null; }
+                private ConnectionEditorConnection routeForAttempt() {
+                    ConnectionEditorConnection original = admission.connection;
+                    if (original.relay != null || original.failoverRelay == null) return original;
+                    ConnectionEditorConnection selected = store.selected();
+                    return original.sameBackupIdentity(selected) && original.failoverRelay.equals(selected.relay) ? selected : original;
+                }
+
+                @Override public boolean relay() { return routeForAttempt().relay != null; }
 
                 @Override public boolean current() { return job.active() && sessionCurrent(start, expected); }
 
@@ -1615,12 +1709,16 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                 @Override public SessionMessageStream.Socket open(String cursor, java.util.function.Consumer<Runnable> register)
                         throws Exception {
                     if (!current()) throw new RelayTunnelFailure(RelayTunnelFailure.Kind.CLOSED);
+                    ConnectionEditorConnection connection = routeForAttempt();
+                    checkHost(connection, admission.generation, expected);
                     if (connection.relay != null) {
                         if (cursor != null && !SessionMessageStream.validCursor(cursor)) {
                             throw new RelayTunnelFailure(RelayTunnelFailure.Kind.INVALID_REQUEST);
                         }
-                        RelayTunnel tunnel = relayTunnel();
+                        RelayTunnel tunnel = relayTunnel(connection);
                         SessionMessageStream.UrlToken receipt = mintUrlToken(connection, tunnel, 10000);
+                        if (!current()) throw new RelayTunnelFailure(RelayTunnelFailure.Kind.CLOSED);
+                        checkHost(connection, admission.generation, expected);
                         String scoped = receipt.value(System.nanoTime() / 1_000_000L);
                         RelayTunnel.WebSocket socket = tunnel.openSessionWebSocket(cursor, scoped, receipt.validUntil, 8, omitReasoning);
                         return new SessionMessageStream.Socket() {
@@ -1647,22 +1745,24 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                     return SessionMessageStreamDirect.open(target, headers, CONNECT_TIMEOUT, register);
                 }
 
-                private RelayTunnel relayTunnel() throws Exception {
+                private RelayTunnel relayTunnel(ConnectionEditorConnection connection) throws Exception {
                     synchronized (stateLock) {
                         if (!current()) throw new RelayTunnelFailure(RelayTunnelFailure.Kind.CLOSED);
-                        return tunnelFor(connection.relay);
+                        return tunnelFor(connection);
                     }
                 }
 
                 @Override public void sse(String cursor, SessionMessageStream.Ready ready, SessionMessageStream.Event event,
                                           java.util.function.Consumer<Runnable> register) throws Exception {
                     if (!current()) throw new RelayTunnelFailure(RelayTunnelFailure.Kind.CLOSED);
+                    ConnectionEditorConnection connection = routeForAttempt();
+                    checkHost(connection, admission.generation, expected);
                     Map<String, String> headers = new LinkedHashMap<>(request.headers);
                     if (cursor != null && !cursor.isEmpty()) headers.put("Last-Event-ID", cursor);
                     SessionMessageStream.SSEEvents parser = new SessionMessageStream.SSEEvents(event,
                         () -> { if (current()) ready.ready(); });
                     if (connection.relay != null) {
-                        relayTunnel().stream(route(request), "GET", headers, null, 3600,
+                        relayTunnel(connection).stream(route(request), "GET", headers, null, 3600,
                             (status, received) -> {
                                 String mime = header(received, "content-type");
                                 if (status != 200 || mime == null || !mime.toLowerCase(Locale.ROOT).contains("text/event-stream")) {
@@ -1777,6 +1877,9 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         String label = args.get("label") instanceof String ? (String) args.get("label") : "";
         String url;
         ConnectionEditorRelay relay = null;
+        ConnectionEditorRelay failoverRelay = null;
+        String clientID = null;
+        String pairingID = null;
         RelayTunnel pairingTunnel = null;
         boolean invalidated = false;
         try {
@@ -1809,6 +1912,13 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                     throw new RuntimeBridgeFailure("pairing_failed", "配对失败 (" + response.status + ")，请确认链接未失效");
                 }
                 token = (String) credential;
+                if (relay == null) {
+                    clientID = PairedRelayRoute.approvedClient(payload.uniqueRelay, payload.pairingId, body);
+                    if (clientID != null) {
+                        failoverRelay = payload.uniqueRelay;
+                        pairingID = payload.pairingId;
+                    }
+                }
                 Map<String, Object> server = body == null ? null : RuntimeBridgeJson.object(body.get("server"));
                 Object serverLabel = server == null ? null : server.get("label");
                 String trimmedServerLabel = serverLabel instanceof String ? ((String) serverLabel).trim() : "";
@@ -1828,34 +1938,29 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                     throw new RuntimeBridgeFailure("host_unavailable", "无法访问设备 (" + settings.status + ")，请检查连接授权");
                 }
             }
-            checkAttempt(attempt, scope);
-            // Persist only after validation succeeds; a failed write keeps the previous selection.
-            if (editingID != null && editingVersion != null) {
-                String finalLabel = args.get("label") instanceof String ? (String) args.get("label") : label;
-                store.replace(editingID, editingVersion, url, token, finalLabel, relay);
-            } else {
-                store.save(url, token, label, relay);
-            }
-            ConnectionEditorConnection selected = store.selected();
-            invalidated = editingID == null || (selected != null && selected.id.equals(editingID));
-            if (invalidated) {
-                stop();
-                // Adopt the already-established E2EE Relay tunnel so the first post-pairing
-                // refresh reuses it instead of tearing down and re-handshaking.
-                if (pairingTunnel != null && relay != null) {
-                    boolean adopted = false;
-                    synchronized (stateLock) {
-                        if (!destroyed) {
-                            ConnectionEditorConnection current = store.selected();
-                            if (current != null && relay.equals(current.relay) && !tunnels.containsKey(relay.scope())) {
-                                tunnels.put(relay.scope(), pairingTunnel);
-                                pairingTunnels.remove(pairingTunnel);
-                                adopted = true;
-                            }
-                        }
-                    }
-                    if (adopted) pairingTunnel = null;
+            RetiredResources retired = null;
+            synchronized (stateLock) {
+                checkAttempt(attempt, scope);
+                if (editingID != null && editingVersion != null) {
+                    String finalLabel = args.get("label") instanceof String ? (String) args.get("label") : label;
+                    store.replace(editingID, editingVersion, url, token, finalLabel, relay, failoverRelay, clientID, pairingID);
+                } else {
+                    store.save(url, token, label, relay, failoverRelay, clientID, pairingID);
                 }
+                ConnectionEditorConnection selected = store.selected();
+                invalidated = editingID == null || (selected != null && selected.id.equals(editingID));
+                if (invalidated) {
+                    retired = retireSelection();
+                    if (pairingTunnel != null && relay != null && selected != null && relay.equals(selected.relay)) {
+                        tunnels.put(relay, pairingTunnel);
+                        pairingTunnels.remove(pairingTunnel);
+                        pairingTunnel = null;
+                    }
+                }
+            }
+            if (retired != null) {
+                GCodeNotificationService.stop(activity);
+                retired.close();
             }
         } finally {
             closePairingTunnel(pairingTunnel);
@@ -1919,6 +2024,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                 directList.add(new PairingCandidate(temporary, null));
             }
         }
+        if (relayList.size() == 1) payload.uniqueRelay = relayList.get(0).relay;
         if (directList.isEmpty() && relayList.isEmpty()) {
             throw new RuntimeBridgeFailure("pairing_unreachable", "所有配对地址均无法连接，请检查 Host 与网络后重试");
         }
@@ -2185,6 +2291,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         final String pairingId;
         final String secret;
         final String expectedServer;
+        ConnectionEditorRelay uniqueRelay;
         final String label;
         final List<Map<String, Object>> candidates = new ArrayList<>();
 
@@ -2349,20 +2456,21 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         ConnectionEditorConnection selected = store.selected();
         if (selected == null || selected.relay == null) return;
         try {
-            tunnelFor(selected.relay).warmup();
+            tunnelFor(selected).warmup();
         } catch (Exception ignored) {
             // Best-effort pre-connect only.
         }
     }
 
-    private RelayTunnel tunnelFor(ConnectionEditorRelay relay) throws Exception {
-        String key = relay.scope();
+    private RelayTunnel tunnelFor(ConnectionEditorConnection connection) throws Exception {
+        ConnectionEditorRelay relay = connection.relay;
         synchronized (stateLock) {
-            if (destroyed) throw RuntimeHostScopeFailure.stale();
-            RelayTunnel existing = tunnels.get(key);
+            if (destroyed || relay == null) throw RuntimeHostScopeFailure.stale();
+            checkHost(connection, generation);
+            RelayTunnel existing = tunnels.get(relay);
             if (existing != null) return existing;
             RelayTunnel tunnel = new RelayTunnel(relay.relayUrl, relay.serverId, relay.hostEncPubJwk);
-            tunnels.put(key, tunnel);
+            tunnels.put(relay, tunnel);
             return tunnel;
         }
     }
@@ -2400,10 +2508,19 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             started, now, System.currentTimeMillis());
     }
 
+    private HostLease.JsonResponse executeReceipt(Request request, ConnectionEditorConnection original) throws Exception {
+        // Receipt retirement can outlive selection and cannot borrow the new Host's session tunnel.
+        ConnectionEditorRelay relay = original.relay;
+        if (relay == null) return executeJSON(request, original, null);
+        RelayTunnel tunnel = new RelayTunnel(relay.relayUrl, relay.serverId, relay.hostEncPubJwk);
+        try { return executeJSON(request, original, tunnel); }
+        finally { tunnel.close(); }
+    }
+
     private HostLease.JsonResponse executeJSON(Request request, ConnectionEditorConnection connection,
                                                RelayTunnel candidate) throws Exception {
         if (connection.relay != null) {
-            RelayTunnel tunnel = candidate != null ? candidate : tunnelFor(connection.relay);
+            RelayTunnel tunnel = candidate != null ? candidate : tunnelFor(connection);
             RelayTunnel.Response response = tunnel.request(route(request), request.method, request.headers, request.body,
                 request.timeoutMs == 0 ? 0 : Math.max(1, request.timeoutMs / 1000));
             boolean plain = responseKind(request.path, response.status, response.header("content-type"));

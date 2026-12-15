@@ -55,6 +55,8 @@ public final class CoreRuntimeTest {
         origins();
         scope();
         records();
+        hybridPairing();
+        com.jimuqu.gcode.nsh.PairedRelayRouteTest.verify(backupRelay(), backupRelay(), CoreRuntimeTest::check);
         sse();
         urlTokens();
         previewInboxBudget();
@@ -149,6 +151,78 @@ public final class CoreRuntimeTest {
     }
 
     // ------------------------------------------------------------------ records
+
+    private static ConnectionEditorRelay backupRelay() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        RelayTunnelCrypto crypto = new RelayTunnelCrypto((ECPublicKey) generator.generateKeyPair().getPublic());
+        Map<String, Object> hello = RuntimeBridgeJson.object(RuntimeBridgeJson.parse(crypto.hello));
+        Map<String, Object> jwk = RuntimeBridgeJson.object(hello.get("clientPubJwk"));
+        return new ConnectionEditorRelay("wss://backup.example/relay", "pinned-server", mapOfStrings(
+            "kty", "EC", "crv", "P-256", "x", (String) jwk.get("x"), "y", (String) jwk.get("y")));
+    }
+
+    private static void hybridPairing() throws Exception {
+        String client = java.util.UUID.randomUUID().toString();
+        String pairing = "pair_" + java.util.UUID.randomUUID();
+        ConnectionEditorRelay relay = backupRelay();
+        ConnectionEditorConnection direct = new ConnectionEditorConnection("one", "Desktop", "http://localhost:1234",
+            java.util.UUID.randomUUID().toString(), 10, null, "v1", "auth1", null);
+        ConnectionEditorRecords draft = new ConnectionEditorRecords();
+        draft.connections.add(direct.withBackup(relay, client, pairing));
+        draft.selected = "one";
+        byte[][] disk = new byte[1][];
+        ConnectionEditorRecords saved = new ConnectionEditorRecords().commit(draft, null, bytes -> disk[0] = bytes);
+        ConnectionEditorRecords loaded = ConnectionEditorRecords.decode(disk[0]);
+        ConnectionEditorConnection current = loaded.selectedConnection().copy();
+        check("backup survives reload", current.relay == null && relay.equals(current.failoverRelay));
+        check("no standalone backup", direct.relayCandidate() == null);
+        fails("backup identity incomplete", () -> direct.withBackup(relay, client, null));
+        fails("backup key missing", () -> direct.withBackup(new ConnectionEditorRelay(relay.relayUrl, relay.serverId, null), client, pairing));
+        fails("no replacement backup", () -> current.withBackup(backupRelay(), client, pairing));
+        for (String key : List.of("failoverRelay", "pairingID", "clientID")) {
+            Map<String, Object> row = current.encode();
+            row.remove(key);
+            fails("reject incomplete pairing " + key, () -> ConnectionEditorConnection.decode(row));
+        }
+        for (String key : List.of("url", "token", "clientID", "pairingID", "editorVersion", "transportID", "authorizationID", "failoverRelay")) {
+            Map<String, Object> row = current.encode();
+            String changed = java.util.UUID.randomUUID().toString();
+            row.put(key, key.equals("url") ? "http://localhost:4321" : key.equals("pairingID") ? "pair_" + changed
+                : key.equals("failoverRelay") ? backupRelay().encode() : changed);
+            check("mismatched backup rejected " + key, loaded.activateRelay(ConnectionEditorConnection.decode(row)) == null);
+        }
+        ConnectionEditorConnection routed = loaded.activateRelay(current);
+        check("handoff pins original authorization", routed != null && routed.relay.equals(relay) && routed.url.equals(current.url)
+            && routed.token.equals(current.token) && routed.transportID.equals(current.transportID)
+            && routed.authorizationID.equals(current.authorizationID) && routed.editorVersion.equals(current.editorVersion));
+        check("handoff only once", loaded.activateRelay(current) == null && routed.relayCandidate() == null);
+        String publicState = RuntimeBridgeJson.stringify(List.of(loaded.snapshot(), routed.editorValue()));
+        for (String hidden : List.of(client, pairing, relay.relayUrl, relay.serverId, relay.hostEncPubJwk.get("x"), current.token)) {
+            check("native-only fallback", !publicState.contains(hidden));
+        }
+        check("handoff not persisted", RuntimeBridgeJson.stringify(saved.encode()).equals(RuntimeBridgeJson.stringify(loaded.encode())));
+        ConnectionEditorRecords edited = loaded.editing(ConnectionEditorInput.labelOnly("one", "v1", "Renamed"));
+        edited = loaded.commit(edited, null, bytes -> disk[0] = bytes);
+        ConnectionEditorConnection renamed = edited.selectedConnection();
+        check("rename retains live relay and rotates edit version", renamed.sameBackupIdentity(current)
+            && relay.equals(renamed.relay) && renamed.label.equals("Renamed") && !renamed.editorVersion.equals(current.editorVersion));
+        ConnectionEditorRecords reopened = ConnectionEditorRecords.decode(disk[0]);
+        ConnectionEditorConnection fresh = reopened.selectedConnection();
+        check("rename retains backup across restart", fresh.relay == null && fresh.sameBackupIdentity(current));
+        check("rename invalidates stale activation only", reopened.activateRelay(current) == null
+            && reopened.activateRelay(fresh) != null);
+        ConnectionEditorRecords altered = loaded.copy();
+        altered.connections.set(0, direct);
+        fails("same authorization cannot shed backup", () -> loaded.commit(altered, null, bytes -> disk[0] = bytes));
+        ConnectionEditorRecords replaced = loaded.replacing("one", "v1", direct);
+        replaced = loaded.commit(replaced, null, bytes -> disk[0] = bytes);
+        check("replacement cannot inherit backup", replaced.activateRelay(current) == null && replaced.selectedConnection().relayCandidate() == null);
+        ConnectionEditorRecords unselected = loaded.copy();
+        unselected.selected = null;
+        check("unselected cannot activate", loaded.commit(unselected, null, bytes -> disk[0] = bytes).activateRelay(current) == null);
+        check("removal invalidates backup", loaded.commit(new ConnectionEditorRecords(), null, bytes -> disk[0] = bytes).activateRelay(current) == null);
+    }
 
     private static void records() throws Exception {
         final byte[][] persisted = new byte[1][];

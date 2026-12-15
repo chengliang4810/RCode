@@ -1,3 +1,4 @@
+import com.jimuqu.gcode.nsh.ConnectionEditorRelay;
 import com.jimuqu.gcode.nsh.NotificationAdmission;
 import com.jimuqu.gcode.nsh.NotificationConfiguration;
 import com.jimuqu.gcode.nsh.NotificationEvent;
@@ -14,6 +15,12 @@ import com.jimuqu.gcode.nsh.NotificationTarget;
 import com.jimuqu.gcode.nsh.RelayTunnelFailure;
 
 import java.io.File;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -87,7 +94,54 @@ public final class Main {
 
     private static Map<String, Object> target(String kind, String id) { return map("kind", kind, "id", id); }
 
+    private static void resumeNotifications() throws Exception {
+        NotificationStreamConfig.Cursor cursor = new NotificationStreamConfig.Cursor();
+        NotificationStreamConfig selected = null;
+        var events = new LinkedBlockingQueue<String>();
+        var listener = new NotificationStreamClient.Listener() {
+            @Override public void onEvent(String id, Map<String, Object> event) {
+                if ("ready".equals(event.get("type"))) cursor.ready(id);
+                else if (cursor.admit(id)) events.add(id);
+            }
+            @Override public void onFailure(NotificationStreamClient.FailureKind failure) {
+                events.add("failed");
+            }
+        };
+        try (var first = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+             var second = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            for (var server : List.of(first, second)) {
+                server.setSoTimeout(5000);
+                var candidate = new NotificationStreamConfig("host-a", "auth-a",
+                        "http://127.0.0.1:" + server.getLocalPort(), "", null, "en", false);
+                selected = selected == null ? candidate : NotificationStreamConfig.switchRoute(selected, candidate);
+                var client = new NotificationStreamClient(selected, false, cursor.id(), listener);
+                try (var socket = server.accept()) {
+                    socket.setSoTimeout(5000);
+                    var reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+                    check(reader.readLine().startsWith("GET /api/notifications/native-stream "), "native event endpoint");
+                    String last = null;
+                    for (String line; !(line = reader.readLine()).isEmpty();) {
+                        if (line.regionMatches(true, 0, "Last-Event-ID:", 0, 14)) last = line.substring(14).trim();
+                    }
+                    check(server == first ? last == null : "one".equals(last), "resume at last delivered event");
+                    String stream = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                            + "data: {\"type\":\"ready\"}\n\n"
+                            + "id: one\ndata: {\"type\":\"notification\"}\n\n"
+                            + (server == second ? "id: two\ndata: {\"type\":\"notification\"}\n\n" : "");
+                    socket.getOutputStream().write(stream.getBytes(StandardCharsets.UTF_8));
+                    String expected = server == first ? "one" : "two";
+                    check(expected.equals(events.poll(5, TimeUnit.SECONDS)), "route switch ignores replay");
+                    client.close();
+                    check(socket.getInputStream().read() == -1, "old stream closed");
+                } finally {
+                    client.close();
+                }
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        resumeNotifications();
         // Exact-key objects and bounded identifiers.
         check(NotificationPolicy.object(map(), new String[0]) != null, "empty object accepted");
         for (Object invalid : new Object[] {null, new ArrayList<>(), map("url", "https://outside.invalid")}) {
@@ -244,6 +298,33 @@ public final class Main {
         NotificationStreamConfig streamCfg = new NotificationStreamConfig(
                 "host-a", "auth-1", "http://192.168.1.2:3456", "super-secret-token", null, "zh-CN", false);
         check(!streamCfg.toString().contains("super-secret-token"), "toString hides token");
+        ConnectionEditorRelay relay = new ConnectionEditorRelay("wss://relay.example/ws", "node", Map.of("x", "one"));
+        NotificationStreamConfig viaRelay = new NotificationStreamConfig("host-a", "auth-1", "",
+                streamCfg.token, relay, "en", true);
+        check(NotificationStreamConfig.switchRoute(null, viaRelay) == null, "disabled notifications remain disabled");
+        check(NotificationStreamConfig.switchRoute(streamCfg, null) == streamCfg, "ignore missing snapshot");
+        NotificationStreamConfig switched = NotificationStreamConfig.switchRoute(streamCfg, viaRelay);
+        check(switched.relay == relay && switched.preferRelay && switched.baseUrl.isEmpty()
+                && switched.language.equals(streamCfg.language), "route switch keeps language");
+        check(NotificationStreamConfig.switchRoute(switched, viaRelay) == switched, "route update is idempotent");
+        check(NotificationStreamConfig.switchRoute(switched, streamCfg).sameConfig(streamCfg), "back to original route");
+        ConnectionEditorRelay rotated = new ConnectionEditorRelay(relay.relayUrl, relay.serverId, Map.of("x", "two"));
+        check(!viaRelay.sameConfig(new NotificationStreamConfig("host-a", "auth-1", "", streamCfg.token,
+                rotated, "en", true)), "relay identity includes public key");
+        for (NotificationStreamConfig stale : List.of(
+                new NotificationStreamConfig("host-b", "auth-1", "", streamCfg.token, relay, "en", true),
+                new NotificationStreamConfig("host-a", "auth-2", "", streamCfg.token, relay, "en", true),
+                new NotificationStreamConfig("host-a", "auth-1", "", "", relay, "en", true))) {
+            check(NotificationStreamConfig.switchRoute(streamCfg, stale) == streamCfg, "reject stale route");
+        }
+        NotificationStreamConfig.Cursor cursor = new NotificationStreamConfig.Cursor();
+        cursor.ready("ready-1");
+        check(cursor.admit("event-1") && cursor.admit("event-2"), "new event sequence");
+        cursor.ready("");
+        check(cursor.id().equals("event-2"), "keep last-event-id during route switch");
+        check(!cursor.admit("event-1") && !cursor.admit("event-2") && cursor.id().equals("event-2"),
+                "replayed notifications neither repeat nor rewind");
+        check(cursor.admit("event-3"), "next event delivered");
         check("GCode 通知服务".equals(NotificationStreamConfig.labels("zh-CN").get("service")), "zh-CN service label");
         NotificationStreamConfig.Destination sessionDest = NotificationStreamConfig.destinationFromEvent(map("sessionId", "ses_1"));
         check(sessionDest != null && "session".equals(sessionDest.kind) && "ses_1".equals(sessionDest.id), "session destination");

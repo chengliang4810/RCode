@@ -13,7 +13,20 @@ public final class ConnectionEditorRelay {
     public ConnectionEditorRelay(String relayUrl, String serverId, Map<String, String> hostEncPubJwk) {
         this.relayUrl = relayUrl;
         this.serverId = serverId;
-        this.hostEncPubJwk = hostEncPubJwk == null ? new LinkedHashMap<>() : new LinkedHashMap<>(hostEncPubJwk);
+        this.hostEncPubJwk = java.util.Collections.unmodifiableMap(
+            hostEncPubJwk == null ? new LinkedHashMap<>() : new LinkedHashMap<>(hostEncPubJwk));
+    }
+
+    public boolean validBackup(String clientID, String pairingID) {
+        if (!RuntimeHostText.uuid(clientID) || pairingID == null || !pairingID.startsWith("pair_")
+                || !RuntimeHostText.uuid(pairingID.substring(5)) || hostEncPubJwk.size() != 4) return false;
+        try {
+            if (!canonicalAddress(relayUrl).equals(relayUrl) || !validServerId(serverId)) return false;
+            RelayTunnelCrypto.importKey(hostEncPubJwk);
+            return true;
+        } catch (Exception invalid) {
+            return false;
+        }
     }
 
     public String scope() { return relayUrl + "\n" + serverId; }

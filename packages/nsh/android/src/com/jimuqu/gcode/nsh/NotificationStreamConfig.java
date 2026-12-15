@@ -2,6 +2,7 @@ package com.jimuqu.gcode.nsh;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.LinkedHashSet;
 import java.util.Objects;
 
 /**
@@ -44,13 +45,39 @@ public final class NotificationStreamConfig {
         return Objects.equals(connectionID, hostID) && Objects.equals(authorizationID, authID);
     }
 
+    public static NotificationStreamConfig switchRoute(NotificationStreamConfig previous, NotificationStreamConfig route) {
+        if (previous == null || route == null || !previous.sameScope(route.connectionID, route.authorizationID)
+                || !Objects.equals(previous.token, route.token)) return previous;
+        NotificationStreamConfig next = new NotificationStreamConfig(previous.connectionID, previous.authorizationID,
+                route.baseUrl, previous.token, route.relay, previous.language, route.preferRelay);
+        return next.sameConfig(previous) ? previous : next;
+    }
+
+    public static final class Cursor {
+        private final LinkedHashSet<String> delivered = new LinkedHashSet<>();
+        private String id = "";
+
+        public String id() { return id; }
+
+        public void ready(String value) {
+            if (value != null && !value.isEmpty()) id = value;
+        }
+
+        public boolean admit(String value) {
+            if (value == null || value.isEmpty() || id.equals(value) || !delivered.add(value)) return false;
+            id = value;
+            if (delivered.size() > 512) delivered.remove(delivered.iterator().next());
+            return true;
+        }
+    }
+
     public boolean sameConfig(NotificationStreamConfig other) {
         if (other == null) return false;
         return Objects.equals(connectionID, other.connectionID)
                 && Objects.equals(authorizationID, other.authorizationID)
                 && Objects.equals(baseUrl, other.baseUrl)
                 && Objects.equals(token, other.token)
-                && Objects.equals(relay == null ? null : relay.scope(), other.relay == null ? null : other.relay.scope())
+                && Objects.equals(relay, other.relay)
                 && Objects.equals(language, other.language)
                 && preferRelay == other.preferRelay;
     }

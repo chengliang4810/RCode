@@ -39,6 +39,7 @@ public final class GCodeNotificationService extends Service {
 
     private static final Object STATE_LOCK = new Object();
     private static volatile NotificationStreamConfig requested;
+    private static GCodeNotificationService running;
     private static volatile boolean appVisible = true;
     private static volatile boolean streamConnected;
     private static volatile String connectedHostID;
@@ -52,7 +53,7 @@ public final class GCodeNotificationService extends Service {
     private ConnectivityManager connectivity;
     private NotificationStreamConfig config;
     private Map<String, String> labels;
-    private String cursor = "";
+    private NotificationStreamConfig.Cursor cursor = new NotificationStreamConfig.Cursor();
     private String state = "connecting";
     private long readyAt;
     private int generation;
@@ -116,8 +117,12 @@ public final class GCodeNotificationService extends Service {
                 requested = null;
                 setConnected(false, null, null);
             } else {
-                if (next.sameConfig(requested) && streamConnected) return;
-                requested = next;
+                if (next.sameConfig(requested)) {
+                    if (streamConnected) return;
+                } else {
+                    requested = next;
+                    setConnected(false, null, null);
+                }
             }
         }
         Intent intent = new Intent(appContext, GCodeNotificationService.class);
@@ -133,15 +138,28 @@ public final class GCodeNotificationService extends Service {
         }
     }
 
+    public static void routeChanged(Context context, NotificationStreamConfig route) {
+        if (context == null) return;
+        synchronized (STATE_LOCK) {
+            NotificationStreamConfig next = NotificationStreamConfig.switchRoute(requested, route);
+            if (next == requested) return;
+            requested = next;
+            setConnected(false, null, null);
+            GCodeNotificationService service = running;
+            if (service != null) service.main.post(() -> {
+                if (!service.destroyed && requested == next && service.config != null) service.apply(next);
+            });
+        }
+    }
+
     public static void stop(Context context) {
         configure(context, null);
     }
 
     public static void clearAuthorization(Context context, String connectionID, String authorizationID) {
         EXTERNAL_INBOX.clearForAuthorization(connectionID, authorizationID);
-        NotificationStreamConfig current = requested;
-        if (current != null && current.sameScope(connectionID, authorizationID)) {
-            stop(context);
+        synchronized (STATE_LOCK) {
+            if (requested != null && requested.sameScope(connectionID, authorizationID)) stop(context);
         }
     }
 
@@ -164,6 +182,7 @@ public final class GCodeNotificationService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        synchronized (STATE_LOCK) { running = this; }
         connectivity = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
         if (connectivity != null) {
             try {
@@ -183,13 +202,22 @@ public final class GCodeNotificationService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        boolean changed = !next.sameConfig(config);
+        apply(next);
+        return START_NOT_STICKY;
+    }
+
+    private void apply(NotificationStreamConfig next) {
+        boolean changed = next != config;
         if (changed) {
             cancelConnection();
-            clearAlerts();
+            if (config == null || !config.sameScope(next.connectionID, next.authorizationID)
+                    || !Objects.equals(config.token, next.token)) {
+                clearAlerts();
+                cursor = new NotificationStreamConfig.Cursor();
+            }
             config = next;
             labels = NotificationStreamConfig.labels(next.language);
-            cursor = "";
+            readyAt = 0L;
             backoff.reset();
             useRelay = next.preferRelay || next.baseUrl.isEmpty();
             state = "connecting";
@@ -203,7 +231,6 @@ public final class GCodeNotificationService extends Service {
             startForeground(SERVICE_ID, ongoing);
         }
         if (changed) connect();
-        return START_NOT_STICKY;
     }
 
     private String label(String key) {
@@ -275,7 +302,7 @@ public final class GCodeNotificationService extends Service {
     }
 
     private void connect() {
-        if (destroyed || config == null) return;
+        if (destroyed || config == null || config != requested) return;
         cancelConnection();
         if (!online()) {
             setConnected(false, null, null);
@@ -285,33 +312,33 @@ public final class GCodeNotificationService extends Service {
         }
         final int attempt = generation;
         final NotificationStreamConfig activeConfig = config;
-        client = new NotificationStreamClient(activeConfig, useRelay, cursor, new NotificationStreamClient.Listener() {
+        client = new NotificationStreamClient(activeConfig, useRelay, cursor.id(), new NotificationStreamClient.Listener() {
             @Override
             public void onEvent(String id, Map<String, Object> event) {
                 main.post(() -> {
-                    if (destroyed || attempt != generation || config != activeConfig) return;
+                    if (destroyed || attempt != generation || config != activeConfig || activeConfig != requested) return;
                     Object typeObj = event.get("type");
                     String type = typeObj instanceof String ? (String) typeObj : "";
                     if ("ready".equals(type)) {
+                        cursor.ready(id);
                         readyAt = SystemClock.elapsedRealtime();
                         setConnected(true, activeConfig.connectionID, activeConfig.authorizationID);
                         setState("connected");
                         if (Boolean.TRUE.equals(event.get("gap")) && !appVisible) {
                             showGapAlert(id);
                         }
-                    } else if ("notification".equals(type) && !id.equals(cursor)) {
+                    } else if ("notification".equals(type) && cursor.admit(id)) {
                         if (!appVisible) showAlert(activeConfig, event, id);
                     } else {
                         return;
                     }
-                    cursor = id;
                 });
             }
 
             @Override
             public void onFailure(NotificationStreamClient.FailureKind failure) {
                 main.post(() -> {
-                    if (!destroyed && attempt == generation && config == activeConfig) {
+                    if (!destroyed && attempt == generation && config == activeConfig && activeConfig == requested) {
                         failed(failure);
                     }
                 });
@@ -320,7 +347,7 @@ public final class GCodeNotificationService extends Service {
     }
 
     private void failed(NotificationStreamClient.FailureKind failure) {
-        if (destroyed || config == null) return;
+        if (destroyed || config == null || config != requested) return;
         long healthyMillis = readyAt == 0L ? 0L : SystemClock.elapsedRealtime() - readyAt;
         readyAt = 0L;
         cancelConnection();
@@ -424,6 +451,7 @@ public final class GCodeNotificationService extends Service {
 
     @Override
     public void onDestroy() {
+        synchronized (STATE_LOCK) { if (running == this) running = null; }
         destroyed = true;
         cancelConnection();
         main.removeCallbacksAndMessages(null);

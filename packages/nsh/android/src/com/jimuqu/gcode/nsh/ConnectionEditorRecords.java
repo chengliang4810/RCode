@@ -21,6 +21,7 @@ public final class ConnectionEditorRecords {
 
     public final List<ConnectionEditorConnection> connections = new ArrayList<>();
     public String selected;
+    private ConnectionEditorConnection activeRelay;
     /** Native-only cleanup receipts; never exposed as JS mutation authority. */
     public final List<ConnectionEditorRetirement> pending = new ArrayList<>();
     public List<ConnectionEditorPartition> partitions = new ArrayList<>();
@@ -40,8 +41,18 @@ public final class ConnectionEditorRecords {
 
     public ConnectionEditorConnection selectedConnection() {
         if (selected == null) return null;
-        for (ConnectionEditorConnection connection : connections) if (connection.id.equals(selected)) return connection;
+        for (ConnectionEditorConnection connection : connections) if (connection.id.equals(selected)) {
+            return connection.matchesBackup(activeRelay) ? connection.relayCandidate() : connection;
+        }
         return null;
+    }
+
+    public ConnectionEditorConnection activateRelay(ConnectionEditorConnection original) {
+        ConnectionEditorConnection current = selectedConnection();
+        if (current == null || original == null || original.relay != null || current.relay != null
+                || !current.matchesBackup(original)) return null;
+        activeRelay = current.relayCandidate();
+        return activeRelay.copy();
     }
 
     public ConnectionEditorConnection connection(String id, String version) throws ConnectionEditorFailure {
@@ -89,11 +100,9 @@ public final class ConnectionEditorRecords {
         }
         if (previous.label.equals(input.label)) return this;
         ConnectionEditorRecords next = copy();
-        for (ConnectionEditorConnection value : next.connections) {
-            if (!value.id.equals(input.id)) continue;
-            value.label = input.label;
-            value.editorVersion = UUID.randomUUID().toString();
-        }
+        ConnectionEditorConnection renamed = next.connection(input.id, input.version);
+        renamed.label = input.label;
+        renamed.editorVersion = UUID.randomUUID().toString();
         return next;
     }
 
@@ -134,7 +143,8 @@ public final class ConnectionEditorRecords {
             if (!next.connections.get(index).id.equals(id)) continue;
             next.connections.set(index, new ConnectionEditorConnection(id, candidate.label, candidate.url, candidate.token,
                 previous.lastUsedAt, candidate.relay, UUID.randomUUID().toString(),
-                UUID.randomUUID().toString().toLowerCase(Locale.ROOT), null));
+                UUID.randomUUID().toString().toLowerCase(Locale.ROOT), null)
+                .withBackup(candidate.failoverRelay, candidate.clientID, candidate.pairingID));
         }
         return next;
     }
@@ -157,7 +167,10 @@ public final class ConnectionEditorRecords {
             if (replacement != null && previous.authorizationID.equals(replacement.authorizationID)) {
                 boolean same = replacement.token.equals(previous.token) && replacement.url.equals(previous.url)
                     && (replacement.relay == null ? previous.relay == null : replacement.relay.equals(previous.relay));
-                if (!same) throw new ConnectionEditorFailure(ConnectionEditorRetirement.INVALID);
+                if (!same || ((previous.failoverRelay != null || replacement.failoverRelay != null)
+                        && !previous.sameBackupIdentity(replacement))) {
+                    throw new ConnectionEditorFailure(ConnectionEditorRetirement.INVALID);
+                }
                 continue;
             }
             ConnectionEditorRetirement retired = new ConnectionEditorRetirement(previous.id, previous.authorizationID);
@@ -166,6 +179,10 @@ public final class ConnectionEditorRecords {
         if (acknowledging != null) staged.pending.remove(acknowledging);
         staged.validateRetirements();
         staged.assignTransportPartitions(this);
+        ConnectionEditorConnection selectedRecord = staged.selectedConnection();
+        if (selectedRecord != null && selectedRecord.sameBackupIdentity(activeRelay)) {
+            staged.activeRelay = selectedRecord.relayCandidate();
+        }
         byte[] bytes;
         try {
             bytes = RuntimeBridgeJson.stringify(staged.encode()).getBytes(StandardCharsets.UTF_8);
@@ -251,7 +268,9 @@ public final class ConnectionEditorRecords {
         List<ConnectionEditorConnection> sorted = new ArrayList<>(connections);
         sorted.sort((left, right) -> Double.compare(right.lastUsedAt, left.lastUsedAt));
         List<Object> values = new ArrayList<>();
-        for (ConnectionEditorConnection connection : sorted) values.add(connection.publicValue());
+        for (ConnectionEditorConnection connection : sorted) {
+            values.add((connection.matchesBackup(activeRelay) ? activeRelay : connection).publicValue());
+        }
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("connections", values);
         snapshot.put("selected", selected);
