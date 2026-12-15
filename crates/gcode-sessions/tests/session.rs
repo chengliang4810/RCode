@@ -2998,3 +2998,98 @@ fn permanent_delete_refuses_new_children_after_confirmation() -> Result<()> {
     assert!(repo.delete_local(&id, &scratch.0)?);
     Ok(())
 }
+
+#[test]
+fn interrupted_message_uses_last_own_usage_but_bills_all_attempts_after_reopen() -> Result<()> {
+    let scratch = Scratch::create()?;
+    let root = scratch.0.join("data");
+    let repo = Repository::open(&root)?;
+    let mut session = repo.create(&scratch.0)?;
+    let sid = session.header().id.clone();
+    session.append_message(json!({"role":"user","content":"inspect"}))?;
+    gcode_sessions::history::record_partial(&mut session, "partial", "partial text", false)?;
+    for data in [
+        json!({"entry":"partial","usage":{"input":1000,"output":400},"usd":0.125}),
+        json!({"entry":"partial","usage":{"input":23,"output":9,"cache_read":8,"reasoning":4},"usd":0.25}),
+        json!({"entry":"another","usage":{"input":999,"output":99},"usd":1.0}),
+        json!({"entry":"partial","childSessionId":"child","usage":{"input":888,"output":88},"usd":0.5}),
+    ] {
+        session.append(Body::Custom {
+            custom_type: "gcode.usage".into(),
+            data,
+        })?;
+    }
+    drop(session);
+    drop(repo);
+    let reopened = Repository::open(&root)?;
+    let page = reopened
+        .route(
+            "GET",
+            &format!("/api/session/{sid}/message?limit=1&order=desc"),
+            &json!({}),
+        )
+        .unwrap()?;
+    let row = &page["data"][0];
+    let expected = json!({"input":23,"output":5,"reasoning":4,"cache":{"read":8,"write":null}});
+    assert_eq!(row["tokens"], expected);
+    assert_eq!(row["info"]["tokens"], expected);
+    assert_eq!(row["info"]["finish"], "error");
+    assert_eq!(row["parts"][0]["text"], "partial text");
+    assert_eq!(row["info"]["childUsage"][0]["childSessionId"], "child");
+    assert_eq!(row["cost"], 0.875);
+    let all = gcode_sessions::projection::messages(&reopened.snapshot(&sid)?)?;
+    assert_eq!(all[1]["tokens"], expected);
+    Ok(())
+}
+
+#[test]
+fn retry_ledger_preserves_reported_tokens_and_unknown_counts() -> Result<()> {
+    let scratch = Scratch::create()?;
+    let mut session = scratch.start()?;
+    let complete = record(
+        &mut session,
+        &Message::Assistant(Reply {
+            text: "done".into(),
+            usage: Usage {
+                input: Some(12),
+                output: Some(7),
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+    )?;
+    session.append(Body::Custom {
+        custom_type: "gcode.usage".into(),
+        data: json!({"entry":complete,"usage":{"input":900,"output":100,"reasoning":50},"usd":0.5}),
+    })?;
+    gcode_sessions::history::record_partial(&mut session, "cancelled", "stopped", true)?;
+    for data in [
+        json!({"entry":"cancelled","usage":{"input":200,"output":20,"cache_read":10},"usd":0.125}),
+        json!({"entry":"cancelled","usage":{"input":0,"cache_write":13,"cache_write_1h":5},"usd":null}),
+    ] {
+        session.append(Body::Custom {
+            custom_type: "gcode.usage".into(),
+            data,
+        })?;
+    }
+    let rows = gcode_sessions::projection::messages(&session)?;
+    assert_eq!(
+        rows[0]["tokens"],
+        json!({"input":12,"output":7,"reasoning":null,"cache":{"read":null,"write":null}})
+    );
+    assert_eq!(
+        rows[1]["tokens"],
+        json!({"input":0,"output":null,"reasoning":null,"cache":{"read":null,"write":13}})
+    );
+    assert!(rows[1]["cost"].is_null());
+    assert_eq!(rows[1]["info"]["finish"], "aborted");
+    let unknown = record(&mut session, &Message::Assistant(Reply::default()))?;
+    session.append(Body::Custom {
+        custom_type: "gcode.usage".into(),
+        data: json!({"entry":unknown,"usage":{"input":50,"output":22},"usd":0.125}),
+    })?;
+    let rows = gcode_sessions::projection::messages(&session)?;
+    assert!(rows[2]["tokens"]["input"].is_null());
+    assert!(rows[2]["tokens"]["output"].is_null());
+    Ok(())
+}

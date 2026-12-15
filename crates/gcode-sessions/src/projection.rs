@@ -2,6 +2,7 @@ use crate::{history::decode, invalid, Body, Entry, Session, SessionSummary};
 use chrono::DateTime;
 use gcode_ai::{Message, Usage};
 use gcode_tools::TurnChanges;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::{collections::HashMap, io::Result};
@@ -521,6 +522,7 @@ fn project(
         if !agent.is_empty() {
             info["agent"] = agent.into();
         }
+        let mut missing_usage = false;
         let mut parts = match &entry.body {
             Body::Custom { custom_type, data } if custom_type == crate::recovery::REQUEST_END => {
                 let status = data["status"].as_str().unwrap_or_default();
@@ -573,6 +575,7 @@ fn project(
                     parts
                 }
                 Message::Assistant(reply) => {
+                    missing_usage = message.get("usage").is_none();
                     info["role"] = "assistant".into();
                     info["parentID"] = json!(turn.parent);
                     for key in ["requestMs", "firstTokenMs"] {
@@ -618,9 +621,16 @@ fn project(
         }
         let mut child_usage = Vec::new();
         let mut own_cost = Some(0.0);
+        let mut last_usage = None;
         for e in &segment[1..] {
             if let Body::Custom { custom_type, data } = &e.body {
-                if custom_type == "gcode.usage" && data["entry"] == entry.id {
+                if custom_type != "gcode.usage" {
+                    continue;
+                }
+                if data["childSessionId"].is_string() {
+                    child_usage.push(data);
+                } else if data["entry"] == entry.id {
+                    last_usage = data.get("usage");
                     own_cost = own_cost
                         .zip(data["usd"].as_f64())
                         .map(|(sum, price)| sum + price);
@@ -629,9 +639,13 @@ fn project(
                     if let Some(provider) = data["provider"].as_str() {
                         info["providerID"] = provider.into();
                     }
-                } else if custom_type == "gcode.usage" && data["childSessionId"].is_string() {
-                    child_usage.push(data);
                 }
+            }
+        }
+        if missing_usage {
+            // Context reflects the final request only. Costs include all attempts.
+            if let Some(usage) = last_usage.and_then(|v| Usage::deserialize(v).ok()) {
+                info["tokens"] = tokens(&usage);
             }
         }
         if !child_usage.is_empty() {

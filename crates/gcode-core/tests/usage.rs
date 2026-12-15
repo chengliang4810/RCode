@@ -7,6 +7,115 @@ use serde_json::{json, Value};
 use std::{io, sync::Arc, time::Duration};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn partial_responses_failure_matches_reopened_message_and_analytics() -> io::Result<()> {
+    use std::io::Write;
+    let (dir, app, listener) = Project::open()?;
+    let mut config = app.models()?.connections().next().unwrap().clone();
+    config.protocol = gcode_ai::Protocol::Responses;
+    config.models[0].metadata.pricing = Some(serde_json::from_value(
+        json!({"input":1,"cache_read":0.5,"output":4,"reasoning":3}),
+    )?);
+    app.models()?
+        .save(config, Credential::Clear)
+        .map_err(io::Error::other)?;
+    let app = Arc::new(app);
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.prompt(
+        "POST",
+        &format!("/api/session/{id}/prompt"),
+        &json!({"id":"usage-failure","text":"Inspect"}),
+        move |_, event| {
+            let _ = tx.send(event);
+        },
+    )
+    .await
+    .unwrap()?;
+    let (mut socket, request) = receive(&listener)?;
+    assert!(request["input"].is_array());
+    let delta = json!({"type":"response.output_text.delta","delta":"Partial answer"});
+    let failure = json!({"type":"response.failed","response":{"status":"failed","usage":{
+        "input_tokens":31,"input_tokens_details":{"cached_tokens":8},
+        "output_tokens":9,"output_tokens_details":{"reasoning_tokens":4}
+    }}});
+    let stream = format!(
+        "event: response.output_text.delta\ndata: {delta}\n\nevent: response.failed\ndata: {failure}\n\n"
+    );
+    write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{stream}",stream.len())?;
+    drop(socket);
+    let mut attempts = Vec::new();
+    let mut partial = String::new();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            match rx.recv().await.unwrap() {
+                Event::Inference(entry) => attempts.push(entry),
+                Event::Stream(gcode_ai::Delta::Text(text)) => partial.push_str(&text),
+                Event::Finished { error, cancelled } => {
+                    assert!(error.is_some() && !cancelled);
+                    break;
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(partial, "Partial answer");
+    assert_eq!(attempts.len(), 1);
+    drop(app);
+
+    let reopened = gcode_core::Application::open(&dir.0)?;
+    let route = |suffix: &str| {
+        reopened
+            .sessions
+            .route(
+                "GET",
+                &format!("/api/session/{id}/message{suffix}"),
+                &Value::Null,
+            )
+            .unwrap()
+    };
+    let page = route("?type=assistant&limit=10")?;
+    assert_eq!(page["data"].as_array().unwrap().len(), 1);
+    let row = route(&format!("/{}", attempts[0]))?;
+    assert_eq!(row, page["data"][0]);
+    assert_eq!(row["finish"], "error");
+    assert_eq!(row["parts"][0]["text"], partial);
+    assert_eq!(row["providerID"], "connection");
+    assert_eq!(row["modelID"], "vendor/model");
+    let stats = reopened
+        .usage_request("GET", "/api/usage/analytics?range=all")
+        .unwrap()?;
+    let summary = &stats["summary"];
+    let tokens = &row["info"]["tokens"];
+    assert_eq!(row["tokens"], *tokens);
+    for (value, key, expected) in [
+        (&tokens["input"], "inputTokens", 23),
+        (&tokens["cache"]["read"], "cacheReadTokens", 8),
+        (&tokens["output"], "outputTokens", 5),
+        (&tokens["reasoning"], "reasoningTokens", 4),
+    ] {
+        assert_eq!(*value, expected, "{key}");
+        assert_eq!(summary[key], *value, "{key}");
+    }
+    assert_eq!(summary["totalTokens"], 40);
+    assert_eq!(summary["unpricedCalls"], 0);
+    assert_eq!(summary["missingUsageCalls"], 0);
+    assert_eq!(row["cost"], 59.0 / 1_000_000.0);
+    assert_eq!(row["info"]["cost"], row["cost"]);
+    assert_eq!(summary["costUsd"], row["cost"]);
+    let ledger = reopened
+        .sessions
+        .charges()?
+        .into_iter()
+        .find(|row| row.id == id)
+        .unwrap();
+    assert_eq!(ledger.charges.len(), 1);
+    assert_eq!(ledger.charges[0].turn, "usage-failure");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn split_cache_usage_is_billed_once_after_reopen() -> io::Result<()> {
     use std::io::Write;
     let (dir, app, listener) = Project::open()?;
