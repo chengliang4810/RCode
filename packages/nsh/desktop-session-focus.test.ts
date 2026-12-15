@@ -316,6 +316,8 @@ describe('Desktop NSH session switch composer focus', () => {
       dockExports,
       (id: string) => {
         if (id === 'nsh') return nshStub;
+        if (id === 'nsh/desktop') return { Menu: {} };
+        if (id === './desktop-context-menu') return { createDesktopContextMenu: () => ({ Host: () => null, close() {} }) };
         if (id === 'nsh/base') return { Button: 'Button', Popover: 'Popover', Terminal: 'Terminal' };
         if (id === './Icon') return { Icon: 'Icon' };
         if (id === './i18n') return { t: (k: string) => k };

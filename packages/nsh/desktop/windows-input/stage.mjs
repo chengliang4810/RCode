@@ -100,22 +100,6 @@ const CAPTION_SVGS: [[&str; 3]; 4] = ${JSON.stringify(icons)};`);
       ? `git = "${dependency[1]}", rev = "${dependency[2]}"`
       : `path = "${path.join(root, 'crates', dep).replaceAll('\\', '/')}"`, base);
   }
-  // The native Paste role synthesizes Ctrl+V for the focused input. Copy and
-  // Select All still target the selectable rows under the pointer.
-  replace('src/term/mod.rs', '            rows.selectable(true)', `            rows.selectable(true)
-                .on_context_menu({
-                    let target = term.clone();
-                    move |event: &ContextMenuEvent| {
-                        use nsh_core::{desktop::MenuRole, element::desktop::{MenuItem, popup_menu_at}};
-                        target.sink.focus();
-                        let menu = vec![
-                            MenuItem::role(MenuRole::Copy),
-                            MenuItem::role(MenuRole::Paste),
-                            MenuItem::role(MenuRole::SelectAll),
-                        ];
-                        drop(popup_menu_at(menu, event.page_position));
-                    }
-                })`, base);
   // Let Win32 deliver Ctrl+V to the terminal's onPaste handler before the
   // terminal keymap can turn it into SYN (0x16). Keep Ctrl+C as interrupt.
   replace('src/term/keys.rs', 'if !apple && *keys == "ctrl+q" {',

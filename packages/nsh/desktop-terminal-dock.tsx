@@ -1,4 +1,6 @@
-import { cleanup, computed, effect, host, Text, untracked, View } from 'nsh';
+import { cleanup, Clipboard, computed, effect, host, Text, untracked, View, type ViewRef } from 'nsh';
+import { Menu } from 'nsh/desktop';
+import { createDesktopContextMenu } from './desktop-context-menu';
 import { Button, Terminal, type TerminalRef } from 'nsh/base';
 import { t } from './i18n';
 import { createActive, createDebouncedCallback, createStore, createTimeout } from './kit';
@@ -66,6 +68,7 @@ export function DesktopTerminalDock(props: { sidebar: { id: string; directory: s
   const alive = createActive(undefined, false);
   const focusTimer = createTimeout();
   const connectTimer = createTimeout();
+  const { open: openMenu, close: closeMenu, Host: TerminalMenu } = createDesktopContextMenu('terminal');
   const refs = new Map<string, TerminalRef>();
   const pendingBuffers = new Map<string, string[]>();
   const lastSizeByTab = new Map<string, { cols: number; rows: number }>();
@@ -460,6 +463,7 @@ export function DesktopTerminalDock(props: { sidebar: { id: string; directory: s
     const visible = desktopState.activeMainTab() === 'chat';
     const scope = scopeKey();
     const curId = activeId();
+    closeMenu();
     const scopeChanged = scope !== prevTerminalScope;
     const justOpened = open && !prevTerminalOpen;
     prevTerminalOpen = open;
@@ -556,8 +560,11 @@ export function DesktopTerminalDock(props: { sidebar: { id: string; directory: s
           backgroundColor: p().background,
         }}
       >
+        <TerminalMenu />
         <Each of={dock.tabs()} key={tab => tab.id}>
           {tabAccessor => {
+            let area: ViewRef;
+            let selection = '';
             const tab = () => tabAccessor();
             const isSelected = () => tab().scopeKey === scopeKey() && activeTab()?.id === tab().id;
             return (
@@ -659,61 +666,81 @@ export function DesktopTerminalDock(props: { sidebar: { id: string; directory: s
 
                 {/* Native NSH <Terminal> Surface */}
                 <If when={tab().status !== 'error'}>
-                  <Terminal
-                    testID={`desktop-terminal-surface-${tab().id}`}
-                    ref={r => {
-                      refs.set(tab().id, r);
-                      const queued = pendingBuffers.get(tab().id);
-                      if (queued?.length) {
-                        for (const chunk of queued) r.write(chunk);
-                        pendingBuffers.delete(tab().id);
+                  <View style={{ flex: 1 }} selectable ref={node => { area = node; }}
+                    onSelectionChange={e => { selection = e.text; }}
+                    onContextMenu={e => {
+                      const selected = selection;
+                      const terminal = refs.get(tab().id);
+                      if (!terminal || !isSelected()) return;
+                      openMenu([
+                        { icon: 'file-copy', label: t('contextSidebar.actions.copy'), disabled: !selected,
+                          onSelect: () => { void Clipboard.writeText(selected).catch(() => desktopShowToast(t('sidebarFilesTree.toast.copyFailed'), 'error')); } },
+                        { icon: 'clipboard', label: t('mobile.connect.link.paste'), disabled: tab().status !== 'ready',
+                          onSelect: () => {
+                            if (!isSelected() || refs.get(tab().id) !== terminal || tab().status !== 'ready') return;
+                            terminal.focus();
+                            Menu.perform('paste');
+                          } },
+                        { icon: 'check-double', label: t('settings.skills.catalog.installFromRepo.actions.selectAll'),
+                          onSelect: () => { if (isSelected()) area.selectAll(); } },
+                      ], e.pagePosition);
+                    }}>
+                    <Terminal
+                      testID={`desktop-terminal-surface-${tab().id}`}
+                      ref={r => {
+                        refs.set(tab().id, r);
+                        const queued = pendingBuffers.get(tab().id);
+                        if (queued?.length) {
+                          for (const chunk of queued) r.write(chunk);
+                          pendingBuffers.delete(tab().id);
+                        }
+                        if (
+                          isSelected() &&
+                          isOpen() &&
+                          desktopState.activeMainTab() === 'chat' &&
+                          suppressAutoFocusScope !== untracked(scopeKey)
+                        ) {
+                          r.focus();
+                        }
+                      }}
+                      scrollback={10000}
+                      fontSize={nativeAppearance.current()?.terminalFontSize ?? 12}
+                      lineHeight={Math.round((nativeAppearance.current()?.terminalFontSize ?? 12) * 1.55)}
+                      cursorStyle={{ width: 2, backgroundColor: p().foreground }
                       }
-                      if (
-                        isSelected() &&
-                        isOpen() &&
-                        desktopState.activeMainTab() === 'chat' &&
-                        suppressAutoFocusScope !== untracked(scopeKey)
-                      ) {
-                        r.focus();
-                      }
-                    }}
-                    scrollback={10000}
-                    fontSize={nativeAppearance.current()?.terminalFontSize ?? 12}
-                    lineHeight={Math.round((nativeAppearance.current()?.terminalFontSize ?? 12) * 1.55)}
-                    cursorStyle={{ width: 2, backgroundColor: p().foreground }
-                    }
-                    style={{ flex: 1, backgroundColor: p().background }}
-                    onTitleChange={e => {
-                      const nextTitle = e.title?.trim();
-                      if (!nextTitle) return;
-                      patchTabs(item => item.id === tab().id, { title: nextTitle });
-                    }}
-                    onData={e => {
-                      const current = tab();
-                      if (
-                        current.kind !== 'pty' ||
-                        !current.sessionId ||
-                        current.status === 'reconnecting' ||
-                        current.status === 'closed' ||
-                        current.status === 'error' ||
-                        !host.available()
-                      ) {
-                        return;
-                      }
-                      void host
-                        .call('terminal.input', {
-                          expectedHost: app.runtimeScope(),
-                          sessionId: current.sessionId,
-                          data: e.data,
-                        })
-                        .catch(() => {});
-                    }}
-                    onResize={e => {
-                      const current = tab();
-                      if (current.kind !== 'pty') return;
-                      scheduleResize(current.id, current.sessionId, e.cols, e.rows);
-                    }}
-                  />
+                      style={{ flex: 1, backgroundColor: p().background }}
+                      onTitleChange={e => {
+                        const nextTitle = e.title?.trim();
+                        if (!nextTitle) return;
+                        patchTabs(item => item.id === tab().id, { title: nextTitle });
+                      }}
+                      onData={e => {
+                        const current = tab();
+                        if (
+                          current.kind !== 'pty' ||
+                          !current.sessionId ||
+                          current.status === 'reconnecting' ||
+                          current.status === 'closed' ||
+                          current.status === 'error' ||
+                          !host.available()
+                        ) {
+                          return;
+                        }
+                        void host
+                          .call('terminal.input', {
+                            expectedHost: app.runtimeScope(),
+                            sessionId: current.sessionId,
+                            data: e.data,
+                          })
+                          .catch(() => {});
+                      }}
+                      onResize={e => {
+                        const current = tab();
+                        if (current.kind !== 'pty') return;
+                        scheduleResize(current.id, current.sessionId, e.cols, e.rows);
+                      }}
+                    />
+                  </View>
                 </If>
               </View>
             );
