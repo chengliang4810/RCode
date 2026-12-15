@@ -30,11 +30,14 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
     let id = session.header().id.clone();
     let file = session.path().to_path_buf();
     drop(session);
+    let prompt_marker = format!("question-{}", gcode_sessions::new_message_id()?);
+    let response_marker = format!("Done-{}", gcode_sessions::new_message_id()?);
+    let original = format!("{prompt_marker} Original question");
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     app.prompt(
         "POST",
         &format!("/api/session/{id}/prompt"),
-        &json!({"id":"original","text":"Original question"}),
+        &json!({"id":"original","text":original}),
         move |_, ev| {
             if let gcode_coding_agent::Event::Finished { error, cancelled } = ev {
                 let _ = tx.send((error, cancelled));
@@ -44,19 +47,24 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
     .await
     .unwrap()?;
     let (main, request) = receive(&listener)?;
+    assert!(request["messages"].to_string().contains(&original));
     assert!(!request["messages"]
         .to_string()
         .contains("obsolete instructions"));
     let before = fs::read(&file)?;
     let route = format!("/api/session/{id}/generate?directory=project");
     for (path, body) in [
-        (route.as_str(), json!({"prompt":"Side question"})),
+        (
+            route.as_str(),
+            json!({"prompt":format!("{prompt_marker} Side question")}),
+        ),
         (
             "/api/small-model/generate",
-            json!({"purpose":"commit","prompt":"Summarize diff","system":"Commit","directory":project.0,"preferredProviderID":"connection","preferredModelID":"vendor/model"}),
+            json!({"purpose":"commit","prompt":format!("{prompt_marker} Summarize diff"),"system":"Commit","directory":project.0,"preferredProviderID":"connection","preferredModelID":"vendor/model"}),
         ),
     ] {
         let owner = app.clone();
+        let prompt = body["prompt"].as_str().unwrap().to_owned();
         let is_session = path == route;
         let path = path.to_owned();
         let task =
@@ -68,20 +76,20 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
         assert!(!request["messages"]
             .to_string()
             .contains("obsolete instructions"));
-        assert_eq!(
-            request["messages"]
-                .to_string()
-                .contains("Original question"),
-            is_session
-        );
+        let messages = request["messages"].to_string();
+        assert!(messages.contains(&prompt));
+        assert_eq!(messages.contains(&original), is_session);
         assert!(app.models().is_ok());
-        respond(socket, json!({"content":"Done"}))?;
+        respond(socket, json!({"content":response_marker}))?;
         let reply = task.await.unwrap()?;
-        assert_eq!(reply["text"], "Done");
+        assert_eq!(reply["text"], response_marker);
         assert!(app.running(&id)?.is_some());
         assert_eq!(fs::read(&file)?, before);
     }
-    respond(main, json!({"content":"Original answer"}))?;
+    respond(
+        main,
+        json!({"content":format!("{response_marker} Original answer")}),
+    )?;
     assert_eq!(
         tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
             .await
@@ -106,7 +114,7 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
     assert_eq!(summary["turns"], 3);
     assert!((summary["costUsd"].as_f64().unwrap() - 0.00012).abs() < 1e-12);
     let log = fs::read_to_string(project.0.join(".gcode/generation-usage.jsonl"))?;
-    assert!(!log.contains("question") && !log.contains("Done"));
+    assert!(!log.contains(&prompt_marker) && !log.contains(&response_marker));
     assert!(restarted
         .generate_request("POST", &route, &json!({"prompt":"  "}))
         .await
