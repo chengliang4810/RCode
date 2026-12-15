@@ -1,3 +1,4 @@
+import { assistantUnreadTotal, loadUnreadBadge, showUnreadBadge } from './desktop-badge';
 import { cleanup, effect, host, lifecycle, Notifications, platform, signal, Storage, untracked } from 'nsh';
 import { focusedWindow, isAvailable as isDesktopAvailable } from 'nsh/desktop';
 import {
@@ -126,12 +127,13 @@ function recomputeDesktopBadge(): void {
   for (const entry of observedHosts.values()) {
     if (controller.getHostSettings(entry.runtime.connectionId)?.enabled === false) continue;
     const scopeKey = attentionScopeKeyFor(entry.runtime);
+    totalUnread += assistantUnreadTotal(untracked(entry.runtime.bots));
     const snapshot = entry.runtime.attention.snapshot(scopeKey);
     for (const count of Object.values(snapshot.unseenBySession)) {
       if (count > 0) totalUnread += 1;
     }
   }
-  controller.syncBadge(totalUnread);
+  controller.syncBadge(untracked(showUnreadBadge) ? totalUnread : 0);
 }
 
 function ensureAttentionSubscription(entry: ObservedHostEntry): void {
@@ -307,6 +309,14 @@ export function installDesktopNotifications(): () => void {
   });
 
   // Re-sync host settings whenever an observed host finishes connecting or rotates epoch.
+  void loadUnreadBadge().catch(() => {});
+  effect(() => {
+    observedHostsVersion();
+    showUnreadBadge();
+    for (const { runtime } of observedHosts.values()) runtime.bots();
+    untracked(recomputeDesktopBadge);
+  });
+
   effect(() => {
     observedHostsVersion();
     for (const entry of observedHosts.values()) {

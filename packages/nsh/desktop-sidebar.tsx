@@ -1,3 +1,4 @@
+import { assistantUnreadTotal } from './desktop-badge';
 import { batch, cleanup, colorScheme, computed, effect, Image, lifecycle, List, Overlay, platform, reduceMotion, Scroll, signal, Text, untracked, View, type ListRef, type Point, type PressEvent, type Signal, type ViewRef, type ViewStyle } from 'nsh';
 import { Button, Input, Popover, Tab, Tabs } from 'nsh/base';
 import { createDesktopContextMenu, type DesktopContextMenuItem } from './desktop-context-menu';
@@ -1712,15 +1713,7 @@ export function DesktopSidebar(props: {
     pinnedEntityFlags.sync(keys);
   });
 
-  const assistantUnreadCount = computed(() => {
-    let total = 0;
-    for (const bot of app.bots()) {
-      const count = Number(record(bot).unreadCount ?? 0);
-      if (Number.isFinite(count) && count > 0) total += count;
-    }
-    return total;
-  });
-
+  const assistantUnreadCount = computed(() => assistantUnreadTotal(app.bots()));
   const navAssistantContact = computed<Row | null>(() => {
     let best: Row | null = null;
     let bestTime = Number.NEGATIVE_INFINITY;

@@ -1440,6 +1440,7 @@ export const settingsDict = {
   'settings.page.assistants.title': 'Assistentes',
   'assistants.title': 'Assistentes',
   'assistants.unread.label': 'Mensagens não lidas: {count}',
+  'settings.notifications.desktopBadge': 'Mostrar contagem de não lidas no ícone do aplicativo',
   'assistants.unread.markAll': 'Marcar tudo como lido',
   'assistants.unread.markAllFailed': 'Não foi possível marcar alguns assistentes como lidos. Tente novamente.',
   'assistants.subtitle': 'Seus ajudantes permanentes',

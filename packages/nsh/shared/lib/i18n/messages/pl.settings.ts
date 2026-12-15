@@ -1443,6 +1443,7 @@ export const settingsDict = {
   'settings.page.assistants.title': 'Asystenci',
   'assistants.title': 'Asystenci',
   'assistants.unread.label': 'Nieprzeczytane wiadomości: {count}',
+  'settings.notifications.desktopBadge': 'Pokazuj liczbę nieprzeczytanych na ikonie aplikacji',
   'assistants.unread.markAll': 'Oznacz wszystkie jako przeczytane',
   'assistants.unread.markAllFailed': 'Nie udało się oznaczyć niektórych asystentów jako przeczytanych. Spróbuj ponownie.',
   'assistants.subtitle': 'Twoi stali pomocnicy',

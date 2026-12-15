@@ -1440,6 +1440,7 @@ export const settingsDict = {
   'settings.page.assistants.title': 'Асистенти',
   'assistants.title': 'Асистенти',
   'assistants.unread.label': 'Непрочитані повідомлення: {count}',
+  'settings.notifications.desktopBadge': 'Показувати кількість непрочитаних на значку застосунку',
   'assistants.unread.markAll': 'Позначити всі як прочитані',
   'assistants.unread.markAllFailed': 'Не вдалося позначити деяких асистентів як прочитаних. Спробуйте ще раз.',
   'assistants.subtitle': 'Ваші постійні помічники',

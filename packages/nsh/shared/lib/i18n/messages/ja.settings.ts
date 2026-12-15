@@ -1440,6 +1440,7 @@ export const settingsDict = {
   'settings.page.assistants.title': 'アシスタント',
   'assistants.title': 'アシスタント',
   'assistants.unread.label': '未読メッセージ：{count}',
+  'settings.notifications.desktopBadge': 'アプリアイコンに未読数を表示',
   'assistants.unread.markAll': 'すべて既読にする',
   'assistants.unread.markAllFailed': '一部のアシスタントを既読にできませんでした。もう一度お試しください。',
   'assistants.subtitle': 'いつでも使える専属ヘルパー',

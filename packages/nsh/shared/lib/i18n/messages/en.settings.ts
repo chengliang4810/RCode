@@ -1440,6 +1440,7 @@ export const settingsDict = {
   'settings.page.assistants.title': 'Bots',
   'assistants.title': 'Bots',
   'assistants.unread.label': 'Unread messages: {count}',
+  'settings.notifications.desktopBadge': 'Show unread count on the app icon',
   'assistants.unread.markAll': 'Mark all read',
   'assistants.unread.markAllFailed': 'Some bots could not be marked as read. Try again.',
   'assistants.subtitle': 'Your persistent helpers',

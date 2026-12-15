@@ -1,4 +1,5 @@
 import { cleanup, effect, lifecycle, platform, Scroll, signal, Text, untracked, type ScrollRef } from 'nsh';
+import { saveUnreadBadge, savingUnreadBadge, showUnreadBadge } from './desktop-badge';
 import { NativeToast, type ToastMessage } from './error-notice';
 import { t } from './i18n';
 import { SettingsActionButton, SettingsGroup, SettingsRow, SettingsToggleRow, settingsPageContent, settingsPageLifetime } from './settings-controls';
@@ -52,6 +53,15 @@ export function SettingsNotifications(props: { target?: string; active?: boolean
     <SettingsTarget id="notifications.nativeNotificationsEnabled" target={props.target} onReveal={navigation.reveal}>
       <SettingsNativeNotifications hostID={nativeNotificationScope()?.hostID ?? ''} enabled={state().snapshot ? value('nativeNotificationsEnabled') : undefined} active={props.active} current={current} disabled={blocked()} onBusyChange={v => permissionBusy.set(v)} onEnabledChange={v => commit('nativeNotificationsEnabled', v)} />
     </SettingsTarget>
+    <If when={isDesktop()}>
+      <SettingsGroup>
+        <SettingsToggleRow testID="desktop-unread-badge" label={t('settings.notifications.desktopBadge')} checked={showUnreadBadge()} disabled={savingUnreadBadge()} onChange={enabled => {
+          void saveUnreadBadge(enabled).catch(() => {
+            if (current()) toast.set({ kind: 'error', title: t('filesView.toast.saveFailed') });
+          });
+        }} />
+      </SettingsGroup>
+    </If>
     <If when={!isDesktop()}>
       <SettingsTarget id="notifications.notificationMode" target={props.target} onReveal={navigation.reveal}><Text testID="notification-native-policy" class="text-xs text-muted-foreground">{t('settings.notifications.native.policy')}</Text></SettingsTarget>
     </If>

@@ -1440,6 +1440,7 @@ export const settingsDict = {
   'settings.page.assistants.title': '助理',
   'assistants.title': '助理',
   'assistants.unread.label': '未读消息：{count}',
+  'settings.notifications.desktopBadge': '在应用图标上显示未读数量',
   'assistants.unread.markAll': '全部已读',
   'assistants.unread.markAllFailed': '部分助理标记已读失败，请重试。',
   'assistants.subtitle': '持续陪伴的专属助手',

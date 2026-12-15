@@ -1440,6 +1440,7 @@ export const settingsDict = {
   'settings.page.assistants.title': 'Assistants',
   'assistants.title': 'Assistants',
   'assistants.unread.label': 'Messages non lus : {count}',
+  'settings.notifications.desktopBadge': 'Afficher le nombre de messages non lus sur l’icône de l’application',
   'assistants.unread.markAll': 'Tout marquer comme lu',
   'assistants.unread.markAllFailed': 'Certains assistants n’ont pas pu être marqués comme lus. Réessayez.',
   'assistants.subtitle': 'Vos assistants permanents',

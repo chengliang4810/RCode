@@ -1440,6 +1440,7 @@ export const settingsDict = {
   'settings.page.assistants.title': '어시스턴트',
   'assistants.title': '어시스턴트',
   'assistants.unread.label': '읽지 않은 메시지: {count}',
+  'settings.notifications.desktopBadge': '앱 아이콘에 읽지 않은 수 표시',
   'assistants.unread.markAll': '모두 읽음으로 표시',
   'assistants.unread.markAllFailed': '일부 어시스턴트를 읽음으로 표시하지 못했습니다. 다시 시도해 주세요.',
   'assistants.subtitle': '항상 함께하는 전용 도우미',
