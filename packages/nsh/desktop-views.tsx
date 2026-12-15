@@ -1,7 +1,7 @@
-import { cleanup, computed, effect, platform, Scroll, Text, untracked, View, windowSize, type JSX, type PressEvent } from 'nsh';
+import { cleanup, computed, effect, platform, Scroll, Text, untracked, View, windowSize, type JSX, type Point, type PressEvent } from 'nsh';
 import { hasMacGlass } from './glass-surface';
 import { Button } from 'nsh/base';
-import { isAvailable as isDesktopAvailable, Menu, type MenuItem } from 'nsh/desktop';
+import { createDesktopContextMenu, type DesktopContextMenuItem } from './desktop-context-menu';
 import {
   AssistantAvatar,
   clearDesktopAvatarPointer,
@@ -238,36 +238,43 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
     }
   }
 
-  function showAssistantContextMenu(bot: Row) {
+  const { open: openMenu, close: closeMenu, Host: AssistantMenu } = createDesktopContextMenu('assistant');
+  cleanup(lane.onRetire(closeMenu));
+  effect(() => { if (!viewActive() || desktopState.creatingBot()) closeMenu(); });
+  function showAssistantContextMenu(bot: Row, at: Point) {
     if (desktopState.creatingBot()) return;
     assistantDoubleClick.reset();
-    if (!isDesktopAvailable) return;
-    const items: MenuItem[] = [
+    const items: DesktopContextMenuItem[] = [
       {
+        icon: contacts().pinned?.id === bot.id ? 'unpin' : 'pushpin',
         label: t(contacts().pinned?.id === bot.id ? 'assistants.menu.unpin' : 'assistants.menu.pin'),
         onSelect: () => { void handleTogglePin(bot); },
       },
       ...(props.onOpenMiniChat
         ? [
             {
+              icon: 'chat-3' as const,
               label: t('sessions.sidebar.session.menu.openMiniChatWindow'),
               onSelect: () => props.onOpenMiniChat?.(text(bot.id)),
             },
           ]
         : []),
       {
+        icon: 'edit',
         label: t('assistants.menu.edit'),
         onSelect: () => openEditAssistant(bot),
       },
       ...(bot.builtIn === true ? [] : [
         { type: 'separator' as const },
         {
+          icon: 'delete-bin' as const,
+          destructive: true,
           label: t('assistants.settings.delete'),
           onSelect: () => { void handleDeleteAssistant(bot); },
         },
       ]),
     ];
-    void Menu.popup(items);
+    openMenu(items, at);
   }
 
   const historyActions = () => ({
@@ -292,6 +299,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
         gap: 16,
       }}
     >
+      <AssistantMenu />
       <If when={viewActive()}>
         <AssistantWallpaper />
       </If>
@@ -430,7 +438,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
                       accessible
                       focusable
                       testID={`desktop-assistant-pinned-${text(pinned().id)}`}
-                      onContextMenu={() => showAssistantContextMenu(pinned())}
+                      onContextMenu={e => showAssistantContextMenu(pinned(), e.pagePosition)}
                       onMouseEnter={() => setUi('pinnedHovered', true)}
                       onMouseLeave={() => setUi('pinnedHovered', false)}
                       style={{
@@ -532,7 +540,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
                       accessible
                       focusable
                       testID={`desktop-assistant-row-${botId()}`}
-                      onContextMenu={() => showAssistantContextMenu(bot())}
+                      onContextMenu={e => showAssistantContextMenu(bot(), e.pagePosition)}
                       onMouseEnter={() => hoveredRows.add(botId())}
                       onMouseLeave={() => hoveredRows.delete(botId())}
                       style={{

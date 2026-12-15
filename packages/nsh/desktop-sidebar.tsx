@@ -1,7 +1,6 @@
-import { batch, cleanup, colorScheme, computed, effect, Image, keymap, lifecycle, List, Overlay, platform, reduceMotion, Scroll, signal, Text, untracked, View, windowSize, type ListRef, type Point, type PressEvent, type Signal, type ViewRef, type ViewStyle } from 'nsh';
+import { batch, cleanup, colorScheme, computed, effect, Image, lifecycle, List, Overlay, platform, reduceMotion, Scroll, signal, Text, untracked, View, type ListRef, type Point, type PressEvent, type Signal, type ViewRef, type ViewStyle } from 'nsh';
 import { Button, Input, Popover, Tab, Tabs } from 'nsh/base';
-import { isAvailable as isDesktopAvailable, Menu } from 'nsh/desktop';
-import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
+import { createDesktopContextMenu, type DesktopContextMenuItem } from './desktop-context-menu';
 import { createSessionOwnershipIndex } from './shared/components/session/sidebar/sessionOwnership';
 import { orderProjectsById, sortProjectEntries } from './shared/lib/projectOrder';
 import { getWorkspacePaths, readSessionWorkspaceId } from './shared/lib/workspacePaths';
@@ -155,62 +154,6 @@ import { cloneDesktopSession, exportSessionContent, SessionExportTooLarge } from
 import { resolveDesktopSessionHoverModel, type DesktopSessionHoverModel } from './desktop-session-hover-core';
 import { createSessionHoverCardController, DesktopSessionHoverCard } from './desktop-session-hover';
 import { createSettingsClientUpdate, hasClientUpdateOffer } from './settings-client-update';
-
-type SidebarMenuItem = { type: 'separator' } | {
-  label: string;
-  icon: Parameters<typeof Icon>[0]['name'];
-  disabled?: boolean;
-  destructive?: boolean;
-  onSelect: () => void;
-};
-
-function SidebarMenu(props: { items: SidebarMenuItem[]; at: Point; close: () => void }) {
-  const p = () => desktopPalette();
-  const selected = signal(-1);
-  const choose = (index: number) => {
-    const item = props.items[index];
-    if (!item || 'type' in item || item.disabled) return;
-    props.close();
-    item.onSelect();
-  };
-  function move(delta: number) {
-    const n = props.items.length;
-    let index = selected() < 0 && delta < 0 ? 0 : selected();
-    for (let i = 0; i < n; i++) {
-      index = (index + delta + n) % n;
-      const item = props.items[index];
-      if (!('type' in item) && !item.disabled) { selected.set(index); return; }
-    }
-  }
-  effect(() => {
-    if (!desktopWindowAcceptsKeys()) return;
-    for (const [key, fn] of Object.entries({ escape: props.close, up: () => move(-1), down: () => move(1), enter: () => choose(selected()) })) {
-      cleanup(keymap.bind(key, fn, { when: 'always' }));
-    }
-  });
-  return (
-    <Overlay testID="sidebar-context-menu" anchor={{ origin: props.at, size: { width: 1, height: 1 } }}
-      placement="bottom" align="start" margin={8} offset={2} onCancel={props.close} onPressOutside={props.close}>
-      <View style={{ ...desktopGlassPopoverStyle(13), width: Math.min(246, windowSize().width - 16), padding: 5 }}>
-        <Scroll style={{ maxHeight: Math.max(40, windowSize().height - 30) }}>
-          <Each of={props.items}>{(read, index) => {
-            const item = read();
-            if ('type' in item) return <View style={{ height: 1, marginVertical: 4, marginHorizontal: 7, backgroundColor: desktopGlassDividerColor() }} />;
-            const highlight = () => item.destructive ? desktopColorWithAlpha(p().error, 0.12) : p().hover;
-            return <Button testID={'sidebar-menu-' + item.icon} disabled={item.disabled} accessibilityLabel={item.label}
-              onMouseEnter={() => selected.set(index())} onMouseLeave={() => { if (selected() === index()) selected.set(-1); }}
-              style={{ flexDirection: 'row', alignItems: 'center', minHeight: 34, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, gap: 10,
-                opacity: item.disabled ? 0.45 : 1, backgroundColor: selected() === index() && !item.disabled ? highlight() : 'transparent' }}
-              hoverStyle={{ backgroundColor: highlight() }} onPress={() => choose(index())}>
-              <Icon name={item.icon} size={16} color={item.destructive ? p().error : p().mutedForeground} />
-              <Text style={{ flex: 1, fontSize: 13, color: item.destructive ? p().error : p().foreground }}>{item.label}</Text>
-            </Button>;
-          }}</Each>
-        </Scroll>
-      </View>
-    </Overlay>
-  );
-}
 
 function buildDesktopExportFilename(sessionTitle?: string | null): string {
   const base = sessionTitle?.trim() || 'session';
@@ -3113,11 +3056,9 @@ export function DesktopSidebar(props: {
     }
   }
 
-  const contextMenu = signal<{ items: SidebarMenuItem[]; at: Point } | null>(null);
-  const closeMenu = () => contextMenu.set(null);
-  const openMenu = (items: SidebarMenuItem[], at?: Point) => contextMenu.set({ items, at: at ?? { x: 16, y: 72 } });
+  const { open: openMenu, close: closeMenu, Host: SidebarMenu } = createDesktopContextMenu('sidebar');
   cleanup(hostLane.onRetire(closeMenu));
-  effect(() => { if (!desktopState.sidebarOpen() || !desktopWindow.windowFocused()) closeMenu(); });
+  effect(() => { if (!desktopState.sidebarOpen()) closeMenu(); });
 
   async function deleteSession(session: Session) {
     const lane = hostLane.lane();
@@ -3199,12 +3140,11 @@ export function DesktopSidebar(props: {
     options?: { settled?: boolean; taskView?: boolean },
   ) {
     sessionDoubleClick.reset();
-    if (!isDesktopAvailable) return;
     const isSettledRow = options?.settled === true;
     const isTaskView = options?.taskView === true || isSettledRow;
     const pinned = untracked(allPinnedSessionIds).has(session.id);
     const menuLane = hostLane.lane();
-    const items: SidebarMenuItem[] = [
+    const items: DesktopContextMenuItem[] = [
       {
         label: pinned ? t('sessions.sidebar.session.menu.unpin') : t('sessions.sidebar.session.menu.pin'),
         icon: pinned ? 'unpin' : 'pushpin',
@@ -3309,7 +3249,6 @@ export function DesktopSidebar(props: {
   }
 
   function showProjectContextMenu(project: Project, at?: Point) {
-    if (!isDesktopAvailable) return;
     openMenu([
       {
         label: t('sessions.sidebar.project.actions.newSession'),
@@ -4244,25 +4183,17 @@ export function DesktopSidebar(props: {
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
           <If when={desktopState.sidebarView() === 'projects'}>
-            <Button
+            <View role="button" focusable
               accessibilityLabel={t('sessions.sidebar.header.actions.sessionDisplayMode')}
               style={headerIconBtnStyle()}
               hoverStyle={{ backgroundColor: p().hover }}
-              onPress={() => {
-                if (isDesktopAvailable) {
-                  void Menu.popup([
-                    { label: t('sessions.sidebar.header.displayMode.collapseAll'), onSelect: collapseAllProjects },
-                    { label: t('sessions.sidebar.header.displayMode.expandAll'), onSelect: expandAllProjects },
-                  ]);
-                } else if (desktopState.collapsedProjects().size > 0) {
-                  expandAllProjects();
-                } else {
-                  collapseAllProjects();
-                }
-              }}
+              onPress={e => openMenu([
+                { icon: 'arrow-up-s', label: t('sessions.sidebar.header.displayMode.collapseAll'), onSelect: collapseAllProjects },
+                { icon: 'arrow-down-s', label: t('sessions.sidebar.header.displayMode.expandAll'), onSelect: expandAllProjects },
+              ], e.pagePosition)}
             >
               <Icon name="more-2" size={14} color={p().mutedForeground} />
-            </Button>
+            </View>
           </If>
           <Button
             testID="desktop-sidebar-add-project"
@@ -4564,7 +4495,7 @@ export function DesktopSidebar(props: {
       <DesktopSidebarFooter />
       </View>
 
-      <If when={contextMenu()}>{menu => <SidebarMenu items={menu().items} at={menu().at} close={closeMenu} />}</If>
+      <SidebarMenu />
 
       {/* Floating drag preview matching Electron DragOverlay (vertical-axis locked, pointerEvents none) */}
       <If when={sidebarDrag.overlay() !== null}>

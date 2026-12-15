@@ -1,5 +1,6 @@
 import {
   batch,
+  cleanup,
   Clipboard,
   computed,
   effect,
@@ -12,8 +13,7 @@ import {
   type Point,
 } from 'nsh';
 import { Button, Input } from 'nsh/base';
-import { isAvailable as isDesktopAvailable, Menu, type MenuItem } from 'nsh/desktop';
-import { iconSpriteData } from './shared/components/icon/sprite';
+import { createDesktopContextMenu, type DesktopContextMenuItem } from './desktop-context-menu';
 import { showNativeConfirm } from './confirm-dialog';
 import {
   DESKTOP_BTN_TRANSITION,
@@ -53,19 +53,6 @@ type FilesDialogState =
   | { kind: 'createFile'; parentPath: string }
   | { kind: 'createFolder'; parentPath: string }
   | { kind: 'rename'; target: FsEntry };
-
-type MenuIconName = keyof typeof iconSpriteData;
-const menuIconCache = new Map<string, string>();
-function menuIcon(name: MenuIconName): string | undefined {
-  const cached = menuIconCache.get(name);
-  if (cached) return cached;
-  const body = iconSpriteData[name];
-  if (!body) return undefined;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
-  const uri = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-  menuIconCache.set(name, uri);
-  return uri;
-}
 
 const EXPAND_ALL_MAX_DIRS = 60;
 const EXPAND_ALL_SKIP_DIRS = new Set(['.git', 'node_modules', 'target', 'dist', 'build', '.next', '.nuxt', '.cache']);
@@ -605,18 +592,19 @@ export function DesktopFilesTreePane(props: { directory: string }) {
     }
   }
 
+  const { open: openMenu, close: closeMenu, Host: FileMenu } = createDesktopContextMenu('files');
+  cleanup(lane.onRetire(closeMenu));
   function showEntryContextMenu(entry: FsEntry, at?: Point) {
-    if (!isDesktopAvailable) return;
     const revealLabel = t(platform.os === 'macos' ? 'common.revealPath.finder' : 'common.revealPath.fileManager');
-    const items: (MenuItem | null | undefined | false)[] = [
+    const items: (DesktopContextMenuItem | false)[] = [
       {
         label: t('sidebarFilesTree.menu.rename'),
-        icon: menuIcon('edit'),
+        icon: 'edit',
         onSelect: () => openDialog({ kind: 'rename', target: entry }),
       },
       {
         label: t('sidebarFilesTree.menu.copyPath'),
-        icon: menuIcon('file-copy'),
+        icon: 'file-copy',
         onSelect: () => {
           void Clipboard.writeText(entry.path)
             .then(() => desktopShowToast(t('sidebarFilesTree.toast.pathCopied'), 'success'))
@@ -625,7 +613,7 @@ export function DesktopFilesTreePane(props: { directory: string }) {
       },
       {
         label: t('filesView.tree.menu.copyRelativePath'),
-        icon: menuIcon('file-copy-2'),
+        icon: 'file-copy-2',
         onSelect: () => {
           const rel = relativeFsDisplayPath(props.directory, entry.path) || entry.path;
           void Clipboard.writeText(rel)
@@ -635,29 +623,29 @@ export function DesktopFilesTreePane(props: { directory: string }) {
       },
       {
         label: revealLabel,
-        icon: menuIcon('folder-received'),
+        icon: 'folder-received',
         onSelect: () => { void revealEntry(entry.path); },
       },
       entry.isDirectory && { type: 'separator' },
       entry.isDirectory && {
         label: t('sidebarFilesTree.menu.newFile'),
-        icon: menuIcon('file-add'),
+        icon: 'file-add',
         onSelect: () => openDialog({ kind: 'createFile', parentPath: entry.path }),
       },
       entry.isDirectory && {
         label: t('sidebarFilesTree.menu.newFolder'),
-        icon: menuIcon('folder-add'),
+        icon: 'folder-add',
         onSelect: () => openDialog({ kind: 'createFolder', parentPath: entry.path }),
       },
       { type: 'separator' },
       {
         label: t('sidebarFilesTree.menu.delete'),
-        icon: menuIcon('delete-bin'),
+        icon: 'delete-bin',
         destructive: true,
         onSelect: () => { void confirmDelete(entry); },
       },
     ];
-    void Menu.popup(items, at);
+    openMenu(items.filter(item => item !== false), at);
   }
 
   const isSearchMode = computed(() => tree.filter().trim().length > 0 && tree.searchHits() !== null);
@@ -712,6 +700,7 @@ export function DesktopFilesTreePane(props: { directory: string }) {
 
   return (
     <View testID="desktop-files-tree" style={{ flex: 1, flexDirection: 'column' }}>
+      <FileMenu />
       <View
         style={{
           paddingHorizontal: 8,

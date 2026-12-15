@@ -203,6 +203,7 @@ function createFilesTreeFixture(options: {
       Clipboard: { writeText: async (v: string) => { copied.push(v); } },
       computed: (fn: () => unknown) => fn,
       effect: runEffect,
+      cleanup: () => {},
       List: 'List',
       platform: { os: 'macos', desktop: true },
       Text: 'Text',
@@ -210,24 +211,11 @@ function createFilesTreeFixture(options: {
       View: 'View',
     },
     'nsh/base': { Button: 'Button', Input: 'Input' },
-    'nsh/desktop': {
-      isAvailable: true,
-      Menu: {
-        popup: async (items: Array<Record<string, unknown> | false | null | undefined>) => {
-          lastPopupItems = items.filter((item): item is Record<string, unknown> => !!item && typeof item === 'object');
-        },
-      },
-    },
-    './shared/components/icon/sprite': {
-      iconSpriteData: {
-        edit: '<path d="M0 0"/>',
-        'file-copy': '<path d="M0 0"/>',
-        'file-copy-2': '<path d="M0 0"/>',
-        'folder-received': '<path d="M0 0"/>',
-        'file-add': '<path d="M0 0"/>',
-        'folder-add': '<path d="M0 0"/>',
-        'delete-bin': '<path d="M0 0"/>',
-      },
+    './desktop-context-menu': {
+      createDesktopContextMenu: () => ({
+        Host: () => null,
+        open: (items: Array<Record<string, unknown>>) => { lastPopupItems = items; },
+      }),
     },
     './confirm-dialog': {
       showNativeConfirm: async () => ({ action: options.confirmAction ?? 'delete' }),
@@ -280,6 +268,7 @@ function createFilesTreeFixture(options: {
       createKeySet,
       createQuery,
       createScopeLane: () => ({
+        onRetire: () => () => {},
         identityKey: 'local',
         lane: () => ({ current: () => true, request }),
       }),
@@ -542,7 +531,8 @@ describe('DesktopFilesTreePane Electron feature parity', () => {
     expect(f.copied).toEqual(['README.md']);
 
     const delItem = menuItems.find(item => item.label === 'sidebarFilesTree.menu.delete');
-    expect(delItem).toBeDefined();
+    expect(delItem).toMatchObject({ destructive: true, icon: 'delete-bin' });
+    expect(menuItems.every(Boolean)).toBe(true);
     (delItem!.onSelect as () => void)();
     await settle();
     expect(f.requests.some(r => r.path === '/api/fs/delete' && (r.body as Record<string, unknown>).path === '/repo/README.md')).toBe(true);

@@ -9,15 +9,16 @@ import {
   Text,
   untracked,
   View,
+  type Point,
   type ViewStyle,
 } from 'nsh';
 import { Button, Input, TextView } from 'nsh/base';
-import { isAvailable as isDesktopAvailable, Menu, type MenuItem } from 'nsh/desktop';
+import { createDesktopContextMenu, type DesktopContextMenuItem } from './desktop-context-menu';
 import { formatCompactRunDuration, resolveRunDurationMs } from './shared/lib/scheduledTaskRunDuration';
 import { nativeCodeTextViewStyles } from './appearance';
 import { token } from './appearance-colors';
 import { showNativeConfirm } from './confirm-dialog';
-import { NativeActionMenuButton, showNativeActionSheet, type NativeActionMenuItem } from './native-action-menu';
+import { NativeActionMenuButton, type NativeActionMenuItem } from './native-action-menu';
 import {
   DESKTOP_BTN_TRANSITION,
   DESKTOP_CLOSE_ACTIVE_STYLE,
@@ -1192,7 +1193,7 @@ function DesktopSchedulesViewBody() {
 
   const openMenuTaskKey = signal<string | null>(null);
 
-  function buildTaskMenuItems(item: Row, options: { includeHistory?: boolean } = {}): NativeActionMenuItem[] {
+  function buildTaskMenuItems(item: Row, options: { includeHistory?: boolean } = {}): (NativeActionMenuItem & Required<Pick<NativeActionMenuItem, 'icon'>>)[] {
     const latest = catalog.latest(item) ?? item;
     const task = record(latest.task);
     if (!isScriptTask(latest)) return options.includeHistory ? [{ id: 'history', label: t('sessions.scheduledTasks.workspace.views.history'), icon: 'history' }] : [];
@@ -1245,69 +1246,22 @@ function DesktopSchedulesViewBody() {
     else if (action === 'delete') await handleDeleteTask(latest);
   }
 
-  function showTaskMenu(item: Row, options: { includeHistory?: boolean } = {}) {
-    const latest = catalog.latest(item) ?? item;
-    if (!catalog.current() || catalog.busy(latest) || !isScriptTask(latest)) return;
-    const task = record(latest.task);
-    const enabled = task.enabled !== false;
-    const isRunning = enabled && text(record(task.state).lastStatus) === 'running';
-    const busy = catalog.busy(latest);
-
-    if (isDesktopAvailable) {
-      const items: MenuItem[] = [
-        {
-          label: t('sessions.scheduledTasks.dialog.actions.runNow'),
-          disabled: !enabled || isRunning || busy,
-          onSelect: () => {
-            void handleRunTask(latest);
-          },
-        },
-        ...(options.includeHistory
-          ? [
-              {
-                label: t('sessions.scheduledTasks.workspace.views.history'),
-                onSelect: () => openHistoryForTask(latest),
-              },
-            ]
-          : []),
-        {
-          label: t(
-            enabled
-              ? 'sessions.scheduledTasks.dialog.actions.pause'
-              : 'sessions.scheduledTasks.dialog.actions.resume',
-          ),
-          disabled: busy,
-          onSelect: () => {
-            void handleToggleTask(latest);
-          },
-        },
-        {
-          label: t('sessions.scheduledTasks.dialog.actions.edit'),
-          disabled: busy,
-          onSelect: () => openEditInspector(latest),
-        },
-        { type: 'separator' },
-        {
-          label: t('sessions.scheduledTasks.dialog.actions.delete'),
-          disabled: busy,
-          onSelect: () => {
-            void handleDeleteTask(latest);
-          },
-        },
-      ];
-      void Menu.popup(items);
-      return;
-    }
-
-    void (async () => {
-      const op = catalog.capture();
-      const ans = await showNativeActionSheet({
-        title: text(task.name),
-        items: buildTaskMenuItems(latest, options),
+  const { open: openMenu, close: closeMenu, Host: TaskMenu } = createDesktopContextMenu('task');
+  effect(() => { if (!active()) closeMenu(); });
+  function showTaskMenu(item: Row, at: Point) {
+    const latest = catalog.latest(item);
+    if (!latest || !catalog.current() || catalog.busy(latest) || !isScriptTask(latest)) return;
+    const op = catalog.capture();
+    const items: DesktopContextMenuItem[] = [];
+    for (const action of buildTaskMenuItems(latest, { includeHistory: true })) {
+      const destructive = action.role === 'destructive';
+      if (destructive) items.push({ type: 'separator' });
+      items.push({
+        label: action.label, icon: action.icon, disabled: action.disabled, destructive,
+        onSelect: () => { if (op.current() && catalog.latest(latest)) void runTaskMenuAction(latest, action.id); },
       });
-      if (!op.current() || !ans.action) return;
-      await runTaskMenuAction(latest, ans.action);
-    })();
+    }
+    openMenu(items, at);
   }
 
   const collapsedLeftPad = () => (isWindowsDesktop() || desktopState.sidebarOpen() ? 0 : desktopLeftControlsClearance());
@@ -1347,6 +1301,7 @@ function DesktopSchedulesViewBody() {
         backgroundColor: p().background,
       }}
     >
+      <TaskMenu />
       {/* Left Main View */}
       <View
         style={{
@@ -1876,7 +1831,7 @@ function DesktopSchedulesViewBody() {
                             testID="scheduled-task-card"
                             onMouseEnter={() => hoveredTasks.add(rowKey())}
                             onMouseLeave={() => hoveredTasks.delete(rowKey())}
-                            onContextMenu={() => showTaskMenu(item(), { includeHistory: true })}
+                            onContextMenu={e => showTaskMenu(item(), e.pagePosition)}
                             style={{
                               ...cardStyle(),
                               minHeight: 62,
