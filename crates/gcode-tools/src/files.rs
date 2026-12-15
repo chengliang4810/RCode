@@ -1,13 +1,10 @@
 use super::{check, invalid, Edit};
 use serde_json::{json, Value};
 use std::{
-    fs::{self, File},
+    fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Mutex, RwLock,
-    },
+    sync::{atomic::AtomicBool, Mutex, RwLock},
 };
 
 pub enum Change {
@@ -51,11 +48,7 @@ pub fn update(
         .lock()
         .map_err(|_| io::Error::other("writer unavailable"))?;
     check(stop)?;
-    let prior = if turn.is_some() || matches!(change, Change::Edit(_)) {
-        current(&dest)?
-    } else {
-        None
-    };
+    let prior = current(&dest)?;
     let (content, details) = match change {
         Change::Write(text) => (text, json!({})),
         Change::Edit(edits) => replace(
@@ -71,7 +64,12 @@ pub fn update(
     if let Some(changes) = turn {
         changes.apply(&dest, prior, content.as_bytes(), stop)?;
     } else {
-        write_atomic(&dest, content.as_bytes(), stop)?;
+        write_checked(&dest, content.as_bytes(), stop, prior.is_some(), || {
+            if current(&dest)? != prior {
+                return Err(io::Error::other("file changed during write"));
+            }
+            Ok(())
+        })?;
     }
     Ok(
         json!({"text":format!("Wrote {} bytes to {}",content.len(),dest.display()),"details":details}),
@@ -88,39 +86,44 @@ pub(crate) fn current(path: &Path) -> io::Result<Option<Vec<u8>>> {
 }
 
 pub(crate) fn write_atomic(dest: &Path, content: &[u8], stop: &AtomicBool) -> io::Result<()> {
-    write_checked(dest, content, stop, || Ok(()))
+    write_checked(dest, content, stop, dest.try_exists()?, || Ok(()))
 }
 
 pub(crate) fn write_checked(
     dest: &Path,
     content: &[u8],
     stop: &AtomicBool,
+    replace: bool,
     validate: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     let parent = dest.parent().ok_or_else(|| invalid("invalid path"))?;
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let temp = parent.join(format!(
-        ".gcode-{}-{}.tmp",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let mut staged = File::create_new(&temp)?;
-    let result = (|| {
-        if let Ok(metadata) = dest.metadata() {
-            staged.set_permissions(metadata.permissions())?;
+    use std::hash::{BuildHasher, RandomState};
+    let nonce = RandomState::new().hash_one(dest);
+    let temp = parent.join(format!(".gcode-{nonce:016x}.tmp"));
+    let mut staged = crate::StagedFile::create(&temp)?;
+    if replace {
+        let metadata = dest.symlink_metadata()?;
+        if !metadata.is_file() {
+            return Err(invalid("invalid destination"));
         }
-        staged.write_all(content)?;
-        staged.sync_data()?;
-        drop(staged);
-        validate()?;
-        check(stop)?;
-        fs::rename(&temp, dest)
-    })();
-    if let Err(e) = result {
-        let _ = fs::remove_file(&temp);
-        return Err(e);
+        #[cfg(windows)]
+        if metadata.permissions().readonly() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        staged.file().set_permissions(metadata.permissions())?;
     }
-    Ok(())
+    staged.file().write_all(content)?;
+    staged.file().sync_data()?;
+    check(stop)?;
+    staged.publish(
+        dest,
+        replace,
+        |file| crate::staged::verify(file, content),
+        || {
+            validate()?;
+            check(stop)
+        },
+    )
 }
 
 fn fold(c: char) -> char {

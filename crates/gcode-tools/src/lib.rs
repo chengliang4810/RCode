@@ -12,6 +12,8 @@ mod picture;
 mod read;
 mod search;
 mod shell;
+mod staged;
+pub use staged::StagedFile;
 mod undo;
 
 pub use picture::{inline_image, is_image, valid_icon_image, MAX_IMAGE_BYTES};

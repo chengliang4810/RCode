@@ -76,11 +76,15 @@ fn restore(path: &Path, expected: Option<&str>, contents: Option<&str>) -> io::R
             path,
             &STANDARD.decode(value).map_err(invalid)?,
             &AtomicBool::new(false),
+            expected.is_some(),
             || require_contents(path, expected),
         ),
         None => {
             require_contents(path, expected)?;
-            fs::remove_file(path)
+            let bytes = STANDARD
+                .decode(expected.ok_or_else(|| conflict(path))?)
+                .map_err(invalid)?;
+            crate::staged::remove_checked(path, &bytes)
         }
     }
 }
@@ -308,7 +312,7 @@ impl TurnChanges {
         });
         check(stop)?;
         self.save(&record)?;
-        write_checked(path, after, stop, || {
+        write_checked(path, after, stop, prior.is_some(), || {
             require_contents(path, prior.as_deref())
         })?;
         record.phase = Phase::Recording;

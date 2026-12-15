@@ -483,6 +483,72 @@ fn tracked(
 }
 
 #[test]
+fn failed_publish_preserves_both_conflicting_destination_and_unowned_files() -> std::io::Result<()>
+{
+    use gcode_tools::StagedFile;
+    use std::io::{ErrorKind, Write};
+    let p = Project::open();
+    let dir = p.0.canonicalize()?;
+    let temp = dir.join("stage.tmp");
+    let dest = dir.join("target");
+    let mut staged = StagedFile::create(&temp)?;
+    staged.file().write_all(b"partial")?;
+    assert!(StagedFile::create(&temp).is_err());
+    assert_eq!(fs::read(&temp)?, b"partial");
+    fs::write(&dest, b"external")?;
+    let error = staged.publish_new(&dest, |_| Ok(())).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+    assert!(!temp.exists());
+    assert_eq!(fs::read(&dest)?, b"external");
+    let mut cancelled = StagedFile::create(&temp)?;
+    cancelled.file().write_all(b"cancel")?;
+    #[cfg(windows)]
+    {
+        assert!(fs::write(&temp, b"other").is_err());
+        assert!(fs::rename(&temp, dir.join("outside")).is_err());
+        assert!(fs::remove_file(&temp).is_err());
+        drop(cancelled);
+        assert!(!temp.exists());
+    }
+    #[cfg(unix)]
+    {
+        fs::rename(&temp, dir.join("outside"))?;
+        fs::write(&temp, b"other")?;
+        drop(cancelled);
+        assert_eq!(fs::read(&temp)?, b"other");
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn concurrent_writer_blocks_removal_and_rolls_back_prior_restores() -> std::io::Result<()> {
+    let p = Project::open();
+    let turn = gcode_tools::TurnChanges::open(&p.0.join("snapshot"), "undo")?;
+    let a = p.0.join("a");
+    let b = p.0.join("b");
+    fs::write(&a, b"original")?;
+    for path in ["a", "b"] {
+        tracked(
+            &turn,
+            &p,
+            "write",
+            json!({"path":path,"content":"generated"}),
+        )
+        .unwrap();
+    }
+    let external = fs::OpenOptions::new().write(true).open(&b)?;
+    assert!(turn.undo().is_err());
+    assert_eq!(fs::read(&a)?, b"generated");
+    assert_eq!(fs::read(&b)?, b"generated");
+    drop(external);
+    assert_eq!(turn.undo()?.len(), 2);
+    assert_eq!(fs::read(&a)?, b"original");
+    assert!(!b.exists());
+    Ok(())
+}
+
+#[test]
 fn undo_persists_and_only_restores_the_requested_turn() {
     let p = Project::open();
     let root = p.0.join("snapshot");
