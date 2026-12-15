@@ -11,7 +11,7 @@ const nshRoot = path.dirname(fileURLToPath(import.meta.url));
 mkdirSync(path.join(nshRoot, '.nsh', 'test'), { recursive: true });
 const cli = resolveNshBinSync();
 
-function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; auditGitStatus?: boolean }) {
+function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; commandStarter?: boolean; auditGitStatus?: boolean }) {
   const temp = mkdtempSync(path.join(tmpdir(), 'gcode-nsh-desktop-smoke-'));
   const hostPath = path.join(temp, 'desktop-host.js');
   const imagePath = path.join(temp, 'shot.png');
@@ -33,6 +33,7 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
       const sentContactMessages = [];
       const createdSessions = [];
       const createdMessagesBySession = {};
+      let rejectSkillWrite = ${options?.failFirstSkillWrite === true};
       let createdSessionSeq = 0;
       let staged = false, committed = false;
       let savedContent = 'export const answer = 42;\\n';
@@ -67,6 +68,12 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
           if (name === 'runtime.stream' && String(input.key).startsWith('chat:')) chatStream = input;
           if (drafts && name === 'draftStorage.read') return drafts.get(input.key) ?? null;
           if (drafts && name === 'draftStorage.write') {
+            if (rejectSkillWrite && JSON.parse(input.value).pendingSend) {
+              rejectSkillWrite = false;
+              console.log('desktop-test-denied-first-skill-write');
+              return false;
+            }
+            if (${options?.failFirstSkillWrite === true} && createdSessionSeq === 1 && JSON.parse(input.value).pendingSend) console.log('desktop-test-stale-skill-handoff');
             drafts.set(input.key, input.value);
             console.log('desktop-test-drafts:' + JSON.stringify([...drafts]));
             return true;
@@ -126,7 +133,7 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
           let body = {};
           if (p === '/api/config/settings') {
             if (input.method === 'PUT' && Array.isArray(input.body?.recentSearches)) recentSearches = [...input.body.recentSearches];
-            body = { recentSearches: [...recentSearches], ...${JSON.stringify(options?.leaderKey ? { shortcutOverrides: { leader_key: options.leaderKey } } : {})}, projects: [
+            body = { ...${JSON.stringify(options?.skillStarter ? {draftStarters: [{type: 'skill', name: 'audit-docs'}]} : {})}, recentSearches: [...recentSearches], ...${JSON.stringify(options?.leaderKey ? { shortcutOverrides: { leader_key: options.leaderKey } } : {})}, projects: [
               { id: 'proj_1', name: 'GCode Workspace', path: '/workspace/gcode' },
               ...(pinnedSessions ? [{ id: 'proj_2', name: 'Tools Workspace', path: '/workspace/tools' }] : []),
             ] };
@@ -395,6 +402,10 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
             body = { favorites: [], recents: [] };
           } else if (p.startsWith('/api/agent?')) {
             body = [{ id: 'reviewer', name: 'reviewer', builtin: true, scope: 'builtin' }];
+          } else if (p === '/api/magic-prompts' && ${options?.commandStarter === true}) {
+            body = { version: 1, overrides: {} };
+          } else if (p.startsWith('/api/config/skills?') && ${options?.skillStarter === true}) {
+            body = { skills: [{ id: 'audit-docs', name: 'audit-docs', scope: 'project', manualOnly: true }] };
           } else if (p.startsWith('/api/command')) {
             body = { data: [] };
           } else if (p === '/api/session' && (input.method || 'GET') === 'POST') {
@@ -413,7 +424,16 @@ function runDesktopSmoke(steps: string, options?: { platform?: 'macos' | 'window
           } else if (/^\\/api\\/session\\/ses_desk_new_\\d+\\/prompt/.test(p) && (input.method || 'GET') === 'POST') {
             const sid = p.split('/')[3];
             createdMessagesBySession[sid] = createdMessagesBySession[sid] || [];
+            if (${options?.commandStarter === true}) {
+              const valid = !input.body.text.includes('private unsent') && !input.body.files?.length && !input.body.skills?.length;
+              console.log('desktop-command-starter-request:' + valid);
+            }
+            if (${options?.skillStarter === true}) {
+              const valid = input.body.text.startsWith('[skill:audit-docs] check @literal now') && JSON.stringify(input.body.skills) === '[{"id":"audit-docs"}]';
+              console.log('desktop-skill-starter-request:' + valid);
+            }
             createdMessagesBySession[sid].unshift({ id: input.body.id, type: 'user', text: input.body.text });
+            if (${options?.commandStarter === true}) createdMessagesBySession[sid].push({ id: 'starter-confirmed', type: 'assistant', text: 'Starter accepted' });
             body = { id: input.body.id, sessionID: sid, type: 'user', payload: { text: input.body.text } };
           } else if (/^\\/api\\/session\\/ses_desk_new_\\d+\\/model/.test(p) && (input.method || 'GET') === 'POST') {
             body = { ok: true };
@@ -754,6 +774,12 @@ test("steps", async () => {
     expect(result.status, result.stdout + result.stderr).toBe(0);
     const trace = result.stdout + result.stderr;
     expect(trace).not.toContain('desktop-test-unexpected-account-request');
+    if (options?.commandStarter) expect(trace.match(/desktop-command-starter-request:\w+/g)).toEqual(['desktop-command-starter-request:true']);
+    if (options?.failFirstSkillWrite) {
+      expect(trace).toContain('desktop-test-denied-first-skill-write');
+      expect(trace).not.toContain('desktop-test-stale-skill-handoff');
+    }
+    if (options?.skillStarter) expect(trace.match(/desktop-skill-starter-request:\w+/g)).toEqual(['desktop-skill-starter-request:true']);
     if (options?.auditGitStatus) expect(trace).toContain('desktop-test-git-status-request');
     // NSH's headless page host has no filesystem. Vitest persists the fixture across engine restarts.
     if (draftFile) {
@@ -2100,6 +2126,53 @@ describe('GCode NSH Desktop PC client', () => {
       rmSync(sharedDraftDir, { recursive: true, force: true });
     }
   }, 120_000);
+
+  test('sends the desktop skill starter as a structured first prompt with the current draft', () => {
+    runDesktopSmoke(`
+      await app.setViewport(1280, 800);
+      await app.waitFor("GCode Workspace");
+      await app.waitFor("id:desktop-starter-audit-docs");
+      await app.type("id:desktop-new-session-input", "check @literal now");
+      await app.waitUntil(() => app.value("id:desktop-new-session-input") === "check @literal now");
+      await app.press("id:desktop-starter-audit-docs");
+      await app.waitUntil(() => app.texts().filter(text => text === "Created desktop session 1").length >= 2, { timeout: 5000 });
+    `, { platform: 'windows', skillStarter: true });
+  }, 60_000);
+
+  test('preserves the desktop skill starter draft on failed handoff and retries only once', () => {
+    const draftDir = mkdtempSync(path.join(tmpdir(), 'gcode-skill-retry-'));
+    try {
+      runDesktopSmoke(`
+        await app.waitFor("GCode Workspace");
+        await app.waitFor("id:desktop-starter-audit-docs");
+        await app.type("id:desktop-new-session-input", "check @literal now");
+        await app.press("id:desktop-starter-audit-docs");
+        await app.waitFor("Operation failed");
+        await app.waitUntil(() => app.value("id:desktop-new-session-input") === "check @literal now");
+        await app.press("id:desktop-starter-audit-docs");
+        await app.waitUntil(() => app.texts().filter(text => text === "Created desktop session 2").length >= 2, { timeout: 5000 });
+      `, { platform: 'windows', skillStarter: true, failFirstSkillWrite: true, draftDir, createSessionDelayMs: 500 });
+    } finally {
+      rmSync(draftDir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test('keeps the desktop command starter separate from unsent text and attachments', () => {
+    runDesktopSmoke(`
+      await app.waitFor("GCode Workspace");
+      await app.waitFor("id:desktop-starter-explore");
+      await app.paste("id:desktop-new-session-input", { files: [TEST_IMAGE_PATH] });
+      await app.waitFor("id:desktop-new-session-attachments");
+      await app.type("id:desktop-new-session-input", "private unsent");
+      await app.press("id:desktop-starter-explore");
+      await app.waitUntil(() => app.texts().filter(text => text === "Created desktop session 1").length >= 2, { timeout: 5000 });
+      await app.waitFor("Starter accepted");
+      await app.keyboard.press("mod+n");
+      await app.waitFor("id:desktop-new-session-input");
+      await app.waitUntil(() => app.value("id:desktop-new-session-input").includes("private unsent"));
+      await app.waitFor("id:desktop-new-session-attachments");
+    `, { platform: 'windows', commandStarter: true, pasteImage: true });
+  }, 60_000);
 
   test('creates and opens a new session after visiting an existing chat, refreshes the sidebar list, and shows no error toast', () => {
     runDesktopSmoke(`

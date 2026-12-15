@@ -89,6 +89,7 @@ import { nativeSessionReplyStatus } from './transcript-tools-turn-model';
 import { catalogHydrationRevision, stableCatalogScope } from './catalog-persistence';
 import type { NativeNewSessionSelection } from './new-session';
 import { createNewSessionCatalog } from './new-session-selection';
+import { insertNativeReference } from './composer-references';
 import {
   BUILTIN_STARTERS,
   DEFAULT_GLOBAL_STARTERS,
@@ -98,6 +99,7 @@ import {
   resolveStarters,
   starterKey,
   type DraftStarterRef,
+  type StarterItem,
 } from './new-session-ui-helpers';
 import { NativeProjectIcon } from './projects-icon';
 import { requestWorktree } from './projects-worktree-form';
@@ -1951,15 +1953,21 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
   }
 
   async function submitPrompt(
-    overrideText?: string,
+    starter?: StarterItem,
     sendOpts?: { inputMode?: 'normal'; starterRef?: ViewRef | null },
   ): Promise<boolean> {
-    const sourceText = overrideText ?? newSessionDraft.text();
+    const skillDraft = starter?.ref.type === 'skill'
+      ? insertNativeReference(newSessionDraft.referenceDocument(), {
+          kind: 'skill', value: starter.ref.name, label: starter.ref.name,
+        }, 0, 0)
+      : undefined;
+    const sourceText = skillDraft?.text ?? starter?.submitText ?? newSessionDraft.text();
     const rawPrompt = sourceText.trim();
     const pendingQuotes = untracked(() => desktopConversationQuotes('draft', quoteWindowId));
     const prompt = messageWithComposerQuotes(pendingQuotes, rawPrompt);
-    const pendingFiles = newSessionDraft.attachments().map(f => ({ ...f }));
-    const sourceRefs = overrideText === undefined ? newSessionDraft.references() : [];
+    const standaloneCommand = starter?.ref.type === 'command';
+    const pendingFiles = standaloneCommand ? [] : newSessionDraft.attachments().map(f => ({ ...f }));
+    const sourceRefs = skillDraft?.references ?? (starter ? [] : newSessionDraft.references());
     const project = selectedProject();
     const targetDir = directory() || project?.path || '';
     if ((!prompt && pendingFiles.length === 0) || draft.submitting()) return false;
@@ -2066,7 +2074,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
       if (useBubbleFlight && messageSourcePromise) {
         submittedDraftHold.set({
           id: messageID,
-          text: overrideText === undefined ? sourceText : '',
+          text: starter ? '' : sourceText,
         });
         previewFlight.begin(messageID, messageSourcePromise, {
           sourceInset: 0,
@@ -2243,6 +2251,10 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     let handedOff = false;
     try {
       const executeSubmit = async () => {
+        if (standaloneCommand) {
+          await newSessionDraft.flush();
+          if (!isStillCurrent()) return;
+        }
         const req = currentLane.request;
         let resolvedProject = project;
         if (!resolvedProject) {
@@ -2329,7 +2341,13 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
             ...(parsedCommand ? { command: parsedCommand } : {}),
           };
           targetDraft.pendingSend.set(submission);
-          await targetDraft.flush();
+          try {
+            await targetDraft.flush();
+          } catch (error) {
+            // close() retries dirty writes. Keep an unconfirmed first send out of that retry.
+            targetDraft.pendingSend.set(null);
+            throw error;
+          }
         } finally {
           await targetDraft.close().catch(() => {});
         }
@@ -2340,7 +2358,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
             retainedLocalUris.add(att.uri);
           }
         }
-        await newSessionDraft.clear();
+        if (!standaloneCommand) await newSessionDraft.clear();
         setDraft({
           userManuallyPickedModel: false,
         });
@@ -4336,7 +4354,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                     }}
                     hoverStyle={desktopStarterHoverStyle()}
                     activeStyle={DESKTOP_GLASS_PILL_ACTIVE_STYLE}
-                    onPress={() => { void submitPrompt(starter().submitText, { starterRef: starterButtonRef }); }}
+                    onPress={() => { void submitPrompt(starter(), { starterRef: starterButtonRef }); }}
                   >
                     <Icon name={starter().icon} size={13} color={p().mutedForeground} opacity={0.7} />
                     <Text style={{ fontSize: 12.5, color: p().mutedForeground }}>
