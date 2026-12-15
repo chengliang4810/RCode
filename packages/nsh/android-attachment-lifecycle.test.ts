@@ -80,14 +80,12 @@ test('Android cancels a waiting picker, queued selection and in-flight project u
         static class Runtime implements HostLeaseProvider, AttachmentRuntime {
           public int uploads;
           int port;
-          public Map<String,Object> uploadProjectFile(HostLease.Scope scope, String directory, byte[] data, String name, String mime) throws Exception {
-            var url = new java.net.URL("http://127.0.0.1:" + port + "/upload");
-            var connection = (java.net.HttpURLConnection)url.openConnection(java.net.Proxy.NO_PROXY);
-            connection.setDoOutput(true);
-            connection.setRequestMethod("PUT");
-            connection.setReadTimeout(4000);
-            try (var out=connection.getOutputStream()) { out.write(data); }
-            if (connection.getResponseCode()!=200) throw new AssertionError("upload failed");
+          public Map<String,Object> uploadProjectFile(HostLease.Scope scope, String directory, byte[] data, String name, String mime, ProjectUpload upload) throws Exception {
+            var response = RuntimeBridgeHttp.read("http://127.0.0.1:" + port + "/upload", "PUT", Map.of(), data,
+                1024, 1000, 4000, socket -> upload.register(() -> {
+                  try { socket.close(); } catch (java.io.IOException ignored) {}
+                }), upload::begin);
+            if (response.status!=200) throw new AssertionError("upload failed");
             return Map.of("name",name);
           }
           public void validateAttachmentHost(HostLease.Scope scope) {}
@@ -229,8 +227,14 @@ test('Android cancels a waiting picker, queued selection and in-flight project u
               var queued=start(view,"runtime.pickAttachment",waiting);
               call(view,"runtime.cancelAttachment",waiting);
               call(view,"runtime.cancelAttachment",upload);
-              socket.getOutputStream().write("HTTP/1.1 200 OK\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes());
-              if (blocked.get(2,TimeUnit.SECONDS)!=null || queued.get(2,TimeUnit.SECONDS)!=null || activity.launches!=launches)
+              try {
+                blocked.get(2,TimeUnit.SECONDS);
+                throw new AssertionError("dispatched upload silently cancelled");
+              } catch (ExecutionException unknown) {
+                if (!"attachment_upload_unknown".equals(unknown.getCause().getMessage())) throw unknown;
+              }
+              if (reader.read()!=-1) throw new AssertionError("cancel did not close transport");
+              if (queued.get(2,TimeUnit.SECONDS)!=null || activity.launches!=launches)
                 throw new AssertionError("cancelled upload or queued picker adopted");
             }
           }
@@ -246,7 +250,7 @@ test('Android cancels a waiting picker, queued selection and in-flight project u
     const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? (process.platform === 'win32' ? path.join(os.homedir(),'AppData/Local/Android/Sdk') : '/opt/homebrew/share/android-commandlinetools');
     const jar = ['android-35','android-36'].map(api => path.join(sdk,'platforms',api,'android.jar')).find(existsSync);
     if (!jar) throw new Error('Android SDK platform 35 or 36 required');
-    const production = ['AttachmentBridge', 'AttachmentRuntime', 'AttachmentReceiptJournal', 'AttachmentUploadPolicy', 'NativeHandlersJson', 'ForegroundHold'];
+    const production = ['AttachmentBridge', 'AttachmentRuntime', 'AttachmentReceiptJournal', 'AttachmentUploadPolicy', 'NativeHandlersJson', 'ForegroundHold', 'ProjectUpload', 'RuntimeBridgeHttp', 'RuntimeHostUri'];
     sources.push(...production.map(name => path.join(directory, 'android/src/com/jimuqu/gcode/nsh', name + '.java')));
     const compiled = path.join(root, 'classes');
     const build = spawnSync('javac', ['--release', '17', '-cp', jar, '-d', compiled, ...sources], { encoding: 'utf8', timeout: 20000 });

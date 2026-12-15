@@ -42,7 +42,7 @@ describe('NSH desktop i18n locale resolution & parity', () => {
       en: 'Upload file', 'zh-CN': '上传文件', 'zh-TW': '上傳檔案', ja: 'ファイルをアップロード', ko: '파일 업로드',
       es: 'Subir archivo', fr: 'Téléverser un fichier', pl: 'Prześlij plik', 'pt-BR': 'Enviar arquivo', uk: 'Завантажити файл',
     };
-    const keys = ['mobile.files.upload.busy', 'mobile.files.upload.success', 'mobile.files.upload.exists', 'mobile.files.upload.failed'] as const;
+    const keys = ['mobile.files.upload.busy', 'mobile.files.upload.success', 'mobile.files.upload.exists', 'mobile.files.upload.failed', 'mobile.files.upload.unknown'] as const;
     try {
       state.desktop = false;
       language.set('en');

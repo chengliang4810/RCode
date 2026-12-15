@@ -367,6 +367,7 @@ export const dict: Record<I18nKey, string> = {
   'mobile.files.upload.success': 'ファイルをアップロードしました',
   'mobile.files.upload.exists': 'このフォルダには同じ名前のファイルがあります。元のファイルは上書きされていません。',
   'mobile.files.upload.failed': 'アップロードに失敗しました。もう一度お試しください。',
+  'mobile.files.upload.unknown': 'アップロード結果を確認できません。再試行する前にこのフォルダを確認してください。',
   'mobile.files.backToParentAria': '{name}に戻る',
   'mobile.files.rootDirectory': 'プロジェクトファイル',
   'mobile.files.search.placeholder': 'ファイルを検索',

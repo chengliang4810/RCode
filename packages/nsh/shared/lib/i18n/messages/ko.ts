@@ -367,6 +367,7 @@ export const dict: Record<I18nKey, string> = {
   'mobile.files.upload.success': '파일 업로드 완료',
   'mobile.files.upload.exists': '이 폴더에 같은 이름의 파일이 있어 원본 파일을 덮어쓰지 않았습니다.',
   'mobile.files.upload.failed': '업로드하지 못했습니다. 다시 시도하세요.',
+  'mobile.files.upload.unknown': '업로드 결과를 확인할 수 없습니다. 다시 시도하기 전에 이 폴더를 확인하세요.',
   'mobile.files.backToParentAria': '{name}(으)로 돌아가기',
   'mobile.files.rootDirectory': '프로젝트 파일',
   'mobile.files.search.placeholder': '파일 검색',

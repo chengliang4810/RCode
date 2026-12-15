@@ -17,6 +17,7 @@ test('project uploads use the open folder, refresh on a receipt and cancel with 
       'expect(app.shows("id:resource-browser-toast")).toBe(false);',
       'await app.press(upload); await app.waitFor("text:Upload failed. Try again.");',
       'await app.press(upload); await app.waitUntil(() => app.enabled(upload));',
+      'await app.waitFor("text:Upload result unknown. Check this folder before trying again.");',
       'expect(app.shows("text:File uploaded")).toBe(false);',
       'await app.press(upload); await app.waitFor("text:File uploaded");',
       'await app.waitFor("text:mobile + #.bin");',

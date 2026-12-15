@@ -16,7 +16,7 @@ public interface AttachmentRuntime {
     /** Raw authenticated PUT of one plain attachment; the Host descriptor is returned as a Map. */
     Map<String, Object> uploadPlain(HostLease.Scope expected, byte[] data, String name, String mime) throws Exception;
 
-    default Map<String, Object> uploadProjectFile(HostLease.Scope expected, String directory, byte[] data, String name, String mime) throws Exception {
+    default Map<String, Object> uploadProjectFile(HostLease.Scope expected, String directory, byte[] data, String name, String mime, ProjectUpload upload) throws Exception {
         throw new AttachmentUploadPolicy.Failure(AttachmentUploadPolicy.Failure.NOT_DISPATCHED);
     }
 

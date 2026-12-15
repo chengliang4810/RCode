@@ -405,15 +405,15 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
     @Override
     public Map<String, Object> uploadPlain(HostLease.Scope expected, byte[] data, String name, String mime)
             throws Exception {
-        return uploadFile(expected, data, name, mime, null);
+        return uploadFile(expected, data, name, mime, null, null);
     }
 
     @Override
-    public Map<String, Object> uploadProjectFile(HostLease.Scope expected, String directory, byte[] data, String name, String mime) throws Exception {
-        return uploadFile(expected, data, name, mime, AttachmentUploadPolicy.projectRoute(directory, name));
+    public Map<String, Object> uploadProjectFile(HostLease.Scope expected, String directory, byte[] data, String name, String mime, ProjectUpload upload) throws Exception {
+        return uploadFile(expected, data, name, mime, AttachmentUploadPolicy.projectRoute(directory, name), upload);
     }
 
-    private Map<String, Object> uploadFile(HostLease.Scope expected, byte[] data, String name, String mime, String projectRoute)
+    private Map<String, Object> uploadFile(HostLease.Scope expected, byte[] data, String name, String mime, String projectRoute, ProjectUpload upload)
             throws Exception {
         HostAdmission admission = admitAttachments(expected, true);
         ConnectionEditorConnection connection = admission.connection;
@@ -435,10 +435,13 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         request.headers.put("X-GCode-Mime", mime);
         request.headers.put("X-GCode-Filename", AttachmentUploadPolicy.encode(name));
         HostLease.JsonResponse response = attachmentJSON(request, connection, admission.generation,
-            admission.expectedHost);
+            admission.expectedHost, upload);
         Map<String, Object> conflict = AttachmentUploadPolicy.projectConflict(projectRoute, response.status, name);
         if (conflict != null) return conflict;
         String message = "附件上传失败 (" + response.status + ")，请重新选择文件重试";
+        if (upload != null && response.status >= 400 && response.status < 500) {
+            throw new AttachmentUploadPolicy.Failure("attachment_upload_failed");
+        }
         if (response.status != 200 || !(response.body instanceof Map)
                 || !Boolean.TRUE.equals(((Map<?, ?>) response.body).get("success"))) {
             throw new RuntimeBridgeFailure("attachment_upload_failed", message);
@@ -622,15 +625,15 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         if (upload.data.length > 0) wire.body = upload.data;
         wire.timeoutMs = 120000;
         applyHeaders(wire, upload.headers);
-        HostLease.JsonResponse response = attachmentJSON(wire, connection, leaseGeneration, expected);
+        HostLease.JsonResponse response = attachmentJSON(wire, connection, leaseGeneration, expected, null);
         store.attachmentConnection(connection.id, transportID, authorizationID, version);
         return new AttachmentUploadPolicy.Response(response.status, response.body);
     }
 
     private HostLease.JsonResponse attachmentJSON(Request request, ConnectionEditorConnection connection,
-            int leaseGeneration, RuntimeHostScope expected) throws Exception {
+            int leaseGeneration, RuntimeHostScope expected, ProjectUpload upload) throws Exception {
         checkHost(connection, leaseGeneration, expected);
-        HostLease.JsonResponse response = executeJSON(request, connection, null);
+        HostLease.JsonResponse response = executeJSON(request, connection, null, upload);
         checkHost(connection, leaseGeneration, expected);
         return response;
     }
@@ -685,7 +688,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             headers.put("Origin", connection.url.replaceAll("/+$", ""));
             if (!connection.token.isEmpty()) headers.put("Authorization", "Bearer " + connection.token);
             String wsUrl = connection.url.replaceFirst("^http", "ws").replaceAll("/+$", "") + GuiNetworkGateway.PATH;
-            return openDirectSocket(wsUrl, headers, bridge, 16 * 1024 + 4, cancel);
+            return openDirectSocket(wsUrl, headers, bridge, 16 * 1024 + 4, cancel, false);
         };
         return guiNetworkLeases.acquire(key, direct, current, opener);
     }
@@ -716,14 +719,20 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
 
     private RuntimeBridgeHttp.Response readDirect(String url, String method, Map<String, String> headers, byte[] body,
             int limit, int timeout, java.util.function.Consumer<java.net.Socket> onSocket) throws java.io.IOException {
+        return readDirect(url, method, headers, body, limit, timeout, onSocket, null);
+    }
+
+    private RuntimeBridgeHttp.Response readDirect(String url, String method, Map<String, String> headers, byte[] body,
+            int limit, int timeout, java.util.function.Consumer<java.net.Socket> onSocket, ProjectUpload upload) throws java.io.IOException {
         java.util.concurrent.atomic.AtomicReference<java.net.Socket> opened = new java.util.concurrent.atomic.AtomicReference<>();
         int connectTimeout = timeout == 0 ? CONNECT_TIMEOUT : Math.min(CONNECT_TIMEOUT, Math.max(1, timeout));
         try {
             return RuntimeBridgeHttp.read(url, method, headers, body, limit, connectTimeout, timeout, socket -> {
                 opened.set(socket);
                 trackDirectSocket(socket);
+                if (upload != null) upload.register(() -> closeSocket(socket));
                 if (onSocket != null) onSocket.accept(socket);
-            });
+            }, upload == null ? null : upload::begin);
         } finally {
             untrackDirectSocket(opened.get());
         }
@@ -738,7 +747,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         if (socket != null) directRequests.remove(socket);
     }
 
-    private final class Lease implements HostLease, NotificationHostScope.Authorization,
+    private final class Lease implements RemoteDesktopTransport.RouteLease, NotificationHostScope.Authorization,
             TerminalTransport.RawPost, VoiceRecognitionRuntime.RawUpload, VolcengineSpeechTicket.Source {
         private final ConnectionEditorConnection connection;
         private final int leaseGeneration;
@@ -760,6 +769,22 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
          * version; a legacy record without one stays null so receipt owners fail closed.
          */
         @Override public String authorizationID() { return connection.authorizationID; }
+
+        @Override public HostLease followVerifiedRelay() {
+            if (connection.relay != null || connection.failoverRelay == null) return null;
+            synchronized (stateLock) {
+                ConnectionEditorConnection selected = store.selected();
+                if (destroyed || generation != leaseGeneration || !connection.sameBackupIdentity(selected)
+                        || !connection.failoverRelay.equals(selected.relay)) return null;
+                try { return RuntimeBridge.this.capture(scope); }
+                catch (Exception stale) { return null; }
+            }
+        }
+
+        @Override public void release() {
+            leases.remove(this);
+            retire();
+        }
 
         @Override public boolean isCurrent() {
             synchronized (cleanups) { if (retired) return false; }
@@ -1003,7 +1028,14 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         @Override public CompletableFuture<Socket> openWebSocket(String path, SocketListener listener) {
             CompletableFuture<Socket> future = new CompletableFuture<>();
             if (!submit(() -> {
-                try { future.complete(openSocketBlocking(path, listener)); }
+                try {
+                    if (future.isCancelled()) return;
+                    Socket socket = openSocketBlocking(path, listener);
+                    if (!isCurrent() || !future.complete(socket)) {
+                        socket.close();
+                        future.completeExceptionally(RuntimeHostScopeFailure.stale());
+                    }
+                }
                 catch (Throwable failure) { future.completeExceptionally(failure); }
             })) future.completeExceptionally(RuntimeHostScopeFailure.stale());
             return future;
@@ -1039,12 +1071,12 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
             String url = connection.url.startsWith("https")
                 ? "wss" + connection.url.substring(5)
                 : "ws" + connection.url.substring(4);
-            return openDirectSocket(url + path, headers, bridge, 1024 * 1024, null);
+            return openDirectSocket(url + path, headers, bridge, 1024 * 1024, null, "/api/remote-desktop/ws".equals(path));
         }
     }
 
     private HostLease.Socket openDirectSocket(String url, Map<String, String> headers, AtomicListener bridge,
-            int maxMessageBytes, java.util.function.Consumer<Runnable> cancel) throws Exception {
+            int maxMessageBytes, java.util.function.Consumer<Runnable> cancel, boolean abortOnClose) throws Exception {
         java.util.concurrent.atomic.AtomicReference<java.net.Socket> opened = new java.util.concurrent.atomic.AtomicReference<>();
         try {
             RuntimeBridgeWebSocket client = RuntimeBridgeWebSocket.connect(url, headers, CONNECT_TIMEOUT,
@@ -1066,7 +1098,7 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
                     trackDirectSocket(socket);
                     if (cancel != null) cancel.accept(() -> closeSocket(socket));
                 });
-            return new DirectSocket(client);
+            return new DirectSocket(client, abortOnClose);
         } catch (Exception failure) {
             untrackDirectSocket(opened.get());
             throw failure;
@@ -1097,9 +1129,13 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
 
     private static final class DirectSocket implements HostLease.Socket {
         private final RuntimeBridgeWebSocket client;
+        private final boolean abortOnClose;
         private boolean closed;
 
-        DirectSocket(RuntimeBridgeWebSocket client) { this.client = client; }
+        DirectSocket(RuntimeBridgeWebSocket client, boolean abortOnClose) {
+            this.client = client;
+            this.abortOnClose = abortOnClose;
+        }
 
         @Override public CompletableFuture<Void> sendText(String text) {
             try {
@@ -1126,7 +1162,8 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
         @Override public void close() {
             if (closed) return;
             closed = true;
-            client.close();
+            if (abortOnClose) client.abort();
+            else client.close();
         }
     }
 
@@ -2519,14 +2556,21 @@ public final class RuntimeBridge implements HostLeaseProvider, AttachmentRuntime
 
     private HostLease.JsonResponse executeJSON(Request request, ConnectionEditorConnection connection,
                                                RelayTunnel candidate) throws Exception {
+        return executeJSON(request, connection, candidate, null);
+    }
+
+    private HostLease.JsonResponse executeJSON(Request request, ConnectionEditorConnection connection,
+                                               RelayTunnel candidate, ProjectUpload upload) throws Exception {
         if (connection.relay != null) {
             RelayTunnel tunnel = candidate != null ? candidate : tunnelFor(connection);
             RelayTunnel.Response response = tunnel.request(route(request), request.method, request.headers, request.body,
-                request.timeoutMs == 0 ? 0 : Math.max(1, request.timeoutMs / 1000));
+                request.timeoutMs == 0 ? 0 : Math.max(1, request.timeoutMs / 1000),
+                upload == null ? null : upload::register, upload == null ? null : upload::begin);
             boolean plain = responseKind(request.path, response.status, response.header("content-type"));
             return decoded(response.body, response.status, plain);
         }
-        RuntimeBridgeHttp.Response response = readDirect(request, RESPONSE_LIMIT, null);
+        RuntimeBridgeHttp.Response response = readDirect(request.url, request.method, request.headers, request.body,
+            RESPONSE_LIMIT, (int) request.timeoutMs, null, upload);
         boolean plain = responseKind(request.path, response.status, response.header("content-type"));
         return decoded(response.data, response.status, plain);
     }

@@ -368,6 +368,7 @@ export const dict: Record<I18nKey, string> = {
   'mobile.files.upload.success': 'Przesłano plik',
   'mobile.files.upload.exists': 'W tym folderze istnieje już plik o tej nazwie. Oryginalny plik pozostał bez zmian.',
   'mobile.files.upload.failed': 'Nie udało się przesłać pliku. Spróbuj ponownie.',
+  'mobile.files.upload.unknown': 'Nie udało się potwierdzić przesłania. Sprawdź ten folder przed ponowną próbą.',
   'mobile.files.backToParentAria': 'Wróć do {name}',
   'mobile.files.rootDirectory': 'Pliki projektu',
   'mobile.files.search.placeholder': 'Szukaj plików',

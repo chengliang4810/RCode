@@ -137,13 +137,16 @@ function ResourcesBrowserOwner(props: ResourcesBrowserProps & { navigation: Reso
         if (typeof receipt.path !== 'string' || typeof receipt.name !== 'string' || !receipt.name
           || resourceName(receipt.path) !== receipt.name || typeof receipt.sha256 !== 'string'
           || !/^[a-f0-9]{64}$/i.test(receipt.sha256) || !Number.isSafeInteger(receipt.size) || Number(receipt.size) < 0) {
-          throw new Error('Invalid project upload receipt');
+          throw new Error('attachment_upload_unknown');
         }
         setState('browserNotice', { kind: 'success', title: t('mobile.files.upload.success') });
       }
       await load();
-    } catch {
-      if (current()) setState('browserNotice', { kind: 'error', title: t('mobile.files.upload.failed') });
+    } catch (cause) {
+      if (!current()) return;
+      const unknown = /\battachment_upload_unknown\b/.test(String(cause));
+      setState('browserNotice', { kind: 'error', title: unknown ? t('mobile.files.upload.unknown') : t('mobile.files.upload.failed') });
+      if (unknown) await load();
     } finally {
       if (pendingUpload === requestId) {
         pendingUpload = undefined;
@@ -151,7 +154,7 @@ function ResourcesBrowserOwner(props: ResourcesBrowserProps & { navigation: Reso
       }
     }
   }
-  const resetListing = () => { cancelUpload(); fence.cancel(); setState({ entries: [], error: '', busy: true }); }, openDirectory = (path: string) => { if (path !== directory()) { resetListing(); search.set(''); directory.set(path); } };
+  const resetListing = () => { cancelUpload(); fence.cancel(); setState({ entries: [], error: '', busy: true, browserNotice: null }); }, openDirectory = (path: string) => { if (path !== directory()) { resetListing(); search.set(''); directory.set(path); } };
   props.retirementOwner?.({ retire: async () => { retiring = true; cancelUpload(); fence.cancel(); loadTimer.clear(); await Promise.all([previewOwner?.retire(), directOwner?.retire()]); } });
   cleanup(() => { retiring = true; cancelUpload(); fence.cancel(); });
 

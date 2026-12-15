@@ -110,6 +110,7 @@ public final class AttachmentBridge implements NativeHandlers.Bridge, NativeHand
         volatile int requestCode;
         final CompletableFuture<List<Uri>> picked = new CompletableFuture<>();
         volatile boolean cancelled;
+        final ProjectUpload upload = new ProjectUpload();
         volatile AttachmentRuntime.Operation operation;
         volatile ForegroundHold.Token hold;
 
@@ -119,6 +120,7 @@ public final class AttachmentBridge implements NativeHandlers.Bridge, NativeHand
         }
 
         void cancel() {
+            upload.cancel();
             cancelled = true;
             picked.completeExceptionally(new Cancelled());
         }
@@ -422,9 +424,18 @@ public final class AttachmentBridge implements NativeHandlers.Bridge, NativeHand
             }
             if (project) {
                 if (invalidated || next.cancelled) throw new Cancelled();
-                Object result = host.uploadProjectFile(next.expected, directory, attachment.data, attachment.name, attachment.mime);
-                if (invalidated || next.cancelled) throw new Cancelled();
-                return result;
+                try {
+                    return host.uploadProjectFile(next.expected, directory, attachment.data, attachment.name, attachment.mime, next.upload);
+                } catch (Exception failure) {
+                    if (failure instanceof AttachmentUploadPolicy.Failure && "attachment_upload_failed".equals(((AttachmentUploadPolicy.Failure) failure).code)) {
+                        throw new Failure("attachment_upload_failed");
+                    }
+                    if (next.upload.dispatched()) throw new Failure(AttachmentUploadPolicy.Failure.UNKNOWN);
+                    if (invalidated || next.upload.cancelled()) throw new Cancelled();
+                    throw new Failure("attachment_upload_failed");
+                } finally {
+                    next.upload.release();
+                }
             }
             AttachmentRuntime.Operation operation = next.operation;
             try {

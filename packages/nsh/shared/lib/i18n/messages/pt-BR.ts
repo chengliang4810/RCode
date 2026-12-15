@@ -368,6 +368,7 @@ export const dict: Record<I18nKey, string> = {
   "mobile.files.upload.success": "Arquivo enviado",
   "mobile.files.upload.exists": "Já existe um arquivo com esse nome nesta pasta. O arquivo original foi mantido.",
   "mobile.files.upload.failed": "Falha ao enviar o arquivo. Tente novamente.",
+  "mobile.files.upload.unknown": "Não foi possível confirmar o envio. Verifique esta pasta antes de tentar novamente.",
   "mobile.files.backToParentAria": "Voltar para {name}",
   "mobile.files.rootDirectory": "Arquivos do projeto",
   "mobile.files.search.placeholder": "Buscar arquivos",

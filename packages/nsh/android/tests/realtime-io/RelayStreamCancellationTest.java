@@ -50,10 +50,54 @@ public final class RelayStreamCancellationTest {
             check(((Number) after.get("aborts")).intValue() == ((Number) before.get("aborts")).intValue() + 1,
                 "Host did not receive exactly one StreamAbort");
             check(((Number) after.get("liveStreams")).intValue() == 0, "retired SSE substream leaked on Host");
+            projectUpload(tunnel, after);
         } finally {
             tunnel.close();
         }
-        System.out.println("RelayStreamCancellationTest: 1 passed");
+        System.out.println("RelayStreamCancellationTest: SSE and project PUT cancellation passed");
+    }
+
+    private static void projectUpload(RelayTunnel tunnel, Map<String, Object> before) throws Exception {
+        ProjectUpload stopped = new ProjectUpload();
+        stopped.cancel();
+        byte[] content = new byte[192 * 1024];
+        try {
+            tunnel.request("/api/live", "PUT", HEADERS, content, 4, stopped::register, stopped::begin);
+            throw new AssertionError("cancelled upload started");
+        } catch (RelayTunnelFailure failure) {
+            check(failure.kind == RelayTunnelFailure.Kind.CLOSED && !stopped.dispatched(), "early cancellation");
+        }
+        check(stats(tunnel).get("bodyFrames").equals(before.get("bodyFrames")), "early cancellation sent body");
+        ProjectUpload upload = new ProjectUpload();
+        AtomicReference<Throwable> outcome = new AtomicReference<>();
+        Thread sender = new Thread(() -> {
+            try {
+                tunnel.request("/api/live", "PUT", HEADERS, content, 10, upload::register, upload::begin);
+                outcome.set(new AssertionError("missing upload receipt"));
+            } catch (Exception failure) {
+                outcome.set(failure);
+            } finally {
+                upload.release();
+            }
+        });
+        sender.setDaemon(true);
+        sender.start();
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+        while (stats(tunnel).get("bodyFrames").equals(before.get("bodyFrames"))) {
+            check(System.nanoTime() < until, "no file data on host");
+            Thread.sleep(10);
+        }
+        upload.cancel();
+        upload.cancel();
+        sender.join(2000);
+        check(!sender.isAlive() && upload.dispatched() && !upload.begin(), "request did not stop or could replay");
+        check(outcome.get() instanceof RelayTunnelFailure failure && failure.kind == RelayTunnelFailure.Kind.CLOSED,
+            "wrong PUT outcome");
+        var after = stats(tunnel);
+        check(after.get("connectionID").equals(before.get("connectionID")), "upload reset carrier");
+        check(((Number) after.get("aborts")).intValue() == ((Number) before.get("aborts")).intValue() + 1,
+            "expected one upload abort");
+        check(((Number) after.get("liveStreams")).intValue() == 0, "upload stream leaked");
     }
 
     private static void previewInbox() throws Exception {

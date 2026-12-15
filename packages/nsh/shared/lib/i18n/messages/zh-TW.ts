@@ -367,6 +367,7 @@ export const dict: Record<I18nKey, string> = {
   'mobile.files.upload.success': '檔案已上傳',
   'mobile.files.upload.exists': '資料夾中已有同名檔案，未覆寫原始檔案。',
   'mobile.files.upload.failed': '上傳失敗，請再試一次。',
+  'mobile.files.upload.unknown': '上傳結果不明，請先檢查目前的資料夾再重試。',
   'mobile.files.backToParentAria': '返回 {name}',
   'mobile.files.rootDirectory': '專案檔案',
   'mobile.files.search.placeholder': '搜尋檔案',

@@ -14,11 +14,14 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
@@ -37,8 +40,10 @@ public final class RemoteDesktopBridge {
     private final Activity activity;
     private final HostLeaseProvider leases;
     private final NshView view;
+    private final Consumer<Map<String, Object>> events;
     private final Object lock = new Object();
     private final ExecutorService io;
+    private final ExecutorService inputs = inputQueue();
     private final ScheduledExecutorService scheduler;
     private Session session;
     private boolean foreground = true;
@@ -67,6 +72,7 @@ public final class RemoteDesktopBridge {
         boolean syncingZoom;
         boolean fallback;
         boolean terminal;
+        boolean retiring;
         int inputCount;
         long inputWindow;
         long startupDeadline;
@@ -91,12 +97,22 @@ public final class RemoteDesktopBridge {
     }
 
     public RemoteDesktopBridge(Activity activity, HostLeaseProvider leases, NshView view) {
+        this(activity, leases, view, event -> view.send("remoteDesktop.event", event));
+    }
+
+    RemoteDesktopBridge(Activity activity, HostLeaseProvider leases, NshView view, Consumer<Map<String, Object>> events) {
         this.activity = activity;
         this.leases = leases;
         this.view = view;
+        this.events = events;
         this.io = Executors.newCachedThreadPool(daemon("gcode-desktop"));
         this.scheduler = Executors.newScheduledThreadPool(2, daemon("gcode-desktop-scheduler"));
-        observeReachability();
+        if (activity != null) observeReachability();
+    }
+
+    static ExecutorService inputQueue() {
+        return new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(31), daemon("gcode-desktop-input"));
     }
 
     private static ThreadFactory daemon(String name) {
@@ -108,64 +124,70 @@ public final class RemoteDesktopBridge {
     }
 
     public void install() {
-        view.handle("remoteDesktop.open", (data, reply) -> dispatch(() -> {
-            open(data);
-            return true;
-        }, reply));
+        view.handle("remoteDesktop.open", (data, reply) -> {
+            try { open(data); reply.resolve(true); }
+            catch (RemoteDesktopFailure failure) { reply.reject(failure.code); }
+            catch (RuntimeException failure) { reply.reject("connection_failed"); }
+        });
         view.handle("remoteDesktop.close", (data, reply) -> {
             Object owner = data instanceof Map ? ((Map<?, ?>) data).get("owner") : null;
-            Session detached = detachSession(owner);
+            Runnable close = detachSession(owner);
             dispatch(() -> {
-                if (detached != null) stopDetachedSession(detached);
+                close.run();
                 return true;
             }, reply);
         });
-        view.handle("remoteDesktop.input", (data, reply) -> dispatch(() -> {
-            Session value = owned(data);
-            boolean live;
-            synchronized (lock) {
-                live = value.live;
-            }
-            if (!live) throw RemoteDesktopFailure.of("connection_failed");
-            long now = System.nanoTime() / 1_000_000_000L;
-            Map<String, Object> message;
+        view.handle("remoteDesktop.input", (data, reply) -> {
+            Session value = liveOwner(data);
+            if (value == null) { reply.resolve(false); return; }
             long attempt;
             synchronized (lock) {
-                if (now - value.inputWindow >= 1) {
-                    value.inputWindow = now;
-                    value.inputCount = 0;
-                }
-                value.inputCount++;
-                if (value.inputCount > 128) throw RemoteDesktopFailure.of("rate_limited");
                 attempt = value.attempt;
+                if (!current(value, attempt) || !value.live) { reply.resolve(false); return; }
             }
-            message = projectInput(data);
-            send(message, value, attempt);
-            return true;
-        }, reply));
-        view.handle("remoteDesktop.view", (data, reply) -> dispatch(() -> {
-            Session value = owned(data);
+            try {
+                Map<String, Object> message = projectInput(data);
+                inputs.execute(() -> {
+                    if (!current(value, attempt)) { reply.resolve(false); return; }
+                    try {
+                        synchronized (lock) {
+                            if (!value.live) { reply.resolve(false); return; }
+                            long now = System.nanoTime() / 1_000_000_000L;
+                            if (now != value.inputWindow) {
+                                value.inputWindow = now;
+                                value.inputCount = 0;
+                            }
+                            if (++value.inputCount > 128) throw RemoteDesktopFailure.of("rate_limited");
+                        }
+                        send(message, value, attempt);
+                        reply.resolve(true);
+                    } catch (RemoteDesktopFailure failure) {
+                        rejectInput(value, attempt, failure.code, reply);
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException full) {
+                rejectInput(value, attempt, "rate_limited", reply);
+            } catch (RemoteDesktopFailure failure) {
+                rejectInput(value, attempt, failure.code, reply);
+            }
+        });
+        view.handle("remoteDesktop.view", (data, reply) -> dispatchOwned(data, reply, (value, attempt) -> {
             Boolean zoomed = booleanValue(data instanceof Map ? ((Map<?, ?>) data).get("zoomed") : null);
             if (zoomed == null) throw RemoteDesktopFailure.of("invalid_message");
-            long attempt;
             synchronized (lock) {
+                if (!current(value, attempt)) return false;
                 value.desiredZoom = zoomed;
-                attempt = value.attempt;
             }
             syncZoom(value, attempt);
             return true;
-        }, reply));
-        view.handle("remoteDesktop.ack", (data, reply) -> dispatch(() -> {
-            Session value = owned(data);
-            long attempt;
+        }));
+        view.handle("remoteDesktop.ack", (data, reply) -> dispatchOwned(data, reply, (value, attempt) -> {
             Object frameValue = data instanceof Map ? ((Map<?, ?>) data).get("frame") : null;
             synchronized (lock) {
-                attempt = value.attempt;
+                if (!current(value, attempt)) return false;
                 Double frame = number(frameValue);
                 if (frame == null || Math.rint(frame) != frame) throw RemoteDesktopFailure.of("invalid_message");
-                if (value.pendingFrame == null || value.pendingFrame.doubleValue() != frame) {
-                    throw RemoteDesktopFailure.of("invalid_message");
-                }
+                if (value.pendingFrame == null || value.pendingFrame.doubleValue() != frame) return false;
                 value.pendingFrame = null;
                 if (value.frameDeadline != null) {
                     value.frameDeadline.cancel(false);
@@ -173,19 +195,43 @@ public final class RemoteDesktopBridge {
                 }
             }
             send(Map.of("type", "ack"), value, attempt);
-            if (!current(value, attempt)) throw RemoteDesktopFailure.of("connection_failed");
-            boolean becameLive = false;
             synchronized (lock) {
+                if (!current(value, attempt)) return false;
                 value.failures = 0;
                 if (!value.live) {
                     value.live = true;
-                    becameLive = true;
+                    state(value, "live", null);
                 }
             }
-            if (becameLive) state(value, "live", null);
             return true;
-        }, reply));
+        }));
     }
+
+    private void rejectInput(Session value, long attempt, String code, NshHostReply reply) {
+        if (!current(value, attempt)) { reply.resolve(false); return; }
+        failAttempt(value, attempt, code);
+        reply.reject(code);
+    }
+
+    private interface OwnedCall {
+        boolean run(Session value, long attempt) throws RemoteDesktopFailure;
+    }
+
+    private void dispatchOwned(Object data, NshHostReply reply, OwnedCall call) {
+        Session value = liveOwner(data);
+        if (value == null) { reply.resolve(false); return; }
+        long attempt;
+        synchronized (lock) { attempt = value.attempt; }
+        dispatch(() -> {
+            if (!current(value, attempt)) return false;
+            try { return call.run(value, attempt); }
+            catch (RemoteDesktopFailure failure) {
+                if (!current(value, attempt)) return false;
+                throw failure;
+            }
+        }, reply);
+    }
+
 
     /** onResume/onPause. */
     public void setForeground(boolean active) {
@@ -224,11 +270,12 @@ public final class RemoteDesktopBridge {
             }
         }
         invalidate();
-        io.shutdownNow();
+        inputs.shutdown();
+        io.shutdown();
         scheduler.shutdownNow();
     }
 
-    private void open(Object data) throws RemoteDesktopFailure {
+    void open(Object data) throws RemoteDesktopFailure {
         synchronized (lock) {
             if (destroyed || !foreground) throw RemoteDesktopFailure.of("invalid_message");
             if (session != null) throw RemoteDesktopFailure.of("occupied");
@@ -251,56 +298,83 @@ public final class RemoteDesktopBridge {
         } catch (Exception error) {
             throw RemoteDesktopFailure.of("authentication_required");
         }
-        if (transport == null || !transport.isCurrent()) throw RemoteDesktopFailure.of("connection_failed");
         Session value = new Session((String) owner, transport, zoomed);
         synchronized (lock) {
+            if (destroyed || !foreground || session != null || !transport.isCurrent()) {
+                transport.release();
+                throw RemoteDesktopFailure.of("connection_failed");
+            }
             session = value;
         }
-        start(value);
+        watch(value);
     }
 
     private void start(Session value) {
         Thread thread = new Thread(() -> runLoop(value), "gcode-desktop-session-" + value.owner);
         thread.setDaemon(true);
         synchronized (lock) {
-            if (session != value) return;
+            if (session != value || !foreground || destroyed || value.task != null || value.terminal || value.retiring) return;
             value.task = thread;
         }
         thread.start();
     }
 
-    private Session owned(Object data) throws RemoteDesktopFailure {
-        Session value;
-        synchronized (lock) {
-            value = session;
-        }
-        Object owner = data instanceof Map ? ((Map<?, ?>) data).get("owner") : null;
-        if (value == null || !(owner instanceof String) || !owner.equals(value.owner) || !value.transport.isCurrent()) {
-            throw RemoteDesktopFailure.of("connection_failed");
-        }
-        synchronized (lock) {
-            if (!foreground) throw RemoteDesktopFailure.of("connection_failed");
-        }
-        return value;
+    private void watch(Session value) {
+        value.transport.onRetire(() -> retireRoute(value));
+        start(value);
     }
+
+    private void retireRoute(Session value) {
+        synchronized (lock) {
+            if (session != value || value.retiring) return;
+            value.retiring = true;
+            value.live = false;
+            state(value, "connecting", null);
+        }
+        stopDetachedSession(value);
+        Session next;
+        synchronized (lock) {
+            if (session != value) return;
+            RemoteDesktopTransport replacement = foreground && !destroyed && !value.terminal
+                    ? value.transport.followVerifiedRelay() : null;
+            if (replacement == null) {
+                state(value, "closed", "runtime_changed");
+                session = null;
+                return;
+            }
+            next = new Session(value.owner, replacement, value.desiredZoom);
+            next.frameSequence = value.frameSequence;
+            session = next;
+        }
+        watch(next);
+    }
+
+    private Session liveOwner(Object data) {
+        Object owner = data instanceof Map ? ((Map<?, ?>) data).get("owner") : null;
+        synchronized (lock) {
+            return session != null && session.owner.equals(owner) && current(session, session.attempt) ? session : null;
+        }
+    }
+
 
     private boolean current(Session value, long attempt) {
         synchronized (lock) {
-            return session == value && value.attempt == attempt && value.transport.isCurrent()
+            return session == value && !value.retiring && value.attempt == attempt && value.transport.isCurrent()
                     && foreground && !Thread.currentThread().isInterrupted();
         }
     }
 
     private void state(Session value, String phase, String code) {
-        synchronized (lock) {
-            if (session != value) return;
-        }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("owner", value.owner);
         payload.put("type", "state");
         payload.put("phase", phase);
         if (code != null) payload.put("code", code);
-        view.send("remoteDesktop.event", payload);
+        synchronized (lock) {
+            if (session == value && (!value.retiring || !"live".equals(phase))) {
+                events.accept(payload);
+            }
+        }
     }
 
     private void stopAttempt(Session value) {
@@ -336,13 +410,12 @@ public final class RemoteDesktopBridge {
         if (socket != null) socket.close();
     }
 
-    private Session detachSession(Object owner) {
-        if (!(owner instanceof String)) return null;
+    Runnable detachSession(Object owner) {
         synchronized (lock) {
-            if (session == null || !owner.equals(session.owner)) return null;
+            if (session == null || !session.owner.equals(owner)) return () -> {};
             Session value = session;
             session = null;
-            return value;
+            return () -> stopDetachedSession(value);
         }
     }
 
@@ -352,8 +425,9 @@ public final class RemoteDesktopBridge {
             task = value.task;
             value.task = null;
         }
-        if (task != null) task.interrupt();
+        if (task != null && task != Thread.currentThread()) task.interrupt();
         stopAttempt(value);
+        value.transport.release();
     }
 
     private void stopSession() {
@@ -405,15 +479,12 @@ public final class RemoteDesktopBridge {
                     if (session != value) break;
                 }
                 if (!value.transport.isCurrent()) {
-                    synchronized (lock) {
-                        value.terminal = true;
-                    }
-                    state(value, "closed", "runtime_changed");
+                    retireRoute(value);
                     break;
                 }
                 if (!online) {
                     state(value, "closed", lastError == null ? "connection_failed" : lastError);
-                    if (!retryWait(value, 60)) break;
+                    if (!retryWait(value, 0)) break;
                     continue;
                 }
                 long attempt;
@@ -454,6 +525,10 @@ public final class RemoteDesktopBridge {
                         throw RemoteDesktopFailure.of("connection_failed");
                     }
                     synchronized (lock) {
+                        if (!current(value, attempt)) {
+                            socket.close();
+                            break;
+                        }
                         value.socket = socket;
                     }
                     heartbeat(value, attempt);
@@ -473,31 +548,24 @@ public final class RemoteDesktopBridge {
                     throw RemoteDesktopFailure.of(errorCode == null ? "connection_failed" : errorCode);
                 } catch (RemoteDesktopFailure failure) {
                     synchronized (lock) {
-                        if (session != value) return;
+                        if (session != value || value.retiring || value.task != Thread.currentThread()) return;
+                        if (TERMINAL_CODES.contains(failure.code)) value.terminal = true;
                     }
                     if (Thread.currentThread().isInterrupted()) return;
                     if (!value.transport.isCurrent()) {
-                        synchronized (lock) {
-                            value.terminal = true;
-                        }
-                        state(value, "closed", "runtime_changed");
+                        retireRoute(value);
                         break;
                     }
                     String code = failure.code;
                     stopAttempt(value);
                     lastError = code;
                     state(value, "closed", code);
-                    if (TERMINAL_CODES.contains(code)) {
-                        synchronized (lock) {
-                            value.terminal = true;
-                        }
-                        break;
-                    }
+                    if (TERMINAL_CODES.contains(code)) break;
                     int failures;
                     synchronized (lock) {
                         failures = value.failures;
                     }
-                    long delay = code.equals("permission_required") || !online ? 60 : Math.min(1L << Math.min(failures, 5), 30);
+                    long delay = !online ? 0 : code.equals("permission_required") ? 60 : Math.min(1L << Math.min(failures, 5), 30);
                     synchronized (lock) {
                         value.failures = Math.min(failures + 1, 6);
                     }
@@ -508,35 +576,27 @@ public final class RemoteDesktopBridge {
             Thread.currentThread().interrupt();
         } finally {
             synchronized (lock) {
-                if (value.task == Thread.currentThread()) value.task = null;
-            }
-            synchronized (lock) {
-                boolean active = session == value;
-                if (active && !Thread.currentThread().isInterrupted()) stopAttempt(value);
+                if (value.task == Thread.currentThread()) {
+                    value.task = null;
+                    if (session == value) stopAttempt(value);
+                }
             }
         }
     }
 
-    /** Interruptible retry wait; returns false when the session or thread retired. */
-    private boolean retryWait(Session value, long seconds) {
-        long deadline = System.currentTimeMillis() + seconds * 1000;
-        while (System.currentTimeMillis() < deadline) {
-            synchronized (lock) {
-                if (session != value) return false;
-            }
-            if (Thread.currentThread().isInterrupted()) return false;
-            try {
-                Thread.sleep(100);
-            } catch (InterruptedException error) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
+    private boolean retryWait(Session value, long seconds) throws InterruptedException {
+        synchronized (lock) {
+            if (session != value || value.retiring || !foreground) return false;
+            if (seconds > 0) lock.wait(seconds * 1000);
+            else while (!online && session == value && foreground && !value.retiring) lock.wait();
+            return session == value && !value.retiring && foreground;
         }
-        return true;
     }
+
 
     private void heartbeat(Session value, long attempt) {
         synchronized (lock) {
+            if (!current(value, attempt)) return;
             if (value.heartbeat != null) value.heartbeat.cancel(false);
             value.heartbeat = scheduler.scheduleAtFixedRate(() -> {
                 if (!current(value, attempt)) return;
@@ -551,6 +611,7 @@ public final class RemoteDesktopBridge {
 
     private void frameDeadline(Session value, long attempt, long millis) {
         synchronized (lock) {
+            if (!current(value, attempt)) return;
             if (value.frameDeadline != null) value.frameDeadline.cancel(false);
             value.frameDeadline = scheduler.schedule(() -> failAttempt(value, attempt, "connection_failed"),
                     Math.max(1, millis), TimeUnit.MILLISECONDS);
@@ -604,7 +665,9 @@ public final class RemoteDesktopBridge {
             event.put("width", (long) decoded.width);
             event.put("height", (long) decoded.height);
             event.put("source", decoded.source);
-            view.send("remoteDesktop.event", event);
+            synchronized (lock) {
+                if (current(value, attempt)) events.accept(event);
+            }
             return;
         }
         if (!(message instanceof String)) throw RemoteDesktopFailure.of("invalid_message");
@@ -612,7 +675,9 @@ public final class RemoteDesktopBridge {
         if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 96 * 1024) {
             throw RemoteDesktopFailure.of("invalid_message");
         }
-        Object parsed = TerminalJson.parse(text);
+        Object parsed;
+        try { parsed = RuntimeBridgeJson.parse(text, 16); }
+        catch (RuntimeBridgeFailure invalid) { throw RemoteDesktopFailure.of("invalid_message"); }
         if (!(parsed instanceof Map)) throw RemoteDesktopFailure.of("invalid_message");
         Map<?, ?> signal = (Map<?, ?>) parsed;
         Object type = signal.get("type");
@@ -673,7 +738,9 @@ public final class RemoteDesktopBridge {
                 value.queued++;
             }
             try {
-                String text = TerminalJson.write(message);
+                String text;
+                try { text = RuntimeBridgeJson.stringify(message); }
+                catch (RuntimeBridgeFailure invalid) { throw RemoteDesktopFailure.of("invalid_message"); }
                 if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 96 * 1024) {
                     throw RemoteDesktopFailure.of("invalid_message");
                 }
@@ -775,7 +842,7 @@ public final class RemoteDesktopBridge {
     }
 
     private static long activityUptime() {
-        return android.os.SystemClock.elapsedRealtime();
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
     }
 
     private void observeReachability() {
@@ -784,24 +851,12 @@ public final class RemoteDesktopBridge {
             if (manager == null) return;
             ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
                 @Override public void onAvailable(Network network) {
-                    boolean recovered = !online;
-                    online = true;
-                    if (recovered) {
-                        // The run loop owns the retry; wake it by clearing the socket attempt.
-                        Session value;
-                        synchronized (lock) {
-                            value = session;
-                        }
-                        if (value != null) {
-                            Thread task;
-                            synchronized (lock) {
-                                task = value.task;
-                            }
-                            if (task != null) task.interrupt();
-                            foreground();
-                        }
+                    synchronized (lock) {
+                        online = true;
+                        lock.notifyAll();
                     }
                 }
+
 
                 @Override public void onLost(Network network) {
                     online = false;

@@ -308,7 +308,12 @@ public final class RelayTunnel {
 
     public Response request(String path, String method, Map<String, String> headers, byte[] body, long timeoutSeconds)
             throws RelayTunnelFailure {
-        return perform(path, method, headers, body, timeoutSeconds, null, null, null);
+        return request(path, method, headers, body, timeoutSeconds, null, null);
+    }
+
+    Response request(String path, String method, Map<String, String> headers, byte[] body, long timeoutSeconds,
+                     Consumer<Runnable> register, BooleanSupplier begin) throws RelayTunnelFailure {
+        return perform(path, method, headers, body, timeoutSeconds, null, null, register, begin);
     }
 
     /** Callbacks run on the carrier reader thread in wire order, giving natural backpressure. */
@@ -324,7 +329,7 @@ public final class RelayTunnel {
         boolean hasAccept = false;
         for (String key : streamHeaders.keySet()) if ("accept".equalsIgnoreCase(key)) hasAccept = true;
         if (!hasAccept) streamHeaders.put("Accept", "text/event-stream");
-        return perform(path, method, streamHeaders, body, timeoutSeconds, onResponse, onData, register);
+        return perform(path, method, streamHeaders, body, timeoutSeconds, onResponse, onData, register, null);
     }
 
     public static boolean allowsWebSocketPath(String path) {
@@ -459,7 +464,7 @@ public final class RelayTunnel {
     }
 
     private Response perform(String path, String method, Map<String, String> headers, byte[] body, long timeoutSeconds,
-                             OnResponse onResponse, OnData onData, Consumer<Runnable> register) throws RelayTunnelFailure {
+                             OnResponse onResponse, OnData onData, Consumer<Runnable> register, BooleanSupplier begin) throws RelayTunnelFailure {
         synchronized (lock) {
             if (closed) throw new RelayTunnelFailure(RelayTunnelFailure.Kind.CLOSED);
             if (terminalError != null) throw terminalError;
@@ -538,10 +543,10 @@ public final class RelayTunnel {
             }
         }
         final int id = stream;
-        final BooleanSupplier live = () -> !item.retired;
+        final BooleanSupplier live = () -> !item.retired && !item.cancellationRequested;
         long deadline = hasDeadline ? System.currentTimeMillis() + timeoutSeconds * 1000 : 0;
         try {
-            send(1, id, headBytes, item.generation, live);
+            send(1, id, headBytes, item.generation, begin == null ? live : () -> live.getAsBoolean() && begin.getAsBoolean());
             if (bodyLength > 0) {
                 int offset = 0;
                 while (offset < bodyLength) {
@@ -553,6 +558,7 @@ public final class RelayTunnel {
                     offset = end;
                 }
             }
+            item.checkCancellation();
             send(4, id, new byte[0], item.generation, live);
             synchronized (item) {
                 while (!item.done) {

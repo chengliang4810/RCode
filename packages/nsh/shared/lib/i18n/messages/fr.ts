@@ -3178,6 +3178,7 @@ export const dict = {
   'mobile.files.upload.success': 'Fichier téléversé',
   'mobile.files.upload.exists': 'Ce dossier contient déjà un fichier du même nom. Le fichier d’origine a été conservé.',
   'mobile.files.upload.failed': 'Échec du téléversement. Réessayez.',
+  'mobile.files.upload.unknown': 'Téléversement non confirmé. Vérifiez ce dossier avant de réessayer.',
   'mobile.files.backToParentAria': 'Retour à {name}',
   'mobile.files.rootDirectory': 'Fichiers du projet',
   'mobile.files.search.placeholder': 'Rechercher des fichiers',

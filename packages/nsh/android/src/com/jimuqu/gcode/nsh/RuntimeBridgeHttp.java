@@ -90,6 +90,12 @@ public final class RuntimeBridgeHttp {
 
     static Stream open(String url, String method, Map<String, String> headers, byte[] body,
                                int connectTimeoutMs, int readTimeoutMs, java.util.function.Consumer<Socket> onSocket) throws IOException {
+        return open(url, method, headers, body, connectTimeoutMs, readTimeoutMs, onSocket, null);
+    }
+
+    private static Stream open(String url, String method, Map<String, String> headers, byte[] body,
+            int connectTimeoutMs, int readTimeoutMs, java.util.function.Consumer<Socket> onSocket,
+            java.util.function.BooleanSupplier begin) throws IOException {
         RuntimeHostUri.Parts parts = RuntimeHostUri.parse(url);
         if (parts == null || parts.scheme == null || parts.host == null || !parts.authority) {
             throw new IOException("invalid request url");
@@ -130,6 +136,7 @@ public final class RuntimeBridgeHttp {
             int length = body == null ? 0 : body.length;
             request.append("Content-Length: ").append(length).append("\r\n\r\n");
             OutputStream output = socket.getOutputStream();
+            if (begin != null && !begin.getAsBoolean()) throw new IOException("cancelled");
             output.write(request.toString().getBytes(StandardCharsets.UTF_8));
             if (body != null) output.write(body);
             output.flush();
@@ -189,6 +196,12 @@ public final class RuntimeBridgeHttp {
 
     static Response read(String url, String method, Map<String, String> headers, byte[] body,
                          int limit, int connectTimeoutMs, int readTimeoutMs, java.util.function.Consumer<Socket> onSocket) throws IOException {
+        return read(url, method, headers, body, limit, connectTimeoutMs, readTimeoutMs, onSocket, null);
+    }
+
+    static Response read(String url, String method, Map<String, String> headers, byte[] body,
+            int limit, int connectTimeoutMs, int readTimeoutMs, java.util.function.Consumer<Socket> onSocket,
+            java.util.function.BooleanSupplier begin) throws IOException {
         Map<String, String> wireHeaders = headers;
         if ("GET".equalsIgnoreCase(method)) {
             boolean hasAcceptEncoding = false;
@@ -202,7 +215,7 @@ public final class RuntimeBridgeHttp {
                 wireHeaders.put("Accept-Encoding", "gzip");
             }
         }
-        Stream stream = open(url, method, wireHeaders, body, connectTimeoutMs, readTimeoutMs, onSocket);
+        Stream stream = open(url, method, wireHeaders, body, connectTimeoutMs, readTimeoutMs, onSocket, begin);
         try {
             String encoding = stream.header("content-encoding");
             boolean gzip = encoding != null && "gzip".equalsIgnoreCase(encoding.trim())

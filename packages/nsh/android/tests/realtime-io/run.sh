@@ -25,12 +25,12 @@ SOURCES="$SRC/HostLease.java $SRC/HostLeaseProvider.java
  $SRC/VolcengineSpeechTicket.java $SRC/VolcengineASRStream.java
  $ROOT/Check.java $ROOT/TerminalProtocolTest.java $ROOT/TerminalCatalogStoreTest.java
  $ROOT/TerminalStreamInboxTest.java $ROOT/TerminalTransportTest.java $ROOT/VoiceRecognitionPayloadTest.java
- $ROOT/RemoteDesktopInputTest.java $ROOT/RemoteDesktopTransportTest.java $ROOT/GlobalStreamAccessTest.java"
+ $ROOT/RemoteDesktopInputTest.java $ROOT/RemoteDesktopTransportTest.java $ROOT/RemoteDesktopLifecycleTest.java $ROOT/GlobalStreamAccessTest.java"
 
 # shellcheck disable=SC2086
 javac --release 17 -nowarn -cp "$ANDROID" -d "$OUT" $SOURCES $STUBS
 
 for test in TerminalProtocolTest TerminalCatalogStoreTest TerminalStreamInboxTest TerminalTransportTest \
-            VoiceRecognitionPayloadTest RemoteDesktopInputTest RemoteDesktopTransportTest GlobalStreamAccessTest; do
+            VoiceRecognitionPayloadTest RemoteDesktopInputTest RemoteDesktopTransportTest RemoteDesktopLifecycleTest GlobalStreamAccessTest; do
   java -cp "$ANDROID:$OUT" "com.jimuqu.gcode.nsh.$test"
 done

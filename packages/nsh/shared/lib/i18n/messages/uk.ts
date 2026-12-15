@@ -368,6 +368,7 @@ export const dict: Record<I18nKey, string> = {
   "mobile.files.upload.success": "Файл завантажено",
   "mobile.files.upload.exists": "У цій папці вже є файл із такою назвою. Початковий файл залишено без змін.",
   "mobile.files.upload.failed": "Не вдалося завантажити файл. Спробуйте ще раз.",
+  "mobile.files.upload.unknown": "Не вдалося підтвердити завантаження. Перевірте цю папку перед повторною спробою.",
   "mobile.files.backToParentAria": "Назад до {name}",
   "mobile.files.rootDirectory": "Файли проєкту",
   "mobile.files.search.placeholder": "Шукати файли",

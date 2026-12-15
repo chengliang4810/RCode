@@ -445,8 +445,8 @@ public final class NativeHandlers {
         }
 
         @Override
-        public Map<String, Object> uploadProjectFile(HostLease.Scope expected, String directory, byte[] data, String name, String mime) throws Exception {
-            return attachments().uploadProjectFile(expected, directory, data, name, mime);
+        public Map<String, Object> uploadProjectFile(HostLease.Scope expected, String directory, byte[] data, String name, String mime, ProjectUpload upload) throws Exception {
+            return attachments().uploadProjectFile(expected, directory, data, name, mime, upload);
         }
 
         @Override

@@ -367,6 +367,7 @@ export const dict = {
   'mobile.files.upload.success': 'File uploaded',
   'mobile.files.upload.exists': 'A file with this name already exists in this folder. The original file was kept.',
   'mobile.files.upload.failed': 'Upload failed. Try again.',
+  'mobile.files.upload.unknown': 'Upload result unknown. Check this folder before trying again.',
   'mobile.files.backToParentAria': 'Back to {name}',
   'mobile.files.rootDirectory': 'Project files',
   'mobile.files.search.placeholder': 'Search files',

@@ -14,6 +14,11 @@ import java.util.concurrent.TimeoutException;
  * direct connection.
  */
 public final class RemoteDesktopTransport {
+    interface RouteLease extends HostLease {
+        HostLease followVerifiedRelay();
+        void release();
+    }
+
     public static final int INCOMING_LIMIT = 512 * 1024;
     private static final java.util.Set<String> KNOWN = java.util.Set.of(
             "authentication_required", "unsupported", "disabled", "permission_denied", "permission_required",
@@ -73,6 +78,22 @@ public final class RemoteDesktopTransport {
 
     public HostLease.Scope scope() {
         return lease.scope();
+    }
+
+    void onRetire(Runnable retired) { lease.onRetire(retired); }
+
+    void release() {
+        if (lease instanceof RouteLease) ((RouteLease) lease).release();
+    }
+
+    RemoteDesktopTransport followVerifiedRelay() {
+        if (!(lease instanceof RouteLease)) return null;
+        HostLease next = ((RouteLease) lease).followVerifiedRelay();
+        if (next == null) return null;
+        RemoteDesktopTransport transport = of(next);
+        if (scope().equals(next.scope()) && next.isCurrent()) return transport;
+        transport.release();
+        return null;
     }
 
     /** Exact GET /api/remote-desktop through the authenticated JSON transport. */
