@@ -38,6 +38,7 @@ mod store;
 mod stream;
 mod system_proxy;
 mod text_field_alignment;
+mod update_transport;
 mod voice;
 mod volcengine_voice;
 
@@ -114,6 +115,7 @@ fn main() -> ExitCode {
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     system_proxy::init_engine_network();
+    update_transport::register();
 
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)

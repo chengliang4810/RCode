@@ -19,7 +19,7 @@ export async function checkClientInstaller(options: Parameters<typeof checkForUp
 
 export async function checkClientPackage(options: Parameters<typeof checkForPackage>[0]) {
   checkedPackage = null;
-  const sources = options?.url ? releaseSources(options.url, 'package') : [];
+  const sources = host.params?.desktop !== true && options?.url ? releaseSources(options.url, 'package') : [];
   if (sources.length < 2) return checkedPackage = await checkForPackage(options);
   return fromReleaseSources(sources, async (url, index) => {
     const update = await checkForPackage({ url, locale: options?.locale });
