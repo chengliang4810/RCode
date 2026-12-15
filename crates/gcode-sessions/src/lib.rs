@@ -494,6 +494,15 @@ impl Session {
     pub fn leaf(&self) -> Option<&Entry> {
         self.tree.leaf.map(|i| &self.tree.entries[i])
     }
+    pub fn require_committed_history(&self) -> Result<()> {
+        if self.tree.staged.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "session revert pending",
+            ));
+        }
+        Ok(())
+    }
 
     fn persist(&mut self, entry: &Entry) -> Result<()> {
         if self.lock.is_none() {

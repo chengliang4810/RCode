@@ -657,8 +657,13 @@ impl Application {
                 _ => return Err(Error::other("unsupported contact part")),
             }
         }
-        let prompt =
+        let mut prompt =
             json!({"id":message_id,"text":chunks.join("\n"),"files":files,"contactParts":parts});
+        for key in ["delivery", "requireRunning", "expectedRunID"] {
+            if let Some(value) = body.get(key) {
+                prompt[key] = value.clone();
+            }
+        }
         let app = self.clone();
         let assistant = id.to_owned();
         let turn = Mutex::new(None::<String>);

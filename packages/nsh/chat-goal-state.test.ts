@@ -66,6 +66,10 @@ async function chatOwner(observe = false, dependencies: Parameters<(typeof impor
 
 describe('production follow-up delivery snapshots', () => {
   const prompts = () => requests().filter(input => input.path.includes('/prompt?'));
+  function runningTurn(read: () => string) {
+    const next = handle;
+    handle = (path, method, body) => path === '/api/session/active' ? { s: { type: 'running', runID: read() } } : next(path, method, body);
+  }
   function acceptPrompts() {
     const normal = handle;
     handle = (path, method, body) => path.includes('/prompt?') ? { id: (body as { id: string }).id, sessionID: 's' } : normal(path, method, body);
@@ -246,23 +250,29 @@ describe('production follow-up delivery snapshots', () => {
   });
   it('explicit follow-up overrides steering for one busy submission', async () => {
     const { chat } = await chatOwner(false, { followUpBehavior: () => 'steer' }); acceptPrompts();
+    runningTurn(() => 'run_first');
     emit('session.execution.started', { sessionID: 's' }); chat.setDraftText('Later');
     expect(await chat.send({ delivery: 'queue' })).toBe(true);
     expect(prompts().map(input => input.body.delivery)).toEqual(['queue']);
-    expect(prompts()[0].body.requireRunning).toBe(true);
+    expect(prompts()[0].body).toMatchObject({ requireRunning: true, expectedRunID: 'run_first' });
   });
   it.each(['goal', 'custom'])('requires a live turn only for explicitly queued /%s commands', async name => {
     const normal = handle;
     handle = (path, method, body) => path.startsWith('/api/command?') ? [{ name: 'custom' }] : normal(path, method, body);
     const { chat } = await chatOwner(false, { followUpBehavior: () => 'queue' });
+    runningTurn(() => 'run_command');
     for (const delivery of ['explicit', 'default', 'idle'] as const) {
+      if (delivery === 'idle') emit('session.execution.succeeded', { sessionID: 's' });
       if (delivery !== 'idle') emit('session.execution.started', { sessionID: 's' });
       chat.setDraftText(`/${name} verify`);
       expect(await chat.send(delivery === 'explicit' ? { delivery: 'queue' } : {})).toBe(true);
       const request = requests().filter(input => input.method === 'POST' && input.path.includes('/command?')).at(-1);
-      expect(request?.body).toMatchObject({ name, text: 'verify', delivery: delivery === 'idle' ? 'steer' : 'queue' });
-      if (delivery === 'explicit') expect(request.body.requireRunning).toBe(true);
-      else expect(request.body).not.toHaveProperty('requireRunning');
+      expect(request?.body).toMatchObject({ name, text: 'verify', delivery: 'queue' });
+      if (delivery === 'explicit') expect(request.body).toMatchObject({ requireRunning: true, expectedRunID: 'run_command' });
+      else {
+        expect(request.body).not.toHaveProperty('requireRunning');
+        expect(request.body).not.toHaveProperty('expectedRunID');
+      }
     }
   });
   it('does not turn explicit queue into a fresh prompt if the active run ends during preparation', async () => {
@@ -270,6 +280,7 @@ describe('production follow-up delivery snapshots', () => {
     chat.setDraftText('keep me');
     expect(await chat.send({ delivery: 'queue' })).toBe(false);
     emit('session.execution.started', { sessionID: 's' });
+    runningTurn(() => 'run_first');
     expect(await chat.send({ delivery: 'queue', prepare: async input => {
       emit('session.execution.interrupted', { sessionID: 's', reason: 'user' });
       return { text: input.text };
@@ -283,10 +294,44 @@ describe('production follow-up delivery snapshots', () => {
     expect(await chat.send({ delivery: 'steer' })).toBe(true); await flush();
     expect(prompts()[0].body.delivery).toBe('steer'); expect(requests().some(input => input.method === 'PATCH')).toBe(false);
   });
-  it('idle submission is steer without reading a busy-only preference', async () => {
+  it('pins a replacement for a failed local file send and rebinds only on a new action after conflict', async () => {
+    const { chat } = await chatOwner();
+    let run = 'first';
+    runningTurn(() => run);
+    const normal = handle;
+    handle = (path, method, body) => {
+      if (!path.includes('/prompt?')) return normal(path, method, body);
+      const payload = body as { id: string; expectedRunID: string };
+      if (payload.expectedRunID !== run) throw Object.assign(new Error('changed run'), { status: 409 });
+      return { id: payload.id, sessionID: 's' };
+    };
+    emit('session.execution.started', { sessionID: 's' });
+    chat.pendingSend.set({ id: 'old', text: 'old', delivery: 'steer', files: [{ uri: 'local-attachment:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', name: 'original.txt', mime: 'text/plain' }], uncertain: false });
+    chat.setDraftText('Keep me');
+    expect(await chat.send({ delivery: 'queue', prepare: async input => {
+      run = 'second';
+      return { text: input.text };
+    } })).toBe(false);
+    expect(prompts()[0].body.expectedRunID).toBe('first');
+    expect(chat.pendingSend()).toBeNull();
+    expect(chat.draft()).toBe('Keep me');
+    await chat.flushDraft();
+    expect([...harness.storage.values()].some(value => JSON.parse(value).draft === 'Keep me')).toBe(true);
+    expect(await chat.send({ delivery: 'queue' })).toBe(true);
+    expect(prompts()[1].body.expectedRunID).toBe('second');
+    expect(prompts()[1].body.id).not.toBe(prompts()[0].body.id);
+  });
+  it('idle queue preference reaches the host without a separate admission probe', async () => {
     const followUpBehavior = vi.fn(() => 'queue' as const);
     const { chat } = await chatOwner(false, { followUpBehavior }); acceptPrompts(); chat.setDraftText('Start');
-    expect(await chat.send()).toBe(true); expect(prompts()[0].body.delivery).toBe('steer'); expect(followUpBehavior).not.toHaveBeenCalled();
+    const baseline = requests().length;
+    expect(await chat.send()).toBe(true);
+    const sent = prompts()[0];
+    expect(sent.body.delivery).toBe('queue');
+    expect(sent.body).not.toHaveProperty('requireRunning');
+    expect(sent.body).not.toHaveProperty('expectedRunID');
+    expect(requests().slice(baseline, requests().indexOf(sent)).some(row => row.path === '/api/session/active')).toBe(false);
+    expect(followUpBehavior).toHaveBeenCalledTimes(1);
   });
   it.each(['queue', 'steer'] as const)('ordinary %s does not change when busy/preference changes during compilation', async delivery => {
     let preference = delivery;

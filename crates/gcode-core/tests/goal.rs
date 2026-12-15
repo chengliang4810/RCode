@@ -558,3 +558,77 @@ async fn user_input_during_review_precedes_old_approval() -> io::Result<()> {
     assert_eq!(wait(rx, false).await?["status"], "paused");
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn exploration_rejects_goal_delivery_and_preserves_a_paused_goal() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let app = Arc::new(app);
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let plan = json!({"name":"plan","text":"inspect project"});
+    let ongoing = command(&app, &id, "verify feature").await?;
+    let (socket, _) = receive(&listener)?;
+    let active = get(&app, &id).await?;
+    assert_eq!(active["status"], "active");
+    let busy = command_body(&app, &id, plan.clone()).await.unwrap_err();
+    assert_eq!(busy.kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(get(&app, &id).await?["id"], active["id"]);
+    command(&app, &id, "pause").await?;
+    let paused = wait(ongoing, true).await?;
+    drop(socket);
+    assert_eq!(paused["status"], "paused");
+
+    let exploring = command_body(&app, &id, plan).await?;
+    for delivery in ["steer", "queue"] {
+        for text in ["new goal", "resume"] {
+            let body = json!({"name":"goal","text":text,"delivery":delivery});
+            let error = command_body(&app, &id, body).await.unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        }
+    }
+    let (socket, request) = receive(&listener)?;
+    let system = request["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("[PLAN MODE ACTIVE]"));
+    assert!(!system.contains("Active user goal:"));
+    assert!(request["tools"].as_array().unwrap().iter().all(|tool| {
+        !matches!(
+            tool["function"]["name"].as_str(),
+            Some("write" | "edit" | "goal")
+        )
+    }));
+    respond(socket, json!({"content":"Plan:\n1. Inspect project"}))?;
+    wait(exploring, false).await?;
+    assert_eq!(get(&app, &id).await?, paused);
+    drop(app);
+
+    let app = Arc::new(Application::open(&dir.0)?);
+    for text in ["new goal", "resume"] {
+        let error = command(&app, &id, text).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    }
+    command(&app, &id, "pause").await?;
+    assert_eq!(get(&app, &id).await?, paused);
+    command(&app, &id, "clear").await?;
+    assert!(get(&app, &id).await?.is_null());
+    for text in ["new goal", "resume"] {
+        let error = command(&app, &id, text).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    }
+    let executing = command_body(&app, &id, json!({"name":"plan","text":"confirm"})).await?;
+    let (socket, request) = receive(&listener)?;
+    assert!(request["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("[EXECUTING PLAN"));
+    respond(socket, json!({"content":"[DONE:1] All steps complete"}))?;
+    wait(executing, false).await?;
+    let next = command(&app, &id, "new goal").await?;
+    let (socket, request) = receive(&listener)?;
+    assert!(request["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("Active user goal: new goal"));
+    command(&app, &id, "pause").await?;
+    wait(next, true).await?;
+    drop(socket);
+    Ok(())
+}

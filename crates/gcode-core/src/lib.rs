@@ -74,6 +74,7 @@ pub struct Application {
 }
 
 struct Active {
+    exploring: bool,
     goal_boot: Option<String>,
     recovery: Option<stopped_inbox::Claim>,
     run_id: String,
@@ -271,6 +272,7 @@ impl Application {
         initial: Option<prompt::Admission>,
         mut emit: impl FnMut(Event),
     ) -> Result<String> {
+        s.session.require_committed_history()?;
         let mut session_selection = initial
             .as_ref()
             .map(|input| input.session_selection.clone());
@@ -361,6 +363,15 @@ impl Application {
             Err(error) => emit(Event::HookError(format!("Subagent configuration: {error}"))),
         }
         control.set_child_context(self.home.clone(), load_user_agents);
+        let mut progress = Run::restore_progress(&s.session)?;
+        if let Some(args) = plan {
+            match args.as_str() {
+                "confirm" | "确认执行" => progress
+                    .confirm_plan()
+                    .map_err(|message| Error::new(std::io::ErrorKind::WouldBlock, message))?,
+                _ => progress.begin_plan(),
+            }
+        }
         let control = Arc::new(control);
         let id = s.session.header().id.clone();
         let run_id = gcode_sessions::new_run_id()?;
@@ -381,6 +392,7 @@ impl Application {
             active.insert(
                 id.clone(),
                 Active {
+                    exploring: progress.mode() == gcode_progress::PlanMode::Explore,
                     goal_boot: None,
                     recovery: None,
                     run_id,
@@ -409,15 +421,6 @@ impl Application {
         if let Some(instructions) = assistant::instructions(&s.session) {
             context.instructions.push_str("\n\n");
             context.instructions.push_str(instructions);
-        }
-        let mut progress = Run::restore_progress(&s.session)?;
-        if let Some(args) = plan {
-            match args.as_str() {
-                "confirm" | "确认执行" => progress
-                    .confirm_plan()
-                    .map_err(|message| Error::new(std::io::ErrorKind::WouldBlock, message))?,
-                _ => progress.begin_plan(),
-            }
         }
         let (changed, effort_changed) = {
             let branch = s.session.branch();

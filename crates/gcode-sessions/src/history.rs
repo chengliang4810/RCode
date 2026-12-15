@@ -6,6 +6,7 @@ use std::io::Result;
 pub struct PromptSource {
     pub text: String,
     pub skills: Vec<String>,
+    pub agents: Vec<String>,
 }
 
 pub fn record(session: &mut Session, message: &Message) -> Result<String> {
@@ -101,6 +102,9 @@ fn record_message(
             let mut user = json!({"role":"user","content":blocks(visible,images)});
             if let Some(source) = source {
                 user["gcodeModelText"] = text.as_str().into();
+                if !source.agents.is_empty() {
+                    user["gcodeAgents"] = json!(source.agents);
+                }
                 if !source.skills.is_empty() {
                     user["gcodeSkills"] = json!(source.skills);
                 }

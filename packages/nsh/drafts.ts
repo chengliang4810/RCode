@@ -122,7 +122,9 @@ function submissionFrom(value: unknown, scope: ReferenceScope, owner: Attachment
   if (value === null || value === undefined) return null;
   const input = record(value);
   assert(typeof input.id === 'string' && input.id && typeof input.text === 'string' && ['queue', 'steer'].includes(String(input.delivery)) && typeof input.uncertain === 'boolean', 'Invalid saved pending send');
-  const next: Submission = { id: input.id as string, text: input.text as string, files: filesFrom(input.files, owner), delivery: input.delivery as Submission['delivery'], ...(input.requireRunning === true ? { requireRunning: true } : {}), uncertain: input.uncertain as boolean };
+  assert(input.requireRunning === undefined && input.expectedRunID === undefined ||
+    input.requireRunning === true && input.delivery === 'queue' && !!text(input.expectedRunID).trim(), 'Invalid queued run binding');
+  const next: Submission = { id: input.id as string, text: input.text as string, files: filesFrom(input.files, owner), delivery: input.delivery as Submission['delivery'], ...(input.requireRunning === true ? { requireRunning: true, expectedRunID: text(input.expectedRunID) } : {}), uncertain: input.uncertain as boolean };
   if (input.sendModel !== undefined) {
     const m = record(input.sendModel);
     assert(text(m.providerID) && text(m.id) && (m.sentAt === undefined || typeof m.sentAt === 'number'), 'Invalid saved send model');

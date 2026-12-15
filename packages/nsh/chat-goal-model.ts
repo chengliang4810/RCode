@@ -23,7 +23,7 @@ export function formatGoalDuration(ms: number, units: readonly [string, string, 
 }
 
 export type GoalScope = Readonly<{ sessionID: string; directory: string }>;
-export type GoalCommand = { id?: string; requireRunning?: true; name: 'goal'; text: string; edit?: { id: string; boot: string; previous: string; objective: string }; delivery?: 'queue' | 'steer'; files?: Array<{ uri: string; name?: string }>; agents?: Array<{ name: string }>; skills?: Array<{ id: string }> };
+export type GoalCommand = { id?: string; requireRunning?: true; expectedRunID?: string; name: 'goal'; text: string; edit?: { id: string; boot: string; previous: string; objective: string }; delivery?: 'queue' | 'steer'; files?: Array<{ uri: string; name?: string }>; agents?: Array<{ name: string }>; skills?: Array<{ id: string }> };
 export type GoalTransport = { get: (scope: GoalScope) => Promise<unknown>; command: (scope: GoalScope, command: GoalCommand) => Promise<unknown> };
 export type GoalRequest = (path: string, method: string, body: unknown) => Promise<unknown>;
 export type GoalSubmission = { kind: 'ordinary' } | { kind: 'invalid'; reason: 'empty' | 'limit' } | { kind: 'command'; command: GoalCommand };

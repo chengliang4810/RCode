@@ -327,7 +327,8 @@ async fn native_prompts_use_stable_ids_and_prioritize_steering() -> io::Result<(
         id,
         events,
     };
-    let queued = json!({"id":"msg_b","text":"msg_b","delivery":"queue","requireRunning":true});
+    let mut queued = json!({"id":"msg_b","text":"msg_b","delivery":"queue",
+                            "requireRunning":true,"expectedRunID":"expired"});
     let refused = client
         .call("POST", "prompt", queued.clone())
         .await
@@ -348,9 +349,13 @@ async fn native_prompts_use_stable_ids_and_prioritize_steering() -> io::Result<(
         client.call("GET", "active", Value::Null).await?[&client.id]["type"],
         "running"
     );
-    let accepted = client.call("POST", "prompt", queued).await?;
+    let run = client.call("GET", "active", Value::Null).await?[&client.id]["runID"].clone();
+    queued["expectedRunID"] = run.clone();
+    let accepted = client.call("POST", "prompt", queued.clone()).await?;
     assert_eq!(accepted["delivery"], "queue");
     assert!(accepted["payload"].get("requireRunning").is_none());
+    assert!(accepted["payload"].get("expectedRunID").is_none());
+    assert_eq!(client.call("POST", "prompt", queued).await?, accepted);
     for id in ["msg_c", "msg_d", "msg_b"] {
         client
             .call(
@@ -416,7 +421,7 @@ async fn native_prompts_use_stable_ids_and_prioritize_steering() -> io::Result<(
                 "POST",
                 "command",
                 json!({"id":format!("late_{name}"),"name":name,"text":"verify",
-                       "delivery":"queue","requireRunning":true}),
+                       "delivery":"queue","requireRunning":true,"expectedRunID":run}),
             )
             .await
             .unwrap_err();
@@ -435,6 +440,80 @@ async fn native_prompts_use_stable_ids_and_prioritize_steering() -> io::Result<(
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn explicit_queue_cannot_cross_runs_or_duplicate_a_delivery() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let (events, mut rx) = mpsc::unbounded_channel();
+    let client = Client {
+        id: app.sessions.create(&dir.0)?.header().id.clone(),
+        app: Arc::new(app),
+        events,
+    };
+    let start = |id: &str| json!({"id":id,"text":id,"delivery":"queue"});
+    client.call("POST", "prompt", start("a")).await?;
+    let old = client.call("GET", "active", Value::Null).await?[&client.id]["runID"].clone();
+    let socket = listener.try_clone()?;
+    let server = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        let (stream, _) = receive(&socket)?;
+        respond(stream, json!({"content":"done"}))?;
+        Ok(())
+    });
+    assert_eq!(finished(&mut rx, false).await?, ["a"]);
+    server.await??;
+    client.call("POST", "prompt", start("b")).await?;
+    let current = client.call("GET", "active", Value::Null).await?[&client.id]["runID"].clone();
+    assert_ne!(old, current);
+    let mut pending = start("pending");
+    pending["requireRunning"] = json!(true);
+    for invalid in [None, Some(json!(" ")), Some(json!(1))] {
+        if let Some(value) = invalid {
+            pending["expectedRunID"] = value;
+        }
+        let error = client
+            .call("POST", "prompt", pending.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+    pending["expectedRunID"] = old;
+    for name in [None, Some("goal"), Some("custom")] {
+        let mut stale = pending.clone();
+        let action = if let Some(name) = name {
+            stale["name"] = json!(name);
+            "command"
+        } else {
+            "prompt"
+        };
+        let error = client.call("POST", action, stale).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    }
+    assert_eq!(client.call("GET", "inbox", Value::Null).await?, json!([]));
+    pending["expectedRunID"] = current;
+    for _ in 0..2 {
+        client.call("POST", "prompt", pending.clone()).await?;
+    }
+    assert_eq!(
+        client
+            .call("GET", "inbox", Value::Null)
+            .await?
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let server = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        for _ in 0..2 {
+            let (stream, _) = receive(&listener)?;
+            respond(stream, json!({"content":"done"}))?;
+        }
+        Ok(())
+    });
+    assert_eq!(finished(&mut rx, false).await?, ["b", "pending"]);
+    server.await??;
+    Ok(())
+}
+
 #[tokio::test]
 async fn steering_shares_code_turn_across_pages_and_reopen_without_merging_conversation(
 ) -> io::Result<()> {

@@ -10,6 +10,16 @@ use std::{
     sync::Arc,
 };
 
+fn check_goal_mode(exploring: bool) -> Result<()> {
+    if exploring {
+        return Err(Error::new(
+            ErrorKind::WouldBlock,
+            "confirm or cancel the plan before starting a goal",
+        ));
+    }
+    Ok(())
+}
+
 type Selection = (String, String, Option<String>);
 
 pub(super) enum Source<'a> {
@@ -37,6 +47,21 @@ pub(super) fn receipt(sid: &str, id: &str, mode: Delivery, payload: &Value) -> V
         Delivery::FollowUp => "queue",
     };
     json!({"id":id,"sessionID":sid,"type":"user","delivery":delivery,"payload":payload})
+}
+
+fn expected_run(body: &Value) -> Result<Option<&str>> {
+    match (body.get("requireRunning"), body.get("expectedRunID")) {
+        (None | Some(Value::Bool(false)), None) => Ok(None),
+        (Some(Value::Bool(true)), Some(Value::String(id)))
+            if !id.trim().is_empty() && body["delivery"] == "queue" =>
+        {
+            Ok(Some(id))
+        }
+        _ => Err(Error::new(
+            ErrorKind::InvalidInput,
+            "invalid queue run guard",
+        )),
+    }
 }
 
 fn input(body: &Value) -> Result<Message> {
@@ -211,7 +236,9 @@ impl Application {
                     self.shell.background(sid, id)
                 };
                 Some(if ok {
-                    Ok(json!({"stopping":action == "commands/stop", "background":action == "commands/background"}))
+                    Ok(
+                        json!({"stopping":action == "commands/stop", "background":action == "commands/background"}),
+                    )
                 } else {
                     Err(ErrorKind::NotFound.into())
                 })
@@ -305,6 +332,17 @@ impl Application {
         Ok(json!({"mode":mode.map_or("", |mode| mode.as_str())}))
     }
 
+    fn check_goal_plan(&self, sid: &str, session: &gcode_sessions::Session) -> Result<()> {
+        let active = lock(&self.active)?.get(sid).map(|run| run.exploring);
+        check_goal_mode(match active {
+            Some(exploring) => exploring,
+            None => {
+                gcode_coding_agent::Run::restore_progress(session)?.mode()
+                    == gcode_progress::PlanMode::Explore
+            }
+        })
+    }
+
     fn read_goal(&self, sid: &str) -> Result<Option<Goal>> {
         let session = self.sessions.snapshot(sid)?;
         let mut current = goal::load(&session)?;
@@ -321,6 +359,19 @@ impl Application {
         body: &Value,
         emit: impl Fn(String, Event) + Send + Sync + 'static,
     ) -> Result<Value> {
+        let expected = expected_run(body)?;
+        if expected.is_some()
+            && (body.get("edit").is_some()
+                || matches!(
+                    body["text"].as_str().map(str::trim),
+                    Some("" | "pause" | "clear")
+                ))
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "cannot queue goal controls",
+            ));
+        }
         if let Some(change) = body.get("edit") {
             let edit: goal::Edit = serde_json::from_value(change.clone())?;
             if let Some(control) = self.running(sid)? {
@@ -340,6 +391,9 @@ impl Application {
             .as_str()
             .ok_or_else(|| Error::other("missing goal objective"))?;
         let running = lock(&self.active)?.get(sid).map(|run| run.run_id.clone());
+        if expected.is_some() && expected != running.as_deref() {
+            return Err(Error::new(ErrorKind::WouldBlock, "queued turn changed"));
+        }
         let current = self.read_goal(sid)?;
         let goal = match text.trim() {
             "" => return Ok(Value::Null),
@@ -357,7 +411,10 @@ impl Application {
                 return Ok(Value::Null);
             }
             "resume" => {
-                let mut g = current.ok_or_else(|| Error::other("missing goal"))?;
+                let Some(mut g) = current else {
+                    self.check_goal_plan(sid, &self.sessions.snapshot(sid)?)?;
+                    return Err(Error::other("missing goal"));
+                };
                 g.resume()?;
                 g
             }
@@ -492,17 +549,16 @@ impl Application {
             Source::Coding => (&self.sessions, true, None),
             Source::Assistant(repository, schedule) => (repository, false, Some(schedule)),
         };
-        let required = match body.get("requireRunning") {
-            None | Some(Value::Bool(false)) => None,
-            Some(Value::Bool(true)) => Some(self.running(sid)?.ok_or_else(|| {
-                Error::new(ErrorKind::WouldBlock, "no active turn to queue input")
-            })?),
-            _ => {
-                return Err(Error::new(
-                    ErrorKind::InvalidInput,
-                    "invalid requireRunning",
-                ))
-            }
+        // Lease closes the old inbox before another run can register for this session.
+        let required = if let Some(expected) = expected_run(body)? {
+            let active = lock(&self.active)?;
+            let run = active
+                .get(sid)
+                .filter(|run| run.run_id == expected)
+                .ok_or_else(|| Error::new(ErrorKind::WouldBlock, "queued turn changed"))?;
+            Some(run.control.clone())
+        } else {
+            None
         };
         let plan = body["text"]
             .as_str()
@@ -512,6 +568,9 @@ impl Application {
             .filter(|s| s.is_empty() || s.starts_with(char::is_whitespace))
             .map(|s| s.trim().to_owned());
         let resource = body.get("skills").is_some()
+            || body
+                .get("agents")
+                .is_some_and(|v| v.as_array().is_none_or(|items| !items.is_empty()))
             || body["text"].as_str().is_some_and(|s| {
                 s.starts_with("[command:") || (s.starts_with('/') && !s.starts_with("/plan"))
             });
@@ -549,6 +608,7 @@ impl Application {
             obj.remove("id");
             obj.remove("delivery");
             obj.remove("requireRunning");
+            obj.remove("expectedRunID");
             if coding {
                 obj.remove("contactParts");
             }
@@ -564,6 +624,13 @@ impl Application {
                     ErrorKind::WouldBlock,
                     "child session is running",
                 ));
+            }
+            if goal.is_some() {
+                check_goal_mode(
+                    lock(&self.active)?
+                        .get(sid)
+                        .is_some_and(|run| run.exploring),
+                )?;
             }
             if plan.is_some() || selected.is_some() {
                 return Err(Error::new(
@@ -612,6 +679,7 @@ impl Application {
             }
             return Err(Error::other("message ID conflict"));
         }
+        session.require_committed_history()?;
         if matches!(plan.as_deref(), Some("cancel" | "取消")) {
             if !session.entries().iter().any(|entry| matches!(&entry.body,
                 Body::Custom { custom_type, data } if custom_type == "gcode.progress" && data["cancelledBy"] == id
@@ -632,6 +700,9 @@ impl Application {
                 },
             );
             return Ok(result);
+        }
+        if goal.is_some() {
+            self.check_goal_plan(sid, &session)?;
         }
         let session_selection = self.session_model(&session).await?;
         let target = match selected.filter(|_| coding) {

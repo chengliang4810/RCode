@@ -108,6 +108,7 @@ impl Application {
             active.insert(
                 sid.clone(),
                 Active {
+                    exploring: false,
                     goal_boot: None,
                     recovery: None,
                     run_id: gcode_sessions::new_run_id()?,

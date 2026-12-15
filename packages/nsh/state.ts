@@ -1285,6 +1285,7 @@ export function createChat(target: ChatTarget, dependencies: {
 
   const olderCursors = new Set<string>();
   let catchup: { page: ReturnType<typeof messagesFrom>; anchors: Set<string>; visited: Set<string> } | undefined;
+  let observedRun: { lane: OperationLane; id: string } | undefined;
   let liveRevision = 0, blockingRevision = 0, activation = 0, streamRevision = 0, tasksDirty = false;
   const streaming = new Map<string, { message: Message; revision: number }>();
   type ChatDomain = 'messages' | 'status' | 'inbox' | 'forms' | 'goal' | 'progress';
@@ -2024,8 +2025,12 @@ export function createChat(target: ChatTarget, dependencies: {
 
     const sessionStatusRead = !older && isSession && selected.includes('status') ? apply(async () => {
       try {
-        const value = activeFrom(await request('/api/session/active'), target.id);
-        if (valid() && statusAtStart === liveRevision) { idleConfirmed = !value; pub.busy.set(value); if (!value) pub.retry.set(null); else if (cacheKey) invalidateHistoryValidation(); }
+        const active = await request('/api/session/active'), value = activeFrom(active, target.id);
+        if (valid() && statusAtStart === liveRevision) {
+          const id = text(record(record(unwrap(active))[target.id]).runID);
+          observedRun = value && id ? { lane, id } : undefined;
+          idleConfirmed = !value; pub.busy.set(value); if (!value) pub.retry.set(null); else if (cacheKey) invalidateHistoryValidation();
+        }
       } catch (failure) { if (valid() && statusAtStart === liveRevision) { idleConfirmed = false; if (cacheKey) invalidateHistoryValidation(); } throw failure; }
     }) : Promise.resolve();
 
@@ -2486,8 +2491,9 @@ export function createChat(target: ChatTarget, dependencies: {
     const goalArm = { ...(options.goalArm ?? goalCore.captureArm()) }, quotes = isSession ? options.quotes ?? [] : [];
     const rejectSend = (msg: string) => { pub.error.set(msg); return false; };
     try {
-      const capturedDraft = options.onDraftCaptured && durable.status() === 'ready' && !retryPending && !pendingSend()
+      const capturedDraft = (options.onDraftCaptured || options.delivery === 'queue') && durable.status() === 'ready' && !retryPending && !pendingSend()
         ? { revision: durable.draftRevision(), document: referenceSnapshot(), files: attachments().map(f => ({ ...f })) } : undefined;
+      const pressedRun = observedRun?.lane === lane ? observedRun.id : undefined, pressedRevision = liveRevision;
       if (durable.status() !== 'ready' || retryPending) await durable.whenReady();
       if (!curr()) return false;
       const stopped = durable.stopRecovery();
@@ -2503,6 +2509,12 @@ export function createChat(target: ChatTarget, dependencies: {
         pendingSend.set(null); submission = null;
       }
       const newInput = !submission;
+      let expectedRunID: string | undefined;
+      if (options.delivery === 'queue' && newInput) {
+        if (!isSession || !pub.busy() || pub.stagedEdit() || pressedRevision !== liveRevision) return false;
+        expectedRunID = pressedRun || activeRunID(await request('/api/session/active'), target.id);
+        if (!curr() || !expectedRunID || pressedRevision !== liveRevision || startedBeforeStop !== stopRevision) return false;
+      }
       editMessageID = !goalAction && newInput && isSession ? pub.stagedEdit() : null;
       if (newInput && !(isSession && !priv.parentAuthority().fresh ? await admitNewInput(lane) : checkSendAdmission())) return false;
       if (stopRevision !== startedBeforeStop || (options.delivery === 'queue' && !pub.busy())) return false;
@@ -2513,7 +2525,7 @@ export function createChat(target: ChatTarget, dependencies: {
       if (!submission) {
         submission = goalAction
           ? { id: id(), text: '', files: [], delivery: 'steer', uncertain: false, inputMode: 'normal', references: { text: '', references: [], scope: { ...durable.scope } }, command: { name: 'goal', text: goalAction } }
-          : { id: id(), text: capturedDraft?.document.text ?? draft(), files: capturedDraft?.files ?? attachments().map(f => ({ ...f })), ...(options.delivery === 'queue' ? { requireRunning: true as const } : {}), delivery: editMessageID ? 'steer' : (pub.busy() || pub.compactionBarrier()) && (options.delivery ?? dependencies.followUpBehavior?.()) === 'queue' ? 'queue' : 'steer', uncertain: false, inputMode: options.inputMode ?? 'normal', references: capturedDraft?.document ?? referenceSnapshot() };
+          : { id: id(), text: capturedDraft?.document.text ?? draft(), files: capturedDraft?.files ?? attachments().map(f => ({ ...f })), ...(expectedRunID ? { requireRunning: true as const, expectedRunID } : {}), delivery: editMessageID ? 'steer' : (isSession || pub.busy() || pub.compactionBarrier()) && (options.delivery ?? dependencies.followUpBehavior?.()) === 'queue' ? 'queue' : 'steer', uncertain: false, inputMode: options.inputMode ?? 'normal', references: capturedDraft?.document ?? referenceSnapshot() };
         const literal = normalizeSlash(submission.text), invocation = slashCommand(literal), tokenEnd = /^\s*\/\u2003?[^\s]+/.exec(submission.text)?.[0].length ?? 0;
         const authoredToken = !submission.references!.references.some(r => r.start < tokenEnd && r.end > submission!.text.indexOf('/'));
         const goalPlan = goalAction || !goalArm.armed && !authoredToken ? null : planGoalSubmission({ text: literal, armed: goalArm.armed, objectiveOverride: goalArm.objectiveOverride, inputMode: submission.inputMode, sessionKind: target.kind });
@@ -2534,14 +2546,15 @@ export function createChat(target: ChatTarget, dependencies: {
       assertRefScope(references, refCurr); validatePayloadFiles(submission.files, submission.compiled, references);
       if (submission.uncertain && submission.command) return rejectSend('命令结果未知；服务端不支持命令幂等重试，请先核对会话状态');
       if (newInput && stopped?.applied && !stopped.admitted && !goalPanel) durable.stopRecovery.set({ ...stopped, outgoingID: submission.id });
-      const queuePrompt = isSession && submission.delivery === 'queue' && !submission.command;
+      if (submission.requireRunning && submission.command?.name === 'goal' && ['', 'pause', 'clear'].includes(submission.command.text.trim())) return rejectSend(t('chat.chatInput.toast.queueOperationFailed'));
+      const queuePrompt = isSession && submission.delivery === 'queue' && !submission.command && (pub.busy() || pub.compactionBarrier());
       const queuing = queuePrompt && !submission.uncertain && (newInput || retryPending) && fg(), captured = submission;
       batch(() => {
         if (capturedDraft) options.onDraftCaptured?.(draftAtStart, capturedDraft.document.text, queuing);
         if (queuing) pub.pendingInboxAdmission.set({ id: captured.id, delivery: 'queue', payload: { text: messageWithComposerQuotes(captured.quotes ?? [], captured.text), files: captured.files }, quotes: captured.quotes });
       });
       // A model switch still in flight holds the send button in its loading state; the message leaves once the switch lands.
-      const pendingModelWrite = newInput && !goalPanel && submission.delivery === 'steer' && submission.inputMode === 'normal'
+      const pendingModelWrite = newInput && !goalPanel && (submission.delivery === 'steer' || !pub.busy()) && submission.inputMode === 'normal'
         ? dependencies.pendingModelWrite?.() : undefined;
       if (pendingModelWrite) {
         if (!await pendingModelWrite) throw new Error(t('common.unavailable'));
@@ -2644,7 +2657,7 @@ export function createChat(target: ChatTarget, dependencies: {
         if (options.delivery === 'queue' && !pub.busy()) throw new Error(t('chat.chatInput.toast.queueOperationStatusUnknown'));
         invalidateSessionValidation(); dispatched = true;
       };
-      const queueGuard = submission.requireRunning ? { requireRunning: true as const } : {};
+      const queueGuard = submission.requireRunning ? { requireRunning: true as const, expectedRunID: submission.expectedRunID } : {};
       let acceptedQueueItem: Row | undefined;
       if (nativeGoal) {
         const goalText = appendPromptAttachmentReminders(submission.command!.text, promptFiles.reminders);
@@ -2692,6 +2705,7 @@ export function createChat(target: ChatTarget, dependencies: {
     } catch (failure) {
       if (curr()) {
         const status = record(failure).status;
+        if (submission?.requireRunning && status === 409) observedRun = undefined;
         if (submission && pendingSend()) {
           if (!dispatched && ((editMessageID && !editCommitted) || (historyFailed && status === 409) || (!submission.uncertain && (startedBeforeStop !== stopRevision || submission.requireRunning && !pub.busy())))) pendingSend.set(null);
           else if (!historyFailed && typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429) pendingSend.set(retained ? { ...submission, uncertain: false } : null);
@@ -2935,6 +2949,7 @@ export function createChat(target: ChatTarget, dependencies: {
     }
     const status = eventBusy(event);
     if (status !== undefined && (event.created === undefined || event.created >= latestStatusClock)) {
+      if (!status || event.type === 'session.execution.started') observedRun = undefined;
       idleConfirmed = !status;
       if (status) { invalidateSessionValidation(); if (cacheKey && isSession && warmOpening) pendingRefresh.add('messages'); }
       latestStatusClock = event.created ?? latestStatusClock; liveRevision++;
@@ -3020,6 +3035,7 @@ export function createChat(target: ChatTarget, dependencies: {
     streamDisconnected = true; nativeStreamReady = false; idleConfirmed = false;
     invalidateHistoryMetadata(); invalidateSessionValidation(); resetAssistantQueue(); pub.streamState.set('disconnected');
     // Preserve last-known activity, but an older in-flight snapshot cannot settle it.
+    observedRun = undefined;
     liveRevision++; blockingRevision++;
   });
 

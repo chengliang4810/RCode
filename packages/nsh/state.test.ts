@@ -225,12 +225,13 @@ describe('production session attachment citations', () => {
       { uri: 'file:///host/report.pdf', name: 'report.pdf', mime: 'application/pdf' },
     ])).toBe(true);
     const original = chat.draft(), normal = handle;
-    handle = (path, method, body) => path.includes('/prompt?')
+    handle = (path, method, body) => path === '/api/session/active' ? { s: { type: 'running', runID: 'run_photo' } } : path.includes('/prompt?')
       ? { id: (body as { id: string }).id, sessionID: target.id, type: 'user', payload: body }
       : normal(path, method, body);
     emit('session.execution.started', { sessionID: 's' });
     expect(await chat.send({ delivery: 'queue' })).toBe(true);
     const payload = requests().find(input => input.path.includes('/prompt?')).body;
+    expect(payload).toMatchObject({ requireRunning: true, expectedRunID: 'run_photo' });
     expect(payload.text.trim()).toBe('See [/host/photo one.png] [report.pdf]');
     expect(payload).not.toHaveProperty('agent');
     expect(inboxDraft({ payload }, { directory: target.directory }).text).toBe(original);

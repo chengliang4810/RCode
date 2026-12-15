@@ -213,6 +213,14 @@ async fn contact_delivery_uses_steering_by_default_and_retains_queue_preference(
         .unwrap()?;
         let socket = listener.try_clone()?;
         let (stream, _) = tokio::task::spawn_blocking(move || receive(&socket)).await??;
+        let mut stale = input("stale");
+        stale["delivery"] = json!("queue");
+        stale["requireRunning"] = json!(true);
+        stale["expectedRunID"] = json!("another_run");
+        assert_eq!(
+            request(&app, "POST", &path, stale).await.unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
         request(&app, "POST", &path, input("next")).await?;
         let socket = listener.try_clone()?;
         tokio::task::spawn_blocking(move || -> io::Result<()> {

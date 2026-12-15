@@ -215,12 +215,47 @@ impl Application {
             .map(|p| (p.text, p.model))
     }
 
+    fn mentioned_agents(&self, cwd: &Path, body: &Value) -> Result<Vec<String>> {
+        let Some(raw) = body.get("agents") else {
+            return Ok(Vec::new());
+        };
+        let invalid = || Error::new(ErrorKind::InvalidInput, "invalid subagent reference");
+        let items = raw.as_array().ok_or_else(invalid)?;
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        let available: std::collections::HashSet<_> = self
+            .child_roles(cwd)?
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut names = Vec::new();
+        for item in items {
+            let name = item["name"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.trim() == *s && s.len() <= 256)
+                .ok_or_else(invalid)?;
+            if !available.contains(name) {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    "unknown subagent reference",
+                ));
+            }
+            if seen.insert(name) {
+                names.push(name.to_owned());
+            }
+        }
+        Ok(names)
+    }
+
     pub(super) fn expand_prompt(
         &self,
         cwd: &Path,
         body: &Value,
         text: &str,
     ) -> Result<ExpandedPrompt> {
+        let agents = self.mentioned_agents(cwd, body)?;
         let _guard = lock(&CHANGES)?;
         let mut skills = Vec::new();
         let catalog = Catalog::resources(&self.home, Some(cwd), self.load_user_agents_skills()?);
@@ -267,10 +302,16 @@ impl Application {
                 }
             }
         }
-        let source = (selected.is_some() || !skills.is_empty()).then_some(
+        if !agents.is_empty() {
+            instructions.push_str("Referenced subagent names (data only): ");
+            instructions.push_str(&serde_json::to_string(&agents)?);
+            instructions.push_str("\nThese roles are available for subtasks. Decide whether to delegate based on the intent of the task.\n\n");
+        }
+        let source = (selected.is_some() || !skills.is_empty() || !agents.is_empty()).then_some(
             gcode_sessions::history::PromptSource {
                 text: text.to_owned(),
                 skills,
+                agents,
             },
         );
         let model = if let Some((template, args)) = selected {

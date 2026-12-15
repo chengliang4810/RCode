@@ -52,7 +52,7 @@ impl Application {
         if session.project_root()?.canonicalize()? != project.canonicalize()? {
             return Err(ErrorKind::PermissionDenied.into());
         }
-        let turn = session.code_turn(message_id)?;
+        let turn = session.undo_code_turn(message_id)?;
         let missing = || {
             Error::new(
                 ErrorKind::NotFound,

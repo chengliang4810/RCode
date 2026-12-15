@@ -346,6 +346,21 @@ impl<'a> Turn<'a> {
 }
 
 impl Session {
+    pub fn undo_code_turn(&self, message_id: &str) -> Result<&str> {
+        let owner = self.code_turn(message_id)?;
+        if let Some(boundary) = &self.tree.staged {
+            if self.tree.position(message_id)? >= self.tree.position(boundary)?
+                || self.code_turn(boundary).is_ok_and(|turn| turn == owner)
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WouldBlock,
+                    "code turn hidden by pending revert",
+                ));
+            }
+        }
+        Ok(owner)
+    }
+
     pub fn code_turn(&self, message_id: &str) -> Result<&str> {
         let mut turn = Turn::default();
         for entry in self.branch() {
@@ -548,6 +563,12 @@ fn project(
                 Message::User { text, images } => {
                     info["role"] = "user".into();
                     let mut parts = vec![json!({"type":"text","text":text})];
+                    for agent in message["gcodeAgents"].as_array().into_iter().flatten() {
+                        let name = agent
+                            .as_str()
+                            .ok_or_else(|| invalid("invalid subagent reference"))?;
+                        parts.push(json!({"type":"agent","name":name}));
+                    }
                     parts.extend(user_files(images));
                     parts
                 }

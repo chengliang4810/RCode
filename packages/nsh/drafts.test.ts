@@ -28,6 +28,15 @@ afterEach(async () => { await Promise.allSettled(stores.map(store => store.close
 async function open(host = 'host', chat = target, forkAuthority = () => 'scope') { const { openDraft } = await import('./drafts'); const store = openDraft(host, chat, { forkAuthority }); stores.push(store); return store; }
 
 describe('native durable draft storage boundary', () => {
+  it('keeps an uncertain explicit queue admission pinned across reopening', async () => {
+    const first = await open(); await first.ready;
+    first.draft.set('Later');
+    const pending = { id: 'pending', text: 'Later', files: [], delivery: 'queue' as const, requireRunning: true as const, expectedRunID: 'run_first', uncertain: true };
+    first.pendingSend.set(pending);
+    await first.close();
+    const second = await open(); await second.ready;
+    expect(second.pendingSend()).toEqual(pending);
+  });
   it('journals protection transitions only, including offline handoff and later admission', async () => {
     const { openDraft } = await import('./drafts');
     const draft = openDraft('host', target, { mobileAuthorization: 'paired' });
