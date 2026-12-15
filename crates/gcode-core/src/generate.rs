@@ -125,30 +125,22 @@ impl Application {
             effort,
             max_output: model.metadata.max_output.try_into().map_err(Error::other)?,
         };
-        let response = client
+        let client = client
             .with_retry(tokio::time::sleep)
-            .stream(&request, |_| {})
-            .await
-            .map_err(Error::other)?;
-        let id = new_message_id()?;
-        let charge = Charge {
-            ts: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(Error::other)?
-                .as_millis() as i64,
-            turn: id.clone(),
-            id,
-            provider,
-            model: model.id,
-            child: None,
-            usd: model
-                .metadata
-                .pricing
-                .as_ref()
-                .and_then(|p| gcode_coding_agent::billing::estimate(&response.usage, p)),
-            usage: response.usage,
+            .track_interrupted_usage();
+        let billing = GenerationBilling {
+            app: self,
+            session,
+            project: &project,
+            provider: &provider,
+            model: &model,
+            client: &client,
+            turn: new_message_id()?,
         };
-        self.record_generation(session, &project, charge)?;
+        let response = client.stream(&request, |_| {}).await;
+        billing.record_interrupted()?;
+        let response = response.map_err(Error::other)?;
+        billing.record(response.usage)?;
         if response.truncated || !response.calls.is_empty() || response.text.trim().is_empty() {
             return Err(Error::new(
                 ErrorKind::InvalidData,
@@ -193,5 +185,54 @@ impl Application {
             });
         }
         Ok(())
+    }
+}
+
+struct GenerationBilling<'a> {
+    app: &'a Application,
+    session: Option<&'a str>,
+    project: &'a str,
+    provider: &'a str,
+    model: &'a gcode_ai::settings::Model,
+    client: &'a gcode_ai::Client,
+    turn: String,
+}
+
+impl GenerationBilling<'_> {
+    fn record_interrupted(&self) -> Result<()> {
+        for usage in self.client.take_interrupted_usage() {
+            self.record(usage)?;
+        }
+        Ok(())
+    }
+
+    fn record(&self, usage: gcode_ai::Usage) -> Result<()> {
+        let charge = Charge {
+            ts: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(Error::other)?
+                .as_millis() as i64,
+            turn: self.turn.clone(),
+            id: new_message_id()?,
+            provider: self.provider.to_owned(),
+            model: self.model.id.clone(),
+            child: None,
+            usd: self
+                .model
+                .metadata
+                .pricing
+                .as_ref()
+                .and_then(|p| gcode_coding_agent::billing::estimate(&usage, p)),
+            usage,
+        };
+        self.app
+            .record_generation(self.session, self.project, charge)
+    }
+}
+
+impl Drop for GenerationBilling<'_> {
+    fn drop(&mut self) {
+        // Dropping a cancelled stream transfers its partial usage before this guard runs.
+        let _ = self.record_interrupted();
     }
 }

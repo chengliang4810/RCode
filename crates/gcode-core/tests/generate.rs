@@ -23,7 +23,8 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
             "responseStyleCustomInstructions": "obsolete instructions",
             "summaryProviderID": "obsolete",
             "summaryModelID": "obsolete"
-        }).to_string(),
+        })
+        .to_string(),
     )?;
     let session = app.sessions.create(&project.0)?;
     let id = session.header().id.clone();
@@ -43,7 +44,9 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
     .await
     .unwrap()?;
     let (main, request) = receive(&listener)?;
-    assert!(!request["messages"].to_string().contains("obsolete instructions"));
+    assert!(!request["messages"]
+        .to_string()
+        .contains("obsolete instructions"));
     let before = fs::read(&file)?;
     let route = format!("/api/session/{id}/generate?directory=project");
     for (path, body) in [
@@ -62,7 +65,9 @@ async fn independent_generation_keeps_main_request_running_and_accounts_once() -
             );
         let (socket, request) = receive(&listener)?;
         assert!(request.get("tools").is_none());
-        assert!(!request["messages"].to_string().contains("obsolete instructions"));
+        assert!(!request["messages"]
+            .to_string()
+            .contains("obsolete instructions"));
         assert_eq!(
             request["messages"]
                 .to_string()
@@ -155,5 +160,144 @@ async fn generation_prefers_conversation_model_over_saved_defaults() -> io::Resu
     assert_eq!(request["model"], "vendor/model");
     respond(socket, json!({"content":"OK"}))?;
     assert_eq!(task.await.unwrap()?["text"], "OK");
+    Ok(())
+}
+
+fn sse(mut socket: std::net::TcpStream, frames: &[serde_json::Value]) -> io::Result<()> {
+    use std::io::Write;
+    write!(
+        socket,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+    )?;
+    for frame in frames {
+        write!(socket, "data: {frame}\n\n")?;
+    }
+    Ok(())
+}
+
+fn generate(
+    app: &Arc<Application>,
+    route: &str,
+) -> tokio::task::JoinHandle<io::Result<serde_json::Value>> {
+    let app = app.clone();
+    let route = route.to_owned();
+    tokio::spawn(async move {
+        app.generate_request("POST", &route, &json!({"prompt":"private prompt"}))
+            .await
+            .unwrap()
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retry_charges_each_http_success_once_in_the_same_turn() -> io::Result<()> {
+    let (project, app, listener) = Project::open()?;
+    let mut config = app.models()?.connections().next().unwrap().clone();
+    config.models[0].metadata.pricing = Some(serde_json::from_value(
+        json!({"input":2.0,"output":4.0,"cache_read":1.0}),
+    )?);
+    app.models()?
+        .save(config, Credential::Clear)
+        .map_err(io::Error::other)?;
+    let app = Arc::new(app);
+    let task = generate(&app, "/api/small-model/generate");
+    sse(
+        receive(&listener)?.0,
+        &[
+            json!({"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":5}}}),
+        ],
+    )?;
+    respond(receive(&listener)?.0, json!({"content":"result"}))?;
+    assert_eq!(task.await.unwrap()?["text"], "result");
+    drop(app);
+    let restarted = Application::open(&project.0)?;
+    let report = restarted
+        .usage_request("GET", "/api/usage/analytics?range=all")
+        .unwrap()?;
+    let summary = &report["summary"];
+    assert_eq!(summary["turns"], 1);
+    assert_eq!(summary["inputTokens"], 25);
+    assert_eq!(summary["outputTokens"], 8);
+    assert_eq!(summary["cacheReadTokens"], 5);
+    assert_eq!(summary["missingUsageCalls"], 0);
+    assert_eq!(summary["unpricedCalls"], 0);
+    assert!((summary["costUsd"].as_f64().unwrap() - 0.000087).abs() < 1e-12);
+    let log = fs::read_to_string(project.0.join(".gcode/generation-usage.jsonl"))?;
+    assert_eq!(log.lines().count(), 2);
+    assert!(!log.contains("private prompt"));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_generation_keeps_reported_cache_and_distinguishes_unmetered_responses(
+) -> io::Result<()> {
+    use std::io::Write;
+    let (project, app, listener) = Project::open()?;
+    let mut config = app.models()?.connections().next().unwrap().clone();
+    config.protocol = gcode_ai::Protocol::Anthropic;
+    app.models()?
+        .save(config, Credential::Clear)
+        .map_err(io::Error::other)?;
+    let session = app.sessions.create(&project.0)?;
+    let route = format!("/api/session/{}/generate", session.header().id);
+    drop(session);
+    let app = Arc::new(app);
+    let rejected = generate(&app, &route);
+    write!(
+        receive(&listener)?.0,
+        "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    )?;
+    assert!(rejected.await.unwrap().is_err());
+    assert!(!project.0.join(".gcode/generation-usage.jsonl").exists());
+    let partial = generate(&app, &route);
+    sse(
+        receive(&listener)?.0,
+        &[
+            json!({"type":"message_start","message":{"usage":{"input_tokens":11,"output_tokens":1,"cache_read_input_tokens":9,"cache_creation_input_tokens":3}}}),
+            json!({"type":"error","error":{"message":"interrupted"}}),
+        ],
+    )?;
+    assert!(partial.await.unwrap().is_err());
+    let unmetered = generate(&app, &route);
+    sse(receive(&listener)?.0, &[json!({"type":"error"})])?;
+    assert!(unmetered.await.unwrap().is_err());
+    drop(app);
+    let report = Application::open(&project.0)?
+        .usage_request("GET", "/api/usage/analytics?range=all")
+        .unwrap()?;
+    let summary = &report["summary"];
+    assert_eq!(summary["turns"], 2);
+    assert_eq!(summary["sessions"], 1);
+    assert_eq!(summary["inputTokens"], 11);
+    assert_eq!(summary["outputTokens"], 0);
+    assert_eq!(summary["cacheReadTokens"], 9);
+    assert_eq!(summary["cacheWriteTokens"], 3);
+    assert_eq!(summary["totalTokens"], 23);
+    assert_eq!(summary["missingUsageCalls"], 2);
+    assert_eq!(summary["unpricedCalls"], 2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelled_retry_saves_only_the_previous_accepted_request() -> io::Result<()> {
+    let (project, app, listener) = Project::open()?;
+    let app = Arc::new(app);
+    let task = generate(&app, "/api/small-model/generate");
+    sse(
+        receive(&listener)?.0,
+        &[json!({"choices":[],"usage":{"prompt_tokens":13,"completion_tokens":2}})],
+    )?;
+    let (pending, _) = receive(&listener)?;
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    drop(pending);
+    drop(app);
+    let report = Application::open(&project.0)?
+        .usage_request("GET", "/api/usage/analytics?range=all")
+        .unwrap()?;
+    let summary = &report["summary"];
+    assert_eq!(summary["turns"], 1);
+    assert_eq!(summary["totalTokens"], 15);
+    assert_eq!(summary["missingUsageCalls"], 0);
+    assert_eq!(summary["unpricedCalls"], 1);
     Ok(())
 }
