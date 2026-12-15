@@ -56,7 +56,7 @@ it('bundles the new UI helper through only the shared pure modules, with no Reac
     expect(result.status, result.stdout + result.stderr).toBe(0);
     const modules = JSON.parse(readFileSync(metafile, 'utf8')).inputs as Record<string, { imports: { original?: string; external?: boolean }[] }>;
     expect(Object.keys(modules).sort()).toEqual([
-      'packages/nsh/chat-models-helpers.ts', 'packages/nsh/model.ts', 'packages/nsh/new-session-ui-helpers.ts',
+      'packages/nsh/chat-models-helpers.ts', 'packages/nsh/model.ts', 'packages/nsh/new-session-ui-helpers.ts', 'packages/nsh/provider-order.ts',
       'packages/nsh/shared/lib/draftStarters.ts', 'packages/nsh/shared/lib/modelDisplay.ts', 'packages/nsh/shared/lib/modelVariantOrder.ts', 'packages/nsh/shared/lib/projectId.ts', 'packages/nsh/shared/lib/search/modelSearch.ts',
     ]);
     expect(modules['packages/nsh/shared/lib/draftStarters.ts'].imports).toEqual([]);
