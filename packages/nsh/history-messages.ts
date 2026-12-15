@@ -20,6 +20,24 @@ function mergeOpenToolPart(incoming: Row, live: Row): Row {
   const error = liveState.error ?? incState.error, { content: incContent, ...incRest } = incState, { input: _li, ...liveRest } = liveState, { slim: _s, time: _it, ...incBase } = incoming, { time: _lt, ...liveBase } = live;
   return { ...incBase, ...liveBase, ...(name ? { name } : {}), state: { ...incRest, ...liveRest, ...(status ? { status } : {}), ...(input !== undefined ? { input } : {}), ...(liveHasOut ? {} : incState.output !== undefined ? { output: incState.output } : {}), ...(!liveHasOut && !liveHasContent && Array.isArray(incContent) ? { content: incContent } : {}), ...(error !== undefined ? { error } : {}), ...(metadata ? { metadata } : {}), ...(time ? { time } : {}) } };
 }
+export function clearUndoneSnapshots(rows: Message[], undone: ReadonlySet<string>): Message[] {
+  if (!undone.size) return rows;
+  let next: Message[] | undefined;
+  for (const [index, row] of rows.entries()) {
+    const info = row.projectionInfo;
+    if (row.role !== 'assistant' || !info?.snapshot || !undone.has(text(info.turnID) || text(info.parentID))) continue;
+    const raw = row.contextRaw;
+    next ??= rows.slice();
+    next[index] = {
+      ...row,
+      projectionInfo: { ...info, snapshot: undefined },
+      ...(raw ? { contextRaw: { ...raw, snapshot: undefined,
+        ...(raw.info ? { info: { ...record(raw.info), snapshot: undefined } } : {}) } } : {}),
+    };
+  }
+  return next ?? rows;
+}
+
 /** Backfill authoritative identity, earlier parts, and missing tool names from GET under a newer live stream overlay. */
 export function reconcileStreamOverlay(incoming: Message, live: Message): Message {
   if (incoming === live || incoming.role !== 'assistant' || live.role !== 'assistant' || incoming.id !== live.id || !Array.isArray(live.content)) return live;

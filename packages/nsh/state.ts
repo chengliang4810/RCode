@@ -24,7 +24,8 @@ import { nativeRevertFrom, type NativeRevert, type NativeSessionHistorySnapshot 
 import { createNativeCompactAction, type NativeCompactReceipt } from './transcript-actions-compaction';
 import { nativeSessionActionStorageKey, inNativeSessionActionStorageLane } from './transcript-actions-storage';
 import { compileNativePrompt, magicCommand } from './composer';
-import { mergeHistoryMessages, reconcileStreamOverlay, retainStreamedBody, stableHistoryMessages } from './history-messages';
+import { matchesTurnChangesKey } from './transcript-changes-model';
+import { clearUndoneSnapshots, mergeHistoryMessages, reconcileStreamOverlay, retainStreamedBody, stableHistoryMessages } from './history-messages';
 import { messageIDFromEventID } from './shared/sync/context-usage-projection';
 import { getSessionCompactionCard } from './shared/sync/session-compaction';
 import { createNativeHistoryCache, isSettledHistoryMessage, nativeHistoryCacheKey } from './history-cache';
@@ -980,7 +981,7 @@ export function loadTurnChanges(target: ChatTarget, turn: string, read: () => Pr
   if (cached) return Promise.resolve(cached);
   const flightKey = JSON.stringify([key, turn]), existing = turnChangeFlights.get(flightKey);
   if (existing) return existing;
-  const flight = read().then(files => { historyCache.rememberTurnChanges(key, turn, files); return files; }).finally(() => { if (turnChangeFlights.get(flightKey) === flight) turnChangeFlights.delete(flightKey); });
+  const flight = read().then(files => { if (turnChangeFlights.get(flightKey) === flight) historyCache.rememberTurnChanges(key, turn, files); return files; }).finally(() => { if (turnChangeFlights.get(flightKey) === flight) turnChangeFlights.delete(flightKey); });
   turnChangeFlights.set(flightKey, flight);
   return flight;
 }
@@ -991,6 +992,7 @@ const PRESENTATION_KEYS = ['authority', 'more', 'historyError', 'boundaryMissing
 let nextChatOwner = 0;
 
 export function createChat(target: ChatTarget, dependencies: {
+  onChangesUndone?: (messageIDs: ReadonlySet<string>) => void;
   onRuntimeWarning?: (source: 'MCP' | 'Hook' | 'Subagent' | 'Memory' | 'Session') => void;
   messageStreamTransport?: () => NativeMessageStreamTransport | null; followUpBehavior?: () => 'queue' | 'steer' | null;
   /** Hidden reasoning is projected away by the Host so it never crosses the wire; omitted means include. */
@@ -1071,6 +1073,61 @@ export function createChat(target: ChatTarget, dependencies: {
   }
 
   const cacheKey = nativeHistoryCacheKey(chatConnection(), target);
+  const undoneTurns = new Set<string>();
+  const turnValidation = signal(0);
+  const validatedTurns = new Set<string>();
+  const turnReads = new Map<string, Promise<readonly HistoricalChange[]>>();
+  function invalidateTurnValidation() {
+    validatedTurns.clear();
+    turnReads.clear();
+    turnValidation.set(untracked(turnValidation) + 1);
+  }
+  const turnCache = cacheKey ?? JSON.stringify(['memory', connectionID, target.kind, target.directory, target.id]);
+  const verifyTurnChanges = {
+    revision: turnValidation,
+    read(key: string, messageID: string, turnID: string, read: () => Promise<readonly HistoricalChange[]>) {
+      const revision = untracked(turnValidation), lane = operationLane;
+      if (!revision || !laneForeground(lane) || validatedTurns.has(key) || undoneTurns.has(turnID)) return;
+      const pending = turnReads.get(turnID);
+      if (pending) return pending;
+      turnChangeFlights.delete(JSON.stringify([turnCache, key]));
+      const result = read().then(files => {
+        if (revision !== untracked(turnValidation) || !laneForeground(lane) || undoneTurns.has(turnID)) throw new Error('stale_turn_read');
+        if (!files.length) changesUndone(messageID, turnID);
+        else {
+          historyCache.rememberTurnChanges(turnCache, key, files);
+          boundedAdd(validatedTurns, key, 200);
+        }
+        return files;
+      }).finally(() => { if (turnReads.get(turnID) === result) turnReads.delete(turnID); });
+      turnReads.set(turnID, result);
+      return result;
+    },
+  };
+  function changesUndone(messageID: string, turnID: string) {
+    if (!isSession || !current() || !turnID || !messageID || undoneTurns.has(turnID)) return;
+    undoneTurns.add(turnID);
+    const rows = pub.messages(), ids = new Set([messageID, turnID]);
+    for (const entry of streaming.values()) {
+      const [next] = clearUndoneSnapshots([entry.message], undoneTurns);
+      if (next) entry.message = next;
+    }
+    for (const row of rows) if (row.projectionInfo?.turnID === turnID) ids.add(row.id);
+    const key = turnCache;
+    const matches = (turn: string) => matchesTurnChangesKey(turn, ids);
+    historyCache.forgetTurnChanges(key, matches);
+    for (const flight of turnChangeFlights.keys()) {
+      const [hostKey, turn] = JSON.parse(flight);
+      if (hostKey === key && matches(turn)) turnChangeFlights.delete(flight);
+    }
+    const next = clearUndoneSnapshots(rows, undoneTurns);
+    if (next !== rows) {
+      pub.messages.set(next);
+      snapshotCommitted();
+      rememberHistory();
+    }
+    dependencies.onChangesUndone?.(ids);
+  }
   const cacheCurrent = () => !!cacheKey && cacheKey === nativeHistoryCacheKey(chatConnection(), target) && !chatSwitching() && chatRuntimeReady();
   const historySWR = createReadSWR(() => operationLane), historyMetadataSWR = createReadSWR(() => operationLane);
   let historyMetadataRevision = 0, historyValidatedAt: number | undefined, historyValidationRevision = 0;
@@ -1519,7 +1576,7 @@ export function createChat(target: ChatTarget, dependencies: {
       if (!foreground() || streaming.has(expected.id)) return false;
       const rows = pub.messages(), index = rows.findIndex(m => m.id === expected.id);
       if (rows[index] !== expected) return false;
-      const next = rows.slice(); next[index] = full; pub.messages.set(next); updateTasks(); snapshotCommitted(); rememberHistory(); return true;
+      const next = rows.slice(); next[index] = full; pub.messages.set(clearUndoneSnapshots(next, undoneTurns)); updateTasks(); snapshotCommitted(); rememberHistory(); return true;
     },
     changed: () => untracked(() => setInt('activityRevision', v => v + 1)),
   });
@@ -1831,7 +1888,7 @@ export function createChat(target: ChatTarget, dependencies: {
     }
     const previous = pub.messages(), shown = retainLive ? new Map(previous.map(m => [m.id, m])) : undefined;
     const adopted = shown ? next.map(m => retainStreamedBody(dropped.get(m.id) ?? shown.get(m.id), m)) : next;
-    return stableHistoryMessages(previous, mergeMessages(adopted, [...streaming.values()].map(e => e.message)));
+    return stableHistoryMessages(previous, clearUndoneSnapshots(mergeMessages(adopted, [...streaming.values()].map(e => e.message)), undoneTurns));
   }
 
   function schedule(changed: ChatDomain[] = allChatDomains) {
@@ -2803,6 +2860,7 @@ export function createChat(target: ChatTarget, dependencies: {
       if (assistantQueue && event.key === 'global') resetAssistantQueue();
       if (isSession && event.key === 'global') invalidateHistoryMetadata();
       if (event.key === (isSession ? 'chat' : 'global')) {
+        if (isSession && (nativeStreamReady || streamDisconnected || messagesLoaded)) invalidateTurnValidation();
         const opening = warmOpening && !nativeStreamReady && !streamDisconnected, startOpening = startRelayOpening;
         warmOpening = false; publishStream(); nativeStreamReady = true; streamDisconnected = false; pub.streamState.set('live');
         startOpening?.();
@@ -2822,6 +2880,10 @@ export function createChat(target: ChatTarget, dependencies: {
     if (!(isAssistant ? text(event.body.assistantID) === target.id || event.type === 'gcode:assistants-changed' : (titleUpdate?.id || eventSessionID(event)) === target.id)) return;
     if (event.id) { if (seenEvents.has(event.id)) return; boundedAdd(seenEvents, event.id, 4096); }
     if (titleUpdate) { adoptTitle(titleUpdate.title, titleUpdate.timestamp, true); return; }
+    if (isSession && event.type === 'session.changes.undone') {
+      changesUndone(text(event.body.messageID), text(event.body.turnID));
+      return;
+    }
     if (event.type === 'gcode:session-hook-error') {
       const message = text(event.body.message);
       if (message && pub.active() && foreground()) {
@@ -2968,7 +3030,7 @@ export function createChat(target: ChatTarget, dependencies: {
       seedProvisionalIDs = new Set(snapshot.provisional); seedCursorUnknown = snapshot.partial === true;
       authorityMessageIDs = new Set(snapshot.messages.filter(m => !seedProvisionalIDs.has(m.id)).map(m => m.id));
       contactGeneration = snapshot.generation; contactRevision = snapshot.revision ?? -1;
-      setPub({ messages: snapshot.messages, more: !snapshot.complete }); if (!historyRevision) priv.revertSource.set(snapshot.revert);
+      setPub({ messages: clearUndoneSnapshots(snapshot.messages, undoneTurns), more: !snapshot.complete }); if (!historyRevision) priv.revertSource.set(snapshot.revert);
       if (isSession && (!fillInitialContext || snapshot.complete || visibleMessages().some(isAuthoredUser))) pub.historySeedShown.set(true);
     });
     // Deliberately not resolved, not streaming, and no task/status admission.
@@ -3119,6 +3181,6 @@ export function createChat(target: ChatTarget, dependencies: {
     setReferenceDocument, applyPastedContent, setDraftText, insertReference, attachments, pendingSend, queueEdit,
     editInbox, cancelInbox, steerInbox, reorderInbox, recoverQueueEdit, discardQueueEdit, recoverPendingSend, editPendingSend, pendingPreview,
     draftReady: durable.ready, draftStatus: durable.status, draftError: durable.error, flushDraft: durable.flush, restoreDraft: durable.restore, retryDraft: durable.retry,
-    load, loadOlder, send, retrySend, stop, replyForm, cancelForm, replyQuestion, dismissQuestion, retainFirstSend, dispose,
+    changesUndone, verifyTurnChanges, load, loadOlder, send, retrySend, stop, replyForm, cancelForm, replyQuestion, dismissQuestion, retainFirstSend, dispose,
   };
 }

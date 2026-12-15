@@ -13,6 +13,7 @@ export type NativeEditDraft = { target: ChatTarget; messageID: string; text: str
 export type NativeRevert = { messageID: string; files?: Row[] };
 export type TranscriptScope = { /** Include Host generation + target identity; all rows of a chat share this key. */ key: string; current: () => boolean; busy: () => boolean; message: () => Message | undefined };
 export type TranscriptActionOptions = {
+  onChangesUndone?: (messageID: string, turnID: string) => void;
   onDraftStart?: () => void;
   currentRevert?: () => NativeRevert | null;
   send: typeof request; target: ChatTarget; scope: TranscriptScope; onEditDraft?: (draft: NativeEditDraft) => void | Promise<void>; onRevertDraft?: (draft: NativeEditDraft) => void | Promise<void>;
@@ -223,15 +224,33 @@ export function createTranscriptActions(options: TranscriptActionOptions) {
       await options.onEditDraft!(draft);
     }),
     undoChanges: () => mutation(async () => {
-      const messageID = scope.message()?.id;
-      ensure(messageID, 'Selected message is unavailable');
+      const message = scope.message();
+      ensure(message?.id, 'Selected message is unavailable');
+      const messageID = message.id, owner = text(message.projectionInfo?.turnID);
       await idle();
       ensure(scope.message()?.id === messageID, 'Selected message is unavailable');
-      const result = record(await request(path('changes/undo'), 'POST', { messageID }));
-      assertCurrent();
-      const value = record(result.data ?? result);
-      ensure(value.success === true && value.messageID === messageID && Array.isArray(value.paths), 'Invalid undo acknowledgement');
-      await options.onChanged?.();
+      let turnID: string;
+      try {
+        const result = record(await request(path('changes/undo'), 'POST', { messageID }));
+        assertCurrent();
+        const value = record(result.data ?? result);
+        turnID = text(value.turnID);
+        ensure(value.success === true && value.messageID === messageID && turnID && (!owner || owner === turnID)
+          && Array.isArray(value.paths) && value.paths.length, 'Invalid undo acknowledgement');
+      } catch {
+        assertCurrent();
+        let files: unknown;
+        try {
+          const response = await request(`${path('diff')}&from=${encodeURIComponent(messageID)}`);
+          files = record(response).data ?? response;
+        } catch { throw new Error('undo_changes_unknown'); }
+        assertCurrent();
+        ensure(Array.isArray(files), 'undo_changes_unknown');
+        ensure(!files.length, 'undo_changes_failed');
+        options.onChangesUndone?.(messageID, owner || messageID);
+        throw new Error('undo_changes_empty');
+      }
+      options.onChangesUndone?.(messageID, turnID);
     }),
     revert: () => mutation(async () => {
       options.onDraftStart?.();

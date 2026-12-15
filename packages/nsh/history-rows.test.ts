@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createNativeHistoryRows } from './history-rows';
+import { clearUndoneSnapshots } from './history-messages';
 import { messagesFrom, type Message } from './model';
 import { nativeTurnPresentation } from './transcript-tools-turn-model';
 import { turnChangeRows } from './transcript-changes-model';
@@ -65,6 +66,12 @@ it('merges historical primary and attached repository files without conflating m
     { path: 'primary/same.ts', repoDirectory: directory, repoRelativePath: 'same.ts', additions: 1 },
   ]);
   expect(turnChangeRows(turn, directory, directories, []).map(file => file.path)).toEqual(['other/same.ts']);
+  const linked = messages.map(m => ({ ...m, projectionInfo: { ...m.projectionInfo, turnID: 'opener' } }));
+  const project = createNativeHistoryRows(undefined, directory);
+  expect(project(linked, directories).some(row => row.turn?.diffStats?.hasDiffs)).toBe(true);
+  const cleared = clearUndoneSnapshots(linked, new Set(['opener']));
+  expect(project(cleared, directories).some(row => row.turn?.diffStats?.hasDiffs)).toBe(false);
+  expect(cleared.find(m => m.id === 'tool')?.tools).toBe(linked.find(m => m.id === 'tool')?.tools);
 });
 
 it('keeps the settled Changes card when an older page introduces an unrelated idle marker', () => {

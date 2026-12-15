@@ -14,6 +14,17 @@ impl Application {
         uri: &str,
         body: &Value,
     ) -> Option<Result<Value>> {
+        self.undo_changes_with_events(project, method, uri, body, |_, _| {})
+    }
+
+    pub fn undo_changes_with_events(
+        &self,
+        project: &Path,
+        method: &str,
+        uri: &str,
+        body: &Value,
+        publish: impl FnOnce(&str, Value),
+    ) -> Option<Result<Value>> {
         let path = uri.split('?').next()?;
         let id = path
             .strip_prefix("/api/session/")?
@@ -21,10 +32,16 @@ impl Application {
         if method != "POST" || id.is_empty() || id.contains('/') {
             return None;
         }
-        Some(self.undo_turn(project, id, body))
+        Some(self.undo_turn(project, id, body, publish))
     }
 
-    fn undo_turn(&self, project: &Path, id: &str, body: &Value) -> Result<Value> {
+    fn undo_turn(
+        &self,
+        project: &Path,
+        id: &str,
+        body: &Value,
+        publish: impl FnOnce(&str, Value),
+    ) -> Result<Value> {
         let message_id = body["messageID"]
             .as_str()
             .ok_or_else(|| Error::from(ErrorKind::InvalidInput))?;
@@ -48,6 +65,13 @@ impl Application {
         if paths.is_empty() {
             return Err(missing());
         }
-        Ok(json!({"success":true,"messageID":message_id,"paths":paths}))
+        publish(
+            &session.header().cwd.to_string_lossy(),
+            json!({
+                "type":"session.changes.undone",
+                "properties":{"sessionID":id,"messageID":message_id,"turnID":turn}
+            }),
+        );
+        Ok(json!({"success":true,"messageID":message_id,"turnID":turn,"paths":paths}))
     }
 }

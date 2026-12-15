@@ -36,7 +36,7 @@ const revertPrimaryPill = 'shrink-0 h-8 pl-3 pr-2.5 rounded-full bg-primary flex
 const iconAction = 'h-6 w-6 items-center justify-center rounded-lg active:bg-accent disabled:opacity-50', REVERT_UNDO_MS = 10_000, actionIconSize = () => platform?.desktop === true || platform.os === 'android' ? 14 : 16;
 
 export type NativeRevertedItem = { id: string; message: Message; text: string };
-export type HistoryNoticeAction = 'edit' | 'revert' | 'fork' | 'redo' | 'copy' | 'history';
+export type HistoryNoticeAction = 'edit' | 'revert' | 'files' | 'fork' | 'redo' | 'copy' | 'history';
 
 /** Liquid Glass revert undo bar with a finite countdown ring; server revert remains restorable after the countdown ends. */
 export function NativeRevertIndicator(props: { revert: () => NativeRevert | null; items: () => readonly NativeRevertedItem[]; fileSummary: () => string; busy: () => boolean; collapsed: () => boolean; onToggleCollapsed: () => void; onRedo: () => void; onFork: (item: NativeRevertedItem) => void; onRestore: (messageID: string) => void }) {
@@ -62,7 +62,16 @@ export function NativeRevertIndicator(props: { revert: () => NativeRevert | null
   </View></View>;
 }
 
-const historyActionNotice = (failure: unknown, kind: HistoryNoticeAction = 'history'): ToastMessage => failure instanceof Error && failure.message === 'Session is running' ? { kind: 'warning', title: t('chat.revert.toast.busy') } : { kind: 'error', title: t(kind === 'fork' ? 'chat.fork.toast.failed' : kind === 'revert' || kind === 'redo' ? 'chat.revert.toast.failed' : feedbackErrorKey(failure)) };
+function historyActionNotice(failure: unknown, kind: HistoryNoticeAction = 'history'): ToastMessage {
+  const message = failure instanceof Error ? failure.message : '';
+  if (message === 'Session is running') return { kind: 'warning', title: t('chat.revert.toast.busy') };
+  if (kind === 'files') {
+    if (message === 'undo_changes_empty') return { kind: 'warning', title: t('chat.changedFiles.undoEmpty') };
+    if (message === 'undo_changes_unknown') return { kind: 'warning', title: t('chat.changedFiles.undoUnknown') };
+    return { kind: 'error', title: t('chat.changedFiles.undoFailed') };
+  }
+  return { kind: 'error', title: t(kind === 'fork' ? 'chat.fork.toast.failed' : kind === 'revert' || kind === 'redo' ? 'chat.revert.toast.failed' : feedbackErrorKey(failure)) };
+}
 const ActionIcon = (props: { testID: string; icon: 'arrow-go-back' | 'edit' | 'git-branch' | 'file-copy' | 'check' | 'close'; label: string; disabled?: boolean; onPress: () => void }) =>
   <Button testID={props.testID} class={iconAction} hitSlop={10} accessibilityLabel={props.label} disabled={props.disabled} onPress={props.onPress}><Icon name={props.icon} size={actionIconSize()} color={token('muted-foreground')} /></Button>;
 const CopyAction = (props: { id: string; copied: () => boolean; disabled?: boolean; onPress: () => void }) =>
@@ -294,6 +303,7 @@ export function NativeMessageActions(props: { history: ReturnType<typeof createN
 }
 
 type HistoryChat = {
+  changesUndone?: (messageID: string, turnID: string) => void;
   draft: Signal<string>; attachments: Signal<Attachment[]>; messages: () => Message[]; active: () => boolean; busy: () => boolean; sending: () => boolean;
   pendingSend: () => unknown; queueEdit: () => unknown; draftStatus: () => string; load: () => Promise<void>;
   forkAuthority?: () => string | null;
@@ -376,7 +386,7 @@ export function createNativeTranscriptHistory(input: { chat: HistoryChat; target
       stagedEdit.set(strict ? draft.messageID : null); if (strict) input.onFocusComposer?.();
     };
     return {
-      target, message, scope, send: request, currentRevert: revert,
+      target, message, scope, send: request, currentRevert: revert, onChangesUndone: chat.changesUndone,
       sessionHistory: chat.prepareHistoryAction && chat.historyActionSnapshot && chat.loadOlder ? { refresh: async () => { await receiptReady; if (!current()) throw new Error('history_operation_stale'); await chat.prepareHistoryAction!(current); }, waitReceiptReady: async () => { await receiptReady; if (!current()) throw new Error('history_operation_stale'); }, snapshot: chat.historyActionSnapshot, loadOlder: chat.loadOlder, receipt: sessionReceipt, setReceipt: saveSessionReceipt } : undefined,
       sessions: () => app.sessions(),
       onDraftStart: () => { initialDraft = historyDraftSnapshot(chat); },

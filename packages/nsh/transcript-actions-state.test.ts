@@ -39,6 +39,83 @@ beforeEach(() => {
 afterEach(() => { h.disposers.forEach(work => work()); h.cleanups.forEach(work => work()); vi.useRealTimers(); });
 async function chat(delivery?: 'steer' | 'queue') { const state = await import('./state'); await state.loadConnections(); const chat = state.createChat(target, { followUpBehavior: () => delivery ?? null }); await chat.draftReady; await flush(); await chat.load(); return { state, chat }; }
 
+it('retires only the undone code turn across steering, pending diff reads and stale history refreshes', async () => {
+  staged = null;
+  const reply = (id: string, parentID: string, turnID: string) => ({
+    id, type: 'assistant', parentID, turnID, finish: 'stop', time: { completed: 12 },
+    snapshot: { files: ['main.ts'] }, content: [{ type: 'text', text: id }],
+  });
+  rows = [
+    { id: 'u', type: 'user', text: 'First', turnID: 'u' }, reply('a', 'u', 'u'),
+    { id: 'steer', type: 'user', text: 'Correction', turnID: 'u' }, reply('b', 'steer', 'u'),
+    { id: 'next', type: 'user', text: 'Next', turnID: 'next' }, reply('c', 'next', 'next'),
+  ];
+  const { state, chat: c } = await chat();
+  const key = (id: string) => JSON.stringify(['from', JSON.stringify([id, 'signature'])]);
+  const late = deferred<{ path: string }[]>();
+  const pending = state.loadTurnChanges(target, key('steer'), () => late.promise);
+  await state.loadTurnChanges(target, key('u'), async () => [{ path: 'main.ts' }]);
+  await state.loadTurnChanges(target, key('next'), async () => [{ path: 'main.ts' }]);
+  const before = c.messages();
+  const change = { sessionID: 's', messageID: 'steer', turnID: 'u' };
+  emit('session.changes.undone', { ...change, sessionID: 'different' });
+  expect(c.messages()).toBe(before);
+  const waiting = deferred<unknown>(), original = handle;
+  handle = (path, method, body) => path.includes('/message?') ? waiting.promise : original(path, method, body);
+  const refresh = c.load(false, ['messages']);
+  await flush();
+  emit('session.changes.undone', change);
+  const after = c.messages();
+  expect(after[5]).toBe(before[5]);
+  expect(after[1]?.projectionInfo?.snapshot).toBeUndefined();
+  expect(after[3]?.projectionInfo?.snapshot).toBeUndefined();
+  expect(after[5]?.projectionInfo?.snapshot).toBeDefined();
+  c.changesUndone('steer', 'u');
+  expect(c.messages()).toBe(after);
+  waiting.resolve({ data: [...rows].reverse(), cursor: { next: null } });
+  late.resolve([{ path: 'stale.ts' }]);
+  await Promise.all([refresh, pending]);
+  expect(c.messages().map(m => m.id)).toEqual(before.map(m => m.id));
+  expect(c.messages().filter(m => m.projectionInfo?.snapshot).map(m => m.id)).toEqual(['c']);
+  expect(c.revert()).toBeNull();
+  expect(state.cachedTurnChanges(target, key('steer'))).toBeUndefined();
+  expect(state.cachedTurnChanges(target, key('u'))).toBeUndefined();
+  expect(state.cachedTurnChanges(target, key('next'))).toEqual([{ path: 'main.ts' }]);
+});
+
+it('checks only requested turns after reconnect, coalesces reads and retries failed validation', async () => {
+  staged = null;
+  rows = Array.from({ length: 24 }, (_, i) => [
+    { id: 'u' + i, type: 'user', turnID: 'u' + i, text: 'Edit' },
+    { id: 'a' + i, type: 'assistant', turnID: 'u' + i, parentID: 'u' + i, snapshot: { files: ['main.ts'] }, finish: 'stop' },
+  ]).flat();
+  const { chat: c } = await chat();
+  const reconnect = () => emit('reconnected', {});
+  const verify = c.verifyTurnChanges;
+  reconnect();
+  expect(verify.revision()).toBeGreaterThan(0);
+  expect(requests().filter(r => r.path.includes('/diff?'))).toHaveLength(0);
+  const result = deferred<{ path: string }[]>();
+  let reads = 0;
+  const visible = () => verify.read('old', 'u0', 'u0', () => { reads++; return result.promise; });
+  const first = visible();
+  expect(visible()).toBe(first);
+  expect(reads).toBe(1);
+  reconnect();
+  result.resolve([]);
+  await expect(first).rejects.toThrow('stale_turn_read');
+  await expect(verify.read('old', 'u0', 'u0', async () => { throw new Error('offline'); })).rejects.toThrow('offline');
+  expect(c.messages()[1]?.projectionInfo?.snapshot).toBeDefined();
+  await verify.read('old', 'u0', 'u0', async () => [{ path: 'main.ts' }]);
+  expect(visible()).toBeUndefined();
+  expect(reads).toBe(1);
+  reconnect();
+  await visible();
+  expect(reads).toBe(2);
+  expect(c.messages().filter(row => row.projectionInfo?.snapshot)).toHaveLength(23);
+  expect(c.messages()[1]?.projectionInfo?.snapshot).toBeUndefined();
+});
+
 it('keeps one checkpoint per automatic compaction across gateway events and history refreshes in an open chat', async () => {
   staged = null;
   const { chat: c } = await chat();

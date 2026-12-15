@@ -573,7 +573,7 @@ fn project(
                                 .any(|p| matches!(p["tool"].as_str(), Some("write" | "edit")))
                         {
                             if let Err(err) = snapshot(session, turn, &mut info) {
-                                info["snapshotError"] = err.to_string().into();
+                                info["snapshotError"] = format!("{:?}", err.kind()).into();
                             }
                         }
                     }

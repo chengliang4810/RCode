@@ -517,12 +517,14 @@ async fn steering_shares_code_turn_across_pages_and_reopen_without_merging_conve
     );
     assert_eq!(get("diff?from=edit_a")?, get("diff?from=root_z")?);
     assert_eq!(get("diff?from=edit_k")?.as_array().unwrap().len(), 3);
+    let (undone, receipts) = std::sync::mpsc::channel();
     let undo = |message: &str| {
-        app.undo_changes(
+        app.undo_changes_with_events(
             &dir.0,
             "POST",
             &format!("/api/session/{id}/changes/undo"),
             &json!({"messageID":message}),
+            |directory, event| undone.send((directory.to_owned(), event)).unwrap(),
         )
         .unwrap()
     };
@@ -557,10 +559,25 @@ async fn steering_shares_code_turn_across_pages_and_reopen_without_merging_conve
         assert!(session.code_turn(&bad).is_err());
         session.switch_to(Some(&latest))?;
     }
+    assert!(receipts.try_recv().is_err());
     let receipt = undo("edit_a")?;
     assert_eq!(receipt["messageID"], "edit_a");
+    assert_eq!(receipt["turnID"], "root_z");
+    let (directory, event) = receipts.try_recv().unwrap();
+    assert_eq!(std::path::Path::new(&directory), dir.0);
+    assert_eq!(
+        event,
+        json!({"type":"session.changes.undone","properties":{
+            "sessionID":id,"messageID":"edit_a","turnID":"root_z"
+        }})
+    );
+    for message in ["edit_a", "edit_k", "root_z"] {
+        assert_eq!(get(&format!("diff?from={message}"))?, json!([]));
+    }
+    assert_eq!(get("diff?from=queued_b")?.as_array().unwrap().len(), 1);
     assert_eq!(receipt["paths"].as_array().unwrap().len(), 3);
     assert!(undo("root_z").is_err());
+    assert!(receipts.try_recv().is_err());
     for file in ["first.txt", "second.txt", "third.txt"] {
         assert!(!dir.0.join(file).exists());
     }
@@ -569,6 +586,11 @@ async fn steering_shares_code_turn_across_pages_and_reopen_without_merging_conve
         "queued_b"
     );
     undo("queued_b")?;
+    assert_eq!(
+        receipts.try_recv().unwrap().1["properties"]["turnID"],
+        "queued_b"
+    );
+    assert!(receipts.try_recv().is_err());
     assert!(!dir.0.join("queued.txt").exists());
     assert_eq!(app.sessions.snapshot(&id)?.leaf().unwrap().id, latest);
     Ok(())

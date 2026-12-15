@@ -29,6 +29,11 @@ struct Snapshot {
     before: Option<String>,
     after: String,
 }
+impl Snapshot {
+    fn changed(&self) -> bool {
+        self.before.as_ref() != Some(&self.after)
+    }
+}
 #[derive(Serialize, Deserialize)]
 struct Pending {
     path: PathBuf,
@@ -48,6 +53,19 @@ enum Phase {
 struct Record {
     phase: Phase,
     files: BTreeMap<PathBuf, Snapshot>,
+}
+
+impl Record {
+    fn paths(&self) -> Vec<PathBuf> {
+        if matches!(self.phase, Phase::Undone) {
+            return Vec::new();
+        }
+        self.files
+            .iter()
+            .filter(|(_, item)| item.changed())
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
 }
 
 fn conflict(path: &Path) -> io::Error {
@@ -178,7 +196,7 @@ impl TurnChanges {
         let replace = dest.try_exists().map_err(|e| context("inspect", e))?;
         let staged = prepare(&dest, content, &stop, replace).map_err(|e| context("prepare", e))?;
         #[cfg(windows)]
-        if replace {
+        if replace && name == "changes.json" {
             return staged
                 .replace_snapshot(&dest)
                 .map_err(|e| context("replace", e));
@@ -187,15 +205,32 @@ impl TurnChanges {
             .map_err(|e| context("publish", e))
     }
 
+    fn pending_preview(&self) -> io::Result<bool> {
+        match fs::symlink_metadata(self.directory.join("paths.pending")) {
+            Ok(meta) if meta.is_file() => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+            Ok(_) => Err(invalid("invalid preview marker")),
+        }
+    }
+
+    fn refresh_preview(&self, record: &Record) -> io::Result<()> {
+        self.save_snapshot(
+            "paths.json",
+            &serde_json::to_vec(&record.paths())?,
+            &record.phase,
+        )?;
+        fs::remove_file(self.directory.join("paths.pending"))
+    }
+
     fn save(&self, record: &Record) -> io::Result<()> {
+        if !self.pending_preview()? {
+            File::create_new(self.directory.join("paths.pending"))?;
+        }
         self.save_snapshot("changes.json", &serde_json::to_vec(record)?, &record.phase)?;
         if matches!(record.phase, Phase::Recording | Phase::Undone) {
-            let paths: Vec<_> = record
-                .files
-                .keys()
-                .filter(|_| matches!(record.phase, Phase::Recording))
-                .collect();
-            self.save_snapshot("paths.json", &serde_json::to_vec(&paths)?, &record.phase)?;
+            // The journal is committed. Keep the marker for a later reader if publication fails.
+            let _ = self.refresh_preview(record);
         }
         Ok(())
     }
@@ -209,10 +244,21 @@ impl TurnChanges {
     }
 
     pub fn preview_paths(&self) -> io::Result<Vec<PathBuf>> {
-        match current(&self.directory.join("paths.json"))? {
-            Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
-            None => Ok(Vec::new()),
+        if !self.pending_preview()? {
+            if let Some(bytes) = current(&self.directory.join("paths.json"))? {
+                return Ok(serde_json::from_slice(&bytes)?);
+            }
+            if !self.directory.join("changes.json").try_exists()? {
+                return Ok(Vec::new());
+            }
         }
+        let (_guard, record) = self.load()?;
+        if matches!(record.phase, Phase::Recording | Phase::Undone)
+            && (self.pending_preview()? || !self.directory.join("paths.json").try_exists()?)
+        {
+            let _ = self.refresh_preview(&record);
+        }
+        Ok(record.paths())
     }
 
     pub fn contents(&self) -> io::Result<Vec<FileChange>> {
@@ -223,6 +269,7 @@ impl TurnChanges {
         record
             .files
             .into_iter()
+            .filter(|(_, item)| item.changed())
             .map(|(path, item)| {
                 let before = item
                     .before
@@ -251,7 +298,13 @@ impl TurnChanges {
             Some(bytes) => serde_json::from_slice(&bytes)?,
             None => Record::default(),
         };
-        for path in record.files.keys() {
+        if matches!(record.phase, Phase::Undone) {
+            return Ok((guard, record));
+        }
+        for (path, item) in &record.files {
+            if !item.changed() && !matches!(&record.phase, Phase::Writing(p) if p.path == *path) {
+                continue;
+            }
             if !path.is_absolute()
                 || path.starts_with(&self.directory)
                 || path.parent().and_then(|p| p.canonicalize().ok()).as_deref() != path.parent()
@@ -284,10 +337,7 @@ impl TurnChanges {
 
     pub fn paths(&self) -> io::Result<Vec<PathBuf>> {
         let (_guard, record) = self.load()?;
-        if matches!(record.phase, Phase::Undone) {
-            return Ok(Vec::new());
-        }
-        Ok(record.files.into_keys().collect())
+        Ok(record.paths())
     }
 
     pub(crate) fn apply(
@@ -351,6 +401,7 @@ impl TurnChanges {
         if matches!(record.phase, Phase::Undone) {
             return Ok(Vec::new());
         }
+        record.files.retain(|_, item| item.changed());
         let mut pending = Vec::new();
         for (path, snapshot) in &record.files {
             let actual = current(path)?.map(|bytes| STANDARD.encode(bytes));

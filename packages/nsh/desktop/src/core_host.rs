@@ -565,7 +565,13 @@ impl CoreHost {
                         return Some(Err(std::io::Error::other("absolute project path required")));
                     }
                     if session {
-                        return core.app.undo_changes(root, &method, &path, &body);
+                        return core.app.undo_changes_with_events(
+                            root,
+                            &method,
+                            &path,
+                            &body,
+                            |dir, event| publish(&history_events, dir, event),
+                        );
                     }
                     Some(files.handle(
                         root,
@@ -1073,6 +1079,15 @@ mod tests {
         Ok(())
     }
 
+    async fn frame(socket: &mut TcpStream) -> io::Result<String> {
+        let mut bytes = Vec::new();
+        while !bytes.ends_with(b"\n\n") {
+            bytes.push(socket.read_u8().await?);
+            assert!(bytes.len() < 8192);
+        }
+        Ok(String::from_utf8(bytes).unwrap())
+    }
+
     async fn paired_forms(
         host: &CoreHost,
         port: u16,
@@ -1080,14 +1095,6 @@ mod tests {
         sid: &str,
         dir: &std::path::Path,
     ) -> io::Result<()> {
-        async fn frame(socket: &mut TcpStream) -> io::Result<String> {
-            let mut bytes = Vec::new();
-            while !bytes.ends_with(b"\n\n") {
-                bytes.push(socket.read_u8().await?);
-                assert!(bytes.len() < 8192);
-            }
-            Ok(String::from_utf8(bytes).unwrap())
-        }
         let directory = dir.to_string_lossy().replace('\\', "/");
         let query = |name: &str| {
             url::form_urlencoded::Serializer::new(String::new())
@@ -1171,12 +1178,91 @@ mod tests {
         Ok(())
     }
 
+    async fn paired_undo(
+        host: &CoreHost,
+        port: u16,
+        token: &str,
+        sid: &str,
+        dir: &str,
+        user: &str,
+    ) -> io::Result<()> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let path = std::path::Path::new(dir)
+            .canonicalize()?
+            .join("undo-event.txt");
+        let folder = host
+            .open()
+            .await?
+            .app
+            .sessions
+            .data_dir()
+            .join("snapshots")
+            .join(sid)
+            .join(format!("turn-{user}-changes"));
+        std::fs::create_dir_all(&folder)?;
+        let record = json!({"phase":"recording","files":{
+            (path.to_str().unwrap()):{"before":null,"after":STANDARD.encode("saved")}
+        }});
+        std::fs::write(folder.join("changes.json"), serde_json::to_vec(&record)?)?;
+        std::fs::write(&path, "saved")?;
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("directory", &dir.replace('\\', "/"))
+            .finish();
+        let mut local = host.subscribe_events();
+        let mut scoped =
+            transfer_request(port, token, "GET", &format!("/api/event?{query}"), "", &[]).await?;
+        let mut global = transfer_request(port, token, "GET", "/api/global/event", "", &[]).await?;
+        for socket in [&mut scoped, &mut global] {
+            assert!(frame(socket).await?.ends_with(": connected\n\n"));
+        }
+        let undo = format!("/api/session/{sid}/changes/undo?{query}");
+        let body = json!({"messageID":user});
+        let (status, receipt) = send(port, "POST", &undo, token, body.clone()).await?;
+        assert_eq!(status, 200);
+        assert_eq!(receipt["turnID"], user);
+        assert!(!path.exists());
+        let (directory, event) = local.try_recv().unwrap();
+        assert_eq!(directory, dir);
+        assert_eq!(
+            *event,
+            json!({"type":"session.changes.undone",
+            "properties":{"sessionID":sid,"messageID":user,"turnID":user}})
+        );
+        for (socket, expected) in [
+            (&mut scoped, event.as_ref().clone()),
+            (
+                &mut global,
+                json!({"directory":dir,"payload":event.as_ref()}),
+            ),
+        ] {
+            let data = frame(socket).await?;
+            assert_eq!(
+                serde_json::from_str::<Value>(data.split_once("data: ").unwrap().1)?,
+                expected
+            );
+        }
+        drop((global, scoped));
+        assert_ne!(send(port, "POST", &undo, token, body).await?.0, 200);
+        assert!(local.try_recv().is_err());
+        let diff = format!("/api/session/{sid}/diff?from={user}&{query}");
+        assert_eq!(
+            send(port, "GET", &diff, token, Value::Null).await?,
+            (200, json!([]))
+        );
+        Ok(())
+    }
+
     async fn history_events(host: &CoreHost, port: u16, token: &str, sid: &str) -> io::Result<()> {
         let mut session = host.open().await?.app.sessions.resume(sid)?;
         let dir = session.header().cwd.to_string_lossy().into_owned();
         let user = session.append_message(json!({"role":"user","content":"initial input"}))?;
         let answer = session.append_message(json!({"role":"assistant","content":"finished"}))?;
         drop(session);
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            paired_undo(host, port, token, sid, &dir, &user),
+        )
+        .await??;
         let mut events = host.subscribe_events();
         let route = |action: &str| format!("/api/session/{sid}/{action}");
         let mut next = |kind: &str, id: &str| {

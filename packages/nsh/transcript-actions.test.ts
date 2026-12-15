@@ -34,6 +34,34 @@ beforeEach(() => {
 });
 
 describe('production transcript actions with fixture-only Host requests', () => {
+  it.each(['confirmed', 'empty', 'conflict', 'unavailable'] as const)('reconciles a %s file undo without replaying or moving conversation history', async outcome => {
+    const original = handle, removed: string[][] = [];
+    selected = messageFrom({ ...raw, turnID: 'first' })!;
+    handle = (path, method, body) => {
+      if (path.includes('/changes/undo?')) {
+        expect(method).toBe('POST');
+        expect(body).toEqual({ messageID: raw.id });
+        if (outcome === 'confirmed') return { success: true, messageID: raw.id, turnID: 'first', paths: ['main.ts'] };
+        if (outcome === 'empty') return { success: true, messageID: 'wrong' };
+        throw new Error('lost response');
+      }
+      if (path.includes('/diff?')) {
+        expect(method).toBe('GET');
+        expect(path).toContain('&from=message%2Fone');
+        if (outcome === 'unavailable') throw new Error('offline');
+        return outcome === 'empty' ? [] : [{ file: 'main.ts' }];
+      }
+      return original(path, method, body);
+    };
+    const { actions, onChanged, onRevert } = setup({ onChangesUndone: (messageID, turnID) => { removed.push([messageID, turnID]); } });
+    if (outcome === 'confirmed') await actions.undoChanges();
+    else await expect(actions.undoChanges()).rejects.toThrow(outcome === 'empty' ? 'undo_changes_empty' : outcome === 'conflict' ? 'undo_changes_failed' : 'undo_changes_unknown');
+    expect(requests().filter(r => r.method === 'POST')).toHaveLength(1);
+    expect(requests().filter(r => r.path.includes('/diff?'))).toHaveLength(outcome === 'confirmed' ? 0 : 1);
+    expect(removed).toEqual(outcome === 'confirmed' || outcome === 'empty' ? [[raw.id, 'first']] : []);
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(onRevert).not.toHaveBeenCalled();
+  });
   it('forks before an authored image-only turn and restores it only into the new session', async () => {
     const uri = 'data:image/png;base64,YWJj';
     handle = (path, method, body) => {

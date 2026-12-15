@@ -705,6 +705,16 @@ export function DesktopChat(props: DesktopChatProps) {
       clearAdmittedDispatchQuotesRef?.(admitted);
     },
     onGoalError: () => showActionToast(t('chat.goal.toast.actionFailed'), 'error'),
+    onChangesUndone: messageIDs => {
+      const latest = untracked(desktopState.latestTurnChanges);
+      const matches = (source: typeof latest) => !!source && messageIDs.has(source.messageID) &&
+        matchesDesktopTurn(source, { directory: props.target.directory, sessionID: props.target.id, messageID: source.messageID });
+      if (matches(latest)) desktopState.latestTurnChanges.set(null);
+      for (const tab of untracked(desktopState.contextTabs)) {
+        if (tab.kind === 'diff' && tab.scope === 'turn' && tab.directory === props.target.directory && matches(tab.turnSource ?? latest)) desktopCloseContextTab(tab.id);
+      }
+      desktopBumpGitStatus();
+    },
     onRuntimeWarning: source => {
       if (current() && viewActive()) showActionToast(t('chat.response.runtimeWarning', { source }), 'error');
     },
@@ -3320,26 +3330,12 @@ export function DesktopChat(props: DesktopChatProps) {
     if (!activeLane?.current()) return;
     const message = () => (stillVisible() ? chat.visibleMessages().find(item => item.id === messageID) : undefined);
     const options = history.props(message);
-    const target = { directory: props.target.directory, sessionID: props.target.id, messageID };
-    const actions = createTranscriptActions({
-      ...options,
-      onChanged: async () => {
-        const latest = untracked(desktopState.latestTurnChanges);
-        const tabs = untracked(desktopState.contextTabs);
-        if (matchesDesktopTurn(latest, target)) desktopState.latestTurnChanges.set(null);
-        for (const tab of tabs) {
-          if (tab.kind !== 'diff' || tab.scope !== 'turn' || tab.directory !== target.directory) continue;
-          if (matchesDesktopTurn(tab.turnSource ?? latest, target)) desktopCloseContextTab(tab.id);
-        }
-        desktopBumpGitStatus();
-        await options.onChanged();
-      },
-    });
+    const actions = createTranscriptActions(options);
     if (!message() || actions.pending() || !activeLane.current() || readOnlyPrompt()) return;
     try {
       await actions.undoChanges();
     } catch (failure) {
-      options.onError(failure);
+      options.onError(failure, 'files');
     }
   }
 
@@ -4563,6 +4559,7 @@ export function DesktopChat(props: DesktopChatProps) {
                                     {turn => (
                                       <View class={row().head.role === 'assistant' ? 'mt-2' : ''}>
                                         <NativeTurnChangesCard
+                                          validation={chat.verifyTurnChanges}
                                           turn={turn()}
                                           disclosure={rowDisclosures(`changes:${turn().turnId}`, () => signal(false))}
                                           target={props.target}

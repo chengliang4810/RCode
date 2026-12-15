@@ -447,7 +447,7 @@ export function Chat(props: ChatPageProps) {
     const message = () => stillVisible() ? chat.visibleMessages().find(i => i.id === messageID) : undefined;
     const options = history.props(message), actions = createTranscriptActions(options);
     if (!message() || actions.pending() || !lane.current() || readOnlyPrompt()) return;
-    try { await actions.undoChanges(); } catch (failure) { options.onError(failure, 'revert'); }
+    try { await actions.undoChanges(); } catch (failure) { options.onError(failure, 'files'); }
   }
   const pushContactPreview = (file: ContactAttachment, scope: NonNullable<NonNullable<ReturnType<typeof operations.operation>>['scope']>) =>
     nav.push({ kind: 'contact-attachment-preview', file: Object.freeze(file), expectedHost: Object.freeze({ ...scope }) });
@@ -685,7 +685,7 @@ export function Chat(props: ChatPageProps) {
                           <NativeTurnInterruption row={row()} executionError={executionError()} />
                           <NativeTurnError row={row()} executionError={executionError()} />
                         </If>
-                        <If when={cardTurn()}>{turn => <View class={row().head.role === 'assistant' ? 'mt-2' : ''}><NativeTurnChangesCard turn={turn()} disclosure={rowDisclosures(`changes:${turn().turnId}`, () => signal(false))} target={props.target} directories={workspaceDirectories()} operation={operations.operation} onOpen={src => openTurnChanges(src, row())} revertDisabled={chat.busy() || chat.sending() || chat.historyBusy()} onRevert={readOnlyPrompt() ? undefined : messageID => { const snap = turn(), sig = turnChangesSignature(snap); return revertTurnChanges(messageID, () => { const v = cardTurn(); return !!v && v.turnId === snap.turnId && turnChangesSignature(v) === sig; }); }} /></View>}</If>
+                        <If when={cardTurn()}>{turn => <View class={row().head.role === 'assistant' ? 'mt-2' : ''}><NativeTurnChangesCard validation={chat.verifyTurnChanges} turn={turn()} disclosure={rowDisclosures(`changes:${turn().turnId}`, () => signal(false))} target={props.target} directories={workspaceDirectories()} operation={operations.operation} onOpen={src => openTurnChanges(src, row())} revertDisabled={chat.busy() || chat.sending() || chat.historyBusy()} onRevert={readOnlyPrompt() ? undefined : messageID => { const snap = turn(), sig = turnChangesSignature(snap); return revertTurnChanges(messageID, () => { const v = cardTurn(); return !!v && v.turnId === snap.turnId && turnChangesSignature(v) === sig; }); }} /></View>}</If>
                         <If when={session && followedByStatus() && row().head.role === 'assistant'}>{renderReplyStatus()}</If>
                         <If when={hasReplyFooter()}>{renderActions(() => !!cardTurn())}</If>
                       </View>

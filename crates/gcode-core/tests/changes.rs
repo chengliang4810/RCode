@@ -168,10 +168,14 @@ fn undo_one_turn_preserves_history_and_other_turns() -> io::Result<()> {
         fetch(&format!("message/{reply}"))?["snapshot"]["files"],
         json!(["alpha.txt", "beta.txt"])
     );
-    let undo = |id: &str| {
-        app.undo_changes(&dir.0, "POST", &uri, &json!({"messageID":id}))
-            .unwrap()
+    let (events, pending) = std::sync::mpsc::channel();
+    let request = |project: &std::path::Path, id: &str| {
+        app.undo_changes_with_events(project, "POST", &uri, &json!({"messageID":id}), |d, e| {
+            events.send((d.to_owned(), e)).unwrap()
+        })
+        .unwrap()
     };
+    let undo = |id: &str| request(&dir.0, id);
     assert!(undo("missing").is_err());
     for (action, body) in [("clone", json!({})), ("fork", json!({"messageID":second}))] {
         let copied = app
@@ -207,16 +211,29 @@ fn undo_one_turn_preserves_history_and_other_turns() -> io::Result<()> {
     assert_eq!(fs::read_to_string(&alpha)?, first);
     assert_eq!(fs::read_to_string(&beta)?, first);
     app.sessions.resume(&sid)?.switch_to(Some(&second))?;
-    assert!(app
-        .undo_changes(&root, "POST", &uri, &json!({"messageID":first}))
-        .unwrap()
-        .is_err());
+    assert_eq!(
+        request(&root, &first).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
     fs::write(&beta, "external edit")?;
     assert!(undo(&first).is_err());
     assert_eq!(fs::read_to_string(&alpha)?, first);
     assert_eq!(fs::read_to_string(&beta)?, "external edit");
+    assert!(pending.try_recv().is_err());
+    assert_eq!(
+        fetch(&format!("diff?from={first}"))?
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     fs::write(&beta, &first)?;
     let result = undo(&first)?;
+    let (directory, event) = pending.try_recv().unwrap();
+    assert_eq!(std::path::Path::new(&directory), dir.0);
+    assert_eq!(event["properties"]["turnID"], first);
+    assert_eq!(result["turnID"], first);
+    assert!(pending.try_recv().is_err());
     assert!(fetch(&format!("message/{reply}"))?["snapshot"].is_null());
     assert_eq!(fetch(&format!("diff?from={first}"))?, json!([]));
     assert_eq!(result["messageID"], first);

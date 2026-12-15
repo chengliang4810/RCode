@@ -8,7 +8,13 @@ import { normalizeFilePath, toAbsoluteFilePath } from './shared/lib/path-utils';
 export type TurnChangeFile = HistoricalChange;
 export const turnChangesMessageID = (turn: TurnRecord) => turn.turnDiffFromMessageId ?? turn.userMessageId ?? turn.turnId;
 export const turnChangesSignature = (turn: TurnRecord) => JSON.stringify([turnChangesMessageID(turn), turn.turnDiffSignature, turn.diffStats?.files, turn.changedFiles?.length]);
-/** Settled turn diffs are immutable for this key, matching Web's `staleTime: Infinity` turn query. */
+export function matchesTurnChangesKey(key: string, ids: ReadonlySet<string>): boolean {
+  try {
+    const [, signature] = JSON.parse(key);
+    const [messageID] = JSON.parse(signature);
+    return ids.has(messageID);
+  } catch { return false; }
+}
 export const turnChangesCacheKey = (turn: TurnRecord) => JSON.stringify([turn.turnDiffFromMessageId ? 'from' : 'message', turnChangesSignature(turn)]);
 export const workspaceTurnChange = (file: TurnWorkspaceFileChange): TurnChangeFile => ({ ...file, path: file.file });
 

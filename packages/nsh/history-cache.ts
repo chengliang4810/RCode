@@ -228,6 +228,10 @@ export function createNativeHistoryCache(storage: Storage, limits: { sessions: n
     },
     /** Writes the pending disk record now: before the runtime suspends and when a Chat closes. */
     flushDurable(key?: string | null) { for (const [p, release] of [...durableGates]) if (key === undefined || p === key) release(true); },
+    forgetTurnChanges(key: string, matches: (turn: string) => boolean) {
+      const entries = turnChanges.get(key);
+      if (entries) for (const turn of entries.keys()) if (matches(turn)) entries.delete(turn);
+    },
     peekTurnChanges: (key: string | null, turn: string): readonly HistoricalChange[] | undefined => !key || isRetired(key) ? undefined : turnChanges.get(key)?.get(turn),
     /** Memory is immediate. Disk joins the retained snapshot record, coalesced per session. */
     rememberTurnChanges(key: string | null, turn: string, files: readonly HistoricalChange[]) {

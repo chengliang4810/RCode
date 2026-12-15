@@ -11,7 +11,7 @@ import type { ChatTarget } from './model';
 import type { PageOperation } from './page-operations';
 import type { ChangesSource } from './chat-changes-model';
 import type { TurnRecord } from './shared/components/chat/lib/turns/types';
-import { cachedTurnChanges, loadTurnChanges } from './state';
+import { cachedTurnChanges, loadTurnChanges, type createChat } from './state';
 import { needsTurnChangesRead, readTurnChanges, turnChangeRows, turnChangesCacheKey, turnChangesMessageID, turnChangesSignature, type TurnChangeFile } from './transcript-changes-model';
 
 const previewLimit = 3;
@@ -21,7 +21,7 @@ const ChangeCounts = (props: { additions?: number; deletions?: number }) => {
   const style = platform.os === 'android' ? { fontSize: 11, fontVariant: ['tabular-nums' as const] } : undefined;
   return <If when={props.additions !== undefined && props.deletions !== undefined}><View class="flex-row gap-1.5 shrink-0"><Text class="text-xs font-medium" style={{ ...style, color: token('success') }}>+{props.additions}</Text><Text class="text-xs font-medium" style={{ ...style, color: token('destructive') }}>-{props.deletions}</Text></View></If>;
 };
-export function NativeTurnChangesCard(props: { turn: TurnRecord; target: ChatTarget; directories: readonly string[]; operation: () => PageOperation | null; onOpen: (source: Extract<ChangesSource, { kind: 'turn' }>) => void; onRevert?: (messageID: string) => Promise<void>; revertDisabled: boolean; /** Held by the chat so a card rebuilt by the List keeps its disclosure. */ disclosure?: Signal<boolean> }) {
+export function NativeTurnChangesCard(props: { validation?: ReturnType<typeof createChat>['verifyTurnChanges']; turn: TurnRecord; target: ChatTarget; directories: readonly string[]; operation: () => PageOperation | null; onOpen: (source: Extract<ChangesSource, { kind: 'turn' }>) => void; onRevert?: (messageID: string) => Promise<void>; revertDisabled: boolean; /** Held by the chat so a card rebuilt by the List keeps its disclosure. */ disclosure?: Signal<boolean> }) {
   const android = platform.os === 'android', desktop = platform?.desktop === true, actionLabel = android ? { fontSize: 11, numberOfLines: 1 } : undefined, fallbackExpanded = signal(false), disclosure = computed(() => props.disclosure ?? fallbackExpanded), expanded = () => disclosure()(), setExpanded = (v: boolean) => disclosure().set(v);
   const revertingKey = signal<string | null>(null), readNeeded = computed(() => needsTurnChangesRead(props.turn)), signature = computed(() => turnChangesSignature(props.turn)), cacheKey = computed(() => turnChangesCacheKey(props.turn)), reverting = () => revertingKey() === cacheKey();
   // Seed synchronously: a remounted row, older-page insertion or session re-entry presents the
@@ -29,12 +29,29 @@ export function NativeTurnChangesCard(props: { turn: TurnRecord; target: ChatTar
   const loadedState = signal<{ key: string; files: readonly TurnChangeFile[] } | undefined>(untracked(() => { const k = cacheKey(), c = readNeeded() ? cachedTurnChanges(props.target, k) : undefined; return c ? { key: k, files: c } : undefined; }));
   const loadedFiles = () => { const s = loadedState(); return s?.key === cacheKey() ? s.files : undefined; }, alive = createActive(() => true, false);
   let readAttempt = 0; cleanup(() => { readAttempt++; });
-  async function load(operation: PageOperation, key: string) {
+  async function load(operation: PageOperation, key: string, verify: boolean) {
     const attempt = ++readAttempt, turn = props.turn;
-    try { const files = await loadTurnChanges(props.target, key, () => readTurnChanges(operation.request, props.target, turn)); if (alive() && attempt === readAttempt && operation.current()) loadedState.set({ key, files }); }
-    catch { /* Keep the projected file list when the historical diff is unavailable. */ }
+    const read = () => readTurnChanges(operation.request, props.target, turn);
+    try {
+      const id = turnChangesMessageID(turn), owner = (turn.userMessage?.info as { turnID?: string } | undefined)?.turnID;
+      const check = verify ? props.validation?.read(key, id, owner || id, read) : undefined;
+      if (!check && loadedFiles()) return;
+      const files = await (check ?? loadTurnChanges(props.target, key, read));
+      if (alive() && attempt === readAttempt && operation.current()) loadedState.set({ key, files });
+    } catch { /* Retain the last known file list until the next visible read. */ }
   }
-  effect(() => { const op = props.operation(), needed = readNeeded(), key = cacheKey(), scrolling = androidMotionInFlight(); untracked(() => { readAttempt++; if (!needed) return; const cached = cachedTurnChanges(props.target, key); if (cached) { if (loadedFiles() !== cached) loadedState.set({ key, files: cached }); return; } if (!scrolling && op?.current() && !loadedFiles()) void load(op, key); }); });
+  effect(() => {
+    const op = props.operation(), needed = readNeeded(), key = cacheKey(), scrolling = androidMotionInFlight();
+    const verify = !!props.validation?.revision() && !!props.turn.turnDiffFromMessageId;
+    if (verify) expanded();
+    untracked(() => {
+      readAttempt++;
+      if (!needed) return;
+      const cached = cachedTurnChanges(props.target, key);
+      if (cached && loadedFiles() !== cached) loadedState.set({ key, files: cached });
+      if (!scrolling && op?.current() && (verify || !loadedFiles())) void load(op, key, verify);
+    });
+  });
   const files = computed(() => turnChangeRows(props.turn, props.target.directory, props.directories, readNeeded() ? loadedFiles() : undefined));
   const count = () => files().length || (readNeeded() && !loadedFiles() ? props.turn.diffStats?.files ?? 0 : 0), hidden = () => files().length - previewLimit;
   const totals = computed(() => { const hasCounts = files().some(f => f.additions !== undefined || f.deletions !== undefined); return readNeeded() && !loadedFiles() && !hasCounts ? undefined : hasCounts ? { additions: files().reduce((s, f) => s + (f.additions ?? 0), 0), deletions: files().reduce((s, f) => s + (f.deletions ?? 0), 0) } : props.turn.diffStats?.hasDiffs ? { additions: props.turn.diffStats.additions, deletions: props.turn.diffStats.deletions } : undefined; });

@@ -170,6 +170,61 @@ assert.equal(failed.error,'model stream failed');
 }
 
 #[test]
+fn damaged_turn_preview_keeps_archived_history_and_other_sessions_readable() -> Result<()> {
+    let scratch = Scratch::create()?;
+    let repo = Repository::open(&scratch.0)?;
+    let mut sessions = Vec::new();
+    for index in 0..2 {
+        let mut session = repo.create(&scratch.0)?;
+        let sid = session.header().id.clone();
+        let owner = repo.data_dir().join("snapshots").join(&sid);
+        let mut replies = Vec::new();
+        for i in 0..2 {
+            let turn = session.append_message(json!({"role":"user","content":"edit"}))?;
+            let file = format!("sample-{index}-{i}.txt");
+            gcode_tools::TurnChanges::open(&owner, &turn)?
+                .execute(
+                    &scratch.0,
+                    "write",
+                    &json!({"path":file,"content":"saved"}),
+                    &false.into(),
+                    |_| {},
+                )
+                .map_err(std::io::Error::other)?;
+            replies.push(session.append_message(json!({"role":"assistant","content":"done"}))?);
+            if index == 0 && i == 0 {
+                let dir = owner.join(format!("turn-{turn}-changes"));
+                fs::write(dir.join("paths.pending"), [])?;
+                fs::write(dir.join("changes.json"), "!")?;
+            }
+        }
+        session.archive(true)?;
+        sessions.push((sid, replies));
+    }
+    drop(repo);
+    let repo = Repository::open(&scratch.0)?;
+    for (index, (id, replies)) in sessions.iter().enumerate() {
+        let page = repo
+            .route("GET", &format!("/api/session/{id}/message"), &json!({}))
+            .unwrap()?;
+        let rows = page["data"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        let reply = |i: usize| rows.iter().find(|row| row["id"] == replies[i]).unwrap();
+        if index == 0 {
+            assert_eq!(reply(0)["snapshotError"], "InvalidData");
+            assert!(reply(0)["snapshot"].is_null());
+        } else {
+            assert_eq!(reply(0)["snapshot"]["files"], json!(["sample-1-0.txt"]));
+        }
+        assert_eq!(
+            reply(1)["snapshot"]["files"],
+            json!([format!("sample-{index}-1.txt")])
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn copies_isolate_session_ownership_and_undo_across_reverts() -> Result<()> {
     use gcode_sessions::history::record_submission;
     use gcode_tools::TurnChanges;
@@ -2835,6 +2890,7 @@ fn retention_cleans_only_owned_snapshots_and_replay_preserves_new_owner() -> Res
         .unwrap();
         if i == 1 {
             fs::write(owner.join("turn-m1-changes/changes.json"), "{")?;
+            fs::write(owner.join("turn-m1-changes/paths.pending"), [])?;
         }
     }
     std::thread::sleep(std::time::Duration::from_millis(20));

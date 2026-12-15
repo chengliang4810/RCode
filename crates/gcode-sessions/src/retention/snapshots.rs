@@ -45,7 +45,7 @@ fn inspect(dir: &Path, purge: bool) -> Result<()> {
             let file = file?;
             if !matches!(
                 file.file_name().to_str(),
-                Some("changes.json" | "paths.json" | "lock")
+                Some("changes.json" | "paths.json" | "paths.pending" | "lock")
             ) || !direct(&file.path(), false)?
             {
                 return Err(invalid("unexpected snapshot file"));

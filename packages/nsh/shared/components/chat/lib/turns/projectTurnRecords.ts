@@ -596,7 +596,7 @@ const applyV2TurnDiffProjection = (
                 execution.lastFileEditTurnIndex = index;
             }
             const latest = owner ? latestSnapshot.get(owner) : undefined;
-            if (isMultiPath && turn.assistantMessages.length > 0 && (!latest || turn.assistantMessages.includes(latest))) {
+            if (isMultiPath && turn.assistantMessages.length > 0 && (!owner || (latest && turn.assistantMessages.includes(latest)))) {
                 let cached = workspaceEditsByMessages.get(turn.assistantMessages);
                 if (cached?.scope !== workspaceScope) {
                     cached = {
