@@ -2499,6 +2499,55 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'macos', pinnedSessions: true });
   }, 60_000);
 
+  test.each(['macos', 'windows'] as const)('%s uses themed file menus without opening the file', platform => {
+    runDesktopSmoke(`
+      await app.waitFor('GCode Workspace');
+      await app.press('Desktop smoke session');
+      await app.waitFor('id:desktop-composer-card');
+      await app.press('id:desktop-header-files-button');
+      await app.waitFor('GUIDE.md');
+      await app.rightClick('GUIDE.md');
+      await app.waitFor('id:files-menu-file-copy-2');
+      expect(app.shows('id:files-menu-delete-bin')).toBe(true);
+      expect(app.shows('id:files-menu-folder-add')).toBe(false);
+      await app.keyboard.press('Escape');
+      await app.waitUntil(() => !app.shows('id:files-context-menu'));
+      expect(app.shows('id:desktop-file-editor-pane')).toBe(false);
+    `, { platform, localConnection: true });
+  }, 60_000);
+
+  test('uses themed desktop menus for contacts, script tasks and terminal output', () => {
+    runDesktopSmoke(`
+      await app.setViewport(1365, 850);
+      await app.waitFor('Desktop smoke session');
+      await app.press('Desktop smoke session');
+      await app.waitFor('Welcome to GCode Desktop NSH');
+      await app.press('id:desktop-global-search-button');
+      await app.waitFor('id:desktop-command-palette');
+      await app.press('id:desktop-palette-item-cmd:toggle-terminal');
+      const surface = 'id:desktop-terminal-surface-term-1';
+      await app.waitFor(surface);
+      await app.rightClick(surface);
+      await app.waitFor('id:terminal-menu-clipboard');
+      await app.keyboard.press('Escape');
+      await app.waitUntil(() => !app.shows('id:terminal-context-menu'));
+      await app.press('id:desktop-nav-assistants');
+      for (const row of ['desktop-assistant-pinned-bot_desk_pinned', 'desktop-assistant-row-bot_desk_1']) {
+        await app.waitFor('id:' + row);
+        await app.rightClick('id:' + row);
+        await app.waitFor('id:assistant-menu-edit');
+        await app.keyboard.press('Escape');
+        await app.waitUntil(() => !app.shows('id:assistant-context-menu'));
+      }
+      await app.press('id:desktop-nav-schedules');
+      await app.waitFor('Global reminder');
+      await app.rightClick('Global reminder');
+      await app.waitFor('id:task-menu-history');
+      await app.press('id:task-menu-history');
+      await app.waitUntil(() => !app.shows('id:task-context-menu'));
+    `, { platform: 'windows', pinnedAssistant: true });
+  }, 60_000);
+
   test('uses themed project and session menus and waits for confirmation to delete on Windows', () => {
     runDesktopSmoke(`
       const row = 'id:desktop-session-row-ses_desk_1';
