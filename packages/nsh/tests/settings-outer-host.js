@@ -13,7 +13,7 @@ export function createHost({ nativePicker = false } = {}) {
   let archiveRestored = false, failArchiveVerification = false;
   const archivedSession = () => ({
     id: 'archived-fixture', title: 'Archived fixture session', location: { directory: archiveDirectory },
-    time: { archived: archiveRestored ? 0 : 123 },
+    time: { archived: archiveRestored ? 0 : 1735689600123 },
   });
   const notificationEvents = ['completion', 'subtask', 'error', 'question', 'schedule', 'assistant', 'goal'];
   const notificationFields = ['nativeNotificationsEnabled', 'notifyOnCompletion', 'notifyOnSubtasks', 'notifyOnError', 'notifyOnQuestion', 'notifyOnScheduledTasks', 'notifyOnAssistants', 'notifyOnGoals'];
@@ -58,9 +58,10 @@ export function createHost({ nativePicker = false } = {}) {
       if (path === '/api/gcode/scheduled-tasks') return { status: 200, body: { tasks: [] } };
     }
     if (path === '/api/gcode/sessions/archived-fixture/archive' && method === 'PUT') {
-      if (!body || Object.keys(body).sort().join(',') !== 'archivedAt,directory' || body.archivedAt !== 0 ||
+      if (!body || Object.keys(body).sort().join(',') !== 'archivedAt,directory,expectedArchivedAt' ||
+          body.archivedAt !== 0 || body.expectedArchivedAt !== archivedSession().time.archived ||
           body.directory !== archiveDirectory || archiveRestored) {
-        throw new Error('Archive restore used the wrong directory or replayed the write');
+        throw new Error('Archive restore used the wrong directory, stale timestamp or replayed the write');
       }
       archiveRestored = true;
       failArchiveVerification = true;
