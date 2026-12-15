@@ -112,6 +112,9 @@ impl SavedConnection {
     }
 
     fn transport_key(&self) -> String {
+        if self.id == LOCAL_CONNECTION_ID {
+            return LOCAL_TRANSPORT_KEY.to_owned();
+        }
         match &self.relay {
             Some(r) => format!("relay:{}:{}", r.relay_url, r.server_id),
             None => format!("direct:{}", self.url.trim_end_matches('/')),
@@ -151,6 +154,7 @@ pub struct ConnectionStore {
 }
 
 pub const LOCAL_CONNECTION_ID: &str = "local";
+const LOCAL_TRANSPORT_KEY: &str = "local:desktop";
 
 fn now_millis() -> f64 {
     SystemTime::now()
@@ -481,7 +485,7 @@ impl ConnectionStore {
         let tid = self
             .state
             .transport_ids
-            .entry("local:desktop".to_owned())
+            .entry(LOCAL_TRANSPORT_KEY.to_owned())
             .or_insert_with(random_uuid)
             .clone();
 
@@ -546,6 +550,9 @@ impl ConnectionStore {
         label: String,
         relay: Option<RelayConfiguration>,
     ) -> Result<(), String> {
+        if id == LOCAL_CONNECTION_ID {
+            return Err("unsupported_connection".to_owned());
+        }
         let old = self
             .state
             .connections
@@ -708,6 +715,11 @@ impl ConnectionStore {
             .iter_mut()
             .find(|c| c.id == id)
             .ok_or_else(|| "connection_not_found".to_owned())?;
+        if id == LOCAL_CONNECTION_ID
+            && url.is_some_and(|u| !u.trim().is_empty() && item.url != u.trim())
+        {
+            return Err("unsupported_connection".to_owned());
+        }
         if let Some(l) = label {
             let trimmed = l.trim();
             if !trimmed.is_empty() {
@@ -907,6 +919,101 @@ mod tests {
             identity,
         );
         assert!(restarted.runtime_scope().is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn same_origin_remote_reauthorization_never_reuses_managed_identity() {
+        let (mut store, dir) = temp_store();
+        let url = "http://127.0.0.1:3456";
+        let managed = random_uuid();
+        store
+            .upsert_local(url.to_owned(), managed.clone(), true)
+            .unwrap();
+        let local = store.get(LOCAL_CONNECTION_ID).unwrap().clone();
+        let scope = store.runtime_scope().unwrap();
+        let remote = store
+            .save(format!("{url}/"), random_uuid(), "Remote".to_owned(), None)
+            .unwrap();
+        assert_ne!(remote.id, LOCAL_CONNECTION_ID);
+        assert_ne!(remote.authorization_id, local.authorization_id);
+        assert_ne!(remote.transport_id, local.transport_id);
+        assert!(store.pending_retirements().is_empty());
+        assert!(store.verify_scope(Some(&scope), true).unwrap().token == managed);
+        let remote_scope = store.runtime_scope().unwrap();
+        let renewed = store
+            .save(url.to_owned(), random_uuid(), "Remote".to_owned(), None)
+            .unwrap();
+        assert_eq!(renewed.id, remote.id);
+        assert_eq!(renewed.transport_id, remote.transport_id);
+        assert_ne!(renewed.authorization_id, remote.authorization_id);
+        assert!(store.verify_scope(Some(&remote_scope), true).is_err());
+        assert!(store.verify_scope(Some(&scope), true).unwrap().token == managed);
+        assert_eq!(store.pending_retirements().len(), 1);
+        let retired = &store.pending_retirements()[0];
+        assert_eq!(retired.connection_id, remote.id);
+        assert_eq!(
+            Some(&retired.authorization_id),
+            remote.authorization_id.as_ref()
+        );
+
+        let mut restarted = ConnectionStore::load_from_path(dir.join("connections.json"));
+        assert_eq!(
+            restarted.snapshot()["connections"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(restarted.verify_scope(None, false).unwrap().token == renewed.token);
+        restarted
+            .upsert_local(url.to_owned(), managed, false)
+            .unwrap();
+        assert_eq!(
+            restarted.snapshot()["connections"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(restarted.selected().unwrap().id, renewed.id);
+        let registered = restarted.get(LOCAL_CONNECTION_ID).unwrap();
+        assert_eq!(registered.authorization_id, local.authorization_id);
+        assert_eq!(registered.transport_id, local.transport_id);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn managed_address_and_credential_can_only_be_changed_by_registration() {
+        let (mut store, dir) = temp_store();
+        let url = "http://127.0.0.1:3456";
+        let managed = random_uuid();
+        store
+            .upsert_local(url.to_owned(), managed.clone(), true)
+            .unwrap();
+        store
+            .edit(LOCAL_CONNECTION_ID, Some("Home"), Some(url))
+            .unwrap();
+        let before = store.snapshot();
+        let other = "http://127.0.0.1:3457";
+        assert!(
+            store
+                .edit(LOCAL_CONNECTION_ID, Some("Other"), Some(other))
+                .is_err()
+        );
+        assert!(
+            store
+                .replace(
+                    LOCAL_CONNECTION_ID,
+                    other.to_owned(),
+                    random_uuid(),
+                    String::new(),
+                    None
+                )
+                .is_err()
+        );
+        assert_eq!(store.snapshot(), before);
+        assert!(store.verify_scope(None, false).unwrap().token == managed);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -11,8 +11,10 @@ use hyper::{
 use hyper_util::rt::{TokioIo, TokioTimer};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Value, json};
-use std::{convert::Infallible, io, net::Ipv4Addr, path::Path, sync::Arc, time::Duration};
+use std::{convert::Infallible, io, path::Path, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, task::JoinHandle};
+
+mod listener;
 
 pub type Reply = Response<UnsyncBoxBody<Bytes, io::Error>>;
 pub fn json_reply(status: u16, data: Value) -> Reply {
@@ -118,20 +120,10 @@ impl Network {
         self.worker.abort()
     }
     pub async fn start(host: Arc<CoreHost>, data: &Path) -> io::Result<Self> {
-        let port_path = data.join("native-port");
-        let port = std::fs::read_to_string(&port_path)
-            .ok()
-            .and_then(|s| s.parse::<u16>().ok())
-            .filter(|port| *port >= 1024)
-            .unwrap_or(0);
-        let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).await?;
-        if port == 0 {
-            std::fs::write(port_path, listener.local_addr()?.port().to_string())?;
-        }
         let marker = nonce()?;
-        let port = listener.local_addr()?.port();
-        let pairing = Pairing::open(data)?;
         let secret = nonce()?;
+        let (listener, pairing) = listener::open(data).await?;
+        let port = listener.local_addr()?.port();
         let relay =
             crate::native_relay::Host::start(data, port, marker.clone()).unwrap_or_else(|error| {
                 log::warn!("Relay unavailable: {:?}", error.kind());

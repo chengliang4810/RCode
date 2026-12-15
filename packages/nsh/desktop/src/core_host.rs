@@ -672,6 +672,66 @@ mod tests {
         net::TcpStream,
     };
 
+    #[test]
+    fn desktop_config_excludes_other_processes_until_release() -> io::Result<()> {
+        const CHILD_HOME: &str = "GCODE_TEST_DESKTOP_LOCK_HOME";
+        const EXPECT_BUSY: &str = "GCODE_TEST_DESKTOP_LOCK_BUSY";
+        if let Some(path) = std::env::var_os(CHILD_HOME) {
+            let home = std::path::PathBuf::from(path);
+            if std::env::var_os(EXPECT_BUSY).is_some() {
+                let lock = std::fs::File::options()
+                    .read(true)
+                    .write(true)
+                    .open(home.join(".gcode/models.lock"))?;
+                assert!(matches!(
+                    lock.try_lock(),
+                    Err(std::fs::TryLockError::WouldBlock)
+                ));
+                let Err(error) = Desktop::open(&home) else {
+                    panic!("second desktop opened the same configuration");
+                };
+                assert_eq!(error.to_string(), "model settings: Unavailable");
+            } else {
+                let _desktop = Desktop::open(&home)?;
+            }
+            println!("desktop lock checked");
+            return Ok(());
+        }
+
+        let dir = std::env::temp_dir().join(crate::os::random_uuid());
+        std::fs::create_dir(&dir)?;
+        let run = |home: &std::path::Path, busy: bool| -> io::Result<()> {
+            let mut child = std::process::Command::new(std::env::current_exe()?);
+            child
+                .args([
+                    "--exact",
+                    "core_host::tests::desktop_config_excludes_other_processes_until_release",
+                    "--nocapture",
+                ])
+                .env(CHILD_HOME, home)
+                .env_remove(EXPECT_BUSY);
+            if busy {
+                child.env(EXPECT_BUSY, "1");
+            }
+            let output = child.output()?;
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(String::from_utf8_lossy(&output.stdout).contains("desktop lock checked"));
+            Ok(())
+        };
+        let host = test_host(Arc::new(Desktop::open(&dir)?));
+        let other = dir.join("other");
+        run(&other, false)?;
+        run(&other.join(".."), true)?;
+        drop(host);
+        run(&dir, false)?;
+        drop(Desktop::open(&dir)?);
+        std::fs::remove_dir_all(dir)
+    }
+
     async fn send(
         port: u16,
         method: &str,
