@@ -178,6 +178,31 @@ fn check(cancelled: &AtomicBool) -> io::Result<()> {
 fn invalid(e: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, e.to_string())
 }
+fn read_path(cwd: &Path, path: &str) -> io::Result<std::path::PathBuf> {
+    let Some(rest) = path.strip_prefix('@') else {
+        return paths::existing(cwd, path);
+    };
+    if rest.is_empty() {
+        return Err(invalid("missing path after @"));
+    }
+    if cfg!(windows) && (Path::new(rest).is_absolute() || rest.starts_with("file://")) {
+        return paths::existing(cwd, rest);
+    }
+    let exact = paths::existing(cwd, path)?;
+    match exact.symlink_metadata() {
+        Ok(_) => return Ok(exact),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    if let Some(first) = Path::new(path).iter().next() {
+        match cwd.join(first).symlink_metadata() {
+            Ok(_) => return Ok(exact),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    paths::existing(cwd, rest)
+}
 fn run(
     cwd: &Path,
     request: Request,
@@ -186,14 +211,14 @@ fn run(
     turn: Option<&TurnChanges>,
 ) -> io::Result<Value> {
     check(cancelled)?;
-    let dir = |path: Option<String>| paths::existing(cwd, path.as_deref().unwrap_or("."));
+    let dir = |path: Option<String>| read_path(cwd, path.as_deref().unwrap_or("."));
     match request {
         Request::Read {
             path,
             offset,
             limit,
         } => read::read(
-            &paths::existing(cwd, &path)?,
+            &read_path(cwd, &path)?,
             offset.unwrap_or(1),
             limit,
             cancelled,
