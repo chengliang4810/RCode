@@ -47,13 +47,16 @@ struct State {
 
 impl State {
     fn paired(&self, id: &str, relay: bool) -> bool {
-        !self.stopped
-            && !id.is_empty()
-            && self.registry.clients.iter().any(|c| {
-                c.public["id"] == id
-                    && c.public["revokedAt"].is_null()
-                    && (!relay || c.public["usesRelay"] == true)
-            })
+        self.active_client(id, relay).is_some()
+    }
+
+    fn active_client(&self, id: &str, relay: bool) -> Option<&Value> {
+        if self.stopped || id.is_empty() {
+            return None;
+        }
+        self.registry.clients.iter().map(|c| &c.public).find(|c| {
+            c["id"] == id && c["revokedAt"].is_null() && (!relay || c["usesRelay"] == true)
+        })
     }
 }
 
@@ -121,6 +124,12 @@ fn error(status: u16, message: &str) -> Response {
 fn save(file: &Path, registry: &Registry) -> io::Result<()> {
     write_atomic_private(file, &serde_json::to_vec(registry)?).map_err(io::Error::other)
 }
+fn loopback(s: &str) -> bool {
+    s.starts_with("http://127.")
+        || s.starts_with("http://localhost:")
+        || s.starts_with("http://[::1]")
+}
+
 fn direct(origin: &str) -> Value {
     json!({"type":if origin.starts_with("https:"){"tunnel"}else{"lan"},"url":origin,"priority":10})
 }
@@ -159,6 +168,46 @@ impl Pairing {
 
     pub fn server_id(&self) -> &str {
         &self.id
+    }
+
+    pub fn device_candidates(
+        &self,
+        device: &str,
+        via_relay: bool,
+        origins: &[String],
+        relay: Option<&Value>,
+    ) -> Response {
+        let Ok(state) = self.state.lock() else {
+            return error(500, "store_unavailable");
+        };
+        let Some(client) = state.active_client(device, via_relay) else {
+            return error(401, "unauthorized");
+        };
+        self.candidates(origins, relay, Some(client))
+    }
+
+    fn candidates(
+        &self,
+        origins: &[String],
+        relay: Option<&Value>,
+        client: Option<&Value>,
+    ) -> Response {
+        let allowed = client.is_none_or(|c| c["usesRelay"] == true);
+        let candidates = origins
+            .iter()
+            .filter(|s| !loopback(s))
+            .map(|s| direct(s))
+            .chain(relay.filter(|_| allowed).cloned())
+            .collect::<Vec<_>>();
+        let server_id = relay
+            .and_then(|v| v["serverId"].as_str())
+            .unwrap_or(&self.id);
+        let mut body = json!({"serverId":server_id,"label":self.label,"candidates":candidates});
+        if let Some(client) = client {
+            body["client"] =
+                json!({"id":client["id"],"pairingId":client["pairingId"],"usesRelay":allowed});
+        }
+        (200, body)
     }
 
     pub fn stop(&self) {
@@ -247,27 +296,15 @@ impl Pairing {
         };
         let now = Utc::now();
         state.pending.retain(|s| s.expires > now.timestamp_millis());
-        let (local, lan): (Vec<_>, Vec<_>) = origins.iter().partition(|s| {
-            s.starts_with("http://127.")
-                || s.starts_with("http://localhost:")
-                || s.starts_with("http://[::1]")
-        });
+        if (method, path) == ("GET", "connection/candidates") {
+            return Some(self.candidates(origins, relay, None));
+        }
+        let (local, lan): (Vec<_>, Vec<_>) = origins.iter().partition(|s| loopback(s));
         let result = match (method, path) {
             ("GET", "pairing/transports") => (
                 200,
                 json!({"serverName":self.label,"local":local.first(),"lan":lan.first(),"relayAvailable":relay.is_some(),"relayUrl":relay.map(|v|&v["relayUrl"]),"relayUrlLocked":relay.is_some()}),
             ),
-            ("GET", "connection/candidates") => {
-                let candidates = lan
-                    .into_iter()
-                    .map(|s| direct(s))
-                    .chain(relay.cloned())
-                    .collect::<Vec<_>>();
-                (
-                    200,
-                    json!({"serverId":relay.and_then(|v|v["serverId"].as_str()).unwrap_or(&self.id),"label":self.label,"candidates":candidates}),
-                )
-            }
             ("GET", "pairing/sessions") => (
                 200,
                 json!({"pending":state.pending.iter().map(|s|&s.public).collect::<Vec<_>>()}),

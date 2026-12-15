@@ -1871,6 +1871,58 @@ mod tests {
             json!({"pairingId":created["pairing"]["id"],"secret":created["pairing"]["secret"],"clientKind":"desktop"})).await?;
         assert_eq!(status, 200);
         let token = paired["clientToken"].as_str().unwrap().to_owned();
+        let candidates = "/api/client-auth/connection/candidates";
+        let (status, local) = send(port, "GET", candidates, &owner, Value::Null).await?;
+        assert_eq!(status, 200);
+        assert!(local.get("client").is_none());
+        assert_eq!(
+            local["candidates"].as_array().unwrap().last(),
+            Some(&candidate)
+        );
+        let (status, mut linked) = send(port, "GET", candidates, &token, Value::Null).await?;
+        assert_eq!(status, 200);
+        assert_eq!(
+            linked.as_object_mut().unwrap().remove("client"),
+            Some(
+                json!({"id":paired["client"]["id"],"pairingId":created["pairing"]["id"],"usesRelay":true})
+            )
+        );
+        assert_eq!(linked, local);
+        let (status, direct) = send(
+            port,
+            "POST",
+            "/api/client-auth/pairing/sessions",
+            &owner,
+            json!({"includeDirect":true,"includeRelay":false}),
+        )
+        .await?;
+        assert_eq!(status, 201);
+        let (status, phone) = send(
+            port,
+            "POST",
+            "/api/client-auth/pairing/redeem",
+            "",
+            json!({"pairingId":direct["pairing"]["id"],"secret":direct["pairing"]["secret"],"clientKind":"mobile"}),
+        )
+        .await?;
+        assert_eq!(status, 200);
+        let spoof = format!(
+            "{candidates}?clientId={}&usesRelay=true",
+            paired["client"]["id"].as_str().unwrap()
+        );
+        let (status, restricted) = send(
+            port,
+            "GET",
+            &spoof,
+            phone["clientToken"].as_str().unwrap(),
+            Value::Null,
+        )
+        .await?;
+        assert_eq!(status, 200);
+        let mut expected = local;
+        expected["candidates"].as_array_mut().unwrap().pop();
+        expected["client"] = json!({"id":phone["client"]["id"],"pairingId":direct["pairing"]["id"],"usesRelay":false});
+        assert_eq!(restricted, expected);
         let origin = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
         let base = format!("http://{}", origin.local_addr()?);
         let serve = async {
@@ -2140,6 +2192,10 @@ mod tests {
         )
         .await?;
         assert_eq!(status, 200);
+        assert_eq!(
+            available["client"],
+            json!({"id":paired["client"]["id"],"pairingId":created["pairing"]["id"],"usesRelay":false})
+        );
         if lan.is_some() {
             assert_eq!(available["candidates"][0]["url"], origin);
         }
@@ -2261,6 +2317,18 @@ mod tests {
             transfer_and_revoke(port, token, &dir, &owner, &revoke),
         )
         .await??;
+        assert_eq!(
+            send(
+                port,
+                "GET",
+                "/api/client-auth/connection/candidates",
+                token,
+                Value::Null
+            )
+            .await?
+            .0,
+            401
+        );
         assert_eq!(
             send(port, "GET", settings, token, Value::Null).await?.0,
             401

@@ -249,10 +249,18 @@ async fn handle(
         }
         return access.mint(device, relay);
     }
+    if !owner && method == "GET" && route == "/api/client-auth/connection/candidates" {
+        let (status, body) = access.pairing.device_candidates(
+            &device,
+            relay,
+            &crate::lan::origins(access.port),
+            access.relay.as_ref().map(|r| r.candidate()),
+        );
+        return json_reply(status, body);
+    }
     if !owner
         && !redeem
         && (route.starts_with("/api/client-auth/")
-            && route != "/api/client-auth/connection/candidates"
             || route == "/api/config/storage"
             || route.starts_with("/api/config/mcp")
             || route.starts_with("/api/config/providers") && method != "GET")

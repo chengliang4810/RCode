@@ -53,7 +53,7 @@ fn ico(data: &[u8]) -> Option<Vec<u8>> {
     }
     let header = 6 + 16 * count;
     let mut best = None;
-    for entry in data.get(6..header)?.chunks_exact(16) {
+    for entry in data.get(6..header)?.as_chunks::<16>().0 {
         let len = u32::from_le_bytes(entry[8..12].try_into().ok()?) as usize;
         let start = u32::from_le_bytes(entry[12..16].try_into().ok()?) as usize;
         let image = data.get(start..start.checked_add(len)?)?;
