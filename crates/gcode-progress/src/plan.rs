@@ -24,7 +24,10 @@ pub struct Step {
 
 fn parse_steps(message: &str) -> Vec<Step> {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?im)\*{0,2}(?:Plan|计划|执行计划)[:：]\*{0,2}[ \t\r]*$").unwrap()
+        Regex::new(
+            r"(?im)^[ \t]*(?:#{1,6}[ \t]+)?\*{0,2}(?:Plan|计划|执行计划)[:：]\*{0,2}[ \t\r]*$",
+        )
+        .unwrap()
     });
     static ITEM: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?m)^[ \t]*[0-9]+[.)][ \t]+(.+)$").unwrap());
@@ -34,7 +37,8 @@ fn parse_steps(message: &str) -> Vec<Step> {
         Regex::new(r"(?i)^(Use|Run|Execute|Create|Write|Read|Check|Verify|Update|Modify|Add|Remove|Delete|Install)\s+(the\s+)?").unwrap()
     });
 
-    let Some(header) = HEADER.find_iter(message).last() else {
+    let message = plan_prose(message, true);
+    let Some(header) = HEADER.find_iter(&message).last() else {
         return Vec::new();
     };
     let mut steps = Vec::new();
@@ -66,7 +70,7 @@ fn parse_steps(message: &str) -> Vec<Step> {
     steps
 }
 
-fn execution_prose(text: &str) -> String {
+fn plan_prose(text: &str, proposal: bool) -> String {
     static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#""[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|「[^」\n]*」|『[^』\n]*』|\B'[^'\n]*'\B"#)
             .unwrap()
@@ -83,9 +87,13 @@ fn execution_prose(text: &str) -> String {
             }
             continue;
         }
-        if body.is_empty() || body.starts_with('>') {
+        let numbered = proposal && body.starts_with(|c: char| c.is_ascii_digit());
+        if body.is_empty()
+            || body.starts_with('>')
+            || (!numbered && (line.starts_with("    ") || line.starts_with('\t')))
+        {
             inline = None;
-            prose.push('|');
+            prose.push_str("|\n");
             continue;
         }
         if let Some(delimiter @ ('`' | '~')) = body.chars().next() {
@@ -94,9 +102,14 @@ fn execution_prose(text: &str) -> String {
             if width >= 3 && (delimiter == '~' || !rest.contains('`')) {
                 fence = Some((delimiter, width));
                 inline = None;
-                prose.push('|');
+                prose.push_str("|\n");
                 continue;
             }
+        }
+        if numbered && inline.is_none() {
+            prose.push_str(line);
+            prose.push('\n');
+            continue;
         }
         let mut rest = line;
         while let Some(offset) = rest.find('`') {
@@ -118,7 +131,26 @@ fn execution_prose(text: &str) -> String {
             prose.push('\n');
         }
     }
-    QUOTED.replace_all(&prose, "|").into_owned()
+    if proposal {
+        prose
+    } else {
+        QUOTED.replace_all(&prose, "|").into_owned()
+    }
+}
+
+fn whole_plan_complete(prose: &str) -> bool {
+    static COMPLETE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?ix)(?:^|[.!。！])\s*(?:\[DONE\s*:?\s*[0-9]+\]\s*)*(?:\*\*)?(?:",
+            r"(?:(?:all\s+steps(?:\s+are)?|every\s+step(?:\s+is)?|(?:the\s+)?plan(?:\s+is)?)",
+            r"\s+(?:done|complete|completed|finished))(?:,\s*wrapping\s+up)?",
+            r"|(?:计划(?:中)?的?)?(?:所有|全部)步骤(?:均|都)?(?:已经|已)?完成",
+            r"|(?:计划|整个计划|执行计划)(?:已经|已)(?:全部)?完成",
+            r")\s*(?:\*\*)?[.!。！]?\s*$"
+        ))
+        .unwrap()
+    });
+    COMPLETE.is_match(prose)
 }
 
 impl Progress {
@@ -194,16 +226,28 @@ impl Progress {
                 self.steps = steps;
                 true
             }
-            PlanMode::Execute => self.mark_completed(text),
+            PlanMode::Execute => self.mark_completed(text, true),
         }
     }
 
-    fn mark_completed(&mut self, text: &str) -> bool {
+    pub fn observe_tool_reply(&mut self, text: &str) -> bool {
+        self.mode == PlanMode::Execute && self.mark_completed(text, false)
+    }
+
+    fn mark_completed(&mut self, text: &str, final_reply: bool) -> bool {
         static DONE: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"(?i)\[DONE\s*:?\s*([0-9]+)\]|\bDone\s*:\s*([0-9]+)\b|\bStep\s*([0-9]+)\s+(?:is\s+)?(?:done|complete|completed|finished)\b").unwrap()
         });
+        let prose = plan_prose(text, false);
+        if final_reply && whole_plan_complete(&prose) {
+            for item in &mut self.steps {
+                item.completed = true;
+            }
+            self.mode = PlanMode::Normal;
+            return true;
+        }
         let mut changed = false;
-        for captures in DONE.captures_iter(&execution_prose(text)) {
+        for captures in DONE.captures_iter(&prose) {
             let index = captures
                 .iter()
                 .skip(1)

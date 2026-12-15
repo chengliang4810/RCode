@@ -1,6 +1,7 @@
 mod common;
 use common::{receive, respond, Project};
 use gcode_coding_agent::Event;
+use gcode_progress::PlanMode;
 use serde_json::{json, Value};
 use std::{io, sync::Arc, time::Duration};
 
@@ -33,20 +34,7 @@ async fn reopened_plan(configure_child: bool, plan: &str) -> io::Result<()> {
     drop(app);
     for (text, allowed) in [("检查项目", false), ("confirm", true)] {
         let app = Arc::new(gcode_core::Application::open(&dir.0)?);
-        let (send, mut recv) = tokio::sync::mpsc::unbounded_channel();
-        let path = format!("/api/session/{id}/command");
-        app.prompt(
-            "POST",
-            &path,
-            &json!({"name":"plan","text":text}),
-            move |_, event| {
-                if let Event::Finished { error, cancelled } = event {
-                    let _ = send.send((error, cancelled));
-                }
-            },
-        )
-        .await
-        .unwrap()?;
+        let recv = start_turn(&app, &id, json!({"name":"plan","text":text})).await?;
         let (socket, body) = receive(&listener)?;
         let prompt = body["messages"][0]["content"].as_str().unwrap();
         let tools = body["tools"].as_array().unwrap();
@@ -67,12 +55,7 @@ async fn reopened_plan(configure_child: bool, plan: &str) -> io::Result<()> {
             plan.to_owned()
         };
         respond(socket, json!({"content":reply}))?;
-        assert_eq!(
-            tokio::time::timeout(Duration::from_secs(8), recv.recv())
-                .await
-                .unwrap(),
-            Some((None, false))
-        );
+        finish_turn(recv).await?;
     }
     let app = gcode_core::Application::open(&dir.0)?;
     let session = app.sessions.resume(&id)?;
@@ -82,20 +65,20 @@ async fn reopened_plan(configure_child: bool, plan: &str) -> io::Result<()> {
     Ok(())
 }
 
-async fn plan_turn(
+type Completion = tokio::sync::mpsc::UnboundedReceiver<(Option<String>, bool)>;
+
+async fn start_turn(
     app: &Arc<gcode_core::Application>,
     id: &str,
-    listener: &std::net::TcpListener,
-    mut payload: serde_json::Value,
-    allow_changes: bool,
-) -> io::Result<(String, String)> {
+    mut payload: Value,
+) -> io::Result<Completion> {
     payload["id"] = json!(gcode_sessions::new_message_id()?);
     let endpoint = if payload.get("name").is_some() {
         "command"
     } else {
         "prompt"
     };
-    let (send, mut recv) = tokio::sync::mpsc::unbounded_channel();
+    let (send, recv) = tokio::sync::mpsc::unbounded_channel();
     app.prompt(
         "POST",
         &format!("/api/session/{id}/{endpoint}"),
@@ -108,6 +91,25 @@ async fn plan_turn(
     )
     .await
     .unwrap()?;
+    Ok(recv)
+}
+
+async fn finish_turn(mut recv: Completion) -> io::Result<()> {
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(8), recv.recv()).await?,
+        Some((None, false))
+    );
+    Ok(())
+}
+
+async fn plan_turn(
+    app: &Arc<gcode_core::Application>,
+    id: &str,
+    listener: &std::net::TcpListener,
+    payload: Value,
+    allow_changes: bool,
+) -> io::Result<(String, String)> {
+    let recv = start_turn(app, id, payload).await?;
     let (socket, body) = receive(listener)?;
     let user = body["messages"].as_array().unwrap().last().unwrap();
     assert_eq!(user["role"], "user");
@@ -132,14 +134,106 @@ async fn plan_turn(
     } else {
         respond(socket, json!({"content":"Plan:\n1. 写入确认文件"}))?;
     }
-    assert_eq!(
-        tokio::time::timeout(Duration::from_secs(8), recv.recv()).await?,
-        Some((None, false))
-    );
+    finish_turn(recv).await?;
     Ok((
         user["content"].to_string(),
         body["messages"][0]["content"].as_str().unwrap().to_owned(),
     ))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn intermediate_draft_cannot_be_confirmed_after_reopen() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let app = Arc::new(app);
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    std::fs::write(dir.0.join("notes.txt"), "inspect-only")?;
+    let recv = start_turn(&app, &id, json!({"text":"/plan 检查项目"})).await?;
+    let (socket, _) = receive(&listener)?;
+    respond(
+        socket,
+        json!({"content":"Plan:\n1. 暂定的实施步骤","tool_calls":[{
+            "index":0,"id":"inspect","type":"function",
+            "function":{"name":"read","arguments":json!({"path":"notes.txt"}).to_string()}
+        }]}),
+    )?;
+    let (socket, request) = receive(&listener)?;
+    let result = request["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(result["tool_call_id"], "inspect");
+    assert!(result["content"].to_string().contains("inspect-only"));
+    respond(socket, json!({"content":"还需要用户提供更多信息。"}))?;
+    finish_turn(recv).await?;
+    drop(app);
+
+    let app = Arc::new(gcode_core::Application::open(&dir.0)?);
+    let saved = gcode_coding_agent::Run::restore_progress(&app.sessions.snapshot(&id)?)?;
+    assert_eq!(saved.mode(), PlanMode::Explore);
+    assert!(saved.steps().is_empty());
+    let error = start_turn(&app, &id, json!({"text":"/plan confirm"}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    assert!(error.to_string().contains("No proposed plan"));
+    listener.set_nonblocking(true)?;
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_final_completion_exits_plan_across_reopen() -> io::Result<()> {
+    let (dir, app, listener) = Project::open()?;
+    let app = Arc::new(app);
+    let id = app.sessions.create(&dir.0)?.header().id.clone();
+    let recv = start_turn(&app, &id, json!({"text":"/plan 检查项目"})).await?;
+    let (socket, _) = receive(&listener)?;
+    respond(
+        socket,
+        json!({"content":"Plan:\n1. 检查项目文件\n2. 写入验证结果"}),
+    )?;
+    finish_turn(recv).await?;
+
+    let recv = start_turn(&app, &id, json!({"text":"/plan confirm"})).await?;
+    let (socket, _) = receive(&listener)?;
+    respond(
+        socket,
+        json!({"content":"[DONE:1]\nAll steps complete","tool_calls":[{
+            "index":0,"id":"save_result","type":"function",
+            "function":{"name":"write","arguments":json!({"path":"result.txt","content":"verified"}).to_string()}
+        }]}),
+    )?;
+    let (socket, request) = receive(&listener)?;
+    let system = request["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("[EXECUTING PLAN"));
+    assert!(system.contains("2. 写入验证结果"));
+    assert!(!system.contains("1. 检查项目文件"));
+    assert_eq!(
+        std::fs::read_to_string(dir.0.join("result.txt"))?,
+        "verified"
+    );
+    respond(socket, json!({"content":"All steps complete"}))?;
+    finish_turn(recv).await?;
+    drop(app);
+
+    let app = Arc::new(gcode_core::Application::open(&dir.0)?);
+    let saved = gcode_coding_agent::Run::restore_progress(&app.sessions.snapshot(&id)?)?;
+    assert_eq!(saved.mode(), PlanMode::Normal);
+    assert_eq!(saved.steps().len(), 2);
+    assert!(saved.steps().iter().all(|step| step.completed));
+    let recv = start_turn(&app, &id, json!({"text":"普通追问"})).await?;
+    let (socket, request) = receive(&listener)?;
+    let system = request["messages"][0]["content"].as_str().unwrap();
+    for marker in [
+        "[PLAN MODE ACTIVE]",
+        "[EXECUTING PLAN",
+        "[DONE:n]",
+        "2. 写入验证结果",
+    ] {
+        assert!(!system.contains(marker), "{marker}");
+    }
+    respond(socket, json!({"content":"收到。"}))?;
+    finish_turn(recv).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -413,7 +413,9 @@ impl Application {
         let mut progress = Run::restore_progress(&s.session)?;
         if let Some(args) = plan {
             match args.as_str() {
-                "confirm" | "确认执行" => progress.confirm_plan().map_err(Error::other)?,
+                "confirm" | "确认执行" => progress
+                    .confirm_plan()
+                    .map_err(|message| Error::new(std::io::ErrorKind::WouldBlock, message))?,
                 _ => progress.begin_plan(),
             }
         }

@@ -616,7 +616,13 @@ impl<'a> Run<'a> {
             if truncated {
                 return Err(Error::other("truncated model reply"));
             }
-            if self.progress.observe_reply(&text) {
+            check()?;
+            let progress_changed = if finished {
+                self.progress.observe_reply(&text)
+            } else {
+                self.progress.observe_tool_reply(&text)
+            };
+            if progress_changed {
                 save(self.session, self.progress)?;
             }
             refresh_memory = calls.iter().any(|call| {
