@@ -185,21 +185,34 @@ impl Progress {
     }
 
     pub fn prompt(&self) -> Option<String> {
-        self.prompt_for_tools(true, PLAN_INSTRUCTIONS)
+        self.prompt_for_tools(["bash", "edit", "write"], PLAN_INSTRUCTIONS)
     }
 
-    pub fn prompt_for_tools(&self, available: bool, instructions: &str) -> Option<String> {
+    pub fn prompt_for_tools<'a>(
+        &self,
+        tools: impl IntoIterator<Item = &'a str>,
+        instructions: &str,
+    ) -> Option<String> {
         match self.mode {
             PlanMode::Normal => None,
             PlanMode::Explore => {
-                let tools = if available {
-                    "Built-in edit and write tools are disabled. Use only read-only commands with the bash tool.\n"
-                } else {
-                    ""
-                };
-                Some(format!("[PLAN MODE ACTIVE]\n{instructions}\n\n{tools}Do NOT attempt to make changes. Return numbered steps under a \"Plan:\" header:\nPlan:\n1. First step description\n2. Second step description"))
+                let tools: Vec<_> = tools.into_iter().collect();
+                let mut prompt = format!("[PLAN MODE ACTIVE]\nYou are in plan mode - a read-only exploration mode for safe code analysis.\n{instructions}\n\n");
+                if !tools.is_empty() {
+                    prompt.push_str("Restrictions:\n- Built-in edit and write tools are disabled\n- Other currently active tools remain available\n");
+                    if tools.contains(&"bash") {
+                        prompt.push_str("- Use only read-only commands with the bash tool.\n");
+                    }
+                    prompt.push('\n');
+                }
+                if tools.contains(&"question") {
+                    prompt.push_str("Ask clarifying questions using the question tool.\n\n");
+                }
+                prompt.push_str("Create a detailed numbered plan under a \"Plan:\" header:\n\nPlan:\n1. First step description\n2. Second step description\n...\n\nDo NOT attempt to make changes - just describe what you would do.");
+                Some(prompt)
             }
             PlanMode::Execute => {
+                let tools: Vec<_> = tools.into_iter().collect();
                 let remaining = self
                     .steps
                     .iter()
@@ -207,10 +220,15 @@ impl Progress {
                     .map(|s| format!("{}. {}", s.step, s.text))
                     .collect::<Vec<_>>()
                     .join("\n");
-                if !available {
+                if tools.is_empty() {
                     return Some(format!("[EXECUTING PLAN]\n\nRemaining steps:\n{remaining}\n\nInclude a [DONE:n] tag only for steps already completed."));
                 }
-                Some(format!("[EXECUTING PLAN - Full tool access enabled]\n\nRemaining steps:\n{remaining}\n\nExecute each step in order.\nAfter completing a step, include a [DONE:n] tag in your response."))
+                let header = if tools.contains(&"edit") && tools.contains(&"write") {
+                    "[EXECUTING PLAN - Full tool access enabled]"
+                } else {
+                    "[EXECUTING PLAN]"
+                };
+                Some(format!("{header}\n\nRemaining steps:\n{remaining}\n\nExecute each step in order.\nAfter completing a step, include a [DONE:n] tag in your response."))
             }
         }
     }

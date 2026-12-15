@@ -453,10 +453,10 @@ impl<'a> Run<'a> {
             let active = objective
                 .as_ref()
                 .filter(|g| g.status == goal::Status::Active);
-            if let Some(prompt) = self
-                .progress
-                .prompt_for_tools(!req.tools.is_empty(), &self.control.plan_instructions)
-            {
+            if let Some(prompt) = self.progress.prompt_for_tools(
+                req.tools.iter().map(|tool| tool.name.as_str()),
+                &self.control.plan_instructions,
+            ) {
                 req.system.push('\n');
                 req.system.push_str(&prompt);
             }

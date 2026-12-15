@@ -614,11 +614,139 @@ async fn confirmed_plan_restores_tools_and_refreshes_remaining_steps() -> std::i
     }
     let system = |i: usize| requests[i]["messages"][0]["content"].as_str().unwrap();
     assert!(system(0).contains("Use only read-only commands"));
+    assert!(!system(0).contains("Ask clarifying questions using the question tool"));
     assert!(system(2).contains("EXECUTING PLAN"));
     assert!(system(2).contains("1. Initialize plan.txt"));
     assert!(system(4).contains("2. Edit the file"));
     assert!(!system(4).contains("1. Initialize plan.txt"));
     assert!(!system(5).contains("EXECUTING PLAN"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn plan_instructions_match_parent_child_and_tool_free_requests() -> std::io::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let directory = std::env::temp_dir().join(format!(
+        "gcode-plan-tools-{}-{}",
+        std::process::id(),
+        addr.port()
+    ));
+    fs::create_dir(&directory)?;
+    let worker = std::thread::spawn(move || {
+        let mut requests = Vec::new();
+        let tasks = json!({"tasks":[{"agent":"reader","prompt":"Inspect files"}]});
+        for delta in [
+            json!({"tool_calls":[{"index":0,"id":"inspect","type":"function","function":{"name":"subagent","arguments":tasks.to_string()}}]}),
+            json!({"content":"Inspection complete"}),
+            json!({"content":"Plan:\n1. Inspect files"}),
+            json!({"content":"Plan:\n1. Review requirements"}),
+        ] {
+            let (mut socket, body) = request(&listener);
+            requests.push(body);
+            let finish = if delta["tool_calls"].is_array() {
+                "tool_calls"
+            } else {
+                "stop"
+            };
+            respond(
+                &mut socket,
+                json!({"index":0,"delta":delta,"finish_reason":finish}),
+            );
+        }
+        requests
+    });
+    let context = gcode_context::Catalog::load(&directory, &directory, false)?;
+    let profile = Profile {
+        directory: directory.clone(),
+        mode: Mode::Plan,
+        model: "local".into(),
+        effort: None,
+    };
+    for enabled in [true, false] {
+        let mut session = Session::create(&directory.join("history"), &directory)?;
+        let client = Client::new(Protocol::Chat, &format!("http://{addr}"), "")
+            .unwrap()
+            .with_tool_call(enabled);
+        let mut control = Control::new(Inbox::new(Delivery::Steer));
+        control.questions = Some(Default::default());
+        control.set_child_context(directory.clone(), false);
+        control.set_child_roles(
+            vec![("reader".into(), "Inspect files".into())],
+            |_, _, name| {
+                assert_eq!(name, "reader");
+                Ok(gcode_coding_agent::delegate::ChildRole {
+                    load_project_agents: false,
+                    system: "Inspect files".into(),
+                    model: None,
+                    steps: None,
+                    tools: Some(vec!["read".into()]),
+                })
+            },
+        );
+        let mut progress = Progress::default();
+        progress.begin_plan();
+        let run = Run {
+            snapshot_root: &directory.join("snapshots"),
+            mcp: &mut [],
+            context: &context,
+            pricing: None,
+            client: &client,
+            session: &mut session,
+            profile: &profile,
+            system: String::new(),
+            max_output: 512,
+            context_window: 200_000,
+            control: &control,
+            progress: &mut progress,
+        };
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            run.send(
+                Message::User {
+                    text: "Plan review".into(),
+                    images: vec![],
+                },
+                |_| {},
+            ),
+        )
+        .await??;
+        assert_eq!(progress.steps().len(), 1);
+        assert_eq!(
+            progress.steps()[0].text,
+            if enabled {
+                "Inspect files"
+            } else {
+                "Review requirements"
+            }
+        );
+    }
+    let requests = worker.join().unwrap();
+    fs::remove_dir_all(&directory)?;
+    for (index, body) in requests.iter().enumerate() {
+        let tools: Vec<_> = body["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|t| t["function"]["name"].as_str().unwrap())
+            .collect();
+        match index {
+            1 => assert_eq!(tools, ["read"]),
+            3 => assert!(tools.is_empty()),
+            _ => assert!(tools.contains(&"bash") && tools.contains(&"question")),
+        }
+        let system = body["messages"][0]["content"].as_str().unwrap();
+        let (_, plan) = system.split_once("[PLAN MODE ACTIVE]").unwrap();
+        assert_eq!(
+            plan.contains("Use only read-only commands with the bash tool"),
+            tools.contains(&"bash")
+        );
+        assert_eq!(
+            plan.contains("Ask clarifying questions using the question tool"),
+            tools.contains(&"question")
+        );
+        assert_eq!(plan.contains("Restrictions:"), !tools.is_empty());
+    }
     Ok(())
 }
 

@@ -2,6 +2,53 @@ use gcode_progress::{todo_definition, PlanMode, Progress};
 use serde_json::json;
 
 #[test]
+fn plan_restrictions_and_execution_follow_the_available_tools() {
+    let mut progress = Progress::default();
+    progress.begin_plan();
+    for tools in [vec![], vec!["read"], vec!["question"], vec!["bash"]] {
+        let prompt = progress
+            .prompt_for_tools(tools.iter().copied(), "Inspect dependencies first.")
+            .unwrap();
+        assert!(prompt.contains("[PLAN MODE ACTIVE]"));
+        assert!(prompt.contains("Inspect dependencies first."));
+        assert!(prompt.contains("Plan:\n1."));
+        assert!(prompt.contains("Do NOT attempt to make changes"));
+        assert_eq!(prompt.contains("Restrictions:"), !tools.is_empty());
+        assert_eq!(
+            prompt.contains("edit and write tools are disabled"),
+            !tools.is_empty()
+        );
+        assert_eq!(prompt.contains("bash tool"), tools.contains(&"bash"));
+        assert_eq!(
+            prompt.contains("question tool"),
+            tools.contains(&"question")
+        );
+    }
+    assert!(progress.observe_reply("Plan:\n1. Inspect dependencies"));
+    progress.confirm_plan().unwrap();
+    for tools in [
+        vec![],
+        vec!["read"],
+        vec!["edit"],
+        vec!["write"],
+        vec!["write", "edit"],
+    ] {
+        let prompt = progress
+            .prompt_for_tools(tools.iter().copied(), "")
+            .unwrap();
+        assert!(prompt.contains("1. Inspect dependencies"));
+        assert_eq!(
+            prompt.contains("Full tool access enabled"),
+            tools.contains(&"edit") && tools.contains(&"write")
+        );
+        assert_eq!(
+            prompt.contains("only for steps already completed"),
+            tools.is_empty()
+        );
+    }
+}
+
+#[test]
 fn restoring_a_branch_keeps_todos_separate_from_its_plan() {
     let mut progress = Progress::default();
     assert_eq!(todo_definition()["name"], "todo");
