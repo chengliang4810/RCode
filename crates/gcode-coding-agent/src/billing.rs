@@ -15,23 +15,6 @@ pub fn estimate(usage: &Usage, pricing: &Pricing) -> Option<f64> {
     })
 }
 
-pub(crate) fn record_usage(
-    session: &mut Session,
-    turn: &str,
-    entry: &str,
-    provider: Option<&str>,
-    model: &str,
-    usage: &Usage,
-    pricing: Option<&Pricing>,
-) -> io::Result<Option<f64>> {
-    let usd = pricing.and_then(|p| estimate(usage, p));
-    session.append(Body::Custom {
-        custom_type: "gcode.usage".into(),
-        data: serde_json::json!({"turn":turn,"entry":entry,"provider":provider,"model":model,"usage":usage,"usd":usd}),
-    })?;
-    Ok(usd)
-}
-
 pub fn branch_cost_usd(session: &Session) -> Option<f64> {
     session
         .branch()
@@ -45,26 +28,57 @@ pub fn branch_cost_usd(session: &Session) -> Option<f64> {
         .try_fold(0.0, |sum, v| Some(sum + v.as_f64()?))
 }
 
-pub(crate) fn record_interrupted(
-    session: &mut Session,
-    turn: &str,
-    entry: &str,
-    client: &gcode_ai::Client,
-    model: &str,
-    pricing: Option<&Pricing>,
-    emit: &mut impl FnMut(crate::Event),
-) -> io::Result<()> {
-    for usage in client.take_interrupted_usage() {
-        let cost = record_usage(
-            session,
-            turn,
-            entry,
-            client.connection_id(),
-            model,
-            &usage,
-            pricing,
-        )?;
-        emit(crate::Event::Usage(usage, cost));
+pub(crate) struct Recorder<'a> {
+    pub control: &'a crate::Control,
+    pub client: &'a gcode_ai::Client,
+    pub model: &'a str,
+    pub pricing: Option<&'a Pricing>,
+}
+
+impl Recorder<'_> {
+    pub fn record(
+        &self,
+        session: &mut Session,
+        turn: &str,
+        entry: &str,
+        usage: &Usage,
+    ) -> io::Result<Option<f64>> {
+        let usd = self.pricing.and_then(|p| estimate(usage, p));
+        let provider = self.client.connection_id();
+        let id = session.append(Body::Custom {
+            custom_type: "gcode.usage".into(),
+            data: serde_json::json!({"turn":turn,"entry":entry,"provider":provider,"model":self.model,"usage":usage,"usd":usd}),
+        })?;
+        if let Some(charges) = &self.control.delegation.charges {
+            let provider = provider.map(str::to_owned).or_else(|| {
+                session.entries().iter().rev().find_map(|item| match &item.body {
+                    Body::ModelChange { provider, .. } => Some(provider.clone()),
+                    _ => None,
+                })
+            });
+            let _ = charges.send(crate::delegate::Charge {
+                entry: id,
+                session_id: session.header().id.clone(),
+                provider,
+                model: self.model.to_owned(),
+                usage: usage.clone(),
+                usd,
+            });
+        }
+        Ok(usd)
     }
-    Ok(())
+
+    pub fn interrupted(
+        &self,
+        session: &mut Session,
+        turn: &str,
+        entry: &str,
+        emit: &mut impl FnMut(crate::Event),
+    ) -> io::Result<()> {
+        for usage in self.client.take_interrupted_usage() {
+            let cost = self.record(session, turn, entry, &usage)?;
+            emit(crate::Event::Usage(usage, cost));
+        }
+        Ok(())
+    }
 }

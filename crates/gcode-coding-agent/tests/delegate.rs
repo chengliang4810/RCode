@@ -462,6 +462,7 @@ async fn default_pool_replaces_only_cancelled_child_and_charges_each_reply_immed
         "review".into(),
         delegate::ChildModel {
             provider: "separate".into(),
+            reasoning_levels: None,
             client: client.clone(),
             pricing: Some(serde_json::from_value(json!({"input":4,"output":12})).unwrap()),
             context_window: 64000,

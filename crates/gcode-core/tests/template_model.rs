@@ -627,7 +627,7 @@ async fn child_step_limit_does_not_restrict_steered_or_queued_turns() -> io::Res
 
 #[cfg(any(windows, target_os = "macos"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn scheduled_continuation_independent_of_disabled_child() -> io::Result<()> {
+async fn scheduled_continuation_independent_of_cleared_child_model() -> io::Result<()> {
     scheduled_role("checker", false).await
 }
 
@@ -692,7 +692,7 @@ async fn scheduled_role(name: &str, remove: bool) -> io::Result<()> {
             let (method, body) = if remove {
                 ("DELETE", json!({"scope":"user"}))
             } else {
-                ("PATCH", json!({"scope":"user","native":{"disabled":true}}))
+                ("PATCH", json!({"scope":"user","native":{"model":null}}))
             };
             app.role_request(method, &route, &body).unwrap()?;
         }

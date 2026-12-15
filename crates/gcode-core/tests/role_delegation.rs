@@ -292,3 +292,172 @@ async fn builtin_tools_are_enforced_at_dispatch_and_worker_cannot_recurse() -> i
     assert_eq!(app.sessions.snapshot(&id)?.agent(), "");
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn child_effort_follows_the_resolved_provider_and_rejects_invalid_batches() -> io::Result<()>
+{
+    let (dir, app, parent) = Project::open()?;
+    let child = TcpListener::bind("127.0.0.1:0")?;
+    let mut config = app.models()?.connections().next().unwrap().clone();
+    config.models[0].metadata.reasoning_levels = vec!["minimal".into(), "high".into()];
+    app.models()?
+        .save(config.clone(), Credential::Clear)
+        .map_err(io::Error::other)?;
+    config.id = "reviewer".into();
+    config.base_url = format!("http://{}", child.local_addr()?);
+    config.models[0].metadata.reasoning_levels = vec!["high".into()];
+    let mut compatible = config.models[0].clone();
+    compatible.id = "compatible".into();
+    compatible.metadata.reasoning_levels.push("minimal".into());
+    let mut unknown = compatible.clone();
+    unknown.id = "unknown".into();
+    unknown.metadata.reasoning_levels.clear();
+    config.models.push(compatible);
+    config.models.push(unknown);
+    app.models()?
+        .save(config.clone(), Credential::Clear)
+        .map_err(io::Error::other)?;
+    config.id = "budget".into();
+    config.protocol = gcode_ai::Protocol::Anthropic;
+    config.models.truncate(1);
+    config.models[0].id = "claude-sonnet-4-5".into();
+    config.models[0].metadata.context_window = 1024;
+    app.models()?
+        .save(config, Credential::Clear)
+        .map_err(io::Error::other)?;
+    app.role_request(
+        "POST", "/api/config/agents/review",
+        &json!({"scope":"user","native":{"model":"reviewer/vendor/model#high","prompt":"review-role"}}),
+    ).unwrap()?;
+    let mut session = app.sessions.create(&dir.0)?;
+    session.append(gcode_sessions::Body::ModelChange {
+        provider: "connection".into(),
+        model_id: "vendor/model".into(),
+    })?;
+    session.append(gcode_sessions::Body::ThinkingLevelChange {
+        thinking_level: "minimal".into(),
+    })?;
+    let id = session.header().id.clone();
+    drop(session);
+    let app = Arc::new(app);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.prompt(
+        "POST",
+        &format!("/api/session/{id}/prompt"),
+        &json!({"id":"start","text":"delegate"}),
+        move |_, event| {
+            if let Event::Finished { error, cancelled } = event {
+                let _ = tx.send((error, cancelled));
+            }
+        },
+    )
+    .await
+    .unwrap()?;
+    let (stream, req) = receive(&parent)?;
+    assert_eq!(req["reasoning_effort"], "minimal");
+    respond(
+        stream,
+        delegate(
+            "bad",
+            json!([
+                {"prompt":"first"},
+                {"prompt":"invalid","provider":"reviewer","effort":"minimal"}
+            ]),
+        ),
+    )?;
+    let (stream, req) = receive(&parent)?;
+    let messages = req["messages"].to_string();
+    assert!(
+        messages.contains("Unsupported reasoning effort minimal")
+            && messages.contains("No tasks started")
+    );
+    assert_eq!(app.sessions.list(None, false, "", 0, 100)?.total, 1);
+    respond(
+        stream,
+        delegate(
+            "budget",
+            json!([
+                {"prompt":"invalid","model":"claude-sonnet-4-5","effort":"high"}
+            ]),
+        ),
+    )?;
+    let (stream, req) = receive(&parent)?;
+    assert!(req["messages"]
+        .to_string()
+        .contains("Unsupported reasoning effort high for subagent model budget/claude-sonnet-4-5"));
+    assert_eq!(app.sessions.list(None, false, "", 0, 100)?.total, 1);
+    let mut next = stream;
+    for (name, task, endpoint, model, effort) in [
+        (
+            "unknown-default",
+            json!({"prompt":"inspect","model":"unknown"}),
+            &child,
+            "unknown",
+            None,
+        ),
+        (
+            "unknown-explicit",
+            json!({"prompt":"inspect","model":"unknown","effort":"high"}),
+            &child,
+            "unknown",
+            Some("high"),
+        ),
+        (
+            "incompatible",
+            json!({"prompt":"inspect","provider":"reviewer"}),
+            &child,
+            "vendor/model",
+            None,
+        ),
+        (
+            "compatible",
+            json!({"prompt":"inspect","model":"compatible"}),
+            &child,
+            "compatible",
+            Some("minimal"),
+        ),
+        (
+            "role",
+            json!({"prompt":"inspect","agent":"review","provider":"reviewer","model":"vendor/model"}),
+            &child,
+            "vendor/model",
+            Some("high"),
+        ),
+        (
+            "override",
+            json!({"prompt":"inspect","agent":"review","provider":"connection"}),
+            &parent,
+            "vendor/model",
+            Some("minimal"),
+        ),
+        (
+            "disabled",
+            json!({"prompt":"inspect","agent":"review","effort":"off"}),
+            &child,
+            "vendor/model",
+            None,
+        ),
+    ] {
+        respond(next, delegate(name, json!([task])))?;
+        let (stream, req) = common::receive_json(endpoint)?;
+        assert_eq!(req["model"], model);
+        assert_eq!(
+            req.get("reasoning_effort").and_then(Value::as_str),
+            effort,
+            "{name}"
+        );
+        assert!(!req["tools"].to_string().contains("subagent"));
+        respond(stream, json!({"content":"reviewed"}))?;
+        let (stream, req) = receive(&parent)?;
+        assert_eq!(req["reasoning_effort"], "minimal");
+        next = stream;
+    }
+    respond(next, json!({"content":"done"}))?;
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(8), rx.recv())
+            .await
+            .unwrap(),
+        Some((None, false))
+    );
+    Ok(())
+}

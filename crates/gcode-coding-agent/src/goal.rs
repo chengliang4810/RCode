@@ -411,25 +411,15 @@ impl Review<'_> {
                 }
             }
         };
-        crate::billing::record_interrupted(
-            session,
-            self.turn,
-            self.entry,
-            self.client,
-            &review.model,
-            self.pricing,
-            emit,
-        )?;
+        let ledger = crate::billing::Recorder {
+            control: self.control,
+            client: self.client,
+            model: &review.model,
+            pricing: self.pricing,
+        };
+        ledger.interrupted(session, self.turn, self.entry, emit)?;
         if let Some(reply) = &reply {
-            let cost = crate::billing::record_usage(
-                session,
-                self.turn,
-                self.entry,
-                self.client.connection_id(),
-                &review.model,
-                &reply.usage,
-                self.pricing,
-            )?;
+            let cost = ledger.record(session, self.turn, self.entry, &reply.usage)?;
             emit(Event::Usage(reply.usage.clone(), cost));
         }
         while let Ok(edit) = edits.try_recv() {

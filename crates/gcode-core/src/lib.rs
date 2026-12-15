@@ -307,6 +307,7 @@ impl Application {
                 other
             };
             for candidate in &connection.models {
+                let candidate = settings.resolved_model(connection, candidate);
                 let Ok(max_output) = candidate.metadata.max_output.try_into() else {
                     continue;
                 };
@@ -316,13 +317,12 @@ impl Application {
                         provider: connection.id.clone(),
                         client: other
                             .clone()
-                            .with_tool_call(
-                                settings.tool_call(connection, candidate).unwrap_or(true),
-                            )
+                            .with_tool_call(candidate.supports_tools())
                             .with_image_input(
                                 candidate.metadata.input_types.iter().any(|t| t == "image"),
                             ),
-                        pricing: settings.pricing(connection, candidate),
+                        reasoning_levels: candidate.reasoning_levels(connection),
+                        pricing: candidate.metadata.pricing,
                         context_window: candidate.metadata.context_window,
                         max_output,
                     },

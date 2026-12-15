@@ -56,18 +56,23 @@ impl Application {
             ledger.sort_by(|a, b| a.created.cmp(&b.created).then(a.id.cmp(&b.id)));
             let mut seen = HashSet::new();
             let mut events = Vec::new();
+            let mut mirrors = Vec::new();
             for session in &ledger {
                 for c in &session.charges {
-                    if c.ts > now
-                        || c.ts < 0
-                        || c.child.as_ref().is_some_and(|id| billed_sessions.contains(id))
-                        || !seen.insert(&c.id)
-                    {
+                    if c.ts > now || c.ts < 0 {
                         continue;
                     }
-                    events.push((session, c));
+                    if let Some(child) = &c.child {
+                        if !billed_sessions.contains(child) {
+                            mirrors.push((session, c));
+                        }
+                    } else if seen.insert(&c.id) {
+                        events.push((session, c));
+                    }
                 }
             }
+            // A surviving fork may own only some of the deleted child's requests.
+            events.extend(mirrors.into_iter().filter(|(_, c)| seen.insert(&c.id)));
             let start = match range {
                 "today" => today,
                 "24h" => floor(now, HOUR) - 23 * HOUR,

@@ -34,7 +34,7 @@ impl Charge {
         Ok(Self {
             ts,
             turn: data["turn"].as_str().unwrap_or(&id).to_owned(),
-            id,
+            id: data["chargeId"].as_str().map(str::to_owned).unwrap_or(id),
             provider: data["provider"]
                 .as_str()
                 .or_else(|| selection["providerID"].as_str())

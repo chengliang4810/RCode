@@ -472,6 +472,12 @@ impl<'a> Run<'a> {
                 .clone()
                 .with_retry(tokio::time::sleep)
                 .track_interrupted_usage();
+            let ledger = billing::Recorder {
+                control: self.control,
+                client: &inference,
+                model: &req.model,
+                pricing: self.pricing,
+            };
             let mut partial = String::new();
             let mut streamed = false;
             let mut edited = false;
@@ -507,15 +513,7 @@ impl<'a> Run<'a> {
                             error.kind() == std::io::ErrorKind::Interrupted,
                         )?;
                     }
-                    billing::record_interrupted(
-                        self.session,
-                        &turn,
-                        &assistant_id,
-                        &inference,
-                        &req.model,
-                        self.pricing,
-                        &mut emit,
-                    )?;
+                    ledger.interrupted(self.session, &turn, &assistant_id, &mut emit)?;
                     if !streamed
                         && !recovered_overflow
                         && !edited
@@ -570,24 +568,8 @@ impl<'a> Run<'a> {
             let assistant = Message::Assistant(reply);
             let entry =
                 gcode_sessions::history::record_with_id(self.session, &assistant, &assistant_id)?;
-            billing::record_interrupted(
-                self.session,
-                &turn,
-                &entry,
-                &inference,
-                &req.model,
-                self.pricing,
-                &mut emit,
-            )?;
-            let cost = billing::record_usage(
-                self.session,
-                &turn,
-                &entry,
-                self.client.connection_id(),
-                &req.model,
-                &usage,
-                self.pricing,
-            )?;
+            ledger.interrupted(self.session, &turn, &entry, &mut emit)?;
+            let cost = ledger.record(self.session, &turn, &entry, &usage)?;
             emit(Event::Usage(usage, cost));
             req.messages.push(assistant);
             if (final_step || req.tools.is_empty()) && !finished {

@@ -41,6 +41,7 @@ pub struct ChildModel {
     pub provider: String,
     pub client: Client,
     pub pricing: Option<Pricing>,
+    pub reasoning_levels: Option<Vec<String>>,
     pub context_window: u64,
     pub max_output: u32,
 }
@@ -56,6 +57,7 @@ pub struct ChildRole {
 type RoleResolver = fn(&Path, &Path, &str) -> Result<ChildRole>;
 
 pub(crate) struct Registry {
+    pub(crate) charges: Option<tokio::sync::mpsc::UnboundedSender<Charge>>,
     roles: Vec<(String, String)>,
     resolve_role: Option<RoleResolver>,
     children: Mutex<BTreeMap<String, Arc<Control>>>,
@@ -67,6 +69,7 @@ pub(crate) struct Registry {
 impl Default for Registry {
     fn default() -> Self {
         Self {
+            charges: None,
             roles: Vec::new(),
             resolve_role: None,
             children: Mutex::default(),
@@ -254,6 +257,39 @@ struct Batch<'a> {
     selections: BTreeMap<String, &'a ChildModel>,
 }
 
+fn resolve_effort(
+    explicit: Option<String>,
+    inherited: Option<&str>,
+    changed: bool,
+    model: &str,
+    config: Option<&ChildModel>,
+) -> std::result::Result<Option<String>, String> {
+    let Some(target) = config else {
+        return Ok(explicit.or_else(|| inherited.map(str::to_owned)));
+    };
+    let level = explicit.as_deref().or(inherited);
+    let Some(level) = level else { return Ok(None) };
+    if level == "off" || (!changed && explicit.is_none()) {
+        return Ok(Some(level.to_owned()));
+    }
+    let supported = match target.reasoning_levels.as_ref() {
+        Some(levels) => levels.iter().any(|v| v == level),
+        None => explicit.is_some(),
+    };
+    if supported
+        && !(target.client.protocol() == gcode_ai::Protocol::Anthropic && level == "minimal")
+    {
+        return Ok(Some(level.to_owned()));
+    }
+    if explicit.is_some() {
+        return Err(format!(
+            "Unsupported reasoning effort {level} for subagent model {}/{model}. No tasks started. Choose a supported level or specify off.",
+            target.provider
+        ));
+    }
+    Ok(None)
+}
+
 async fn queue<'a>(parent: &Parent<'a>, call: &ToolCall) -> std::result::Result<Batch<'a>, String> {
     if parent.control.is_child() {
         return Err(RECURSIVE_DELEGATION.into());
@@ -266,6 +302,9 @@ async fn queue<'a>(parent: &Parent<'a>, call: &ToolCall) -> std::result::Result<
     if parent.progress.mode() == gcode_progress::PlanMode::Explore {
         profile.mode = Mode::Plan;
     }
+    // Resolve inheritance before enqueue so a target default cannot inherit again in Pool.
+    let parent_effort = profile.effort.take();
+    let current_provider = parent.client.connection_id();
     let mut pool = Pool::new(parent.control.delegation.limit);
     let mut ids = Vec::with_capacity(input.tasks.len());
     let mut selections = BTreeMap::new();
@@ -273,6 +312,7 @@ async fn queue<'a>(parent: &Parent<'a>, call: &ToolCall) -> std::result::Result<
     for (index, mut task) in input.tasks.into_iter().enumerate() {
         let id = format!("{}:{}:{}", parent.turn, call.id, index + 1);
         let directory = task.directory.map(|path| profile.directory.join(path));
+        let mut role_setting = None;
         if let Some(name) = task.agent {
             let registry = &parent.control.delegation;
             let resolve = registry
@@ -295,8 +335,8 @@ async fn queue<'a>(parent: &Parent<'a>, call: &ToolCall) -> std::result::Result<
                     task.model = Some(model.to_owned());
                     task.provider.get_or_insert_with(|| provider.to_owned());
                 }
-                if task.effort.is_none() {
-                    task.effort = effort.map(str::to_owned);
+                if let Some(level) = effort {
+                    role_setting = Some((provider.to_owned(), model.to_owned(), level.to_owned()));
                 }
             }
             roles.insert(id.clone(), (name, role));
@@ -307,14 +347,27 @@ async fn queue<'a>(parent: &Parent<'a>, call: &ToolCall) -> std::result::Result<
             return Err("model and effort must not be empty".into());
         }
         let model = task.model.as_deref().unwrap_or(&profile.model);
-        if task.provider.is_some() || model != profile.model {
-            if let Some(selected) = parent.control.delegation.resolve(
-                model,
-                task.provider.as_deref(),
-                parent.client.connection_id(),
-            )? {
-                selections.insert(id.clone(), selected);
-            }
+        let registry = &parent.control.delegation;
+        let selected = if task.provider.is_some() || model != profile.model {
+            registry.resolve(model, task.provider.as_deref(), current_provider)?
+        } else {
+            None
+        };
+        let provider = selected.map(|c| c.provider.as_str()).or(current_provider);
+        let config = selected.or_else(|| registry.models.get(model)?.get(provider?));
+        let changed = model != profile.model || provider != current_provider;
+        let role_effort = role_setting.and_then(|(owner, target, level)| {
+            (provider == Some(owner.as_str()) && target == model).then_some(level)
+        });
+        task.effort = resolve_effort(
+            task.effort.or(role_effort),
+            parent_effort.as_deref(),
+            changed,
+            model,
+            config,
+        )?;
+        if let Some(selected) = selected {
+            selections.insert(id.clone(), selected);
         }
         pool.enqueue(
             &profile,
@@ -346,16 +399,15 @@ struct Environment<'a> {
     context: &'a Catalog,
     profile: &'a Profile,
     registry: &'a Registry,
-    charges: tokio::sync::mpsc::UnboundedSender<Charge>,
 }
 
-struct Charge {
-    entry: String,
-    session_id: String,
-    provider: Option<String>,
-    model: String,
-    usage: Usage,
-    usd: Option<f64>,
+pub(crate) struct Charge {
+    pub(crate) entry: String,
+    pub(crate) session_id: String,
+    pub(crate) provider: Option<String>,
+    pub(crate) model: String,
+    pub(crate) usage: Usage,
+    pub(crate) usd: Option<f64>,
 }
 
 impl Charge {
@@ -365,6 +417,7 @@ impl Charge {
             data: json!({
                 "turn": turn,
                 "entry": self.entry,
+                "chargeId": self.entry,
                 "model": self.model,
                 "provider":self.provider,
                 "usage": self.usage,
@@ -395,15 +448,6 @@ impl Environment<'_> {
         let result = async {
             let mut session = session?;
             child.profile.directory = session.project_root()?;
-            let sid = session.header().id.clone();
-            let provider = session
-                .entries()
-                .iter()
-                .rev()
-                .find_map(|entry| match &entry.body {
-                    Body::ModelChange { provider, .. } => Some(provider.clone()),
-                    _ => None,
-                });
             let own_context;
             let context = if child.profile.directory == self.profile.directory {
                 self.context
@@ -443,20 +487,7 @@ impl Environment<'_> {
                 control: &control,
                 progress: &mut progress,
             };
-            let mut index = 0;
-            let mut observe = |event| {
-                if let Event::Usage(count, cost) = event {
-                    let _ = self.charges.send(Charge {
-                        entry: format!("{}:{index}", child.id),
-                        session_id: sid.clone(),
-                        provider: provider.clone(),
-                        model: child.profile.model.clone(),
-                        usage: count,
-                        usd: cost,
-                    });
-                    index += 1;
-                }
-            };
+            let mut observe = |_: Event| {};
             let sink: &mut (dyn FnMut(Event) + Send) = &mut observe;
             Box::pin(run.send(
                 Message::User {
@@ -526,6 +557,7 @@ pub async fn execute(
         .parent()
         .ok_or_else(|| Error::other("missing session directory"))?
         .to_path_buf();
+    let (charges, mut received) = tokio::sync::mpsc::unbounded_channel();
     {
         let mut children = registry
             .children
@@ -540,6 +572,7 @@ pub async fn execute(
                 .hook_failure
                 .clone_from(&parent.control.hook_failure);
             control.parent_turn = Some(parent.turn.to_owned());
+            control.delegation.charges = Some(charges.clone());
             if let Some((name, role)) = roles.remove(id) {
                 control.load_project_agents = role.load_project_agents;
                 control.agent = name;
@@ -558,9 +591,7 @@ pub async fn execute(
             session_id: None,
         });
     }
-    let (charges, mut received) = tokio::sync::mpsc::unbounded_channel();
     let env = Environment {
-        charges,
         client: parent.client,
         pricing: parent.pricing,
         max_output: parent.max_output,

@@ -278,6 +278,14 @@ impl Model {
             .or_else(|| saved.cloned())
     }
 
+    pub fn reasoning_levels(&self, connection: &Connection) -> Option<Vec<String>> {
+        self.budget_levels(connection, self.metadata.max_output)
+            .or_else(|| {
+                (!self.metadata.reasoning_levels.is_empty())
+                    .then(|| self.metadata.reasoning_levels.clone())
+            })
+    }
+
     pub(crate) fn budget_levels(
         &self,
         connection: &Connection,

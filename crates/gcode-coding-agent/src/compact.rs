@@ -79,26 +79,16 @@ impl Control {
                 Body::Compaction { summary, .. } if entry.id == id => Some(summary.clone()),
                 _ => None,
             });
-            let mut cost = Some(0.0);
-            billing::record_interrupted(
-                session,
-                turn.unwrap_or(&id),
-                &id,
-                &inference,
-                &request.model,
+            let ledger = billing::Recorder {
+                control: self,
+                client: &inference,
+                model: &request.model,
                 pricing,
-                &mut emit,
-            )?;
+            };
+            let mut cost = Some(0.0);
+            ledger.interrupted(session, turn.unwrap_or(&id), &id, &mut emit)?;
             for request_usage in &requests {
-                let usd = billing::record_usage(
-                    session,
-                    turn.unwrap_or(&id),
-                    &id,
-                    client.connection_id(),
-                    &request.model,
-                    request_usage,
-                    pricing,
-                )?;
+                let usd = ledger.record(session, turn.unwrap_or(&id), &id, request_usage)?;
                 cost = cost.zip(usd).map(|(sum, price)| sum + price);
                 if outcome.is_err() {
                     emit(Event::Usage(request_usage.clone(), usd));
