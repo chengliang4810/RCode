@@ -101,16 +101,17 @@ impl<T> Inbox<T> {
     pub fn try_take_next<R, E>(
         &mut self,
         checkpoint: Checkpoint,
-        commit: impl FnOnce(&T) -> Result<R, E>,
-    ) -> Result<Option<(T, R)>, E> {
+        commit: impl FnOnce(Delivery, &T) -> Result<R, E>,
+    ) -> Result<Option<(Delivery, T, R)>, E> {
         let Some(index) = self.next_index(checkpoint) else {
             return Ok(None);
         };
-        let result = commit(&self.pending[index].1)?;
+        let (delivery, item) = &self.pending[index];
+        let result = commit(*delivery, item)?;
         Ok(self
             .pending
             .remove(index)
-            .map(|(_, message)| (message, result)))
+            .map(|(delivery, message)| (delivery, message, result)))
     }
 
     fn next_index(&self, checkpoint: Checkpoint) -> Option<usize> {

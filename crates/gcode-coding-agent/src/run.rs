@@ -15,13 +15,12 @@ impl Queue {
         session: &mut Session,
         turn: &str,
         checkpoint: Checkpoint,
-    ) -> Result<Option<(Pending, Option<String>)>> {
-        let supports_images = if checkpoint == Checkpoint::LoopFinished {
-            self.follow_up_images
-        } else {
-            self.current_images
-        };
-        let next = self.pending.try_take_next(checkpoint, |item| {
+    ) -> Result<Option<(Delivery, Pending, Option<String>)>> {
+        let next = self.pending.try_take_next(checkpoint, |delivery, item| {
+            let supports_images = match delivery {
+                Delivery::Steer => self.current_images,
+                Delivery::FollowUp => self.follow_up_images,
+            };
             item.input
                 .as_ref()
                 .map(|input| {
@@ -41,11 +40,13 @@ impl Queue {
                 })
                 .transpose()
         })?;
-        if let Some((item, _)) = &next {
+        if let Some((delivery, item, _)) = &next {
             if item.input.is_none() {
                 self.compacting = true;
             } else {
-                self.current_images = supports_images;
+                if *delivery == Delivery::FollowUp {
+                    self.current_images = self.follow_up_images;
+                }
                 self.current = Some(item.id.clone());
             }
         }
@@ -316,7 +317,7 @@ impl<'a> Run<'a> {
             }
             Ok(queue
                 .take_delivery(session, turn, Checkpoint::BeforeInference)?
-                .map(|(item, _)| item))
+                .map(|(_, item, _)| item))
         };
         let mut received_input = false;
         let mut previous_hooks = None;
@@ -850,6 +851,7 @@ impl<'a> Run<'a> {
 
                 match next {
                     Some((
+                        _,
                         Pending {
                             id, input: None, ..
                         },
@@ -880,14 +882,15 @@ impl<'a> Run<'a> {
                 }
             };
             received_input = next.is_some();
-            if let Some((item, Some(entry))) = next {
+            if let Some((delivery, item, Some(entry))) = next {
                 events.push(HookEvent::Submitted);
                 refresh_memory = true;
                 let message = item.deliver(self.session, objective, &mut emit)?;
                 if checkpoint == Checkpoint::LoopFinished {
                     remaining = self.control.step_limit;
                     recovered_overflow = false;
-                    if let Some(next) = follow_up.take() {
+                    // A late correction starts its own undo turn but still targets the command model.
+                    if let Some(next) = follow_up.take_if(|_| delivery == Delivery::FollowUp) {
                         self.profile = next.profile;
                         self.client = next.client;
                         req.tools = self.request_tools()?;

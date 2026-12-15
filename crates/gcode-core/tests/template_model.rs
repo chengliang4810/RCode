@@ -263,6 +263,137 @@ async fn command_routes_scoped_model_and_effort_for_one_turn() -> io::Result<()>
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn image_steering_after_final_text_keeps_the_command_model_until_follow_up() -> io::Result<()>
+{
+    const DATA: &str =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+    let (dir, app, text) = Project::open()?;
+    let vision = TcpListener::bind("127.0.0.1:0")?;
+    let mut provider = app.models()?.connections().next().unwrap().clone();
+    assert_eq!(provider.models[0].metadata.input_types, ["text"]);
+    provider.id = "vision".into();
+    provider.base_url = format!("http://{}", vision.local_addr()?);
+    provider.models[0].metadata.input_types.push("image".into());
+    app.models()?
+        .save(provider, Credential::Clear)
+        .map_err(io::Error::other)?;
+    app.skill_request(
+        "POST",
+        "/api/config/commands/review",
+        &json!({"scope":"user","template":"Review $1","model":"vision/vendor/model"}),
+    )
+    .unwrap()?;
+    let app = Arc::new(app);
+    let sid = app.sessions.create(&dir.0)?.header().id.clone();
+    let route = format!("/api/session/{sid}");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.prompt(
+        "POST",
+        &format!("{route}/command"),
+        &json!({"id":"initial","name":"review","text":"example"}),
+        move |_, event| {
+            if let Event::Finished { error, cancelled } = event {
+                let _ = tx.send((error, cancelled));
+            }
+        },
+    )
+    .await
+    .unwrap()?;
+    let (first, request) = receive(&vision)?;
+    assert!(request["messages"].to_string().contains("Review example"));
+    assert!(!request.to_string().contains(DATA));
+    let uri = format!("data:image/png;base64,{DATA}");
+    for body in [
+        json!({"id":"later","text":"text-follow-up","delivery":"queue"}),
+        json!({"id":"picture","text":"image-correction","delivery":"steer","files":[{"uri":uri}]}),
+    ] {
+        let receipt = app
+            .prompt("POST", &format!("{route}/prompt"), &body, |_, _| {})
+            .await
+            .unwrap()?;
+        assert_eq!(receipt["delivery"], body["delivery"]);
+    }
+    respond(first, json!({"content":"first-final-answer"}))?;
+    let (correction, request) = receive(&vision)?;
+    let messages = request["messages"].as_array().unwrap();
+    assert_eq!(
+        messages[messages.len() - 2]["content"],
+        "first-final-answer"
+    );
+    let parts = &messages.last().unwrap()["content"];
+    assert_eq!(parts[0]["text"], "image-correction");
+    assert_eq!(parts[1]["image_url"]["url"], uri);
+    assert_eq!(request.to_string().matches(DATA).count(), 1);
+    assert!(!request.to_string().contains("text-follow-up"));
+    respond(correction, json!({"content":"image-observed"}))?;
+    let (follow_up, request) = receive(&text)?;
+    let messages = request["messages"].as_array().unwrap();
+    assert_eq!(
+        messages.last().unwrap()["content"][0]["text"],
+        "text-follow-up"
+    );
+    let history = request["messages"].to_string();
+    assert!(history.contains("image-observed") && history.contains("image-correction"));
+    assert!(history.contains("(image omitted: model does not support images)"));
+    assert!(!history.contains(DATA) && !history.contains("image_url"));
+    let error = app
+        .prompt(
+            "POST",
+            &format!("{route}/prompt"),
+            &json!({"id":"late-picture","text":"too late","delivery":"steer","files":[{"uri":uri}]}),
+            |_, _| {},
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    respond(follow_up, json!({"content":"text-complete"}))?;
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(8), rx.recv())
+            .await
+            .unwrap(),
+        Some((None, false))
+    );
+    let reopened = app.sessions.resume(&sid)?;
+    let rows = gcode_sessions::projection::messages(&reopened)?;
+    assert_eq!(rows.len(), 6);
+    for (index, id) in [(0, "initial"), (2, "picture"), (4, "later")] {
+        assert_eq!(rows[index]["info"]["id"], id);
+        assert_eq!(reopened.code_turn(id)?, id);
+    }
+    let history = gcode_sessions::history::history(&reopened)?;
+    let images = history
+        .iter()
+        .flat_map(|message| match message {
+            gcode_ai::Message::User { images, .. } => images.as_slice(),
+            _ => &[],
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].data, DATA);
+    drop(reopened);
+    let ledger = app
+        .sessions
+        .charges()?
+        .into_iter()
+        .find(|row| row.id == sid)
+        .unwrap();
+    assert_eq!(
+        ledger
+            .charges
+            .iter()
+            .map(|item| (item.turn.as_str(), item.provider.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("initial", "vision"),
+            ("picture", "vision"),
+            ("later", "connection")
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn queued_turn_uses_session_connection_and_command_never_replaces_saved_selection(
 ) -> io::Result<()> {
     queued_turn_with_delegation(true).await
