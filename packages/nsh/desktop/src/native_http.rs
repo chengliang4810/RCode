@@ -243,6 +243,16 @@ async fn handle(
             None => return json_reply(401, json!({"code":"unauthorized"})),
         },
     };
+    if route == "/api/notifications/native-stream" {
+        if method != "GET" {
+            return json_reply(405, Value::Null);
+        }
+        let Some(grant) = access.pairing.watch_device(&device, relay) else {
+            return json_reply(403, Value::Null);
+        };
+        let cursor = req.headers().get("last-event-id").map(|v| v.to_str().unwrap_or(""));
+        return host.notifications.subscribe(grant, cursor);
+    }
     if method == "POST" && route == "/auth/url-token" {
         if owner {
             return json_reply(403, Value::Null);

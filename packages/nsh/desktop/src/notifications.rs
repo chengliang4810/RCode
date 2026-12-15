@@ -1,9 +1,11 @@
+mod stream;
 use gcode_core::Application;
 use serde_json::{Value, json};
 use std::{
     io::Result,
     sync::{Arc, Mutex},
 };
+pub(crate) use stream::Feed;
 use tokio::sync::broadcast::Sender;
 
 type Events = Sender<(String, Arc<Value>)>;
@@ -11,6 +13,7 @@ type Events = Sender<(String, Arc<Value>)>;
 pub struct Publisher {
     app: Arc<Application>,
     events: Events,
+    feed: Feed,
     goal: Mutex<Option<Value>>,
 }
 
@@ -147,10 +150,11 @@ impl Boundary {
 }
 
 impl Publisher {
-    pub fn new(app: Arc<Application>, events: Events) -> Self {
+    pub fn new(app: Arc<Application>, events: Events, feed: Feed) -> Self {
         Self {
             app,
             events,
+            feed,
             goal: Mutex::new(None),
         }
     }
@@ -199,15 +203,16 @@ impl Publisher {
     fn enqueue(&self, boundary: Boundary) {
         let app = self.app.clone();
         let events = self.events.clone();
+        let feed = self.feed.clone();
         tokio::task::spawn_blocking(move || {
-            if let Err(err) = publish(&app, &events, boundary) {
+            if let Err(err) = publish(&app, &events, &feed, boundary) {
                 log::warn!("Notification decision failed: {:?}", err.kind());
             }
         });
     }
 }
 
-fn publish(app: &Application, events: &Events, boundary: Boundary) -> Result<()> {
+fn publish(app: &Application, events: &Events, feed: &Feed, boundary: Boundary) -> Result<()> {
     let settings = app.settings("GET", &Value::Null)?;
     let enabled = |key: &str, default: bool| settings.get(key).map_or(default, |v| v == true);
     if !enabled("nativeNotificationsEnabled", true) {
@@ -228,6 +233,7 @@ fn publish(app: &Application, events: &Events, boundary: Boundary) -> Result<()>
     if !enabled(flag, flag != "notifyOnSubtasks") {
         return Ok(());
     }
+    feed.record(&proof);
     let source = &proof["source"];
     let payload = json!({"title":"GCode","kind":proof["kind"],"eventID":proof["eventID"],"sessionId":source["sessionID"],"assistantID":source["assistantID"],"directory":source["directory"],"requireHidden":settings["notificationMode"]!="always"});
     if let Some(host) = crate::local_server::LocalServerManager::current()
@@ -259,6 +265,7 @@ mod tests {
         let id = session.header().id.clone();
         session.rename("sensitive-title")?;
         drop(session);
+        let feed = Feed::default();
         let (events, mut rx) = tokio::sync::broadcast::channel(4);
         let boundary = || Boundary::Session {
             session: id.clone(),
@@ -267,13 +274,13 @@ mod tests {
             goal: None,
         };
         app.settings("PATCH", &json!({"notifyOnCompletion":false}))?;
-        publish(&app, &events, boundary())?;
+        publish(&app, &events, &feed, boundary())?;
         assert!(rx.try_recv().is_err());
         app.settings(
             "PATCH",
             &json!({"notifyOnCompletion":true,"notificationMode":"always"}),
         )?;
-        publish(&app, &events, boundary())?;
+        publish(&app, &events, &feed, boundary())?;
         let (_, local) = rx.try_recv().unwrap();
         let (_, mobile) = rx.try_recv().unwrap();
         assert_eq!(local["properties"]["requireHidden"], false);
@@ -297,9 +304,9 @@ mod tests {
             failed: false,
             goal: Some(json!({"id":"goal_3","status":status})),
         };
-        publish(&app, &events, goal("paused"))?;
+        publish(&app, &events, &feed, goal("paused"))?;
         assert!(rx.try_recv().is_err());
-        publish(&app, &events, goal("complete"))?;
+        publish(&app, &events, &feed, goal("complete"))?;
         let (_, desktop) = rx.try_recv().unwrap();
         let (_, admitted) = rx.try_recv().unwrap();
         assert_eq!(desktop["properties"]["requireHidden"], true);
@@ -315,16 +322,16 @@ mod tests {
             failed: false,
             goal: None,
         };
-        publish(&app, &events, subtask())?;
+        publish(&app, &events, &feed, subtask())?;
         assert!(rx.try_recv().is_err());
         app.settings("PATCH", &json!({"notifyOnSubtasks":true}))?;
-        publish(&app, &events, subtask())?;
+        publish(&app, &events, &feed, subtask())?;
         let (_, desktop) = rx.try_recv().unwrap();
         let (_, admitted) = rx.try_recv().unwrap();
         assert_eq!(desktop["properties"]["kind"], "subtask");
         assert_eq!(admitted["properties"]["source"]["parentID"], id);
         app.settings("PATCH", &json!({"nativeNotificationsEnabled":false}))?;
-        publish(&app, &events, boundary())?;
+        publish(&app, &events, &feed, boundary())?;
         assert!(rx.try_recv().is_err());
         drop(app);
         std::fs::remove_dir_all(dir)

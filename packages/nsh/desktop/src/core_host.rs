@@ -49,6 +49,7 @@ struct Background {
 }
 
 pub struct CoreHost {
+    pub(crate) notifications: crate::notifications::Feed,
     network: OnceCell<crate::native_http::Network>,
     events: tokio::sync::broadcast::Sender<(String, Arc<Value>)>,
     realtime: Arc<gcode_core::realtime::Realtime>,
@@ -65,6 +66,7 @@ impl CoreHost {
                     network: OnceCell::new(),
                     files: Arc::default(),
                     events: tokio::sync::broadcast::channel(1024).0,
+                    notifications: Default::default(),
                     realtime: Arc::default(),
                     desktop: OnceCell::new(),
                     background: std::sync::Mutex::new(None),
@@ -129,7 +131,11 @@ impl CoreHost {
                 let (tx, rx) = oneshot::channel();
                 let realtime = self.realtime.clone();
                 let events = self.events.clone();
-                let notifier = crate::notifications::Publisher::new(app.clone(), events.clone());
+                let notifier = crate::notifications::Publisher::new(
+                    app.clone(),
+                    events.clone(),
+                    self.notifications.clone(),
+                );
                 let scheduled_app = app.clone();
                 let scheduler = tokio::spawn(async move {
                     if let Err(error) = app
@@ -268,7 +274,11 @@ impl CoreHost {
     pub async fn request(&self, method: &str, path: &str, body: &Value) -> Option<Value> {
         let route = path.split('?').next()?;
         if crate::project_icons::matches(route) {
-            return Some(crate::project_icons::request(self, method, path, body).await.local());
+            return Some(
+                crate::project_icons::request(self, method, path, body)
+                    .await
+                    .local(),
+            );
         }
         if route.starts_with("/api/dictation/") {
             return crate::native_dictation::model_request(method, path).await;
@@ -394,8 +404,11 @@ impl CoreHost {
                             .map(|(_, v)| v.into_owned())
                     })
                     .unwrap_or_default();
-                let notifier =
-                    crate::notifications::Publisher::new(core.app.clone(), events.clone());
+                let notifier = crate::notifications::Publisher::new(
+                    core.app.clone(),
+                    events.clone(),
+                    self.notifications.clone(),
+                );
                 let emit = move |sid, event| {
                     for payload in realtime.accept(sid, event) {
                         notifier.observe(&payload);
@@ -1244,7 +1257,8 @@ mod tests {
         assert!(host.network.get().is_none());
 
         let peer = test_host(Arc::new(Desktop::open(&other)?));
-        let network = crate::native_http::Network::start(peer.clone(), &other.join(".gcode")).await?;
+        let network =
+            crate::native_http::Network::start(peer.clone(), &other.join(".gcode")).await?;
         let (url, _, token) = network.local();
         assert!(peer.network.set(network).is_ok());
         let remote = SavedConnection {
@@ -1268,7 +1282,9 @@ mod tests {
         let settings = dir.join(".gcode/voice-settings.json");
         std::fs::write(&settings, "{")?;
         assert_eq!(
-            fetch_voice_settings(&host, &local_with_url, None).await.unwrap_err(),
+            fetch_voice_settings(&host, &local_with_url, None)
+                .await
+                .unwrap_err(),
             "voice_settings_http_500"
         );
         assert_eq!(std::fs::read_to_string(settings)?, "{");
@@ -1399,14 +1415,18 @@ mod tests {
             &path,
             r#"{"version":1,"overrides":{"git.commit.generate":"legacy\nkeep"},"extra":1}"#,
         )?;
-        assert_eq!(call("GET", route).await.unwrap()["body"]["overrides"], json!({}));
-        let reset = call("DELETE", one)
-            .await
-            .unwrap();
+        assert_eq!(
+            call("GET", route).await.unwrap()["body"]["overrides"],
+            json!({})
+        );
+        let reset = call("DELETE", one).await.unwrap();
         assert_eq!(reset["body"]["overrides"], json!({}));
         assert_eq!(reset["body"]["extra"], 1);
         let stored: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
-        assert_eq!(stored["overrides"], json!({"git.commit.generate":"legacy\nkeep"}));
+        assert_eq!(
+            stored["overrides"],
+            json!({"git.commit.generate":"legacy\nkeep"})
+        );
         assert_eq!(call("DELETE", route).await.unwrap()["status"], 404);
         for broken in [
             "{",
@@ -1737,10 +1757,176 @@ mod tests {
             network: OnceCell::new(),
             files: Arc::default(),
             events: tokio::sync::broadcast::channel(1024).0,
+            notifications: Default::default(),
             realtime: Arc::default(),
             desktop: OnceCell::new_with(Some(desktop)),
             background: std::sync::Mutex::new(None),
         })
+    }
+
+    #[tokio::test]
+    async fn paired_notification_stream() -> io::Result<()> {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            notification_stream(false),
+        )
+        .await?
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated local GCODE_RELAY_URL"]
+    async fn paired_relay_notification_stream() -> io::Result<()> {
+        let relay = std::env::var("GCODE_RELAY_URL").unwrap();
+        assert_eq!(
+            url::Url::parse(&relay).unwrap().host_str(),
+            Some("127.0.0.1")
+        );
+        tokio::time::timeout(
+            std::time::Duration::from_secs(35),
+            notification_stream(true),
+        )
+        .await?
+    }
+
+    async fn notification_stream(relay: bool) -> io::Result<()> {
+        const PATH: &str = "/api/notifications/native-stream";
+        fn parse(bytes: &[u8]) -> (String, Value) {
+            let raw = std::str::from_utf8(bytes).unwrap();
+            let (_, data) = raw.split_once("id: ").unwrap();
+            let (id, body) = data.split_once("\ndata: ").unwrap();
+            assert!(!id.is_empty() && id.len() <= 128);
+            (id.into(), serde_json::from_str(body.trim()).unwrap())
+        }
+        async fn frame(socket: &mut TcpStream) -> io::Result<(String, Value)> {
+            let mut bytes = Vec::new();
+            while !bytes.ends_with(b"\n\n") {
+                bytes.push(socket.read_u8().await?);
+                assert!(bytes.len() < 4096);
+            }
+            Ok(parse(&bytes))
+        }
+        let dir = std::env::temp_dir().join(crate::os::random_uuid());
+        std::fs::create_dir(&dir)?;
+        let desktop = Arc::new(Desktop::open(&dir)?);
+        let mut session = desktop.app.sessions.create(&dir)?;
+        let sid = session.header().id.clone();
+        session.rename("private-session-name")?;
+        drop(session);
+        let host = test_host(desktop.clone());
+        let network = crate::native_http::Network::start(host.clone(), &dir).await?;
+        let (_, port, owner) = network.local();
+        assert!(host.network.set(network).is_ok());
+        assert_eq!(send(port, "GET", PATH, "", Value::Null).await?.0, 401);
+        assert_eq!(send(port, "GET", PATH, &owner, Value::Null).await?.0, 403);
+        let (status, created) = send(
+            port,
+            "POST",
+            "/api/client-auth/pairing/sessions",
+            &owner,
+            json!({"includeDirect":true,"includeRelay":relay}),
+        )
+        .await?;
+        assert_eq!(status, 201);
+        let (status,paired)=send(port,"POST","/api/client-auth/pairing/redeem","",json!({"pairingId":created["pairing"]["id"],"secret":created["pairing"]["secret"],"clientKind":"mobile"})).await?;
+        assert_eq!(status, 200);
+        let token = paired["clientToken"].as_str().unwrap();
+        let mut socket = transfer_request(port, token, "GET", PATH, "", &[]).await?;
+        let (start, ready) = frame(&mut socket).await?;
+        assert_eq!(ready, json!({"type":"ready","gap":false}));
+        let publisher = crate::notifications::Publisher::new(
+            desktop.app.clone(),
+            host.events.clone(),
+            host.notifications.clone(),
+        );
+        let notify = |id: &str| {
+            publisher.observe(&json!({"type":"session.execution.succeeded","id":id,"properties":{"sessionID":sid,"text":"private-session-body"}}))
+        };
+        notify("evt_a");
+        let (first, event) = frame(&mut socket).await?;
+        assert_ne!(start, first);
+        assert_eq!(
+            event,
+            json!({"type":"notification","title":"GCode","kind":"completion","sessionId":sid,"tag":format!("admitted_completion_{}_{}_5_evt_a",sid.len(),sid)})
+        );
+        notify("evt_a");
+        notify("evt_b");
+        let (second, next) = frame(&mut socket).await?;
+        assert_ne!(first, second);
+        assert_ne!(event["tag"], next["tag"]);
+        let mut replay = transfer_request(
+            port,
+            token,
+            "GET",
+            PATH,
+            &format!("Last-Event-ID: {first}\r\n"),
+            &[],
+        )
+        .await?;
+        assert_eq!(frame(&mut replay).await?, (first.clone(), ready.clone()));
+        assert_eq!(frame(&mut replay).await?, (second.clone(), next.clone()));
+        let mut stale =
+            transfer_request(port, token, "GET", PATH, "Last-Event-ID: invalid\r\n", &[]).await?;
+        assert_eq!(
+            frame(&mut stale).await?,
+            (second.clone(), json!({"type":"ready","gap":true}))
+        );
+        let revoke = format!(
+            "/api/client-auth/clients/{}",
+            paired["client"]["id"].as_str().unwrap()
+        );
+        if relay {
+            let raw = created["server"]["candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["type"] == "relay")
+                .unwrap();
+            let tunnel =
+                crate::relay::RelayTunnel::new(serde_json::from_value(raw.clone()).unwrap());
+            let (head, mut chunks, done, _lease) = tunnel
+                .open_sse(
+                    PATH,
+                    [
+                        ("authorization".to_owned(), format!("Bearer {token}")),
+                        ("last-event-id".to_owned(), first.clone()),
+                        ("accept".to_owned(), "text/event-stream".to_owned()),
+                    ]
+                    .into(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(head.await.unwrap(), 200);
+            let mut buffer = Vec::new();
+            for expected in [(first, ready), (second, next)] {
+                while !buffer.windows(2).any(|w| w == b"\n\n") {
+                    buffer.extend(chunks.recv().await.unwrap());
+                    assert!(buffer.len() < 8192);
+                }
+                let end = buffer.windows(2).position(|w| w == b"\n\n").unwrap() + 2;
+                assert_eq!(parse(&buffer[..end]), expected);
+                buffer.drain(..end);
+            }
+            assert_eq!(
+                send(port, "DELETE", &revoke, &owner, Value::Null).await?.0,
+                200
+            );
+            assert!(done.await.is_ok());
+            tunnel.close().await;
+        } else {
+            assert_eq!(
+                send(port, "DELETE", &revoke, &owner, Value::Null).await?.0,
+                200
+            );
+        }
+        let mut tail = Vec::new();
+        socket.read_to_end(&mut tail).await?;
+        assert!(!String::from_utf8_lossy(&tail).contains("data:"));
+        assert_eq!(send(port, "GET", PATH, token, Value::Null).await?.0, 401);
+        host.network.get().unwrap().stop();
+        drop(publisher);
+        drop(host);
+        drop(desktop);
+        std::fs::remove_dir_all(dir)
     }
 
     #[tokio::test]
