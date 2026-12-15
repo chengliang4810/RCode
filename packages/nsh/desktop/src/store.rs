@@ -741,12 +741,69 @@ impl ConnectionStore {
     }
 }
 
+static DRAFT_WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[derive(Clone)]
 pub struct DraftFileStore {
     dir: PathBuf,
 }
 
 impl DraftFileStore {
+    pub(crate) fn register_retention(self, app: &gcode_core::Application) -> std::io::Result<()> {
+        app.register_retention_drafts(&DRAFT_WRITES, move |id, directory| {
+            self.has_local_draft(id, directory).unwrap_or(true)
+        })
+    }
+
+    fn session_key(id: &str, directory: &std::path::Path) -> std::io::Result<String> {
+        use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+        // Match drafts.ts draftKey, including encodeURIComponent's unescaped punctuation.
+        const ENCODE: &AsciiSet = &NON_ALPHANUMERIC
+            .remove(b'-')
+            .remove(b'_')
+            .remove(b'.')
+            .remove(b'!')
+            .remove(b'~')
+            .remove(b'*')
+            .remove(b'\'')
+            .remove(b'(')
+            .remove(b')');
+        let path = directory.to_str().ok_or(std::io::ErrorKind::InvalidData)?;
+        let key = serde_json::to_string(&[LOCAL_CONNECTION_ID, path, "session", id])?;
+        Ok(format!(
+            "nsh:chat-draft:v1:{}",
+            utf8_percent_encode(&key, ENCODE)
+        ))
+    }
+
+    fn has_local_draft(&self, id: &str, directory: &std::path::Path) -> std::io::Result<bool> {
+        let path = self.key_path(&Self::session_key(id, directory)?);
+        let meta = match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            result => result?,
+        };
+        if !meta.is_file() || meta.len() > 3 * 750_000 {
+            return Ok(true);
+        }
+        let value: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        Ok(value["version"] != 1
+            || value["revision"].as_u64().is_none()
+            || value["draft"] != ""
+            || !value["references"].as_array().is_some_and(Vec::is_empty)
+            || !value["attachments"].as_array().is_some_and(Vec::is_empty)
+            || !value["pendingSend"].is_null()
+            || !value["queueEdit"].is_null()
+            || value
+                .get("launches")
+                .is_some_and(|v| !v.as_array().is_some_and(Vec::is_empty))
+            || value.get("stopRecovery").is_some_and(|v| {
+                v["admitted"] != true
+                    || v["applied"] != true
+                    || v["runID"].as_str().is_none_or(str::is_empty)
+                    || v["recoveryID"].as_str().is_none_or(str::is_empty)
+            }))
+    }
+
     pub fn new() -> Self {
         Self {
             dir: app_data_dir().join("drafts"),
@@ -765,6 +822,11 @@ impl DraftFileStore {
     }
 
     pub fn write(&self, key: &str, value: Option<&str>) -> Result<(), String> {
+        let _writes = key
+            .starts_with("nsh:chat-draft:v1:")
+            .then(|| DRAFT_WRITES.lock())
+            .transpose()
+            .map_err(|_| "draft storage unavailable".to_owned())?;
         let path = self.key_path(key);
         match value {
             Some(content) => write_atomic_private(&path, content.as_bytes()),
@@ -870,6 +932,142 @@ impl StagedAttachmentStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn empty_chat_draft() -> Value {
+        json!({"version":1,"revision":1,"draft":"","references":[],"attachments":[],"pendingSend":null,"queueEdit":null})
+    }
+
+    #[test]
+    fn retention_draft_keys_match_nsh_and_ignore_other_hosts() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("gcode-draft-{}", random_uuid()));
+        let store = DraftFileStore { dir: dir.clone() };
+        let project = std::path::Path::new(r"D:\项目 + #\x!~*'()");
+        let key = DraftFileStore::session_key("ses_a", project)?;
+        assert_eq!(
+            key,
+            "nsh:chat-draft:v1:%5B%22local%22%2C%22D%3A%5C%5C%E9%A1%B9%E7%9B%AE%20%2B%20%23%5C%5Cx!~*'()%22%2C%22session%22%2C%22ses_a%22%5D"
+        );
+        let read = || store.has_local_draft("ses_a", project);
+        store
+            .write(&key.replace("local", "remote"), Some("invalid"))
+            .unwrap();
+        assert!(!read()?);
+        for (field, value) in [
+            ("draft", json!("draft")),
+            ("references", json!([{}])),
+            ("attachments", json!([{}])),
+            ("pendingSend", json!({})),
+            ("queueEdit", json!({})),
+            ("stopRecovery", json!({"applied":false})),
+            ("launches", json!([{}])),
+        ] {
+            let mut draft = empty_chat_draft();
+            draft[field] = value;
+            store.write(&key, Some(&draft.to_string())).unwrap();
+            assert!(read()?, "{field}");
+        }
+        store
+            .write(&key, Some(&empty_chat_draft().to_string()))
+            .unwrap();
+        assert!(!read()?);
+        store.write(&key, None).unwrap();
+        assert!(!read()?);
+        std::fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn retention_rechecks_durable_local_drafts_and_child_drafts() -> std::io::Result<()> {
+        use gcode_core::Application;
+        use std::fs;
+        for action in ["archive", "delete"] {
+            let home = std::env::temp_dir().join(format!("gcode-retention-{}", random_uuid()));
+            let project = home.join("草稿 + #");
+            fs::create_dir_all(&project)?;
+            let store = DraftFileStore {
+                dir: home.join("drafts"),
+            };
+            let app = Application::open(&home)?;
+            app.settings("PUT", &json!({
+                "autoDeleteEnabled": true, "sessionRetentionAction": action,
+                "expectedRetention":{"autoDeleteEnabled":false,"autoDeleteAfterDays":30,"sessionRetentionAction":"archive"}
+            }))?;
+            let old = || -> std::io::Result<String> {
+                let session = app.sessions.create(&project)?;
+                let id = session.header().id.clone();
+                let path = session.path().to_owned();
+                drop(session);
+                let mut header: Value = serde_json::from_slice(&fs::read(&path)?)?;
+                header["timestamp"] = json!("2020-01-01T00:00:00.000Z");
+                fs::write(path, format!("{header}\n"))?;
+                Ok(id)
+            };
+            let prior = old()?;
+            let invalid = old()?;
+            let later = old()?;
+            let empty = old()?;
+            let mut draft_target = later.clone();
+            if action == "archive" {
+                for _ in 0..2 {
+                    let mut child = app.sessions.create(&project)?;
+                    child.set_parent(&draft_target, "worker")?;
+                    draft_target = child.header().id.clone();
+                }
+            }
+            for _ in 0..5 {
+                app.sessions.create(&project)?;
+            }
+            let key = |id| DraftFileStore::session_key(id, &project);
+            let mut draft = empty_chat_draft();
+            draft["draft"] = json!("unsent");
+            store
+                .write(&key(&prior)?, Some(&draft.to_string()))
+                .unwrap();
+            store.write(&key(&invalid)?, Some("{")).unwrap();
+            store
+                .write(&key(&empty)?, Some(&empty_chat_draft().to_string()))
+                .unwrap();
+            drop(app);
+            let app = Application::open(&home)?;
+            store.clone().register_retention(&app)?;
+            let request = |route: &str, body: Value| {
+                app.retention_request(
+                    "POST",
+                    &format!("/api/session/retention/{route}"),
+                    &body,
+                    |_, _| {},
+                )
+            };
+            let preview = request("preview", json!({"protectedIDs":[]}))?;
+            assert_eq!(preview["count"], 2);
+            store
+                .write(&key(&draft_target)?, Some(&draft.to_string()))
+                .unwrap();
+            let manual = request("run", json!({"planID":preview["planID"],"protectedIDs":[]}))?;
+            let rows = manual["results"].as_array().unwrap();
+            assert_eq!(rows.len(), 2);
+            assert!(
+                rows.iter()
+                    .any(|r| r["id"] == later && r["status"] == "skipped")
+            );
+            assert!(
+                rows.iter()
+                    .any(|r| r["id"] == empty && r["status"] == "completed")
+            );
+            assert_eq!(request("preview", json!({"protectedIDs":[]}))?["count"], 0);
+            store.write(&key(&prior)?, None).unwrap();
+            let auto = app.check_retention(|_, _| {})?.unwrap();
+            assert_eq!(auto["results"].as_array().unwrap().len(), 1);
+            assert_eq!(auto["results"][0]["id"], prior);
+            assert_eq!(auto["results"][0]["status"], "completed");
+            let live = app.sessions.list(None, false, "", 0, 100)?;
+            for id in [invalid, later] {
+                assert!(live.items.iter().any(|row| row.id == id));
+            }
+            drop(app);
+            fs::remove_dir_all(home)?;
+        }
+        Ok(())
+    }
 
     fn temp_store() -> (ConnectionStore, PathBuf) {
         let dir = std::env::temp_dir().join(format!("gcode-nsh-store-test-{}", random_uuid()));

@@ -7,8 +7,8 @@ use std::{
     collections::{HashMap, HashSet},
     fs::File,
     io::{Error, ErrorKind, Result},
-    path::PathBuf,
-    sync::Mutex,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -102,16 +102,25 @@ struct Preview {
     settings: Preferences,
     plan: Plan,
     selected: Option<Ids>,
+    saved_drafts: Ids,
     root: PathBuf,
 }
 impl Preview {
     fn includes(&self, id: &str) -> bool {
-        self.selected.as_ref().is_none_or(|ids| ids.contains(id))
+        !self.saved_drafts.contains(id) && self.selected.as_ref().is_none_or(|ids| ids.contains(id))
     }
+}
+
+type DraftCheck = dyn Fn(&str, &Path) -> bool + Send + Sync;
+
+struct LocalDrafts {
+    writes: &'static Mutex<()>,
+    check: Box<DraftCheck>,
 }
 
 #[derive(Default)]
 pub(super) struct State {
+    local_drafts: OnceLock<LocalDrafts>,
     clients: Mutex<HashMap<String, (Instant, Ids)>>,
     previews: Mutex<HashMap<String, Preview>>,
 }
@@ -151,6 +160,20 @@ impl State {
 }
 
 impl Application {
+    pub fn register_retention_drafts(
+        &self,
+        writes: &'static Mutex<()>,
+        check: impl Fn(&str, &Path) -> bool + Send + Sync + 'static,
+    ) -> Result<()> {
+        self.retention
+            .local_drafts
+            .set(LocalDrafts {
+                writes,
+                check: Box::new(check),
+            })
+            .map_err(|_| Error::other("retention draft reader already registered"))
+    }
+
     fn retention_preferences(&self) -> Result<Preferences> {
         stored(&settings::read(&self.home.join(".gcode/settings.json"))?)
     }
@@ -195,7 +218,7 @@ impl Application {
         scheduler: &Scheduler,
         supplied: &Ids,
         protect_viewed: bool,
-        work: impl FnOnce(&Ids) -> Result<T>,
+        work: impl FnOnce(&mut Ids) -> Result<T>,
     ) -> Result<T> {
         let active = lock(&self.active)?;
         let drafts = lock(&self.drafts)?;
@@ -230,7 +253,7 @@ impl Application {
                 protected.extend(ids.iter().cloned());
             }
         }
-        work(&protected)
+        work(&mut protected)
     }
 
     fn preview_retention(
@@ -239,18 +262,30 @@ impl Application {
         selected: Option<Ids>,
         supplied: &Ids,
     ) -> Result<Preview> {
-        let protected =
-            self.protected(&*lock(&self.scheduler)?, supplied, true, |all| Ok(all.clone()))?;
+        let protected = self.protected(&*lock(&self.scheduler)?, supplied, true, |all| {
+            Ok(all.clone())
+        })?;
         let root = self.sessions.data_dir();
         let plan = self
             .sessions
             .retention_plan(prefs.policy, millis()?, &protected)?;
+        let saved_drafts = if let Some(local) = self.retention.local_drafts.get() {
+            plan.candidates()
+                .iter()
+                .filter(|item| selected.as_ref().is_none_or(|ids| ids.contains(&item.id)))
+                .filter(|item| plan.family_matches(item, local.check.as_ref()))
+                .map(|item| item.id.clone())
+                .collect()
+        } else {
+            Ids::new()
+        };
         Ok(Preview {
             id: gcode_sessions::new_run_id()?,
             created: Instant::now(),
             settings: prefs,
             plan,
             selected,
+            saved_drafts,
             root,
         })
     }
@@ -449,6 +484,13 @@ impl Application {
                 let _settings = lock(&settings::WRITES)?;
                 self.ensure_policy(&preview)?;
                 self.protected(&scheduler, supplied, true, |protected| {
+                    let local = self.retention.local_drafts.get();
+                    let _writes = local.map(|drafts| lock(drafts.writes)).transpose()?;
+                    if local.is_some_and(|drafts| {
+                        preview.plan.family_matches(item, drafts.check.as_ref())
+                    }) {
+                        protected.insert(item.id.clone());
+                    }
                     self.sessions
                         .apply_retention(&op, &preview.plan, item, millis()?, protected)
                 })

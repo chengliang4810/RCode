@@ -113,7 +113,9 @@ impl CoreHost {
                         std::env::home_dir()
                             .ok_or_else(|| std::io::Error::other("missing home directory"))?
                     };
-                    Desktop::open(&home)
+                    let desktop = Desktop::open(&home)?;
+                    crate::store::DraftFileStore::new().register_retention(&desktop.app)?;
+                    Ok::<_, std::io::Error>(desktop)
                 })
                 .await??;
                 let desktop = Arc::new(desktop);

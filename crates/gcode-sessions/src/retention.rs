@@ -52,6 +52,7 @@ pub struct Plan {
     revision: Vec<u8>,
     recent: Vec<Stamp>,
     parents: HashMap<String, String>,
+    children: HashMap<String, Vec<(String, PathBuf)>>,
     rows: Vec<SessionSummary>,
     proofs: HashMap<String, (usize, Vec<Stamp>)>,
 }
@@ -59,6 +60,33 @@ pub struct Plan {
 impl Plan {
     pub fn candidates(&self) -> &[SessionSummary] {
         &self.rows
+    }
+
+    pub fn family_matches(
+        &self,
+        root: &SessionSummary,
+        check: &(impl Fn(&str, &Path) -> bool + ?Sized),
+    ) -> bool {
+        if check(&root.id, &root.cwd) {
+            return true;
+        }
+        let Some(first) = self.children.get(&root.id) else {
+            return false;
+        };
+        let mut stack = first.iter().collect::<Vec<_>>();
+        let mut seen = HashSet::new();
+        while let Some((id, cwd)) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            if check(id, cwd) {
+                return true;
+            }
+            if let Some(children) = self.children.get(id) {
+                stack.extend(children);
+            }
+        }
+        false
     }
 
     fn protects(&self, target: &str, protected: &HashSet<String>) -> bool {
@@ -243,11 +271,17 @@ impl Repository {
         let mut excluded = protected.clone();
         excluded.extend(self.pinned_sessions()?);
         let mut parents = HashMap::new();
+        let mut children = HashMap::<String, Vec<_>>::new();
         let mut items = Vec::new();
         for row in catalog.items {
             if let Some(parent) = &row.parent_id {
                 if policy.action == Action::Delete {
                     excluded.insert(parent.clone());
+                } else {
+                    children
+                        .entry(parent.clone())
+                        .or_default()
+                        .push((row.id.clone(), row.cwd.clone()));
                 }
                 parents.insert(row.id.clone(), parent.clone());
             }
@@ -272,6 +306,7 @@ impl Repository {
             revision,
             recent: Vec::new(),
             parents,
+            children,
             rows: Vec::new(),
             proofs: HashMap::new(),
         };
