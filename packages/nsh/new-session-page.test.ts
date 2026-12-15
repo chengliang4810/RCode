@@ -29,15 +29,20 @@ beforeEach(async () => {
   vi.resetModules(); vi.useFakeTimers(); receipt = undefined; harness.storage.clear(); harness.cleanups = []; harness.effects = []; harness.stops = [];
   harness.get.mockReset().mockImplementation(async (key: string) => harness.storage.get(key) ?? null);
   harness.set.mockReset().mockImplementation(async (key: string, value: string) => { harness.storage.set(key, value); });
+  let sessionID: string | undefined;
   harness.call.mockReset().mockImplementation(async (name, input) => {
     if (name === 'connection.list') return { selected: 'one', connections: [{ id: 'one', label: 'Host', url: 'https://host.example', lastUsedAt: 0 }], runtimeScope: { hostID: 'one', lease: 'page-fixture-lease' } };
     if (name !== 'runtime.request') return true;
     const path = input.path;
+    if (path === '/api/session' && input.method === 'POST') {
+      expect(input.body.id).toMatch(/^ses_\S+$/);
+      sessionID = input.body.id;
+      return { status: 200, body: { id: sessionID, location: input.body.location, model: input.body.model } };
+    }
     const body = path.startsWith('/api/git/branches?') ? { all: [], current: '' }
-      : path === '/api/session' ? { id: 'created', location: { directory: '/repo' } }
-      : path.startsWith('/api/session/created?') ? { id: 'created', location: { directory: '/repo' } }
+      : sessionID && path.startsWith(`/api/session/${sessionID}?`) ? { id: sessionID, location: { directory: '/repo' } }
       : path.includes('/message?') ? { data: [] }
-      : path.includes('/prompt?') ? { id: input.body.id, sessionID: 'created', type: 'user', payload: { text: input.body.text } }
+      : sessionID && path.startsWith(`/api/session/${sessionID}/prompt?`) ? { id: input.body.id, sessionID, type: 'user', payload: { text: input.body.text } }
       : path === '/api/session/active' ? {} : [];
     return { status: 200, body };
   });
@@ -171,6 +176,9 @@ async function pageFixture(uiResponse: (path: string, method?: string, body?: un
   const pickerPresentation = {};
   imports['./shared/components/ui/heightSnapPhysics'] = await import('./shared/components/ui/heightSnapPhysics');
   imports['./chat-models-helpers'] = await import('./chat-models-helpers');
+  const effort = {};
+  vm.runInNewContext(transpile(readFileSync(fileURLToPath(new URL('./effort-label.ts', import.meta.url)), 'utf8')), { ...ports, exports: effort }, { filename: 'effort-label.ts' });
+  imports['./effort-label'] = effort;
   vm.runInNewContext(transpile(readFileSync(fileURLToPath(new URL('./model-picker-presentation.tsx', import.meta.url)), 'utf8')), { ...ports, exports: pickerPresentation }, { filename: 'model-picker-presentation.tsx' });
   imports['./model-picker-presentation'] = pickerPresentation;
   imports['./sheet-presentation'] = await import('./sheet-presentation');

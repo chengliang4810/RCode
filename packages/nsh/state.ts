@@ -2549,25 +2549,27 @@ export function createChat(target: ChatTarget, dependencies: {
       if (submission.uncertain && submission.command) return rejectSend('命令结果未知；服务端不支持命令幂等重试，请先核对会话状态');
       if (newInput && stopped?.applied && !stopped.admitted && !goalPanel) durable.stopRecovery.set({ ...stopped, outgoingID: submission.id });
       if (submission.requireRunning && submission.command?.name === 'goal' && ['', 'pause', 'clear'].includes(submission.command.text.trim())) return rejectSend(t('chat.chatInput.toast.queueOperationFailed'));
-      const queuePrompt = isSession && submission.delivery === 'queue' && !submission.command && (pub.busy() || pub.compactionBarrier());
-      const queuing = queuePrompt && !submission.uncertain && (newInput || retryPending) && fg(), captured = submission;
-      batch(() => {
-        if (capturedDraft) options.onDraftCaptured?.(draftAtStart, capturedDraft.document.text, queuing);
-        if (queuing) pub.pendingInboxAdmission.set({ id: captured.id, delivery: 'queue', payload: { text: messageWithComposerQuotes(captured.quotes ?? [], captured.text), files: captured.files }, quotes: captured.quotes });
-      });
       // A model switch still in flight holds the send button in its loading state; the message leaves once the switch lands.
       const pendingModelWrite = newInput && !goalPanel && (submission.delivery === 'steer' || !pub.busy()) && submission.inputMode === 'normal'
         ? dependencies.pendingModelWrite?.() : undefined;
       if (pendingModelWrite) {
         if (!await pendingModelWrite) throw new Error(t('common.unavailable'));
-        if (!curr() || !fg()) return false;
+        if (!curr() || !fg() || startedBeforeStop !== stopRevision) return false;
       }
+      // A queue preference still sends immediately when the session is idle after the model switch.
+      const captured = submission;
+      const queuePrompt = isSession && captured.delivery === 'queue' && !captured.command && (pub.busy() || pub.compactionBarrier());
+      const preview = !captured.uncertain && (newInput || retryPending) && fg();
       batch(() => {
+        if (capturedDraft) options.onDraftCaptured?.(draftAtStart, capturedDraft.document.text, queuePrompt && preview);
         if (editMessageID) pub.committingEdit.set(editMessageID);
-        if (options.onPromptPreview && isSession && captured.delivery === 'steer' && !captured.command && !captured.uncertain && (newInput || retryPending) && fg()) {
+        if (!preview) return;
+        if (queuePrompt) {
+          pub.pendingInboxAdmission.set({ id: captured.id, delivery: 'queue', payload: { text: messageWithComposerQuotes(captured.quotes ?? [], captured.text), files: captured.files }, quotes: captured.quotes });
+        } else if (options.onPromptPreview && isSession && !captured.command) {
           // Staged attachments preview from their device copies; upload continues behind the optimistic message.
           try { options.onPromptPreview(promptPreview(captured, draftAtStart)); } catch { /* Presentation cannot prevent send preparation. */ }
-        } else if (options.onContactPreview && isAssistant && !captured.uncertain && (newInput || retryPending) && fg()) {
+        } else if (options.onContactPreview && isAssistant) {
           // Staged contact attachments preview from their device copies; upload continues behind the optimistic bubble.
           try { options.onContactPreview(captured.id, captured.text, draftAtStart, contactPreviewFiles(captured)); } catch { /* Presentation cannot prevent send preparation. */ }
         }

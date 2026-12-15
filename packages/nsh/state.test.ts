@@ -744,11 +744,48 @@ describe('native chat authority and lifecycle', () => {
     await flush();
     if (outcome === 'rejected') expect(harness.storage.has('nsh:last-used-model')).toBe(false);
     else expect(JSON.parse(harness.storage.get('nsh:last-used-model')!)).toMatchObject({ providerID: 'test', id: 'sent', variant: 'high' });
-    if (outcome !== 'queued') expect(onPromptPreview).toHaveBeenCalledTimes(outcome === 'confirmed' ? 1 : 0);
+    expect(onPromptPreview).toHaveBeenCalledTimes(outcome === 'confirmed' ? 1 : 0);
+    if (outcome === 'confirmed') {
+      const preview = onPromptPreview.mock.calls[0]![0];
+      expect(preview).toMatchObject({ text: 'Use the selected model', delivery: 'queue' });
+      expect(prompts()[0]?.body).toMatchObject({ id: preview.id, delivery: 'queue' });
+      expect(chat.pendingInboxAdmission()).toBeNull();
+    }
     if (outcome === 'rejected') {
       expect(chat.draft()).toBe('Use the selected model');
       expect(chat.pendingSend()).toBeNull();
     }
+  });
+  it.each([true, false])('uses a single preview when the session changes activity during model selection (busy=%s)', async busy => {
+    const state = await import('./state'); await state.loadConnections();
+    const modelWrite = deferred<boolean>(), post = deferred<unknown>(), normal = handle;
+    const chat = state.createChat(target, { followUpBehavior: () => 'queue', pendingModelWrite: () => modelWrite.promise });
+    await chat.draftReady; await flush();
+    handle = (path, method, body) => path.includes('/prompt?') ? post.promise : normal(path, method, body);
+    chat.setDraftText('Selected model');
+    const previews: string[] = [], queued: boolean[] = [];
+    const sending = chat.send({
+      onDraftCaptured: (_, __, queuing) => queued.push(queuing),
+      onPromptPreview: input => previews.push(input.id),
+    });
+    await flush();
+    expect(previews).toEqual([]);
+    expect(chat.pendingInboxAdmission()).toBeNull();
+    chat.busy.set(true);
+    if (!busy) chat.busy.set(false);
+    modelWrite.resolve(true); await flush();
+    const prompts = requests().filter(input => input.method === 'POST' && input.path.includes('/prompt?'));
+    expect(prompts).toHaveLength(1);
+    const body = prompts[0]!.body as { id: string; delivery: string };
+    expect(body.delivery).toBe('queue');
+    expect(queued).toEqual([busy]);
+    expect(previews).toEqual(busy ? [] : [body.id]);
+    expect(chat.pendingInboxAdmission()?.id).toBe(busy ? body.id : undefined);
+    chat.busy.set(!busy);
+    post.resolve({ id: body.id, sessionID: 's', type: 'user' });
+    expect(await sending).toBe(true);
+    expect(previews).toEqual(busy ? [] : [body.id]);
+    expect(chat.pendingInboxAdmission()).toBeNull();
   });
   it('retires a pending queue preview on delivery and ignores the late prompt response', async () => {
     const state = await import('./state'); await state.loadConnections();
