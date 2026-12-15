@@ -405,7 +405,27 @@ describe('desktop-voice', () => {
   });
 
   describe('desktopDictationAvailable', () => {
+    it('retries a failed capability query once across concurrent readers and caches a valid result', async () => {
+      vi.useFakeTimers();
+      let calls = 0;
+      const env = loadDesktopVoice({
+        nativeCall: async () => {
+          if (++calls === 1) throw new Error('not ready');
+          return { supported: true, providers: ['local'] };
+        },
+      });
+      expect(env.voice.desktopDictationAvailable()).toBe(false);
+      await vi.advanceTimersByTimeAsync(399);
+      expect(env.voice.desktopDictationAvailable()).toBe(false);
+      expect(calls).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(env.voice.desktopDictationAvailable()).toBe(true);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(calls).toBe(2);
+    });
+
     it('returns true when native capabilities report supported and false when null/unsupported', async () => {
+      vi.useFakeTimers();
       const supportedEnv = loadDesktopVoice({
         nativeCall: async name => (name === 'voiceRecognition.capabilities' ? { supported: true } : null),
       });
@@ -419,6 +439,13 @@ describe('desktop-voice', () => {
       expect(unsupportedEnv.voice.desktopDictationAvailable()).toBe(false);
       await flushMicrotasks();
       expect(unsupportedEnv.voice.desktopDictationAvailable()).toBe(false);
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(unsupportedEnv.nativeCalls).toHaveLength(4);
+      const disabledEnv = loadDesktopVoice({ nativeCall: async () => ({ supported: false, providers: [] }) });
+      expect(disabledEnv.voice.desktopDictationAvailable()).toBe(false);
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(disabledEnv.voice.desktopDictationAvailable()).toBe(false);
+      expect(disabledEnv.nativeCalls).toHaveLength(1);
     });
   });
 

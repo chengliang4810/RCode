@@ -218,48 +218,41 @@ export function desktopVoiceInputPlaceholder(asrSupported: boolean, dictationAct
 const asrAvailableSignal = signal(false);
 const asrProvidersSignal = signal<readonly AsrProvider[]>([]);
 const asrStreamingSignal = signal(false);
-let capabilitiesProbed = false;
+let capabilitiesState: 'idle' | 'probing' | 'ready' = 'idle';
 
-function probeDesktopDictationCapabilities(): void {
-  if (capabilitiesProbed) return;
-  capabilitiesProbed = true;
-  try {
-    if (typeof host.available === 'function' && !host.available()) {
-      asrAvailableSignal.set(false);
-      asrProvidersSignal.set([]);
-      asrStreamingSignal.set(false);
+function probeDesktopDictationCapabilities(attempt = 0): void {
+  if (capabilitiesState !== 'idle') return;
+  capabilitiesState = 'probing';
+  const failed = () => {
+    const delay = [400, 1500, 5000][attempt];
+    if (delay === undefined) {
+      capabilitiesState = 'idle';
       return;
     }
-  } catch {
-    asrAvailableSignal.set(false);
-    asrProvidersSignal.set([]);
-    asrStreamingSignal.set(false);
-    return;
-  }
-  void native('voiceRecognition.capabilities', {})
-    .then(raw => {
+    setTimeout(() => {
+      capabilitiesState = 'idle';
+      probeDesktopDictationCapabilities(attempt + 1);
+    }, delay);
+  };
+  try {
+    if (typeof host.available === 'function' && !host.available()) return failed();
+    void native('voiceRecognition.capabilities', {}).then(raw => {
       const rec = asRecord(raw);
-      if (!rec) {
-        asrAvailableSignal.set(false);
-        asrProvidersSignal.set([]);
-        asrStreamingSignal.set(false);
-        return;
-      }
+      if (!rec || (typeof rec.supported !== 'boolean' && !Array.isArray(rec.providers))) return failed();
       const providers = Array.isArray(rec.providers)
         ? rec.providers.filter(
             (item): item is AsrProvider =>
               item === 'local' || item === 'volcengine' || item === 'openai-compatible',
           )
         : [];
+      capabilitiesState = 'ready';
       asrProvidersSignal.set(providers);
       asrStreamingSignal.set(rec.streaming === true);
       asrAvailableSignal.set(rec.supported === true || providers.length > 0);
-    })
-    .catch(() => {
-      asrAvailableSignal.set(false);
-      asrProvidersSignal.set([]);
-      asrStreamingSignal.set(false);
-    });
+    }, failed);
+  } catch {
+    failed();
+  }
 }
 
 /**
@@ -274,7 +267,6 @@ export function desktopDictationAvailable(): boolean {
 let dictationOwnerSeq = 0;
 
 export function createDesktopDictation(options: DesktopDictationOptions) {
-  probeDesktopDictationCapabilities();
 
   const status = signal<DesktopDictationStatus>('idle');
   const level = signal(0);
@@ -286,6 +278,10 @@ export function createDesktopDictation(options: DesktopDictationOptions) {
 
   const scopeAccessor = options.scope ?? (() => app.runtimeScope());
   const voiceSettings = observeNativeVoiceSettings(scopeAccessor);
+  effect(() => {
+    voiceSettings();
+    if (typeof lifecycle !== 'function' || lifecycle() === 'active') probeDesktopDictationCapabilities();
+  });
 
   /**
    * Configured ASR provider from authoritative `/api/voice/settings` (`dictationEnabled`).

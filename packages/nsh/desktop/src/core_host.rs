@@ -220,6 +220,14 @@ impl CoreHost {
         Some(INSTANCE.get()?.events.subscribe())
     }
 
+    pub(crate) fn voice_settings_changed(&self) {
+        publish(
+            &self.events,
+            "global",
+            json!({"type":"gcode:speech-settings-changed","properties":{}}),
+        );
+    }
+
     pub(crate) fn subscribe_events(
         &self,
     ) -> tokio::sync::broadcast::Receiver<(String, Arc<Value>)> {
@@ -2376,6 +2384,7 @@ mod tests {
         let (status, paired_models) = send_to(address, "GET", models, token, Value::Null).await?;
         assert_eq!(status, 200);
         assert_eq!(paired_models, capabilities);
+        let mut voice_events = host.subscribe_events();
         let (status, rejected) = send_to(
             address,
             "PUT",
@@ -2389,6 +2398,28 @@ mod tests {
         let (_, saved) = send_to(address, "GET", "/api/voice/settings", token, Value::Null).await?;
         assert_eq!(saved["sttProvider"], "openai-compatible");
         assert_eq!(saved["dictationEnabled"], true);
+        let (status, disabled) = send_to(
+            address,
+            "PUT",
+            "/api/voice/settings",
+            token,
+            json!({"dictationEnabled":false}),
+        )
+        .await?;
+        assert_eq!(status, 200);
+        assert_eq!(disabled["dictationEnabled"], false);
+        let mut changes = Vec::new();
+        while let Ok((directory, event)) = voice_events.try_recv() {
+            if event["type"] == "gcode:speech-settings-changed" {
+                assert_eq!(directory, "global");
+                changes.push(event);
+            }
+        }
+        assert_eq!(changes.len(), 1);
+        assert_eq!(
+            *changes[0],
+            json!({"type":"gcode:speech-settings-changed","properties":{}})
+        );
         #[cfg(windows)]
         if let Some(pcm) = crate::local_speech::test_audio() {
             tokio::time::timeout(

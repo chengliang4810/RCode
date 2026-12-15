@@ -359,6 +359,51 @@ describe('application stable display and replaceable operation owners (no engine
     expect(h.accepted).toHaveLength(0);
   });
 
+  it('recovers mounted dictation after initial failures and supersedes a pending retry on disable', async () => {
+    vi.useFakeTimers();
+    const h = setup(), snapshot = h.signal(undefined), revision = h.signal(0);
+    const read = createReadSWR(() => h.app.runtimeScope()?.lease);
+    const ports = { ...h, snapshot, revision, read, sameRuntimeScope, record: model.record, retrySpeechSettingsRead: production('voice-settings.ts', 'retrySpeechSettingsRead', {}) };
+    const observe = production('voice-settings.ts', 'observeNativeVoiceSettings', ports);
+    const invalidate = production('voice-settings.ts', 'invalidateNativeVoiceSettings', ports);
+    const offline = () => { throw new Error('settings unavailable'); };
+    h.respond(offline);
+    const voice = observe(h.app.runtimeScope);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(voice()).toBeUndefined();
+    h.respond(() => ({ dictationEnabled: true, sttProvider: 'local' }));
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(voice()?.dictation).toBe('local');
+    h.respond(offline);
+    invalidate();
+    await vi.advanceTimersByTimeAsync(400);
+    h.respond(() => ({ dictationEnabled: false, sttProvider: 'local' }));
+    invalidate();
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(voice()?.dictation).toBeNull();
+    expect(h.accepted).toHaveLength(6);
+  });
+
+  it('bounds invalid settings retries and recovers on foreground without a new composer', async () => {
+    vi.useFakeTimers();
+    const h = setup(), read = createReadSWR(() => h.app.runtimeScope()?.lease);
+    const observe = production('voice-settings.ts', 'observeNativeVoiceSettings', {
+      ...h, snapshot: h.signal(undefined), revision: h.signal(0), read, sameRuntimeScope,
+      record: model.record, retrySpeechSettingsRead: production('voice-settings.ts', 'retrySpeechSettingsRead', {}),
+    });
+    h.respond(() => ({}));
+    const voice = observe(h.app.runtimeScope);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(voice()).toBeUndefined();
+    expect(h.accepted).toHaveLength(3);
+    h.lifecycle.set('inactive');
+    h.respond(() => ({ dictationEnabled: true, sttProvider: 'local' }));
+    h.lifecycle.set('active');
+    await flush();
+    expect(voice()?.dictation).toBe('local');
+    expect(h.accepted).toHaveLength(4);
+  });
+
   it('shares one settings read, keeps the confirmed voice options after a failed refresh, and fences the old Host', async () => {
     vi.useFakeTimers();
     const h = setup(), snapshot = h.signal(undefined), revision = h.signal(0);

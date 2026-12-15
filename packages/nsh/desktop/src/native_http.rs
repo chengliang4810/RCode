@@ -406,6 +406,13 @@ async fn handle(
     let Some(mut response) = host.request(&method, &path, &data).await else {
         return json_reply(404, json!({"code":"route_unavailable"}));
     };
+    if !owner
+        && method == "PUT"
+        && path.split('?').next() == Some("/api/voice/settings")
+        && response["status"] == 200
+    {
+        host.voice_settings_changed();
+    }
     json_reply(
         response["status"].as_u64().unwrap_or(500) as u16,
         response["body"].take(),

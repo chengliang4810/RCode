@@ -1,4 +1,4 @@
-import { effect, signal, untracked } from 'nsh';
+import { cleanup, effect, lifecycle, signal, untracked } from 'nsh';
 import type { SpeechSettings as HostSpeechSettings } from './settings-voice-schema';
 import { record } from './model';
 import { createReadSWR } from './read-swr';
@@ -36,24 +36,36 @@ let recognitionOwner = 0;
 export const nextVoiceRecognitionOwner = () => ++recognitionOwner;
 export function invalidateNativeVoiceSettings() { read.invalidate(); revision.set(revision() + 1); }
 
-/** Read the public settings shared by dictation and read-aloud controls without preparing native audio. */
+/** Read the public dictation settings without preparing native audio. */
 export function observeNativeVoiceSettings(scope: () => RuntimeScope | null | undefined) {
   const runtime = resolveActiveHostRuntime();
+  const retry = signal(0);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let generation = 0, lastRetry = 0, failures = 0;
+  cleanup(() => { generation++; clearTimeout(timer); });
   const currentSnapshot = () => { const exp = scope(), all = snapshot(); return exp ? all?.find(val => sameRuntimeScope(exp, val.scope)) : undefined; };
   effect(() => {
-    const expected = scope(), requestedRevision = revision();
+    const expected = scope(), requestedRevision = revision(), attempt = ++generation;
+    const active = typeof lifecycle !== 'function' || lifecycle() === 'active';
+    const tick = retry();
+    clearTimeout(timer);
+    if (!active || tick === lastRetry) failures = 0;
+    lastRetry = tick;
+    if (!active) return;
     if (!expected) return;
     const operation = runtime ? runtime.captureHostOperation() : captureHostOperation();
     if (!operation.current() || !sameRuntimeScope(operation.scope, expected)) return;
     untracked(() => {
       void read.load(async current => {
-        const valid = () => current() && operation.current() && revision() === requestedRevision;
+        // Multiple changes can share the same queued SWR read.
+        const readingRevision = revision();
+        const valid = () => current() && operation.current() && revision() === readingRevision;
         if (!valid()) return false;
         const data = record(await retrySpeechSettingsRead(() => operation.request('/api/voice/settings'), valid));
         if (!valid()) return false;
         const cached = snapshot()?.find(val => sameRuntimeScope(val.scope, expected));
         const p = data.sttProvider, dictation = typeof data.dictationEnabled === 'boolean' && (p === 'local' || p === 'volcengine' || p === 'openai-compatible') ? (data.dictationEnabled ? p : null) : undefined;
-        if (dictation === undefined) return true;
+        if (dictation === undefined) throw new Error('invalid_voice_settings');
         const dictationConfigured =
           !dictation
               ? undefined
@@ -75,7 +87,14 @@ export function observeNativeVoiceSettings(scope: () => RuntimeScope | null | un
           snapshot.set([next, ...(snapshot() ?? []).filter(val => val.scope.hostID !== expected.hostID)]);
         }
         return true;
-      }, false, expected).catch(() => {});
+      }, false, expected).catch(() => {
+        if (attempt !== generation || revision() !== requestedRevision || !operation.current()) return;
+        const delay = [1500, 5000][failures++];
+        if (delay === undefined) return;
+        timer = setTimeout(() => {
+          if (attempt === generation && operation.current()) retry.set(attempt);
+        }, delay);
+      });
     });
   });
   return currentSnapshot;
