@@ -1,7 +1,9 @@
+mod dial;
 mod identity;
 mod proxy;
 pub mod relay_crypto;
 pub mod tunnel_codec;
+pub use dial::{connect_relay, set_proxy_resolver};
 use futures_util::{SinkExt, StreamExt};
 use identity::Identity;
 use proxy::{Input, Local, Stream};
@@ -14,7 +16,7 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async_with_config,
+    MaybeTlsStream, WebSocketStream,
     tungstenite::{Message, protocol::WebSocketConfig},
 };
 use tunnel_codec::{
@@ -95,11 +97,7 @@ impl Relay {
         let config = WebSocketConfig::default()
             .max_frame_size(Some(128 * 1024))
             .max_message_size(Some(128 * 1024));
-        Ok(
-            timeout(DIAL, connect_async_with_config(url, Some(config), true))
-                .await??
-                .0,
-        )
+        Ok(connect_relay(&url, Some(config)).await?)
     }
     async fn run(self: Arc<Self>) {
         let mut delay = 1;

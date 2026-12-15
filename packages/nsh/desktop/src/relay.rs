@@ -13,7 +13,6 @@ use ring::hkdf::{HKDF_SHA256, KeyType, Salt};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc, oneshot};
-use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
 use url::Url;
 
@@ -342,11 +341,9 @@ impl RelayTunnel {
         let crypto = RelayCrypto::new(&self.config.host_enc_pub_jwk)?;
         let hello = crypto.hello.clone();
 
-        // Disable Nagle's algorithm so back-to-back small tunnel frames (HttpRequest + StreamEnd
-        // and concurrent GET bursts) never stall waiting for TCP Delayed ACKs.
-        let (mut ws, _) = tokio::time::timeout(
+        let mut ws = tokio::time::timeout(
             Duration::from_secs(15),
-            connect_async_with_config(url.as_str(), None, true),
+            gcode_relay_host::connect_relay(url.as_str(), None),
         )
         .await
         .map_err(|_| "relay_connect_timeout".to_owned())?
@@ -1050,11 +1047,96 @@ mod tests {
 
     #[tokio::test]
     async fn relay_task_preserves_prompt_and_uses_only_saved_authorization() {
+        round_trip(TcpListener::bind("127.0.0.1:0").await.unwrap(), false).await;
+    }
+
+    async fn accept_connect(stream: &mut TcpStream, target: &str) {
+        use tokio::io::AsyncReadExt;
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            assert!(head.len() < 4096);
+            head.push(stream.read_u8().await.unwrap());
+        }
+        let request = String::from_utf8(head).unwrap();
+        assert_eq!(
+            request.lines().next().unwrap(),
+            format!("CONNECT {target} HTTP/1.1")
+        );
+        assert!(!request.contains("serverId") && !request.contains("fixture"));
+    }
+
+    #[tokio::test]
+    async fn desktop_relay_uses_proxy_and_bypasses_loopback() {
+        use tokio::io::AsyncWriteExt;
+        const CHILD: &str = "GCODE_TEST_RELAY_PROXY_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .env(CHILD, "1")
+                .args([
+                    "--exact",
+                    "relay::tests::desktop_relay_uses_proxy_and_bypasses_loopback",
+                ])
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout} {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        static ORIGINS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        let plain = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let secure = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        gcode_network::set_resolver(|origin| {
+            ORIGINS.lock().unwrap().push(origin.to_owned());
+            None
+        });
+        crate::system_proxy::configure_transports(
+            Some(format!("http://{}", plain.local_addr().unwrap())),
+            Some(format!("http://{}", secure.local_addr().unwrap())),
+            String::new(),
+            "",
+        );
+        round_trip(TcpListener::bind("127.0.0.1:0").await.unwrap(), false).await;
+        assert!(ORIGINS.lock().unwrap().is_empty());
+        round_trip(plain, true).await;
+        let reject = async {
+            let (mut stream, _) = secure.accept().await.unwrap();
+            accept_connect(&mut stream, "relay.invalid:8443").await;
+            stream
+                .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+        };
+        let attempt = gcode_relay_host::connect_relay(
+            "wss://relay.invalid:8443/relay?serverId=fixture",
+            None,
+        );
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let ((), result) = tokio::join!(reject, attempt);
+            assert!(result.is_err());
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            *ORIGINS.lock().unwrap(),
+            ["http://relay.invalid:8080/", "https://relay.invalid:8443/"]
+        );
+    }
+
+    async fn round_trip(listener: TcpListener, proxied: bool) {
         use base64::engine::general_purpose::STANDARD;
+        use tokio::io::AsyncWriteExt;
         let (key, host_enc_pub_jwk) = mock_host_key();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let config = RelayConfiguration {
-            relay_url: format!("ws://{}", listener.local_addr().unwrap()),
+            relay_url: if proxied {
+                "ws://relay.invalid:8080/relay".into()
+            } else {
+                format!("ws://{}", listener.local_addr().unwrap())
+            },
             server_id: "fixture".into(),
             host_enc_pub_jwk,
         };
@@ -1064,7 +1146,11 @@ mod tests {
             editor_version: None, authorization_id: None, transport_id: None,
         };
         let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
+            let (mut stream, _) = listener.accept().await.unwrap();
+            if proxied {
+                accept_connect(&mut stream, "relay.invalid:8080").await;
+                stream.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await.unwrap();
+            }
             let (mut ws, mut rx, mut tx) = accept_mock_relay(stream, key).await;
             let mut body = Vec::new();
             while let Some(Ok(Message::Binary(bytes))) = ws.next().await {

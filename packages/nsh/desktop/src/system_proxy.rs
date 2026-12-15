@@ -1,4 +1,4 @@
-//! Desktop proxy configuration is private to the HTTP client pool.
+//! Desktop HTTP and Relay transports share a process-local proxy configuration.
 use std::env;
 
 #[derive(Default)]
@@ -18,7 +18,17 @@ pub fn init_engine_network() {
     }
     #[cfg(windows)]
     prime_download_pool(https.as_deref(), &bypass, &settings.exceptions);
-    gcode_network::configure_with_system_bypass(http, https, bypass, &settings.exceptions);
+    configure_transports(http, https, bypass, &settings.exceptions);
+}
+
+pub(crate) fn configure_transports(
+    http: Option<String>,
+    https: Option<String>,
+    bypass: String,
+    exceptions: &str,
+) {
+    gcode_network::configure_with_system_bypass(http, https, bypass, exceptions);
+    gcode_relay_host::set_proxy_resolver(gcode_network::proxy_for);
 }
 
 #[cfg(windows)]
