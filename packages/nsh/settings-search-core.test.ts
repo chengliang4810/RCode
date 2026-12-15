@@ -26,6 +26,7 @@ describe('Native Settings field search (streamlined 3-group layout)', () => {
     expect(ids.has('appearance.theme-mode')).toBe(true);
     expect(ids.has('appearance.light-theme')).toBe(true);
     expect(ids.has('appearance.dark-theme')).toBe(true);
+    expect(ids.has('appearance.effort-theme')).toBe(true);
     expect(ids.has('appearance.language')).toBe(true);
     expect(ids.has('appearance.sidebar-brand')).toBe(false);
     expect(ids.has('appearance.code-font')).toBe(true);

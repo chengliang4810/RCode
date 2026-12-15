@@ -22,6 +22,7 @@ import { assistantPanelColor } from './assistants-presentation';
 import { assistantPanelShadow, AssistantWallpaper } from './assistants-workspace';
 import { assistantChatTarget } from './assistants';
 import { showNativeConfirm } from './confirm-dialog';
+import { settingsPageContent } from './settings-controls';
 import { BotEditor } from './features';
 import { Icon } from './Icon';
 import { t } from './i18n';
@@ -50,6 +51,7 @@ import {
   desktopGlassPillStyle,
   desktopPalette,
 } from './desktop-theme';
+import { windowsCaption } from './windows-caption';
 import { desktopLeftControlsClearance, titleBarRightInset } from './desktop-titlebar';
 
 const desktopConnectionScopeKey = () => {
@@ -129,15 +131,20 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
     bots().some(bot => Number(bot.unreadCount) > 0 && typeof record(bot.readTip).generation === 'number'),
   );
 
+  let cancelCreation: ((afterLeave: () => void) => Promise<void>) | undefined;
+
   function openCreateAssistant() {
+    if (desktopState.creatingBot()) return;
     assistantDoubleClick.reset();
     desktopState.editingBot.set(null);
+    desktopState.creatingBot.set(true);
+  }
+
+  function selectAssistant(id: string) {
+    desktopState.selectedAssistantId.set(id);
+    desktopState.editingBot.set(null);
     desktopState.creatingBot.set(false);
-    desktopOpenSettings({
-      page: 'assistants',
-      create: true,
-      directory: desktopCurrentDirectory(app.projects()) || undefined,
-    });
+    desktopRequestComposerFocus(`assistant:${id}`);
   }
 
   function openEditAssistant(bot: Row) {
@@ -159,10 +166,11 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
       props.onOpenMiniChat(assistantId);
       return;
     }
-    desktopState.creatingBot.set(false);
-    desktopState.editingBot.set(null);
-    desktopState.selectedAssistantId.set(assistantId);
-    desktopRequestComposerFocus(`assistant:${assistantId}`);
+    if (desktopState.creatingBot()) {
+      void cancelCreation?.(() => selectAssistant(assistantId));
+      return;
+    }
+    selectAssistant(assistantId);
   }
 
   async function handleMarkAllRead() {
@@ -231,6 +239,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
   }
 
   function showAssistantContextMenu(bot: Row) {
+    if (desktopState.creatingBot()) return;
     assistantDoubleClick.reset();
     if (!isDesktopAvailable) return;
     const items: MenuItem[] = [
@@ -250,11 +259,13 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
         label: t('assistants.menu.edit'),
         onSelect: () => openEditAssistant(bot),
       },
-      { type: 'separator' },
-      {
-        label: t('assistants.settings.delete'),
-        onSelect: () => { void handleDeleteAssistant(bot); },
-      },
+      ...(bot.builtIn === true ? [] : [
+        { type: 'separator' as const },
+        {
+          label: t('assistants.settings.delete'),
+          onSelect: () => { void handleDeleteAssistant(bot); },
+        },
+      ]),
     ];
     void Menu.popup(items);
   }
@@ -386,7 +397,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
 
         <Scroll style={{ flex: 1, paddingHorizontal: 8, paddingBottom: 12 }}>
           <If
-            when={orderedBots().length > 0}
+            when={orderedBots().length > 0 || desktopState.creatingBot()}
             else={() => (
               <View style={{ padding: 20, alignItems: 'center', gap: 8 }}>
                 <Text style={{ fontSize: 13, color: p().mutedForeground, textAlign: 'center' }}>
@@ -395,11 +406,17 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
               </View>
             )}
           >
+            <If when={desktopState.creatingBot()}>
+              <View testID="desktop-assistant-draft" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, backgroundColor: desktopGlassActiveFill() }}>
+                <Icon name="add" size={16} color={p().selectionForeground} />
+                <Text style={{ numberOfLines: 1, flex: 1, fontSize: 14, fontWeight: '600', color: p().selectionForeground }}>{t('assistants.settings.create')}</Text>
+              </View>
+            </If>
             {/* Top Pinned Contacts Hero Section */}
             <If when={contacts().pinned !== undefined}>
               {() => {
                 const pinned = () => contacts().pinned!;
-                const selected = () => text(selectedBot()?.id) === text(pinned().id);
+                const selected = () => !desktopState.creatingBot() && text(selectedBot()?.id) === text(pinned().id);
                 const unread = () => Number(record(pinned()).unreadCount ?? 0);
                 const working = () => pinned().working === true || !!pinned().activeContactTurn;
                 const selectedBg = () => desktopGlassActiveFill();
@@ -506,7 +523,7 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
                 {botAccessor => {
                   const bot = () => botAccessor();
                   const botId = () => text(bot().id);
-                  const selected = () => text(selectedBot()?.id) === botId();
+                  const selected = () => !desktopState.creatingBot() && text(selectedBot()?.id) === botId();
                   const unread = () => Number(record(bot()).unreadCount ?? 0);
                   const working = () => bot().working === true || !!bot().activeContactTurn;
                   return (
@@ -624,20 +641,27 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
           position: 'relative',
           backgroundColor: 'transparent',
           overflow: 'hidden',
+          paddingRight: desktopState.creatingBot() || desktopState.editingBot() !== null ? 16 : 0,
           flexDirection: 'column',
         }}
       >
         <If when={desktopState.creatingBot() || desktopState.editingBot() !== null}>
           <View
+            testID="desktop-assistant-editor"
             style={{
               flex: 1,
-              margin: 16,
+              minHeight: 0,
+              width: '100%',
+              maxWidth: 800,
+              alignSelf: 'center',
+              marginTop: Math.max(16, Math.ceil(windowsCaption().height / desktopState.zoomFactor())),
+              marginBottom: 16,
               borderRadius: DESKTOP_GEOMETRY.assistantPanelRadius,
               backgroundColor: p().background,
               overflow: 'hidden',
             }}
           >
-            <DesktopNavPageProvider suppressBack>
+            <DesktopNavPageProvider suppressBack showTitle headerInset={settingsPageContent().paddingHorizontal}>
               <Each
                 of={[desktopState.editingBot() ? text(desktopState.editingBot()!.id) : 'new']}
                 key={k => k}
@@ -654,11 +678,9 @@ function DesktopAssistantsViewBody(props: DesktopAssistantsViewProps) {
                             ? { directory: desktopCurrentDirectory(app.projects()) }
                             : undefined
                         }
-                        onDone={() => {
-                          desktopState.creatingBot.set(false);
-                          desktopState.editingBot.set(null);
-                          void run(refresh);
-                        }}
+                        registerCancel={cancel => { cancelCreation = cancel; }}
+                        onCreated={selectAssistant}
+                        onDone={() => desktopState.creatingBot.set(false)}
                       />
                     )}
                   >

@@ -30,9 +30,10 @@ import { readSettingsCollection, scopedSettingsPath, settingsMutation, settingsO
 
 export type SettingsCollectionDraft = { editor: Row; config: Row };
 type CollectionRenameSource = { item: Row; snapshot: SettingsCollectionDraft };
-export type SettingsCollectionNavigation = { blocked: boolean; back: () => void; changeDirectory?: (directory: string | undefined) => void };
+export type SettingsCollectionNavigation = { leaveProvider?: (next: () => void) => void; blocked: boolean; back: () => void; changeDirectory?: (directory: string | undefined) => void };
 export type SettingsCollectionRoute = SettingsRoute & { collectionDraft?: SettingsCollectionDraft };
 export type SettingsCollectionCallbacks = {
+  onProviderAction?: (next: () => void) => void;
   onCollectionDirectory?: (directory: string | undefined, route: SettingsCollectionRoute) => void;
   onCollectionNavigation?: (navigation: SettingsCollectionNavigation) => void;
 };

@@ -701,11 +701,11 @@ export function SettingsCodeEditor(props: {
   );
 }
 
-export function SettingsSelect(props: { form?: boolean; label: string; value: string; items: SelectItem[]; onChange: (value: string) => void; disabled?: boolean; searchable?: boolean; searchResults?: NativeSelectProps['searchResults']; testID?: string }) {
+export function SettingsSelect(props: Pick<NativeSelectProps, 'align' | 'popupStyle' | 'renderItem'> & { form?: boolean; label: string; value: string; items: SelectItem[]; onChange: (value: string) => void; disabled?: boolean; searchable?: boolean; searchResults?: NativeSelectProps['searchResults']; testID?: string }) {
   const open = signal(false);
   const interaction = () => props.disabled ? undefined : { backgroundColor: settingsPalette().rowHover, borderRadius: nativeDensity().settings.control.borderRadius };
   return <Select value={props.value} items={props.items} disabled={props.disabled} searchable={props.searchable} searchResults={props.searchResults} testID={props.testID} accessibilityLabel={props.label} searchAccessibilityLabel={props.label} searchPlaceholder={props.label}
-    class={props.form ? 'w-full min-w-0' : 'shrink min-w-0'} popupStyle={isDesktop() ? undefined : settingsCanvasStyle()} onOpenChange={e => open.set(e.open)} focusStyle={interaction()} hoverStyle={interaction()} onChange={e => { if (e.value != null) props.onChange(e.value); }}
+    class={props.form ? 'w-full min-w-0' : 'shrink min-w-0'} align={props.align} renderItem={props.renderItem} popupStyle={isDesktop() ? props.popupStyle : settingsCanvasStyle()} onOpenChange={e => open.set(e.open)} focusStyle={interaction()} hoverStyle={interaction()} onChange={e => { if (e.value != null) props.onChange(e.value); }}
     trigger={<View class="flex-row items-center justify-end min-w-0" style={{ ...nativeDensity().settings.control, borderWidth: 1, borderColor: 'transparent', backgroundColor: open() && !props.disabled ? settingsPalette().rowHover : 'transparent', gap: 4,
       ...(props.form ? { ...settingsInputSurface(true), width: '100%', minHeight: 36, paddingHorizontal: 11, borderRadius: 8, justifyContent: 'space-between' as const, ...(open() ? { borderColor: withAlpha(settingsPalette().label, 0.56) } : {}) } : {}),
     }}>

@@ -794,6 +794,11 @@ function DesktopSettingsMasterDetailLayout(props: {
                   directory={resolvedDirectory()}
                   selectedEntity={masterSelectedEntity()}
                   active
+                  onProviderAction={next => {
+                    const leave = props.collectionNavigation().leaveProvider;
+                    if (page() === 'providers' && props.route().entity && leave) leave(next);
+                    else next();
+                  }}
                   onOpen={next => props.onOpen(next)}
                   onBack={props.onClearDetail}
                   onConnect={props.onConnect}
@@ -1772,10 +1777,8 @@ function DesktopAssistantsSettingsPane(props: {
                       active={desktopState.settingsOpen()}
                       headerBackVisible={false}
                       defaultContext={props.directory ? { directory: props.directory } : undefined}
-                      onDone={() => {
-                        setState({ editorDirty: false, creating: false, selectedId: null });
-                        void run(refresh);
-                      }}
+                      onCreated={selectedId => setState({ editorDirty: false, creating: false, selectedId })}
+                      onDone={() => setState({ editorDirty: false, creating: false })}
                     />
                   </If>
                 )}

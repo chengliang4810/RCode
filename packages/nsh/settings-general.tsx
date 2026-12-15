@@ -1,3 +1,4 @@
+import { token } from './appearance-colors';
 import { SettingsSessionRetentionSection } from './settings-retention';
 import type { RetentionController } from './settings-retention-controller';
 import { effect, lifecycle, platform, Scroll, Storage, Text, untracked, View, type ScrollRef } from 'nsh';
@@ -8,7 +9,10 @@ import { isValidTheme } from './shared/contexts/theme-validation';
 import type { Theme } from './shared/types/theme';
 import { nativeAppearance, refreshNativeAppearance, saveNativeAppearanceMode } from './appearance';
 import { nativeAppearanceModeFromSettings } from './appearance-core';
-import { deviceAppearance, loadDeviceAppearance, saveDeviceCodeFontSize, saveDeviceEditorFontSize } from './device-appearance';
+import { effortThemes, type EffortTheme } from './device-appearance-core';
+import { effortPalette } from './effort-theme';
+import { NativeSelect } from './native-select';
+import { deviceAppearance, saveDeviceEffortTheme, loadDeviceAppearance, saveDeviceCodeFontSize, saveDeviceEditorFontSize } from './device-appearance';
 import { NativeToast, type ToastMessage } from './error-notice';
 import { Icon } from './Icon';
 import { ensureLocaleLoaded, language, t } from './i18n';
@@ -359,6 +363,8 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
   }
 
   const busy = () => state.busy() || s.saving() || !state.ready();
+  const effortTheme = () => deviceAppearance()?.effortTheme ?? 'purple';
+  const swatch = (id: EffortTheme) => <View style={{ width: 26, height: 14, borderRadius: 7, backgroundImage: effortPalette(id).gradient }} />;
   const themeMode = () => desktop?.mode() ?? nativeAppearanceModeFromSettings(s.settings());
   const monoFont = () => text(s.settings().monoFont) || DEFAULT_MONO_FONT;
   const followUp = () => (text(s.settings().followUpBehavior) === 'queue' ? 'queue' : 'steer');
@@ -449,6 +455,29 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
               />
             </SettingsRow>
           </SettingsTarget>
+
+          <If when={isDesktop()}>
+            <SettingsTarget id="appearance.effort-theme" target={props.target} onReveal={navigation.reveal}>
+              <SettingsRow separated label={t('chat.effort.theme')}>
+                <NativeSelect testID="settings-effort-theme" accessibilityLabel={t('chat.effort.theme')}
+                  value={effortTheme()} disabled={busy()} popupStyle={{ minWidth: 200, maxHeight: 280 }}
+                  items={effortThemes.map(value => ({ value, title: t(`chat.effort.${value}`) }))}
+                  onChange={e => {
+                    if (e.value) void saveDeviceEffortTheme(e.value).catch(() => showError(t('filesView.toast.saveFailed')));
+                  }}
+                  trigger={<View class="flex-row items-center gap-2 px-2 h-8 rounded-lg" hoverStyle={{ backgroundColor: token('accent') }}>
+                    {swatch(effortTheme())}
+                    <Text class="text-sm text-foreground">{t(`chat.effort.${effortTheme()}`)}</Text>
+                    <Icon name="arrow-down-s" size={14} />
+                  </View>}
+                  renderItem={item => <View class="flex-1 flex-row items-center gap-2">
+                    {swatch(item.value as EffortTheme)}
+                    <Text class="flex-1 text-sm text-foreground">{item.title}</Text>
+                    <If when={item.value === effortTheme()}><Icon name="check" size={14} /></If>
+                  </View>} />
+              </SettingsRow>
+            </SettingsTarget>
+          </If>
 
           <SettingsTarget id="appearance.language" target={props.target} onReveal={navigation.reveal}>
             <SettingsRow separated label={t('settings.appearance.language.label')}>

@@ -20,6 +20,7 @@ type DesktopNavPageContextValue = {
   showTitle?: boolean;
   /** Explicit desktop header height (defaults to 44 on real desktop hosts). */
   headerHeight?: number;
+  headerInset?: number;
   /** Optional dynamic title override supplied by the host container. */
   titleOverride?: () => string | undefined;
   /** Real flex trailing window/drawer action (e.g. modal close button), cleanly separated from headerRight. */
@@ -40,6 +41,7 @@ export function DesktopNavPageProvider(props: DesktopNavPageContextValue & { chi
         get suppressBack() { return props.suppressBack; },
         get suppressHeader() { return props.suppressHeader; },
         get showTitle() { return props.showTitle; },
+        get headerInset() { return props.headerInset; },
         get headerHeight() { return props.headerHeight; },
         get titleOverride() { return props.titleOverride; },
         get trailingAction() { return props.trailingAction; },
@@ -135,8 +137,8 @@ export function NavPage(props: NavPageProps & { fixedBack?: FixedBack; overlayCo
             class="shrink-0 flex-row items-center justify-between"
             style={{
               height: headerHeight(),
-              paddingLeft: 18,
-              paddingRight: navCtx?.trailingAction ? 10 : 18,
+              paddingLeft: navCtx?.headerInset ?? 18,
+              paddingRight: navCtx?.trailingAction ? 10 : (navCtx?.headerInset ?? 18),
               borderBottomWidth: showDesktopBack() || showDesktopTitle() || Boolean(props.headerLeft || props.headerRight) ? 0.5 : 0,
               borderBottomColor: desktopGlassDividerColor(),
               gap: 12,
