@@ -116,18 +116,13 @@ export function openAppResourceFile(path: string, directory: string, targetLine?
   openResourceFile(path, directory, targetLine);
 }
 
-export function replaceCollectionDirectory(directory: string | undefined, route: SettingsRoute) {
-  const source = nav.routes().at(-1);
-  if (source?.kind === 'settings' && source.route.page === route.page) nav.replace({ ...source, route: { ...route, directory } });
-}
-
 export const settingsCallbacks: SettingsCallbacks = {
   onOpen: route => {
     const source = displayedRoute(nav.routes().at(-1)), directory = route.directory ?? routeDirectory(source);
     const tourOwner = source?.kind === 'setup-tour' || source?.kind === 'setup-tour-detail' ? source.owner : source?.kind === 'settings' ? source.tourOwner : undefined;
     nav.push({ kind: 'settings', route: { ...route, ...(directory ? { directory } : {}) }, ...(tourOwner ? { tourOwner } : {}) });
   },
-  onBack: () => nav.pop(), onCollectionDirectory: replaceCollectionDirectory, onConnect: () => nav.push({ kind: 'connect' }),
+  onBack: () => nav.pop(), onConnect: () => nav.push({ kind: 'connect' }),
   onEditConnection: id => nav.push({ kind: 'connection-editor', id }), onAssistants: () => settingsCallbacks.onOpen({ page: 'assistants' }),
 };
 

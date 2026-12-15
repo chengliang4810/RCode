@@ -1,3 +1,5 @@
+import * as providerOrder from './provider-order';
+import * as touch from './projects-order-touch';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -99,7 +101,7 @@ async function fixture(options: { desktop?: boolean; covered?: boolean; rootToke
     return { type, props: observed, children };
   };
   const modules: Record<string, unknown> = {
-    nsh: { signal: source, computed: (work: () => unknown) => work, platform: { os: options.desktop ? 'macos' : 'ios', desktop: options.desktop === true }, colorScheme: () => 'light', token: () => '#000000ff', effect, untracked, cleanup: (work: () => void) => cleanup.push(work), lifecycle: () => foreground() ? 'active' : 'inactive', host: { available: () => true, call: native, on }, Picker: { pickFiles: async () => [] }, safeArea: () => ({ top: 0, right: 0, bottom: 0, left: 0 }), Scroll: 'Scroll', Text: 'Text', View: 'View' },
+    nsh: { signal: source, windowSize: () => ({ width: 390, height: 844 }), computed: (work: () => unknown) => work, platform: { os: options.desktop ? 'macos' : 'ios', desktop: options.desktop === true }, colorScheme: () => 'light', token: () => '#000000ff', effect, untracked, cleanup: (work: () => void) => cleanup.push(work), lifecycle: () => foreground() ? 'active' : 'inactive', host: { available: () => true, call: native, on }, Picker: { pickFiles: async () => [] }, safeArea: () => ({ top: 0, right: 0, bottom: 0, left: 0 }), Scroll: 'Scroll', Text: 'Text', View: 'View' },
     'nsh/updater': { runningPackage: () => null, shellInfo: () => null },
     './projects-icon': { NativeProjectIcon: 'NativeProjectIcon' },
     './desktop-theme': { DESKTOP_BUTTON_ACTIVE_STYLE: {}, desktopButtonHoverStyle: () => ({}), desktopButtonStyle: () => ({}), desktopColorWithAlpha: (c: string) => c, desktopGlassDividerColor: () => '#0000001a', desktopGlassSegmentThumbStyle: () => ({}), desktopGlassSegmentTrackStyle: () => ({}), desktopIconButtonHoverStyle: () => ({}), desktopIconButtonStyle: () => ({}), desktopPalette: () => ({ dark: false, foreground: '#000', muted: '#666', error: '#f00', success: '#0f0', primary: '#00f', accent: '#eee', background: '#fff' }) },
@@ -115,7 +117,7 @@ async function fixture(options: { desktop?: boolean; covered?: boolean; rootToke
     './appearance': { nativeCodeTextViewStyles: () => ({}), nativeDensity: () => nativeLayoutDensity(100), nativeChatTextStyle: () => ({}), nativeAppearance: { current: () => null } },
     './native-editor-style': { nativeEditorTextStyle: () => ({}) },
     './native-sheet': { NativeSheet: 'Sheet' },
-    './i18n': { t: (key: string) => key, effectiveLocale: () => 'en' }, './model': model, './settings-protocol': protocol,
+    './i18n': { t: (key: string) => key, effectiveLocale: () => 'en', localTimestamp: (value: number) => String(value) }, './model': model, './settings-protocol': protocol,
     './runtime-scope': scopeCore, './settings-basics-core': basicCore,
     './settings-voice-confirm': confirmation, './settings-voice-recognition': recognition,
     './settings-collections-core': collectionCore, './project-settings': projectSettings,
@@ -124,7 +126,6 @@ async function fixture(options: { desktop?: boolean; covered?: boolean; rootToke
     './settings-collection-kv': { SettingsCollectionKV: 'SettingsCollectionKV' },
     './settings-collection-picker': { SettingsCollectionPicker: 'SettingsCollectionPicker' },
     
-    './settings-collection-directory': { SettingsCollectionDirectory: 'SettingsCollectionDirectory' },
     './settings-projects-core': projectCore, './settings-voice-models-core': voiceModels,
     './catalog-persistence': { changedAgentCatalog: source(null) },
     './Icon': { Icon: 'Icon' }, './settings-permissions': { SettingsPermissions: 'SettingsPermissions', SettingsSavedPermissions: 'SettingsSavedPermissions' },
@@ -208,6 +209,12 @@ async function fixture(options: { desktop?: boolean; covered?: boolean; rootToke
   modules['./native-action-menu'] = { NativeActionMenuButton: 'NativeActionMenuButton' };
   modules['./glass-surface'] = { hasMacGlass: () => false };
   modules['./settings-controls'] = evaluate('settings-controls.tsx');
+  if (options.surface === 'providers') {
+    modules['./provider-order'] = providerOrder;
+    modules['./projects-order-touch'] = touch;
+    modules['./settings-provider-icons'] = evaluate('settings-provider-icons.tsx');
+    modules['./settings-provider-discovery'] = evaluate('settings-provider-discovery.tsx');
+  }
   if (options.surface === 'collection') {
     modules['./prompt-commands'] = commands;
     modules['./settings-magic-state'] = magicState;
@@ -427,8 +434,8 @@ describe('persistent Settings page operation recovery (pure production callbacks
     const calls: Array<{ path: string; method: string; body: unknown }> = [];
     const page = await fixture({ surface: 'collection', props: { page: 'commands', entity: 'example', directory: '/actual/worktree' }, respond: async (path, method, body) => {
       calls.push({ path, method, body });
-      if (method === 'GET') { expect(path).toBe('/api/command?location%5Bdirectory%5D=%2Factual%2Fworktree'); return [{ name: 'example', template: 'Host template', scope: 'project' }]; }
-      expect(path).toBe('/api/config/commands/example?directory=%2Factual%2Fworktree'); expect(method).toBe('PATCH'); return {};
+      if (method === 'GET') { expect(path).toBe('/api/command'); return [{ name: 'example', template: 'Host template', scope: 'user' }]; }
+      expect(path).toBe('/api/config/commands/example'); expect(method).toBe('PATCH'); return {};
     } });
     const tree = page.tree, value = 'long exact template\n'.repeat(500);
     (page.one('settings-template').props.onChange as (value: string) => void)(value);
@@ -437,7 +444,7 @@ describe('persistent Settings page operation recovery (pure production callbacks
     await page.resume();
     expect(page.tree).toBe(tree); expect(page.one('settings-template').props.value).toBe(value);
     expect(calls.map(call => call.method)).toEqual(['GET', 'GET']);
-    press(page, 'sidebarFilesTree.menu.save'); await flush();
+    (page.one('settings-template').props.onBlur as () => void)(); await flush();
     expect(calls.at(-1)?.body).toEqual({ template: value });
     expect(page.calls.filter(call => call.input.method === 'PATCH').map(call => call.input.expectedHost)).toEqual([{ hostID: 'synthetic-A', lease: 'synthetic-lease-2' }]);
     page.dispose();

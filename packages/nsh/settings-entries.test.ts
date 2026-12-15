@@ -17,9 +17,9 @@ describe('streamlined NSH settings entries contract', () => {
       'behavior',
       'agents',
       'commands',
+      'mcp-servers',
     ]);
     expect(SETTINGS_ENTRIES.filter(e => e.group === 'engine').map(e => e.page)).toEqual([
-      'mcp-servers',
       'about',
     ]);
   });

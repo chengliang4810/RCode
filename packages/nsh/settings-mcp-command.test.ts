@@ -107,7 +107,6 @@ it('preserves trailing and blank newlines in MCP multiline command input and att
     './settings-collection-kv': { SettingsCollectionKV: 'SettingsCollectionKV' },
     './settings-collection-picker': { SettingsCollectionPicker: 'SettingsCollectionPicker' },
     
-    './settings-collection-directory': { SettingsCollectionDirectory: 'SettingsCollectionDirectory' },
     './native-sheet': { NativeSheet: 'NativeSheet' },
     './settings-providers': { SettingsProviders: 'SettingsProviders' },
     './settings-skill-files': { SettingsSkillFiles: 'SettingsSkillFiles' },

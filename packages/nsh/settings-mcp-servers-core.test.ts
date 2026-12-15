@@ -19,13 +19,14 @@ describe('settings-mcp-servers-core', () => {
   it('merges configured and runtime MCP rows and degrades cleanly when runtime read fails', async () => {
     const request = vi.fn(async (path: string) => {
       if (path.startsWith('/api/config/mcp')) {
-        return [{ name: 'context7', type: 'remote', enabled: true }];
+        return [{ name: 'context7', type: 'remote', enabled: true }, { name: 'private', scope: 'project' }];
       }
       if (path.startsWith('/api/mcp')) {
         return {
           data: [
             { name: 'context7', status: { status: 'connected' } },
             { name: 'example', type: 'local', status: 'connected' },
+            { name: 'private', status: 'connected' },
           ],
         };
       }

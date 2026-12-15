@@ -48,7 +48,7 @@ export function SettingsMcpServers(props: SettingsCallbacks & SettingsRoute & { 
   async function load(op: SettingsOperation | null = state.operation()) {
     if (!op?.current()) return;
     await state.perform(async lane => {
-      const mcpRows = await readMcpServerRows(lane.request, props.directory);
+      const mcpRows = await readMcpServerRows(lane.request);
       if (!lane.current()) return;
       setS({
         mcpRows,
@@ -62,12 +62,11 @@ export function SettingsMcpServers(props: SettingsCallbacks & SettingsRoute & { 
     if (!op?.current() || s.mcpBusy() || mcpRuntimeDisabled(row)) return;
     const isConnected = row.status === 'connected';
     const action = isConnected ? 'disconnect' : 'connect';
-    const location = props.directory ? `?location%5Bdirectory%5D=${encodeURIComponent(props.directory)}` : '';
     setS('mcpBusy', row.name);
     try {
-      await op.transaction(`/api/mcp/${encodeURIComponent(row.name)}/${action}${location}`, 'POST');
+      await op.transaction(`/api/mcp/${encodeURIComponent(row.name)}/${action}`, 'POST');
       if (!op.current()) return;
-      const next = await readMcpServerRows(op.request, props.directory);
+      const next = await readMcpServerRows(op.request);
       if (op.current()) setS('mcpRows', next);
     } catch {
       if (op.current()) state.error.set(t('settings.globalConfig.toast.saveFailed'));
@@ -115,7 +114,7 @@ export function SettingsMcpServers(props: SettingsCallbacks & SettingsRoute & { 
                 placement="group"
                 accessibilityLabel={t('settings.mcp.sidebar.actions.addServerTitle')}
                 disabled={state.busy()}
-                onPress={() => props.onOpen({ page: 'mcp', directory: props.directory, create: true })}
+                onPress={() => props.onOpen({ page: 'mcp', create: true })}
               >
                 <Icon name="add" size={isDesktop() ? 15 : 18} />
               </SettingsHeaderIconButton>
@@ -127,7 +126,7 @@ export function SettingsMcpServers(props: SettingsCallbacks & SettingsRoute & { 
                   separated={index() > 0}
                   label={row().name}
                   description={statusLabel(row().status)}
-                  onLabelPress={() => props.onOpen({ page: 'mcp', directory: props.directory, entity: row().name })}
+                  onLabelPress={() => props.onOpen({ page: 'mcp', entity: row().name })}
                 >
                   <View class="flex-row items-center gap-2">
                     <View
@@ -150,7 +149,7 @@ export function SettingsMcpServers(props: SettingsCallbacks & SettingsRoute & { 
                       accessibilityLabel={row().name}
                       class="h-7 w-7 items-center justify-center rounded-md active:opacity-70"
                       hoverStyle={isDesktop() ? { backgroundColor: settingsPalette().rowHover } : undefined}
-                      onPress={() => props.onOpen({ page: 'mcp', directory: props.directory, entity: row().name })}
+                      onPress={() => props.onOpen({ page: 'mcp', entity: row().name })}
                     >
                       <Icon name="arrow-right-s" size={16} color={settingsPalette().chevron} />
                     </Button>

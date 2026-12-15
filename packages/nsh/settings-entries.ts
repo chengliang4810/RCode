@@ -39,7 +39,7 @@ const ENTRY_SPECS: readonly (readonly [SettingsPageID, I18nKey, SettingsGroupID,
   ['behavior', 'settings.behavior.page.title', 'ai', 'brain'],
   ['agents', 'settings.page.agents.title', 'ai', 'node-tree'],
   ['commands', 'settings.page.commands.title', 'ai', 'terminal-box'],
-  ['mcp-servers', 'settings.page.mcp.title', 'engine', 'file-code'],
+  ['mcp-servers', 'settings.page.mcp.title', 'ai', 'file-code'],
   ['about', 'settings.page.about.title', 'engine', 'information'],
 ];
 

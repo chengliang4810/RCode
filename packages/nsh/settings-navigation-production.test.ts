@@ -118,7 +118,7 @@ function productionSearchCallbacks(send: (path: string) => Promise<unknown>, os:
 }
 
 /** Callback execution only: JSX nodes are inert, not an alternate NSH renderer or navigation owner. */
-function collectionEditorCallbacks(fixture: ReturnType<typeof evaluateHost>, page: 'mcp' | 'agents' | 'skills.installed' = 'mcp', entity = 'scope-mcp', field = 'url') {
+function collectionEditorCallbacks(fixture: ReturnType<typeof evaluateHost>, page: 'mcp' | 'agents' | 'skills.installed' = 'mcp', entity = 'global-mcp', field = 'url') {
   type Node = { type: unknown; props: Record<string, unknown>; children: unknown[] };
   type Lifetime = ReturnType<typeof import('./settings-controls').settingsPageLifetime>;
   let lifetime: Lifetime | undefined;
@@ -198,7 +198,6 @@ function collectionEditorCallbacks(fixture: ReturnType<typeof evaluateHost>, pag
     './settings-collection-operations': collectionOperations, './settings-search-core': settingsSearch,
     './settings-collection-jsonc': collectionJSONC,
     './settings-collection-kv': { SettingsCollectionKV: 'SettingsCollectionKV' }, './settings-collection-picker': { SettingsCollectionPicker: 'SettingsCollectionPicker' },
-    './settings-collection-directory': { SettingsCollectionDirectory: 'SettingsCollectionDirectory' },
     './native-sheet': { NativeSheet: 'NativeSheet' },
     './settings-providers': { SettingsProviders: 'SettingsProviders' }, './settings-skill-files': { SettingsSkillFiles: 'SettingsSkillFiles' },
     './settings-mcp-live': { SettingsMcpLive: 'SettingsMcpLive' }, './settings-mcp-import': { SettingsMcpImport: 'SettingsMcpImport' },
@@ -250,11 +249,7 @@ function collectionEditorCallbacks(fixture: ReturnType<typeof evaluateHost>, pag
       expect(control.props.disabled).toBe(false);
       (control.props.onChange as (value: string) => void)(value);
     },
-    save() {
-      const control = findControl(node => node.type === controls.SettingsConfirmButton && node.props.label === 'sidebarFilesTree.menu.save');
-      expect(control.props.disabled).toBe(false);
-      (control.props.onPress as () => void)();
-    },
+    blur() { (input().props.onBlur as () => void)(); },
     value: () => input().props.value,
     captureHostOperation,
     renew: () => { generation.set(generation() + 1); runtimeScope.set(fixture.snapshot().runtimeScope); },
@@ -545,7 +540,7 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
     const textInput = row.children.filter(ts.isJsxSelfClosingElement).find(node => node.tagName.getText(syntax) === 'SettingsTextInput');
     expect(textInput).toBeDefined();
     const props = Object.fromEntries(textInput!.attributes.properties.filter(ts.isJsxAttribute).map(prop => [prop.name.getText(syntax), prop.initializer?.getText(syntax)]));
-    expect(props).toMatchObject({ testID: '{`settings-${key}`}', value: '{value(key)}', disabled: '{locked()}', onChange: '{next => set(key, next)}' });
+    expect(props).toMatchObject({ testID: '{`settings-${key}`}', value: '{value(key)}', disabled: '{locked()}', onChange: '{next => set(key, next, true)}', onBlur: '{saveExisting}' });
     const keys: string[] = [];
     const visitRemote = (node: ts.Node) => {
       if (ts.isCallExpression(node) && node.expression.getText(syntax) === 'input') {
@@ -562,7 +557,7 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
     expect(remote!.children.filter(ts.isJsxExpression).map(node => node.expression?.getText(syntax)).filter(value => value?.startsWith('field('))).toEqual([]);
   });
 
-  it('captures the actual production MCP editor callbacks: clear/type/save sends only the touched URL and the retained project scope', async () => {
+  it('captures the actual production MCP editor callbacks: clear/type/save sends only the touched URL and global scope', async () => {
     const fixture = isolatedHost(), { audit, scope } = fixture;
     const editor = collectionEditorCallbacks(fixture);
     for (let tick = 0; tick < 100 && (editor.lifetime.busy() || !editor.lifetime.ready()); tick++) await Promise.resolve();
@@ -571,17 +566,17 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
     const edited = 'https://mcp.example.invalid/edited';
     for (let index = 1; index <= edited.length; index++) editor.edit(edited.slice(0, index));
     expect(editor.value()).toBe(edited);
-    editor.save();
+    editor.blur();
     for (let tick = 0; tick < 100 && editor.lifetime.busy(); tick++) await Promise.resolve();
-    expect(audit().requests.filter(row => row.method === 'PATCH')).toEqual([{ path: '/api/config/mcp/scope-mcp', resource: '/api/config/mcp/scope-mcp?directory=%2Ffixture%2Fsecond%2F.worktrees%2Ftopic', method: 'PATCH', body: { url: edited, scope: 'user' }, expectedHost: scope }]);
+    expect(audit().requests.filter(row => row.method === 'PATCH')).toEqual([{ path: '/api/config/mcp/global-mcp', resource: '/api/config/mcp/global-mcp', method: 'PATCH', body: { url: edited, scope: 'user' }, expectedHost: scope }]);
     expect(editor.lifetime.error()).toBe(''); expect(audit().rejected).toEqual([]);
     editor.dispose();
   });
 
   it.each([
-    ['mcp', 'scope-mcp', 'url', 'https://mcp.example.invalid/edited', 1],
-    ['agents', 'build', 'description', 'Saved in actual worktree', 2],
-    ['skills.installed', 'scope-skill', 'instructions', 'Actual worktree instructions edited', 1],
+    ['mcp', 'global-mcp', 'url', 'https://mcp.example.invalid/edited', 1],
+    ['agents', 'global-agent', 'description', 'Saved globally', 2],
+    ['skills.installed', 'global-skill', 'instructions', 'Global instructions edited', 1],
   ] as const)('real %s page lifetime schedules scope renewal only from its dependencies and preserves the touched draft', async (page, entity, field, edited, renewalReads) => {
     const fixture = isolatedHost(), editor = collectionEditorCallbacks(fixture, page, entity, field);
     try {
@@ -607,18 +602,18 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
       expect(editor.value()).toBe(edited); expect(editor.lifetime.error()).toBe('');
       expect(fixture.audit().requests).toHaveLength(before + renewalReads);
       expect(fixture.audit().writes).toEqual([]);
-      editor.save(); await flushCollectionEffects();
-      const path = page === 'agents' ? '/api/config/agents/build' : page === 'mcp' ? '/api/config/mcp/scope-mcp' : '/api/config/skills/scope-skill';
-      const body = page === 'agents' ? { native: { description: edited }, scope: 'project' } : page === 'mcp' ? { url: edited, scope: 'user' } : { instructions: edited, targetPath: actual + '/.agents/skills/scope-skill/SKILL.md' };
-      expect(fixture.audit().writes).toEqual([{ path, directory: actual, body }]);
+      editor.blur(); await flushCollectionEffects();
+      const path = page === 'agents' ? '/api/config/agents/global-agent' : page === 'mcp' ? '/api/config/mcp/global-mcp' : '/api/config/skills/global-skill';
+      const body = page === 'agents' ? { native: { description: edited }, scope: 'user' } : page === 'mcp' ? { url: edited, scope: 'user' } : { instructions: edited, targetPath: '/fixture/home/.agents/skills/global-skill/SKILL.md' };
+      expect(fixture.audit().writes).toEqual([{ path, body }]);
       expect(fixture.audit().requests.at(-1)?.expectedHost).toEqual(fixture.snapshot().runtimeScope);
       expect(fixture.audit().rejected).toEqual([]); expect(editor.lifetime.error()).toBe('');
     } finally { editor.dispose(); }
   });
 
   it.each([
-    ['agents', 'build', 'description', 'Saved in actual worktree', { native: { description: 'Saved in actual worktree' }, scope: 'project' }],
-    ['skills.installed', 'scope-skill', 'instructions', 'Actual worktree instructions edited', { instructions: 'Actual worktree instructions edited', targetPath: actual + '/.agents/skills/scope-skill/SKILL.md' }],
+    ['agents', 'global-agent', 'description', 'Saved globally', { native: { description: 'Saved globally' }, scope: 'user' }],
+    ['skills.installed', 'global-skill', 'instructions', 'Global instructions edited', { instructions: 'Global instructions edited', targetPath: '/fixture/home/.agents/skills/global-skill/SKILL.md' }],
   ] as const)('preserves the original %s editor clear/type/save callback wire', async (page, entity, field, edited, body) => {
     const fixture = isolatedHost(), { audit } = fixture;
     const editor = collectionEditorCallbacks(fixture, page, entity, field);
@@ -627,9 +622,9 @@ describe('settings navigation strict production Host (pure VM; not route/engine 
     editor.edit('');
     for (let index = 1; index <= edited.length; index++) editor.edit(edited.slice(0, index));
     expect(editor.value()).toBe(edited);
-    editor.save();
+    editor.blur();
     for (let tick = 0; tick < 100 && editor.lifetime.busy(); tick++) await Promise.resolve();
-    expect(audit().writes).toEqual([{ path: page === 'agents' ? '/api/config/agents/build' : '/api/config/skills/scope-skill', directory: actual, body }]);
+    expect(audit().writes).toEqual([{ path: page === 'agents' ? '/api/config/agents/global-agent' : '/api/config/skills/global-skill', body }]);
     expect(editor.lifetime.error()).toBe(''); expect(audit().rejected).toEqual([]);
     editor.dispose();
   });

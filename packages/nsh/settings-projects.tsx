@@ -53,7 +53,7 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
   const state = settingsPageLifetime();
   const [s, setS] = createStore({
     projects: [] as Row[], draft: {} as Row, changes: {} as Row,
-    committed: false, auxiliary: emptyProjectSettings(), confirming: false, expanded: {} as Record<string, boolean>,
+    auxiliary: emptyProjectSettings(), confirming: false, expanded: {} as Record<string, boolean>,
     iconPicker: null as string | null, identityReadback: false, git: null as boolean | null, gitError: '', workspace: null as WorkspaceDraft | null,
     iconOp: null as 'upload' | 'discover' | 'remove' | null,
     iconNotFound: false,
@@ -62,12 +62,19 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
   let editor: ReturnType<typeof createProjectSettingsEditor> | undefined, expectedIdentity: Row | null = null;
   const value = (key: string) => text(s.draft()[key]);
   const busy = () => state.busy() || !!auxiliary().busy || confirming() || s.iconOp() !== null;
-  const disabled = () => busy() || !state.ready() || s.committed() || s.identityReadback() || !!auxiliary().pending;
+  const disabled = () => busy() || !state.ready() || s.identityReadback() || !!auxiliary().pending;
   const auxiliaryDisabled = (section: ProjectSettingsSection) => busy() || !auxiliary().ready[section] || !!auxiliary().pending;
   const setupInputDisabled = () => confirming() || !projectSettingsSetupEditable(auxiliary());
   const dirty = () => { auxiliary(); return Object.keys(s.changes()).length > 0 || !!editor?.dirty('actions') || !!editor?.dirty('setup') || !!auxiliary().pending || s.identityReadback(); };
   const workspaceDirty = () => { const w = s.workspace(); return !!w && (w.verifying || !sameWorkspacePaths(w.baseline, w.paths)); };
-  const update = (key: string, next: unknown) => { if (!disabled()) setS({ draft: { ...s.draft(), [key]: next }, changes: { ...s.changes(), [key]: next } }); };
+  const update = (key: string, next: unknown) => {
+    if (disabled()) return;
+    const original = s.projects().find(project => project.id === props.entity)?.[key];
+    const changes = { ...s.changes() };
+    if ((original ?? '') === (next ?? '')) delete changes[key];
+    else changes[key] = next;
+    setS({ draft: { ...s.draft(), [key]: next }, changes });
+  };
   const hasImageIcon = () => { const img = s.draft().iconImage; return !!img && typeof img === 'object'; };
   const hasCustomIcon = () => hasImageIcon() && text(record(s.draft().iconImage).source) === 'custom';
   const projectIconMark = () => {
@@ -89,10 +96,12 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
   const selectPresetIcon = (icon: string | null) => {
     if (disabled()) return;
     const clearingImage = hasImageIcon();
+    if (!clearingImage && (s.draft().icon ?? null) === icon) return;
     const nextDraft: Row = { ...s.draft(), icon };
     if (clearingImage) delete nextDraft.iconImage;
     const nextChanges: Row = { ...s.changes(), icon, ...(clearingImage ? { iconImage: null } : {}) };
     setS({ draft: nextDraft, changes: nextChanges });
+    void save();
   };
   const accentColorOf = (key: string | null | undefined) => {
     const dark = colorScheme() === 'dark';
@@ -197,7 +206,7 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
     if (!op.current()) return;
     if ('iconImage' in s.changes()) syncIcon(selected);
     app.projects.set(projectsFrom(fresh));
-    setS({ draft: selected, identityReadback: false, committed: !isDesktop(), changes: {} });
+    setS({ projects: settingsRows(fresh.projects), draft: selected, identityReadback: false, changes: {} });
     syncTitleFromRow(selected);
     invalidateProjects(); state.notice.set(t('filesView.editor.saved'));
   }
@@ -396,15 +405,18 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
   const chipHoverStyle = (selected: boolean) => isDesktop()
     ? { backgroundColor: selected ? desktopGlassActiveFill() : desktopGlassHoverFill() }
     : undefined;
-  const saveLabel = () => s.workspace() ? t(s.workspace()?.verifying ? 'settings.voice.volcengine.retry' : 'projectEditDialog.actions.save') : t(s.committed() ? 'gitView.common.done' : s.identityReadback() ? 'settings.voice.volcengine.retry' : 'sidebarFilesTree.menu.save');
-  const canSave = () => state.current() && !busy() && (s.workspace() ? workspaceDirty() : s.committed() || Object.keys(s.changes()).length > 0 || s.identityReadback());
+  const retryIdentity = () => s.identityReadback() || (!!state.error() && Object.keys(s.changes()).length > 0);
 
   return <View class="flex-1"><Scroll class="flex-1" keyboardShouldPersistTaps="handled" contentStyle={settingsPageContent()} onScrollDragEnd={settingsPullToRefresh(() => { if (!s.workspace() && !dirty()) void load(); reloadFailedSections(); })}>
-    <If when={editing && state.ready()}><SettingsPageActions register={props.registerHeader}>
+    <If when={editing && state.ready() && (!!s.workspace() || retryIdentity())}><SettingsPageActions register={props.registerHeader}>
       <If when={isDesktop() && !!s.workspace()}>
         <SettingsActionButton testID="settings-workspace-cancel" compact label={t('projectEditDialog.actions.cancel')} disabled={busy()} onPress={() => { void back(); }} />
       </If>
-      <SettingsConfirmButton inNavigationBar={props.inNavigationBar} testID={s.workspace() ? 'settings-workspace-save' : s.committed() ? 'settings-project-done' : 'settings-project-save'} label={saveLabel()} disabled={!canSave()} onPress={() => { if (s.workspace()) void saveWorkspace(); else if (s.committed()) void back(); else void save(); }} />
+      <SettingsConfirmButton inNavigationBar={props.inNavigationBar} testID={s.workspace() ? 'settings-workspace-save' : 'settings-project-retry'}
+        label={t(s.workspace() && !s.workspace()?.verifying ? 'projectEditDialog.actions.save' : 'settings.voice.volcengine.retry')}
+        icon={s.workspace() && !s.workspace()?.verifying ? 'check' : 'refresh'}
+        disabled={!state.current() || busy() || (!!s.workspace() && !workspaceDirty())}
+        onPress={() => { if (s.workspace()) void saveWorkspace(); else void save(); }} />
     </SettingsPageActions></If>
     <If when={!editing && state.ready()}><SettingsGroup>
       <Each of={s.projects()} key={p => text(p.id)}>{(p, i) => <SettingsRow label={text(p().label) || text(p().name) || text(p().path)} description={text(p().path)} separated={i() > 0} labelPressed={isDesktop() && props.selectedEntity === text(p().id)} onLabelPress={() => props.onOpen({ page: 'projects', entity: text(p().id) })} />}</Each>
@@ -413,7 +425,7 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
     <If when={!!s.workspace()}><ProjectWorkspaceFields paths={s.workspace()?.paths ?? []} disabled={!canEditWorkspace()} onDirectory={workspaceDirectory} onRemove={p => changeWorkspacePaths(ps => ps.filter(v => v !== p))} onPrimary={p => changeWorkspacePaths(ps => ps.includes(p) ? [p, ...ps.filter(v => v !== p)] : ps)} /></If>
     <If when={editing && state.ready() && !s.workspace()}>
       <SettingsGroup>
-        <SettingsInputRow testID="settings-project-label" label={t('settings.projects.page.field.projectName')} description={isDesktop() ? undefined : value('path')} placeholder={t('settings.projects.page.field.projectNamePlaceholder')} value={value('label')} disabled={disabled()} onChange={next => update('label', next)} />
+        <SettingsInputRow testID="settings-project-label" label={t('settings.projects.page.field.projectName')} description={isDesktop() ? undefined : value('path')} placeholder={t('settings.projects.page.field.projectNamePlaceholder')} value={value('label')} disabled={disabled()} onBlur={() => { void save(); }} onChange={next => update('label', next)} />
         <SettingsRow label={t('settings.projects.page.field.accentColor')} separated layout="stacked">
           <View class="flex-row flex-wrap items-center gap-2">
             <Button
@@ -423,7 +435,7 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
               hoverStyle={chipHoverStyle(selectedAccentColor() === null)}
               disabled={disabled()}
               accessibilityLabel={t('settings.projects.page.field.none')}
-              onPress={() => update('color', null)}
+              onPress={() => { update('color', null); void save(); }}
             >
               <Icon name="close" size={isDesktop() ? 14 : 18} color={isDesktop() ? desktopPalette().mutedForeground : undefined} />
             </Button>
@@ -439,7 +451,7 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
                     hoverStyle={chipHoverStyle(selected())}
                     disabled={disabled()}
                     accessibilityLabel={colorKey()}
-                    onPress={() => update('color', colorKey())}
+                    onPress={() => { update('color', colorKey()); void save(); }}
                   >
                     <View
                       style={{
@@ -543,6 +555,7 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
                     autoCorrect={false}
                     value={value('iconBackground')}
                     disabled={disabled()}
+                    onBlur={() => { void save(); }}
                     onChange={next => update('iconBackground', next.trim() || null)}
                   />
                 </View>
@@ -554,7 +567,7 @@ export function SettingsProjects(props: ProjectsProps & { inNavigationBar?: bool
                     hoverStyle={isDesktop() ? { backgroundColor: desktopGlassHoverFill() } : undefined}
                     disabled={disabled()}
                     accessibilityLabel={t('settings.projects.page.field.clearIconBackgroundAria')}
-                    onPress={() => update('iconBackground', null)}
+                    onPress={() => { update('iconBackground', null); void save(); }}
                   >
                     <Icon name="close" size={isDesktop() ? 13 : 16} color={isDesktop() ? desktopPalette().mutedForeground : undefined} />
                   </Button>

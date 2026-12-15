@@ -218,7 +218,7 @@ export function createHost(initial = {}) {
       }
       if (path === '/api/location') { route.expect('GET', ['location[directory]'], ['location[directory]']); scoped(params, 'location[directory]', true); return ok({ project: { id: 'second' }, directory: actual }); }
       if (path === '/api/config/skills') { route.expect('GET', ['summary', 'directory'], ['summary']); if (params.get('summary') !== 'true') throw new Error('Unexpected skill summary'); return ok({ skills: [scoped(params) ? scopedSkill() : globalSkill] }); }
-      if (path === '/api/config/skills/scope-skill' && method === 'GET' || path === '/api/config/skills/global-skill') {
+      if (path === '/api/config/skills/scope-skill' && method === 'GET' || path === '/api/config/skills/global-skill' && method === 'GET') {
         route.expect('GET', ['directory']); const local = scoped(params), row = local ? scopedSkill() : globalSkill;
         if (path !== '/api/config/skills/' + row.name) throw new Error('Skill identity escaped scope');
         return ok({ name: row.name, scope: row.scope, source: 'agents', exists: true, sources: { md: { ...row, exists: true, instructions: local ? instructions : 'Global instructions', supportingFiles: [] } } });
@@ -231,6 +231,23 @@ export function createHost(initial = {}) {
         if (Object.hasOwn(input, 'body') || scopedMcpStatus !== 'connected') throw new Error('Unexpected scoped MCP disconnect');
         scopedMcpStatus = 'disconnected';
         return ok({});
+      }
+      if (['/api/config/agents/global-agent', '/api/config/skills/global-skill', '/api/config/mcp/global-mcp'].includes(path)) {
+        route.expect('PATCH', []);
+        if (path.endsWith('/global-agent')) {
+          keys(input.body, ['native', 'scope']); keys(input.body.native, ['description']);
+          if (input.body.scope !== 'user' || input.body.native.description !== 'Saved globally') throw new Error('Unexpected global agent patch');
+          globalAgent.description = input.body.native.description;
+        } else if (path.endsWith('/global-skill')) {
+          keys(input.body, ['instructions', 'targetPath']);
+          if (input.body.instructions !== 'Global instructions edited' || input.body.targetPath !== globalSkill.path) throw new Error('Unexpected global skill patch');
+        } else {
+          keys(input.body, ['url', 'scope']);
+          if (input.body.scope !== 'user' || input.body.url !== 'https://mcp.example.invalid/edited') throw new Error('Unexpected global MCP patch');
+          globalMcp.url = input.body.url;
+        }
+        writes.push({ path, body: clone(input.body) });
+        return ok({ success: true, requiresReload: false, application: 'watch' });
       }
       if (['/api/config/agents/build', '/api/config/skills/scope-skill', '/api/config/mcp/scope-mcp'].includes(path)) {
         route.expect('PATCH', ['directory'], ['directory']); scoped(params, 'directory', true);

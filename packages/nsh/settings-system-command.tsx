@@ -46,9 +46,9 @@ export function SystemCommandEditor(props: Props) {
     <Scroll class="flex-1" contentStyle={settingsPageContent()} keyboardShouldPersistTaps="handled" onScrollDragEnd={settingsPullToRefresh(() => { void update('GET'); })}>
       <SettingsFeedback state={state} />
       <If when={state.ready()}>
-        <SettingsPageActions register={props.registerHeader}>
-          <SettingsConfirmButton testID="system-command-save" inNavigationBar={!!props.registerHeader} label={t('sidebarFilesTree.menu.save')} disabled={locked() || !dirty() || invalid()} onPress={() => { void update('PUT'); }} />
-        </SettingsPageActions>
+        <If when={!!state.error() && dirty()}><SettingsPageActions register={props.registerHeader}>
+          <SettingsConfirmButton testID="system-command-retry" icon="refresh" inNavigationBar={!!props.registerHeader} label={t('settings.voice.volcengine.retry')} disabled={locked() || !dirty() || invalid()} onPress={() => { void update('PUT'); }} />
+        </SettingsPageActions></If>
         <SettingsRow layout="flush" label={'/' + props.command.name + ' · ' + t(props.command.title)} description={t(props.command.description)} />
         <SettingsGroup label={t('settings.agents.page.section.systemPrompt')} actions={
           <Button testID="system-command-reset" class={settingsAction} disabled={locked() || !overridden() || dirty()} onPress={() => { void update('DELETE'); }}>
@@ -56,7 +56,7 @@ export function SystemCommandEditor(props: Props) {
           </Button>
         }>
           <SettingsRow layout="stacked" footer={<Text class={invalid() ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>{t(invalid() ? 'settings.commands.system.invalid' : dirty() ? 'settings.magicPrompts.page.status.unsavedChanges' : overridden() ? 'settings.magicPrompts.page.status.usingSavedOverride' : 'settings.magicPrompts.page.status.usingBuiltinDefault')}</Text>}>
-            <SettingsTextInput testID="system-command-text" accessibilityLabel={t('settings.agents.page.section.systemPrompt')} value={draft()} multiline inputStyle={nativeEditorTextStyle()} autoCapitalize="none" autoCorrect={false} disabled={locked()} onChange={value => draft.set(value)} />
+            <SettingsTextInput testID="system-command-text" accessibilityLabel={t('settings.agents.page.section.systemPrompt')} value={draft()} multiline inputStyle={nativeEditorTextStyle()} autoCapitalize="none" autoCorrect={false} disabled={locked()} onBlur={() => { if (!locked() && dirty() && !invalid()) void update('PUT'); }} onChange={value => draft.set(value)} />
           </SettingsRow>
         </SettingsGroup>
       </If>

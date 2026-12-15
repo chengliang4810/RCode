@@ -654,10 +654,10 @@ describe('themed project and session context menus', () => {
 
 
     const settingsWindowSource = readFileSync(path.join(root, 'desktop-settings-window.tsx'), 'utf8');
-    expect(settingsWindowSource).toContain("page() === 'projects' || page() === 'providers' ? undefined : props.route().directory");
+    expect(settingsWindowSource).toMatch(/<SettingsPage\s+page="projects"\s+entity=\{route\(\).entity\}[^>]*directory=\{undefined\}/);
 
     const projectSettingsSource = readFileSync(path.join(root, 'settings-projects.tsx'), 'utf8');
-    expect(projectSettingsSource).toContain('committed: !isDesktop()');
+    expect(projectSettingsSource).toMatch(/testID="settings-project-label"[^\n]*onBlur=\{\(\) => \{ void save\(\); \}\}/);
     expect(projectSettingsSource).toContain('testID={`settings-project-color-${colorKey()}`}');
     expect(projectSettingsSource).toContain('testID="settings-project-upload-icon"');
     expect(projectSettingsSource).toContain('testID="settings-project-discover-icon"');

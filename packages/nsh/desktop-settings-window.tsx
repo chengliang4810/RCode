@@ -1,25 +1,20 @@
 import { cleanup, computed, effect, platform, Scroll, Text, untracked, View } from 'nsh';
 import { Button, Input, ResizablePanel, ResizablePanelGroup } from 'nsh/base';
 import { createNativeRetentionOwner } from './settings-retention';
-import { AssistantAvatarDirtyProvider } from './assistants-avatar';
-import { AssistantAvatar } from './assistants-avatar-live';
-import { AssistantDetails } from './assistants-details';
-import { showNativeConfirm } from './confirm-dialog';
 import { NativeConnectionEditor } from './connection-editor';
-import { BotEditor } from './features';
 import { Icon } from './Icon';
 import { t } from './i18n';
 import { createActive, createStore } from './kit';
 import type { I18nKey } from './shared/lib/i18n/messages/en';
-import { connectionLabel, text, type Row } from './model';
+import { connectionLabel, text } from './model';
 import { NativeActionMenuButton, type NativeActionMenuItem } from './native-action-menu';
 import { DesktopNavPageProvider } from './navigation-page';
 import { native } from './runtime';
 import { SETTINGS_ENTRIES, SettingsPage, type SettingsPageID, type SettingsRoute } from './settings';
 import type { SettingsCollectionNavigation } from './settings-collections';
-import { SettingsCompactPaneProvider, SettingsSelect } from './settings-controls';
+import { SettingsCompactPaneProvider } from './settings-controls';
 import { prepareCollectionSearchTarget, searchSettingsFields, type SettingsSearchItem } from './settings-search-core';
-import { app, loadConnections, refresh, run } from './state';
+import { app, loadConnections } from './state';
 import { DesktopRemoteDesktopSection } from './desktop-remote-desktop-section';
 import {
   DesktopAddDeviceDialog,
@@ -124,7 +119,6 @@ const MASTER_DETAIL_PAGES = new Set<SettingsPageID>([
   'mcp',
 ]);
 
-const PROJECT_SCOPE_PAGES = new Set<SettingsPageID>(['agents', 'commands', 'mcp']);
 
 const MASTER_DETAIL_EMPTY_HINTS: Partial<Record<SettingsPageID, { title: I18nKey; description?: I18nKey }>> = {
   mcp: { title: 'settings.mcp.page.empty.selectServer', description: 'settings.mcp.page.empty.addNewOne' },
@@ -300,7 +294,7 @@ function DesktopSettingsWindowBody(props: {
   const isSubEntity = () => Boolean(activeRoute().entity || activeRoute().create);
   const isFocusedProjectModal = () => activeRoute().page === 'projects' && Boolean(activeRoute().entity);
   const isCustomDesktopPane = () =>
-    ui.shortcutsActive() || activeRoute().page === 'instances' || activeRoute().page === 'assistants';
+    ui.shortcutsActive() || activeRoute().page === 'instances';
   const isMasterDetailPage = () => !isCustomDesktopPane() && MASTER_DETAIL_PAGES.has(activeRoute().page);
   const isSubOverlayOpen = () => ui.editingConnectionId() !== null;
 
@@ -626,9 +620,6 @@ function DesktopSettingsWindowBody(props: {
                     }}
                   />
                 </If>
-                <If when={!isSubOverlayOpen() && !ui.shortcutsActive() && activeRoute().page === 'assistants'}>
-                  <DesktopAssistantsSettingsPane directory={activeRoute().directory} route={activeRoute} />
-                </If>
                 <If when={!isSubOverlayOpen() && isMasterDetailPage()}>
                   <DesktopSettingsMasterDetailLayout
                     route={activeRoute}
@@ -721,7 +712,6 @@ function DesktopSettingsMasterDetailLayout(props: {
 }) {
   const p = () => desktopPalette();
   const page = () => props.route().page;
-  const resolvedDirectory = () => page() === 'projects' || page() === 'providers' ? undefined : props.route().directory;
   const hasDetail = () => {
     const r = props.route();
     return Boolean(
@@ -738,32 +728,7 @@ function DesktopSettingsMasterDetailLayout(props: {
   const detailRoute = () => props.route();
   const pageIcon = () => DESKTOP_SETTINGS_ENTRIES.find(e => e.page === page())?.icon ?? 'folder';
   const emptyHint = () => MASTER_DETAIL_EMPTY_HINTS[page()];
-  const openScope = (directory?: string) => props.onOpen({ page: page(), directory });
-  const scopeItems = computed(() => {
-    const options = new Map([['', t('settings.common.scope.global')]]);
-    for (const project of app.projects()) {
-      if (project.path) options.set(project.path, project.label || project.name || project.path);
-    }
-    const directory = resolvedDirectory();
-    if (directory && !options.has(directory)) options.set(directory, directory);
-    return Array.from(options, ([value, title]) => ({ value, title }));
-  });
-  const renderTrailingActions = () => <View class="flex-row items-center" style={{ gap: 8 }}>
-    <If when={PROJECT_SCOPE_PAGES.has(page())}>
-      <View style={{ maxWidth: 180 }}>
-        <SettingsSelect testID="desktop-settings-project-scope" label={t('settings.shared.projectSelector.switchProjectAria')}
-          value={resolvedDirectory() ?? ''} items={scopeItems()} searchable
-          disabled={hasDetail() && !props.collectionNavigation().changeDirectory}
-          onChange={value => {
-            const next = value || undefined;
-            if (next === resolvedDirectory()) return;
-            if (hasDetail()) props.collectionNavigation().changeDirectory?.(next);
-            else openScope(next);
-          }} />
-      </View>
-    </If>
-    <DesktopSettingsCloseButton />
-  </View>;
+  const renderTrailingActions = () => <DesktopSettingsCloseButton />;
 
   return (
     <View
@@ -785,14 +750,16 @@ function DesktopSettingsMasterDetailLayout(props: {
         <DesktopNavPageProvider suppressBack showTitle headerHeight={44}>
           <SettingsCompactPaneProvider value={true}>
             <Each
-              of={[`${page()}:${resolvedDirectory() ?? ''}`]}
+              of={[page()]}
               key={k => k}
             >
               {() => (
                 <SettingsPage
                   page={page()}
-                  directory={resolvedDirectory()}
                   selectedEntity={masterSelectedEntity()}
+                  onInitialSelection={entity => {
+                    if (!hasDetail()) props.onOpen({ page: page(), entity });
+                  }}
                   active
                   onProviderAction={next => {
                     const leave = props.collectionNavigation().leaveProvider;
@@ -884,12 +851,10 @@ function DesktopSettingsMasterDetailLayout(props: {
                   create={route().create}
                   target={route().target}
                   collectionDraft={route().collectionDraft}
-                  directory={resolvedDirectory()}
                   active
                   onOpen={next => props.onOpen(next)}
                   onBack={props.onClearDetail}
                   onCollectionNavigation={props.onCollectionNavigation}
-                  onCollectionDirectory={openScope}
                   onConnect={props.onConnect}
                   onEditConnection={props.onEditConnection}
                 />
@@ -1478,315 +1443,6 @@ function DesktopShortcutsSettingsPane() {
         </If>
         </View>
       </Scroll>
-    </View>
-  );
-}
-
-function DesktopAssistantsSettingsPane(props: {
-  directory?: string;
-  route: () => SettingsRoute;
-}) {
-  const { desktopOpenMainTab, desktopState } = useDesktopWindowActions();
-  const p = () => desktopPalette();
-  const bots = computed(() => app.bots());
-  const alive = createActive(undefined, false);
-  const initialRoute = untracked(props.route);
-  const [state, setState] = createStore({
-    selectedId: (initialRoute.entity ?? null) as string | null,
-    creating: initialRoute.create === true,
-    editorDirty: false,
-    confirmingDiscard: false,
-  });
-
-  effect(() => {
-    const r = props.route();
-    if (r.page !== 'assistants') return;
-    untracked(() => {
-      if (r.create === true) {
-        setState({ creating: true, editorDirty: false });
-      } else if (r.entity) {
-        setState({ creating: false, selectedId: r.entity, editorDirty: false });
-      }
-    });
-  });
-
-  effect(() => {
-    if (!desktopState.settingsOpen()) {
-      untracked(() => {
-        setState('editorDirty', false);
-      });
-    }
-  });
-
-  const selectedBot = computed<Row | null>(() => {
-    const id = state.selectedId();
-    const items = bots();
-    return (id ? items.find(b => text(b.id) === id) : undefined) ?? items[0] ?? null;
-  });
-
-  const editorKey = computed(() => {
-    if (state.creating()) return 'new';
-    const bot = selectedBot();
-    return bot ? `bot:${text(bot.id)}` : '';
-  });
-
-  effect(() => {
-    editorKey();
-    untracked(() => setState('editorDirty', false));
-  });
-
-  async function confirmSwitch(apply: () => void) {
-    if (state.confirmingDiscard()) return;
-    if (!state.editorDirty()) {
-      apply();
-      return;
-    }
-    setState('confirmingDiscard', true);
-    try {
-      const answer = await showNativeConfirm({
-        title: t('filesView.unsaved.title'),
-        description: t('sessions.scheduledTasks.workspace.confirm.discardChanges'),
-        actions: [
-          { id: 'cancel', label: t('settings.common.actions.cancel'), role: 'cancel' },
-          { id: 'discard', label: t('filesView.unsaved.discard'), role: 'destructive' },
-        ],
-      });
-      if (alive() && answer.action === 'discard') {
-        setState('editorDirty', false);
-        apply();
-      }
-    } finally {
-      if (alive()) setState('confirmingDiscard', false);
-    }
-  }
-
-  function requestCreate() {
-    if (state.creating()) return;
-    void confirmSwitch(() => {
-      setState('creating', true);
-    });
-  }
-
-  function requestSelectBot(botId: string) {
-    if (!state.creating() && text(selectedBot()?.id) === botId) return;
-    void confirmSwitch(() => {
-      setState({ creating: false, selectedId: botId });
-    });
-  }
-
-  const historyActions = () => ({
-    clearLabel: t('assistants.contact.clearHistory'),
-    confirmDescription: t('assistants.contact.clearHistoryConfirm'),
-    clearedLabel: t('assistants.contact.historyCleared'),
-  });
-
-  return (
-    <View
-      testID="desktop-settings-assistants-pane"
-      style={{ flex: 1, minHeight: 0, flexDirection: 'row', backgroundColor: 'transparent' }}
-    >
-      {/* Left 220px Assistants list + add button */}
-      <View
-        style={{
-          width: 220,
-          flexShrink: 0,
-          borderRightWidth: 0.5,
-          borderRightColor: desktopGlassDividerColor(),
-          flexDirection: 'column',
-          backgroundColor: 'transparent',
-        }}
-      >
-        <View
-          style={{
-            ...desktopHeaderBarStyle(44),
-            paddingLeft: 14,
-            paddingRight: 10,
-            gap: 8,
-          }}
-        >
-          <Text style={{ fontSize: 13, fontWeight: '600', color: p().foreground, flex: 1, numberOfLines: 1 }}>
-            {t('settings.page.assistants.title')}
-          </Text>
-          <Button
-            testID="desktop-settings-assistant-add"
-            accessibilityLabel={t('assistants.settings.create')}
-            style={desktopIconButtonStyle('glass', 'md', { active: state.creating() })}
-            hoverStyle={desktopIconButtonHoverStyle('glass', { active: state.creating() })}
-            activeStyle={DESKTOP_BUTTON_ACTIVE_STYLE}
-            onPress={requestCreate}
-          >
-            <Icon name="add" size={15} color={p().foreground} />
-          </Button>
-        </View>
-
-        <Scroll style={{ flex: 1, paddingHorizontal: 8 }} contentStyle={{ paddingVertical: 8, gap: 2 }}>
-          <If
-            when={bots().length > 0}
-            else={() => (
-              <View style={{ padding: 16, alignItems: 'center', gap: 8 }}>
-                <Text style={{ fontSize: 12, color: p().mutedForeground, textAlign: 'center' }}>
-                  {t('assistants.onboarding.title')}
-                </Text>
-              </View>
-            )}
-          >
-            <Each of={bots()} key={b => text(b.id)}>
-              {botAccessor => {
-                const bot = () => botAccessor();
-                const isSelected = () => !state.creating() && text(selectedBot()?.id) === text(bot().id);
-                return (
-                  <Button
-                    testID={`desktop-settings-assistant-row-${text(bot().id)}`}
-                    style={{
-                      minHeight: 44,
-                      paddingHorizontal: 8,
-                      paddingVertical: 6,
-                      borderRadius: 8,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 8,
-                      backgroundColor: isSelected() ? desktopGlassActiveFill() : 'transparent',
-                      ...DESKTOP_BTN_TRANSITION,
-                    }}
-                    hoverStyle={{ backgroundColor: isSelected() ? desktopGlassActiveFill() : desktopGlassHoverFill() }}
-                    onPress={() => requestSelectBot(text(bot().id))}
-                  >
-                    <AssistantAvatar bot={bot()} active size={28} />
-                    <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                      <Text
-                        style={{
-                          fontSize: 13,
-                          fontWeight: isSelected() ? '500' : '400',
-                          color: isSelected() ? p().selectionForeground : p().foreground,
-                          numberOfLines: 1,
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {text(bot().name) || text(bot().id)}
-                      </Text>
-                      <If when={!!text(bot().modelID)}>
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            color: p().mutedForeground,
-                            numberOfLines: 1,
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          {text(bot().modelID)}
-                        </Text>
-                      </If>
-                    </View>
-                  </Button>
-                );
-              }}
-            </Each>
-          </If>
-        </Scroll>
-      </View>
-
-      {/* Right full AssistantDetails (or BotEditor for create) pane */}
-      <View
-        style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: 'column' }}
-        onKeyDown={e => {
-          const mod = e.modifiers.platform || e.modifiers.control;
-          const isEditKey =
-            (!mod && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete' || e.key === 'Enter')) ||
-            (mod && ['v', 'x', 'z'].includes(e.key.toLowerCase()));
-          if (isEditKey) setState('editorDirty', true);
-        }}
-      >
-        <If
-          when={state.creating() || selectedBot() !== null}
-          else={() => (
-            <View style={{ flex: 1, minHeight: 0, flexDirection: 'column' }}>
-              <View
-                style={{
-                  ...desktopHeaderBarStyle(44),
-                  paddingLeft: 18,
-                  paddingRight: 10,
-                  justifyContent: 'flex-end',
-                }}
-              >
-                <DesktopSettingsCloseButton />
-              </View>
-              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 }}>
-                <Text style={{ fontSize: 13, color: p().mutedForeground }}>
-                  {t('assistants.onboarding.title')}
-                </Text>
-                <Button
-                  style={desktopButtonStyle('solid', 'md')}
-                  hoverStyle={desktopButtonHoverStyle('solid')}
-                  activeStyle={DESKTOP_BUTTON_ACTIVE_STYLE}
-                  onPress={requestCreate}
-                >
-                  <Icon name="add" size={14} color={p().foreground} />
-                  <Text style={{ fontSize: 12, fontWeight: '500', color: p().foreground }}>
-                    {t('assistants.onboarding.action')}
-                  </Text>
-                </Button>
-              </View>
-            </View>
-          )}
-        >
-          <DesktopNavPageProvider
-            suppressBack
-            showTitle
-            headerHeight={44}
-            trailingAction={() => <DesktopSettingsCloseButton />}
-            titleOverride={() =>
-              state.creating()
-                ? t('assistants.settings.create')
-                : (selectedBot() ? text(selectedBot()!.name) || text(selectedBot()!.id) : t('assistants.title'))
-            }
-          >
-            <AssistantAvatarDirtyProvider onDirty={() => setState('editorDirty', true)}>
-              <Each of={editorKey() ? [editorKey()] : []} key={k => k}>
-                {() => (
-                  <If
-                    when={state.creating()}
-                    else={() => (
-                      <If when={selectedBot() !== null}>
-                        <AssistantDetails
-                          bot={selectedBot()!}
-                          active={desktopState.settingsOpen()}
-                          historyActions={historyActions()}
-                          onOpenTask={item => {
-                            desktopState.settingsOpen.set(false);
-                            desktopState.selectedScheduleTask.set(item);
-                            desktopOpenMainTab('schedule');
-                          }}
-                          onHistoryCleared={() => {
-                            void run(refresh);
-                          }}
-                          onDone={() => {
-                            setState('editorDirty', false);
-                            const editedId = text(selectedBot()?.id);
-                            void run(refresh).then(() => {
-                              if (alive() && editedId && !app.bots().some(b => text(b.id) === editedId)) {
-                                setState('selectedId', null);
-                              }
-                            });
-                          }}
-                        />
-                      </If>
-                    )}
-                  >
-                    <BotEditor
-                      bot={undefined}
-                      active={desktopState.settingsOpen()}
-                      headerBackVisible={false}
-                      defaultContext={props.directory ? { directory: props.directory } : undefined}
-                      onCreated={selectedId => setState({ editorDirty: false, creating: false, selectedId })}
-                      onDone={() => setState({ editorDirty: false, creating: false })}
-                    />
-                  </If>
-                )}
-              </Each>
-            </AssistantAvatarDirtyProvider>
-          </DesktopNavPageProvider>
-        </If>
-      </View>
     </View>
   );
 }

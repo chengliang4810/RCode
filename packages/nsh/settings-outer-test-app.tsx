@@ -1,5 +1,5 @@
 import { mount, signal, Text, View } from 'nsh';
-import { Button, createNavStack, NavPage, NavStack } from 'nsh/base';
+import { Button, Input, createNavStack, NavPage, NavStack } from 'nsh/base';
 import { language } from './i18n';
 import { SettingsHome, SettingsPage, type SettingsRoute } from './settings';
 import { settingsEngineFixtureBoot } from './settings-engine-fixture-boot';
@@ -17,7 +17,7 @@ function SettingsOuterTestApp() {
     onConnect: () => undefined,
     onEditConnection: (id: string) => instanceAction.set(`edit:${id}`),
   };
-  return <If when={boot.mounted()}><View class="flex-1"><View class="gap-2 p-2">
+  return <If when={boot.mounted()}><View class="flex-1"><View class="gap-2 p-2"><Input testID="settings-fixture-focus" />
     <View class="flex-row gap-2">
       <Button testID="fixture-skills" disabled={!boot.active()} onPress={() => callbacks.onOpen({ page: 'skills.installed' })}><Text>Skills</Text></Button>
       <Button testID="fixture-archive" disabled={!boot.active()} onPress={() => callbacks.onOpen({ page: 'archived-sessions' })}><Text>Archived sessions</Text></Button>

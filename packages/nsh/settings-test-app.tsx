@@ -1,5 +1,5 @@
 import { mount, signal, Text, View } from 'nsh';
-import { Button, createNavStack, NavPage, NavStack } from 'nsh/base';
+import { Button, Input, createNavStack, NavPage, NavStack } from 'nsh/base';
 import { language } from './i18n';
 import { SettingsHome, SettingsPage, type SettingsRoute } from './settings';
 import { settingsEngineFixtureBoot } from './settings-engine-fixture-boot';
@@ -12,7 +12,7 @@ function SettingsTestApp() {
   const attempts = signal<number | null>(null);
   const nav = createNavStack<SettingsRoute | { page: 'home' }>([{ page: 'home' }]);
   const callbacks = { onOpen: (route: SettingsRoute) => nav.push(route), onBack: () => nav.pop(), onConnect: () => undefined };
-  return <If when={boot.mounted()}><View class="flex-1"><Text testID="settings-device-code-size">{`Device code size: ${deviceAppearance()?.codeFontSize ?? 'unknown'}`}</Text><Button testID="settings-command-audit" onPress={() => {
+  return <If when={boot.mounted()}><View class="flex-1"><Input testID="settings-fixture-focus" /><Text testID="settings-device-code-size">{`Device code size: ${deviceAppearance()?.codeFontSize ?? 'unknown'}`}</Text><Button testID="settings-command-audit" onPress={() => {
     const operation = captureHostOperation();
     if (operation.current()) void operation.request('/fixture/commands/audit').then(value => {
       if (operation.current()) attempts.set((value as { attempts: number }).attempts);

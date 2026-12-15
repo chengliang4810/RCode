@@ -530,7 +530,6 @@ function createDefaultDesktopStateFields(inherited?: PersistedDesktopLayout) {
     selectedScheduleTask: null as Row | null,
     editingScheduleTask: null as Row | null,
     creatingScheduleTask: false,
-    editingBot: null as Row | null,
     creatingBot: false,
 
     // Modals & Popovers
@@ -2329,7 +2328,6 @@ export function desktopResetForHostSwitch() {
     selectedScheduleTask: null,
     editingScheduleTask: null,
     creatingScheduleTask: false,
-    editingBot: null,
     creatingBot: false,
     servicesMenuOpen: false,
     workStatusOverlayOpen: false,

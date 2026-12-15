@@ -128,7 +128,6 @@ function load() {
       desktopState: {
         zoomFactor: () => 1,
         creatingBot: field('creatingBot'),
-        editingBot: field('editingBot'),
         selectedAssistantId: field('selectedAssistantId'),
       },
       getDesktopWindowState: (id: string) => (id === 'main' || id === 'second' ? {} : undefined),

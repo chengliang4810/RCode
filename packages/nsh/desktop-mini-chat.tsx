@@ -339,7 +339,6 @@ export function openDesktopMiniChatTargetInMain(
         desktopOpenNewSession(project ?? null, target.directory || undefined);
       } else {
         desktopState.creatingBot.set(false);
-        desktopState.editingBot.set(null);
         desktopState.selectedAssistantId.set(target.assistantId);
         desktopOpenMainTab('assistant');
       }

@@ -1,4 +1,5 @@
-import { computed, Scroll, signal, Text, token, View, type ScrollRef } from 'nsh';
+import type { SettingsCollectionCallbacks } from './settings-collections';
+import { computed, effect, untracked, Scroll, signal, Text, token, View, type ScrollRef } from 'nsh';
 import { NativeToast, type ToastMessage } from './error-notice';
 import { Button } from 'nsh/base';
 import { t } from './i18n';
@@ -13,11 +14,17 @@ import { SettingsTarget } from './settings-target';
 const blockTargets = { visible: 'magic-prompts.visible-prompt', instructions: 'magic-prompts.instructions' } as const;
 const resetTarget = 'magic-prompts.reset-overrides';
 
-export function MagicPromptsEditor(props: { entry: MagicPromptEntry; target?: string }) {
+export function MagicPromptsEditor(props: SettingsCollectionCallbacks & { onBack?: () => void; entry: MagicPromptEntry; target?: string }) {
   const lifetime = settingsPageLifetime(), snapshot = signal(emptyMagicPromptsSnapshot()), initial = lifetime.operation();
   const editor = createMagicPromptsEditor(initial?.request ?? (async () => { throw new Error('Runtime changed'); }), initial?.current ?? (() => false), next => snapshot.set(next));
   lifetime.observeOperation(op => { editor.replaceLane(op); if (op) void editor.load(); });
   const disabled = () => !lifetime.current() || !!snapshot().busy;
+  if (props.onCollectionNavigation) effect(() => {
+    const blocked = disabled() || editor.dirty(props.entry.id + '.visible') || editor.dirty(props.entry.id + '.instructions');
+    untracked(() => props.onCollectionNavigation?.({
+      blocked, back: () => { if (!blocked) props.onBack?.(); },
+    }));
+  });
   let scroll!: ScrollRef;
   const navigation = createSettingsTargetNavigation(() => scroll, lifetime.current, () => lifetime.operation()?.current ?? (() => false), androidNavigationHeaderTopInset);
   void editor.load();

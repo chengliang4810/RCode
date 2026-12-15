@@ -15,6 +15,8 @@ export function SettingsSkillFiles(props: { name: string; directory?: string; fi
   const [s, setS] = createStore({ files: props.files, editor: false, path: '', existing: false, loaded: false, loading: false, readError: false, pending: [] as { path: string; content: string }[] });
   const content = signal('');
   let readSequence = 0;
+  const saved = signal('');
+  const dirty = () => s.existing() && s.loaded() && !props.readOnly && content() !== saved();
   cleanup(() => { readSequence++; });
   const endpoint = (file: string) => scopedSettingsPath(`/api/config/skills/${encodeURIComponent(props.name)}/files/${encodeURIComponent(file)}`, props.directory);
 
@@ -23,9 +25,16 @@ export function SettingsSkillFiles(props: { name: string; directory?: string; fi
     const filePath = text(file?.path);
     state.error.set(''); state.notice.set('');
     content.set(props.create && file ? s.pending().find(i => i.path === filePath)?.content || '' : '');
+    saved.set(content());
     setS({ path: filePath, existing: !!file, loaded: !file || !!props.create, readError: false, editor: true });
   }
-  const close = () => { readSequence++; setS({ loading: false, editor: false }); };
+  const close = async () => {
+    if (state.busy()) return;
+    if (dirty()) await save();
+    if (dirty() || !state.current()) return;
+    readSequence++;
+    setS({ loading: false, editor: false });
+  };
 
   async function load() {
     const op = state.operation();
@@ -36,21 +45,23 @@ export function SettingsSkillFiles(props: { name: string; directory?: string; fi
       const body = settingsObject(await op.request(endpoint(s.path())));
       if (!current()) return;
       if (typeof body.content !== 'string') throw new Error('invalid-skill-file');
-      content.set(body.content); setS('loaded', true);
+      saved.set(body.content); content.set(body.content); setS('loaded', true);
     } catch { if (current()) setS('readError', true); }
     finally { if (ticket === readSequence) setS('loading', false); }
   }
   state.observeOperation(op => { readSequence++; setS('loading', false); if (op && s.editor() && !s.loaded()) void load(); });
 
   async function save(operation: SettingsOperation | null = state.operation()) {
-    if (!operation?.current() || !s.loaded() || props.readOnly || props.disabled) return;
+    if (!operation?.current() || state.busy() || !s.loaded() || props.readOnly || props.disabled) return;
     await state.perform(async op => {
-      const nextPath = s.path().trim();
+      const nextPath = s.path().trim(), submitted = content();
       if (!nextPath || nextPath.startsWith('/') || nextPath.includes('\\') || nextPath.split('/').some(p => p === '..' || p === '.')) throw new Error(t('settings.skills.page.toast.fileNameRequired'));
       if (!s.existing() && s.files().some(i => i.path === nextPath)) throw new Error(t('settings.skills.page.toast.fileExists'));
-      if (props.create) { const next = [...s.pending().filter(i => i.path !== nextPath), { path: nextPath, content: content() }]; setS('pending', next); props.onDraft(next); }
-      else await op.transaction(endpoint(nextPath), 'PUT', { content: content() });
-      setS({ ...(!s.existing() ? { files: [...s.files(), { path: nextPath, name: nextPath }] } : {}), editor: false });
+      if (props.create) { const next = [...s.pending().filter(i => i.path !== nextPath), { path: nextPath, content: submitted }]; setS('pending', next); props.onDraft(next); }
+      else await op.transaction(endpoint(nextPath), 'PUT', { content: submitted });
+      if (!op.current()) return;
+      saved.set(submitted);
+      if (!s.existing()) setS({ files: [...s.files(), { path: nextPath, name: nextPath }], editor: false });
       state.notice.set(t('settings.skills.page.toast.fileUpdated', { path: nextPath }));
     }, operation);
   }
@@ -72,15 +83,15 @@ export function SettingsSkillFiles(props: { name: string; directory?: string; fi
       <If when={!s.files().length}><SettingsRow description={t('settings.skills.page.supportingFiles.empty')} /></If>
     </SettingsGroup>
     <Sheet open={s.editor()} onOpen={() => { void load(); }} onOpenChange={e => { if (!e.open && !state.busy()) close(); }} closeOnSwipe={!state.busy()} closeOnEscape={!state.busy()} closeOnBackdropPress={!state.busy()} popupStyle={settingsCanvasStyle()} detents={[.8, 1]}>
-      <SettingsEditorSheetHeader title={t('settings.skills.page.section.supportingFiles')} onClose={close} closeDisabled={state.busy()}
-        actions={<If when={!props.readOnly}><SettingsConfirmButton testID="settings-skill-file-save" disabled={!s.loaded() || state.busy() || props.disabled} onPress={() => { void save(); }} label={t('sidebarFilesTree.menu.save')} /></If>} />
+      <SettingsEditorSheetHeader title={t('settings.skills.page.section.supportingFiles')} closeTestID="settings-skill-file-close" onClose={() => { void close(); }} closeDisabled={state.busy()}
+        actions={<If when={!props.readOnly && (!s.existing() || (!!state.error() && dirty()))}><SettingsConfirmButton testID="settings-skill-file-save" disabled={!s.loaded() || state.busy() || props.disabled} onPress={() => { void save(); }} label={t(s.existing() ? 'settings.voice.volcengine.retry' : 'sidebarFilesTree.menu.save')} /></If>} />
       <Scroll testID="settings-skill-file-editor" class="flex-1" contentStyle={settingsPageContent()} keyboardShouldPersistTaps="handled">
         <SettingsFeedback state={state} />
         <If when={s.readError()}><Text class="text-sm" style={{ color: token('muted-foreground') }}>{t('filesView.error.readFileFailed')}</Text><SettingsActionButton testID="settings-skill-file-retry" label={t('settings.voice.volcengine.retry')} onPress={() => { void load(); }} /></If>
         <If when={s.loaded()}>
           <SettingsGroup><SettingsInputRow label={t('settings.skills.page.fileDialog.field.filePath')} value={s.path()} disabled={s.existing() || state.busy()} onChange={next => setS('path', next)} /></SettingsGroup>
           <SettingsGroup label={t('settings.skills.page.fileDialog.field.content')}><SettingsRow layout="flush">
-            <If when={props.readOnly} else={() => <SettingsTextInput testID="settings-skill-file-content" accessibilityLabel={t('settings.skills.page.fileDialog.field.content')} value={content()} multiline inputStyle={nativeEditorTextStyle()} autoCapitalize="none" autoCorrect={false} disabled={state.busy() || props.disabled} onChange={next => content.set(next)} />}>
+            <If when={props.readOnly} else={() => <SettingsTextInput testID="settings-skill-file-content" accessibilityLabel={t('settings.skills.page.fileDialog.field.content')} value={content()} multiline inputStyle={nativeEditorTextStyle()} autoCapitalize="none" autoCorrect={false} disabled={state.busy() || props.disabled} onBlur={() => { if (dirty()) void save(); }} onChange={next => content.set(next)} />}>
               <TextView markdown={content()} selectable styles={{ ...nativeCodeTextViewStyles(), root: { color: token('foreground') } }} />
             </If>
           </SettingsRow></SettingsGroup>

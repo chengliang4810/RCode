@@ -1,6 +1,6 @@
 import { signal, Text, View } from 'nsh';
 import { Button } from 'nsh/base';
-import { appClass, nav, openChat, pageScope, replaceCollectionDirectory, retentionController, settingsCallbacks, type Route } from './app-navigation';
+import { appClass, nav, openChat, pageScope, retentionController, settingsCallbacks, type Route } from './app-navigation';
 import { AssistantContactCard, type createContactCardBranches } from './assistants-contact-card';
 import { NativeBtwPage } from './chat-btw';
 import { NativeConnectionEditor } from './connection-editor';
@@ -60,6 +60,6 @@ export function ConnectionEditorPage(props: { route: Extract<Route, { kind: 'con
 /** Keep the settings page/Scroll mounted; Settings owns retained edits and pending confirmations. */
 export function SettingsOperationPage(props: { route: Extract<Route, { kind: 'settings' }> }) {
   const scope = createScopeLane({ active: () => nav.routes().at(-1) === props.route });
-  return <SettingsPage {...settingsCallbacks} {...props.route.route} active={nav.routes().at(-1) === props.route} retention={retentionController()} operationToken={scope.lane()} onCollectionDirectory={(directory, route) => { if (nav.routes().at(-1) === props.route && scope.displayCurrent()) replaceCollectionDirectory(directory, route); }} />;
+  return <SettingsPage {...settingsCallbacks} {...props.route.route} active={nav.routes().at(-1) === props.route} retention={retentionController()} operationToken={scope.lane()} />;
 }
 

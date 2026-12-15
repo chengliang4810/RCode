@@ -80,7 +80,7 @@ export function SettingsSessionRetentionSection(props: { controller: RetentionCo
   const countText = () => s.snap().count === null ? t('settings.gcode.sessionRetention.state.unknown') : t(s.snap().preferences.sessionRetentionAction === 'archive' ? 'settings.gcode.sessionRetention.manualCleanup.eligibleArchiveNow' : 'settings.gcode.sessionRetention.manualCleanup.eligibleDeleteNow', { count: s.snap().count ?? 0 });
 
   return <View class="gap-5">
-    <SettingsGroup label={t('settings.gcode.sessionRetention.title')} description={t('settings.gcode.sessionRetention.description.safety')} actions={<SettingsConfirmButton testID="retention-save" label={t('sidebarFilesTree.menu.save')} disabled={controlsDisabled() || !s.dirty()} onPress={() => { void save(); }} />}>
+    <SettingsGroup label={t('settings.gcode.sessionRetention.title')} description={t('settings.gcode.sessionRetention.description.safety')} actions={<If when={s.dirty()}><SettingsConfirmButton testID="retention-save" label={t('sidebarFilesTree.menu.save')} disabled={controlsDisabled() || !s.dirty()} onPress={() => { void save(); }} /></If>}>
       <SettingsTarget id="sessions.autoDeleteEnabled" target={props.target} onReveal={props.onReveal}>
         <If when={s.snap().ready} else={() => <SettingsRow label={t('settings.gcode.sessionRetention.field.enableAutoCleanup')} />}>
           <SettingsToggleRow testID="retention-enabled" label={t('settings.gcode.sessionRetention.field.enableAutoCleanup')} accessibilityLabel={t('settings.gcode.sessionRetention.field.enableAutoCleanupAria')} checked={s.enabled()} disabled={controlsDisabled()} onChange={v => { edit(); setS('enabled', v); }} />

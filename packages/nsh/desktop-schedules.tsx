@@ -992,7 +992,6 @@ function DesktopSchedulesViewBody() {
     desktopState.creatingScheduleTask.set(false);
     desktopState.editingScheduleTask.set(null);
     desktopState.creatingBot.set(false);
-    desktopState.editingBot.set(null);
     desktopState.selectedAssistantId.set(target.id);
     desktopOpenMainTab('assistant');
   }

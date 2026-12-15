@@ -36,7 +36,6 @@ const toItems = (rows: readonly SearchRow[]): SettingsSearchItem[] =>
 
 const collectionSearchItems: readonly SettingsSearchItem[] = toItems([
   ['agents', 'agents.name', 'settings.agents.page.field.agentName', 'subagent agent name 子智能体 智能体 名称'],
-  ['agents', 'agents.scope', 'settings.agents.page.field.scope', 'scope project user global 范围 项目'],
   ['agents', 'agents.model', 'settings.agents.page.field.overrideModel', 'model provider variant 模型 思考'],
   ['agents', 'agents.project-rules', 'settings.agents.page.field.loadProjectAgents', 'AGENTS.md AGENTS.override.md project rules 项目规范 子智能体'],
   ['agents', 'agents.system-prompt', 'settings.agents.page.section.systemPrompt', 'prompt instructions 系统 提示词'],

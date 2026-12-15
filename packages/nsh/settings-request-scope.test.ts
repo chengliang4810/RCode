@@ -66,7 +66,6 @@ function productionPages() {
     './settings-collection-operations': collectionOperations, './settings-search-core': settingsSearch,
     './settings-collection-jsonc': collectionJSONC,
     './settings-collection-kv': { SettingsCollectionKV: 'SettingsCollectionKV' }, './settings-collection-picker': { SettingsCollectionPicker: 'SettingsCollectionPicker' },
-    './settings-collection-directory': { SettingsCollectionDirectory: 'SettingsCollectionDirectory' },
     
     './native-sheet': { NativeSheet: 'NativeSheet' },
     './confirm-dialog': { showNativeConfirm: vi.fn(async () => ({ action: 'confirm' })) },
@@ -222,7 +221,7 @@ describe('Settings constructor-captured request migration', () => {
     page.dispose();
   });
 
-  it('real collection save callbacks refuse B and revisited A; fresh A keeps its actual directory', async () => {
+  it('real collection save callbacks refuse B and revisited A; fresh A saves globally despite a project route', async () => {
     const page = productionPages();
     const component = page.evaluate<typeof import('./settings-collections')>('settings-collections.tsx').SettingsCollection;
     const props = { page: 'commands' as const, create: true, directory: '/actual/worktree', onOpen() {}, onBack() {} };
@@ -236,7 +235,7 @@ describe('Settings constructor-captured request migration', () => {
     component(props); await flush();
     page.input(en['settings.commands.page.field.commandName'])('example'); page.input('settings-template')('preserved draft');
     page.button(en['sidebarFilesTree.menu.save'])(); await flush();
-    expect(page.calls).toEqual([{ scope: page.scope(), path: '/api/config/commands/example?directory=%2Factual%2Fworktree', method: 'POST', body: { template: 'preserved draft', scope: 'user' } }]);
+    expect(page.calls).toEqual([{ scope: page.scope(), path: '/api/config/commands/example', method: 'POST', body: { template: 'preserved draft', scope: 'user' } }]);
     expect(page.captureHostOperation).toHaveBeenCalledTimes(4);
     page.dispose();
   });
@@ -244,7 +243,7 @@ describe('Settings constructor-captured request migration', () => {
   it.each(['B', 'A-B-A'])('late agent metadata POST after %s retains the original rejected lease', async sequence => {
     const page = productionPages(), wait = deferred<unknown>(), first = page.scope();
     page.respond(async call => {
-      if (call.path.startsWith('/api/agent?')) return wait.promise;
+      if (call.path === '/api/agent') return wait.promise;
       throw new Error('Unexpected dispatched continuation');
     });
     page.evaluate<typeof import('./settings-collections')>('settings-collections.tsx').SettingsCollection({ page: 'agents', directory: '/actual/worktree', onOpen() {}, onBack() {} });
@@ -254,7 +253,7 @@ describe('Settings constructor-captured request migration', () => {
     expect(page.calls).toHaveLength(1);
     expect(page.rejected).toEqual([]);
     expect(page.captureHostOperation.mock.results[0].value.scope).toEqual(first);
-    expect(page.captureHostOperation.mock.results[0].value.request.mock.calls).toEqual([['/api/agent?location%5Bdirectory%5D=%2Factual%2Fworktree', undefined, undefined]]);
+    expect(page.captureHostOperation.mock.results[0].value.request.mock.calls).toEqual([['/api/agent', undefined, undefined]]);
     expect(page.captureHostOperation).toHaveBeenCalledTimes(2);
     page.dispose();
   });

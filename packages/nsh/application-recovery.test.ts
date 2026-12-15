@@ -155,33 +155,6 @@ afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); vi.useRealT
 function setup() { const h = harness(); disposers.push(h.dispose); return h; }
 
 describe('collection route and native Back assembly', () => {
-  it('replaces the explicit directory, including Global, while retaining the route owner', () => {
-    const tourOwner = {}, initial = { kind: 'settings', route: { page: 'agents', directory: '/old' }, tourOwner };
-    const routes = [initial], replace = vi.fn();
-    const navigate = production('app-navigation.ts', 'replaceCollectionDirectory', { nav: { routes: () => routes, replace } });
-    navigate(undefined, { page: 'agents', directory: '/old' });
-    expect(replace).toHaveBeenLastCalledWith({ ...initial, route: { page: 'agents', directory: undefined } });
-    navigate('/explicit', { page: 'agents' });
-    expect(replace).toHaveBeenLastCalledWith({ ...initial, route: { page: 'agents', directory: '/explicit' } });
-    navigate('/wrong-page', { page: 'commands' });
-    expect(replace).toHaveBeenCalledTimes(2);
-  });
-
-  it('an old mounted page cannot replace a newer collection directory', () => {
-    const h = setup(), route = { kind: 'settings', route: { page: 'agents', directory: '/old' } };
-    const routes = h.signal([route]), replace = vi.fn();
-    const page = production('workspace-surfaces.tsx', 'SettingsOperationPage', {
-      createScopeLane: h.createScopeLane, nav: { routes }, settingsCallbacks: {},
-      retentionController: () => undefined, replaceCollectionDirectory: replace,
-      React: { createElement: (_type: unknown, props: Record<string, unknown>) => props }, SettingsPage: 'SettingsPage',
-    })({ route });
-    page.onCollectionDirectory(undefined, { page: 'agents' });
-    expect(replace).toHaveBeenCalledTimes(1);
-    routes.set([{ kind: 'settings', route: { page: 'agents', directory: '/new' } }]);
-    page.onCollectionDirectory('/late', { page: 'agents' });
-    expect(replace).toHaveBeenCalledTimes(1);
-  });
-
   it('forwards the full copy draft and delegates dirty Back to the collection owner', () => {
     const reactive = signals(); disposers.push(reactive.dispose);
     type Element = { type: string; props: Record<string, any>; children: Element[] };

@@ -305,8 +305,8 @@ export function SettingsBasics(props: SettingsCallbacks & SettingsRoute & { dire
     (props.page === 'behavior' && s.prompt() !== s.initialPrompt()) ||
     s.behaviorReadback() !== null;
   return <View class="flex-1"><Scroll testID="settings-basics-scroll" ref={scroll} onScroll={navigation.onScroll} class="flex-1" contentStyle={settingsPageContent()}>
-    <If when={state.ready() && (props.page === 'behavior' ? basicsDirty() : pageFields.length > 0 && (voice ? !isDesktop() || basicsDirty() : !!state.error() && basicsDirty()))}><SettingsPageActions register={props.registerHeader}>
-      <SettingsConfirmButton inNavigationBar={!!props.registerHeader} testID={s.behaviorReadback() !== null ? 'settings-behavior-retry' : 'settings-basics-save'} icon={s.behaviorReadback() !== null ? 'refresh' : 'check'} disabled={state.busy() || (isDesktop() && !basicsDirty())} onPress={() => { void save(); }} label={t(s.behaviorReadback() !== null ? 'settings.voice.volcengine.retry' : 'sidebarFilesTree.menu.save')} />
+    <If when={state.ready() && (voice ? basicsDirty() : !!state.error() && basicsDirty())}><SettingsPageActions register={props.registerHeader}>
+      <SettingsConfirmButton inNavigationBar={!!props.registerHeader} testID={s.behaviorReadback() !== null ? 'settings-behavior-retry' : 'settings-basics-save'} icon={voice ? 'check' : 'refresh'} disabled={state.busy() || (isDesktop() && !basicsDirty())} onPress={() => { void save(); }} label={t(voice ? 'sidebarFilesTree.menu.save' : 'settings.voice.volcengine.retry')} />
     </SettingsPageActions></If>
     <If when={!!state.error() || !!state.notice()}><SettingsFeedback state={state} /></If>
     <If when={props.page === 'instances'}><SettingsConnections {...props} state={state} active={pageActive} onReveal={reveal} /></If>

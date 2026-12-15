@@ -95,7 +95,6 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     savedProvider: '', modelSaved: false, hiddenModels: [] as Row[], filter: '', providerSearch: '', removedModel: '',
     pendingModel: null as { draft: ModelDraft; id: string } | null, pendingVisibility: null as { modelIDs: string[]; added: boolean } | null,
     removalSnapshot: null as ProviderRemovalSnapshot | null, removalMetadataFailed: false, removalStarted: false,
-    sources: {} as Record<string, ProviderSourceEntry>, sourcesLoaded: false, sourcesFailed: false,
     searchFocused: false,
   });
   const inForm = () => isCreating() || s.configEditing();
@@ -208,39 +207,24 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     });
   }
 
-  async function loadSourcesQuiet(op: SettingsOperation) {
-    try {
-      const raw = await op.request('/api/config/providers/sources');
-      if (!op.current()) return;
-      setS({ sources: parseSourcesMap(raw), sourcesLoaded: true, sourcesFailed: false });
-    } catch {
-      if (op.current()) setS({ sourcesLoaded: true, sourcesFailed: true });
-    }
-  }
-
+  let initialSelectionDone = false;
   async function loadRemoval(op: SettingsOperation | null = state.operation()) {
     if (!op?.current() || !isDetailMode()) return;
     try {
       const snapshot = await removal.inspect();
       if (!op.current()) return;
-      const nextSources = snapshot.source && props.entity
-        ? { ...s.sources(), [props.entity]: snapshot.source as ProviderSourceEntry }
-        : s.sources();
-      setS({
-        removalSnapshot: snapshot,
-        removalMetadataFailed: false,
-        sources: nextSources,
-        sourcesLoaded: true,
-        sourcesFailed: false,
-      });
+      setS({ removalSnapshot: snapshot, removalMetadataFailed: false });
     }
     catch {
-      if (op.current()) setS({ removalMetadataFailed: true, sourcesLoaded: true, sourcesFailed: true });
+      if (op.current()) setS({ removalMetadataFailed: true });
     }
   }
   const load = (operation: SettingsOperation | null = state.operation(), discard = false) => isDetailMode() && removal.started() ? run(loadRemoval, operation) : run(async op => {
     if (isCreating() && !creationAttempted) { state.ready.set(true); return; }
-    const rows = await readSettingsCollection(op.request, 'providers');
+    const catalog = await readSettingsCollection(op.request, 'providers');
+    const sources = isListMode() ? parseSourcesMap(await op.request('/api/config/providers/sources')) : {};
+    if (!op.current()) return;
+    const rows = catalog.filter(row => row.scope !== 'project' && !sources[text(row.id)]?.project?.exists);
     const prefs = settingsObject(await op.request('/api/config/settings'));
     if (!providerPreferencesValid(prefs)) throw new Error(t('settings.providers.custom.refreshFailed'));
     if (!op.current()) return;
@@ -248,9 +232,17 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     adoptVisibility(prefs); setS('hiddenModels', prefs.hiddenModels === undefined ? [] : settingsRows(prefs.hiddenModels));
     adoptCreation(rows); adoptModel(rows); setS('providers', rows); state.ready.set(true);
     if (isDetailMode() && !rows.some(i => i.id === props.entity)) throw new Error(t('common.unavailable'));
-    if (isListMode()) void loadSourcesQuiet(op);
+    if (isListMode() && props.onInitialSelection && !initialSelectionDone) {
+      initialSelectionDone = true;
+      const first = visibleProviders()[0];
+      if (first) props.onInitialSelection(text(first.id));
+    }
     if (isDetailMode() && isDesktop()) {
       await loadRemoval(op);
+      if (op.current() && record(s.removalSnapshot()?.source?.project).exists === true) {
+        setS('providers', []);
+        throw new Error(t('common.unavailable'));
+      }
       if (op.current() && (discard || !s.dirty())) await readConfig(op);
     }
     if (discard && op.current()) publishCatalog();
@@ -301,8 +293,6 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     const q = s.providerSearch().trim().toLowerCase();
     return orderedProviders().filter(p => (!q || `${text(p.name)} ${text(p.id)}`.toLowerCase().includes(q)));
   };
-  const userProviders = () => visibleProviders().filter(p => !s.sources()[text(p.id)]?.project?.exists);
-  const projectProviders = () => visibleProviders().filter(p => s.sources()[text(p.id)]?.project?.exists === true);
   const pickerEnabled = (id = props.entity!) => !(s.preferences().hiddenProviders as string[] | undefined)?.includes(id);
   function updatePicker(patch: (fresh: Row) => Row | undefined) {
     if (detailLocked()) return;
@@ -339,11 +329,10 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
   let listView: ScrollRef | null = null, offset = 0, maxOffset = 0;
   const geometry: ProjectsSessionGeometry = new Map();
   const dragIDs = () => isListMode()
-    ? [...userProviders(), ...projectProviders()].map(row => text(row.id))
+    ? visibleProviders().map(row => text(row.id))
     : visibleModels().slice(0, MAX_VISIBLE_MODELS).map(([id]) => id);
   const drag = createProjectsSessionDrag({
     ids: dragIDs, geometry,
-    insertBetween: (from, to) => !isListMode() || !!s.sources()[from]?.project?.exists === !!s.sources()[to]?.project?.exists,
     current: () => state.current() && props.active !== false && !detailLocked() && !s.editing(),
     generation: () => state.operation()?.generation ?? -1,
     scroll: {
@@ -366,10 +355,7 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
     commit(from, to, visible) {
       updatePicker(fresh => {
         if (isListMode()) {
-          const project = (id: string) => !!s.sources()[id]?.project?.exists;
-          if (project(from) !== project(to)) return;
-          const group = visible.filter(id => project(id) === project(from));
-          const order = moveVisibleIDs(orderedProviders(fresh).map(row => text(row.id)), group, from, to);
+          const order = moveVisibleIDs(orderedProviders(fresh).map(row => text(row.id)), visible, from, to);
           return order ? { providerOrder: order } : undefined;
         }
         const order = moveVisibleIDs(providerModels(fresh).map(([id]) => id), visible, from, to);
@@ -993,14 +979,9 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
         </View>
       </If>
       <If when={state.ready()}>
-        <If when={userProviders().length > 0}>
+        <If when={visibleProviders().length > 0}>
           <SettingsGroup>
-            <Each of={userProviders()} key={item => text(item.id)}>{(item, i) => sortable(text(item().id), () => text(item().name) || text(item().id), renderMobileProviderRow(item, i))}</Each>
-          </SettingsGroup>
-        </If>
-        <If when={projectProviders().length > 0}>
-          <SettingsGroup label={t('settings.providers.sidebar.section.projectProviders')}>
-            <Each of={projectProviders()} key={item => text(item.id)}>{(item, i) => sortable(text(item().id), () => text(item().name) || text(item().id), renderMobileProviderRow(item, i))}</Each>
+            <Each of={visibleProviders()} key={item => text(item.id)}>{(item, i) => sortable(text(item().id), () => text(item().name) || text(item().id), renderMobileProviderRow(item, i))}</Each>
           </SettingsGroup>
         </If>
         <If when={!visibleProviders().length}>
@@ -1043,17 +1024,9 @@ export function SettingsProviders(props: SettingsCallbacks & SettingsRoute & { d
                 <Text style={{ fontSize: 11.5, color: p().mutedForeground, opacity: 0.75, textAlign: 'center' }}>{t('settings.providers.sidebar.empty.description')}</Text>
               </View>
             </If>
-            <If when={userProviders().length > 0}>
+            <If when={visibleProviders().length > 0}>
               <View style={{ gap: 3 }}>
-                <Each of={userProviders()} key={item => text(item.id)}>{item => sortable(text(item().id), () => text(item().name) || text(item().id), renderDesktopSidebarRow(item))}</Each>
-              </View>
-            </If>
-            <If when={projectProviders().length > 0}>
-              <View style={{ gap: 3 }}>
-                <Text style={{ fontSize: 11.5, fontWeight: '500', color: p().mutedForeground, paddingHorizontal: 8, paddingTop: 6, paddingBottom: 2 }}>
-                  {t('settings.providers.sidebar.section.projectProviders')}
-                </Text>
-                <Each of={projectProviders()} key={item => text(item.id)}>{item => sortable(text(item().id), () => text(item().name) || text(item().id), renderDesktopSidebarRow(item))}</Each>
+                <Each of={visibleProviders()} key={item => text(item.id)}>{item => sortable(text(item().id), () => text(item().name) || text(item().id), renderDesktopSidebarRow(item))}</Each>
               </View>
             </If>
             <If when={s.providers().length > 0 && s.providerSearch().trim().length > 0 && !visibleProviders().length}>
