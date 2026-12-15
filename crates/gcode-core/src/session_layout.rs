@@ -221,42 +221,64 @@ fn child(session: &Session) -> bool {
 
 impl Application {
     pub(super) fn forget_layout(&self, sid: &str) -> Result<()> {
+        self.forget_layouts(&HashSet::from([sid.to_owned()]))
+    }
+
+    pub(super) fn forget_layouts(&self, deleted: &HashSet<String>) -> Result<()> {
+        if deleted.is_empty() {
+            return Ok(());
+        }
         let _writer = lock(&WRITES)?;
         let root = self.sessions.config_dir();
-        let path = root.join("session-unread.json");
+        let unread = Self::forget_unread(&root.join("session-unread.json"), deleted);
+        unread.and(Self::forget_order(
+            &root.join("session-order.json"),
+            deleted,
+        ))
+    }
+
+    fn forget_unread(path: &Path, deleted: &HashSet<String>) -> Result<()> {
         if path.try_exists()? {
-            let mut state = open(&path, Value::Null, unread_valid)?;
-            if state["sessions"]
-                .as_object_mut()
-                .ok_or_else(invalid)?
-                .remove(sid)
-                .is_some()
-            {
+            let mut state = open(path, Value::Null, unread_valid)?;
+            let entries = state["sessions"].as_object_mut().ok_or_else(invalid)?;
+            let before = entries.len();
+            entries.retain(|id, _| !deleted.contains(id));
+            if entries.len() != before {
                 state["revision"] = json!(increment(&state["revision"])?);
-                save(&path, &state)?;
+                save(path, &state)?;
             }
         }
-        let path = root.join("session-order.json");
+        Ok(())
+    }
+
+    fn forget_order(path: &Path, deleted: &HashSet<String>) -> Result<()> {
         if path.try_exists()? {
-            let mut state = order(&path, "GET", &Value::Null)?;
+            let mut state = order(path, "GET", &Value::Null)?;
+            let mut changed = false;
             for ids in state["sessionOrderByScope"]
                 .as_object_mut()
                 .ok_or_else(invalid)?
                 .values_mut()
             {
-                ids.as_array_mut()
-                    .ok_or_else(invalid)?
-                    .retain(|id| id != sid);
+                let ids = ids.as_array_mut().ok_or_else(invalid)?;
+                let before = ids.len();
+                ids.retain(|id| !id.as_str().is_some_and(|s| deleted.contains(s)));
+                changed |= ids.len() != before;
             }
             for map in state["sessionOrderActivityByScope"]
                 .as_object_mut()
                 .ok_or_else(invalid)?
                 .values_mut()
             {
-                map.as_object_mut().ok_or_else(invalid)?.remove(sid);
+                let map = map.as_object_mut().ok_or_else(invalid)?;
+                let before = map.len();
+                map.retain(|id, _| !deleted.contains(id));
+                changed |= map.len() != before;
             }
-            state["revision"] = json!(increment(&state["revision"])?);
-            save(&path, &state)?;
+            if changed {
+                state["revision"] = json!(increment(&state["revision"])?);
+                save(path, &state)?;
+            }
         }
         Ok(())
     }

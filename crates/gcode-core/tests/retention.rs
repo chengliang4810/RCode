@@ -496,6 +496,167 @@ fn settings_conflict_restart_and_delete_obey_exact_preview_scope() -> io::Result
     Ok(())
 }
 
+const UNREAD: &str = "/api/gcode/session-unread";
+const ORDER: &str = "/api/session-folders/order";
+
+#[test]
+fn retention_cleans_only_deleted_layout_and_flags_once_per_batch() -> io::Result<()> {
+    for (automatic, action) in [(true, "delete"), (false, "delete"), (false, "archive")] {
+        let home = Home::new()?;
+        let app = home.open()?;
+        app.settings("PUT", &json!({"autoDeleteEnabled":automatic,"sessionRetentionAction":action,"expectedRetention":prefs()}))?;
+        recent(&app, &home)?;
+        let a = old(&app, &home, 1)?;
+        let b = old(&app, &home, 2)?;
+        let keep = old(&app, &home, 3)?;
+        let cwd = app.sessions.snapshot(&a)?.header().cwd.clone();
+        let index = format!("/api/gcode/session-index/session/{a}");
+        app.sessions
+            .route("POST", &format!("{index}/settle"), &Value::Null)
+            .unwrap()?;
+        let settled = |app: &Application| -> io::Result<bool> {
+            let row = app.sessions.route("GET", &index, &Value::Null).unwrap()?;
+            Ok(row["session"]["time"]["settled"].is_number())
+        };
+        assert!(settled(&app)?);
+        for sid in [&a, &b, &keep] {
+            app.session_layout("PUT", &format!("{UNREAD}/{sid}"), &json!({"unread":true}))?;
+        }
+        app.session_layout("POST",ORDER,&json!({
+            "scopeKey":"project","order":[a,keep,b],"activity":{(a.clone()):1,(b.clone()):2,(keep.clone()):3}
+        }))?;
+        let pin = format!("/api/gcode/session-index/session/{keep}/pin");
+        app.sessions.route("POST", &pin, &Value::Null).unwrap()?;
+        let report = if automatic {
+            app.check_retention(|_, _| {})?.unwrap()
+        } else {
+            run(&app, &preview(&app)?)?
+        };
+        let rows = report["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r["status"] == "completed"));
+        let unread = app.session_layout("GET", UNREAD, &Value::Null)?;
+        let order = app.session_layout("GET", ORDER, &Value::Null)?;
+        if action == "archive" {
+            assert_eq!(unread["revision"], 3);
+            assert_eq!(order["revision"], 1);
+            assert!(settled(&app)?);
+            continue;
+        }
+        assert_eq!(unread["revision"], 4);
+        assert_eq!(unread["sessions"].as_object().unwrap().len(), 1);
+        assert_eq!(unread["sessions"][&keep]["manual"], true);
+        assert_eq!(order["revision"], 2);
+        assert_eq!(order["sessionOrderByScope"]["project"], json!([keep]));
+        assert_eq!(
+            order["sessionOrderActivityByScope"]["project"],
+            json!({(keep.clone()):3})
+        );
+        app.sessions
+            .route(
+                "POST",
+                "/api/session",
+                &json!({"id":a,"location":{"directory":cwd}}),
+            )
+            .unwrap()?;
+        assert!(!settled(&app)?);
+        app.session_layout("PUT", &format!("{UNREAD}/{a}"), &json!({"unread":true}))?;
+        let mut journal: Value = serde_json::from_slice(&fs::read(home.state())?)?;
+        for row in journal["results"].as_array_mut().unwrap() {
+            row["status"] = json!("uncertain");
+        }
+        fs::write(home.state(), serde_json::to_vec(&journal)?)?;
+        drop(app);
+        let app = home.open()?;
+        assert_eq!(route(&app, "status", Value::Null)?, report);
+        let after = app.session_layout("GET", UNREAD, &Value::Null)?;
+        assert_eq!(after["sessions"][&a]["manual"], true);
+        assert_eq!(after["revision"], 5);
+        assert_eq!(app.session_layout("GET", ORDER, &Value::Null)?, order);
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_deletion_and_archived_child_keep_their_parent_layout() -> io::Result<()> {
+    let home = Home::new()?;
+    let app = home.open()?;
+    app.settings(
+        "PUT",
+        &json!({"sessionRetentionAction":"delete","expectedRetention":prefs()}),
+    )?;
+    recent(&app, &home)?;
+    let parent = old(&app, &home, 1)?;
+    let blocked = old(&app, &home, 2)?;
+    let deleted = old(&app, &home, 3)?;
+    let mut child = app.sessions.create(&home.0)?;
+    child.set_parent(&parent, "worker")?;
+    child.archive(true)?;
+    drop(child);
+    let owner = app.sessions.data_dir().join("snapshots").join(&blocked);
+    fs::create_dir_all(&owner)?;
+    fs::write(owner.join("unrelated"), "keep")?;
+    app.session_layout(
+        "POST",
+        ORDER,
+        &json!({"scopeKey":"project","order":[blocked,parent,deleted],"activity":{}}),
+    )?;
+    let report = run(&app, &preview(&app)?)?;
+    let rows = report["results"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows
+        .iter()
+        .any(|r| r["id"] == blocked && r["status"] == "failed"));
+    assert!(rows
+        .iter()
+        .any(|r| r["id"] == deleted && r["status"] == "completed"));
+    assert_eq!(
+        app.session_layout("GET", ORDER, &Value::Null)?["sessionOrderByScope"]["project"],
+        json!([blocked, parent])
+    );
+    assert_eq!(fs::read_to_string(owner.join("unrelated"))?, "keep");
+    Ok(())
+}
+
+#[test]
+fn interrupted_layout_cleanup_is_visible_and_retries_only_metadata() -> io::Result<()> {
+    let home = Home::new()?;
+    let app = home.open()?;
+    app.settings(
+        "PUT",
+        &json!({"sessionRetentionAction":"delete","expectedRetention":prefs()}),
+    )?;
+    recent(&app, &home)?;
+    let id = old(&app, &home, 1)?;
+    app.session_layout("PUT", &format!("{UNREAD}/{id}"), &json!({"unread":true}))?;
+    app.session_layout(
+        "POST",
+        ORDER,
+        &json!({"scopeKey":"project","order":[id],"activity":{}}),
+    )?;
+    let path = app.sessions.config_dir().join("session-unread.json");
+    let saved = fs::read(&path)?;
+    fs::write(&path, "!")?;
+    let report = run(&app, &preview(&app)?)?;
+    let row = &report["results"][0];
+    assert_eq!(row["status"], "uncertain");
+    assert_eq!(row["deletionConfirmed"], true);
+    assert_eq!(row["layoutCleaned"], false);
+    assert_eq!(row["indexCleaned"], true);
+    assert!(app.sessions.resolve(&id).is_err());
+    assert_eq!(fs::read(&path)?, b"!");
+    assert_eq!(
+        app.session_layout("GET", ORDER, &Value::Null)?["sessionOrderByScope"]["project"],
+        json!([])
+    );
+    drop(app);
+    fs::write(&path, saved)?;
+    let app = home.open()?;
+    completed(&route(&app, "status", Value::Null)?, &id, "delete");
+    assert!(app.session_layout("GET", UNREAD, &Value::Null)?["sessions"][&id].is_null());
+    Ok(())
+}
+
 fn protect(app: &Application, owner: &str, ids: &[&str]) -> io::Result<()> {
     assert_eq!(
         route(app, "protect", json!({"ownerID":owner,"protectedIDs":ids}))?["ok"],

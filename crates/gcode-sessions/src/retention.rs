@@ -126,6 +126,8 @@ pub struct Receipt {
     status: Status,
     #[serde(rename = "archivedAt", skip_serializing_if = "Option::is_none")]
     archived_at: Option<i64>,
+    #[serde(rename = "indexCleaned", skip_serializing_if = "Option::is_none")]
+    index_cleaned: Option<bool>,
 }
 
 impl Receipt {
@@ -134,7 +136,11 @@ impl Receipt {
     }
 
     pub fn value(&self) -> Value {
-        json!({"id":self.id,"directory":self.directory,"action":self.action,"status":self.status})
+        let mut row = json!({"id":self.id,"directory":self.directory,"action":self.action,"status":self.status});
+        if self.index_cleaned == Some(false) {
+            row["indexCleaned"] = false.into();
+        }
+        row
     }
 
     fn persist(mut self, path: &Path, status: Status) -> Result<Self> {
@@ -399,6 +405,7 @@ impl Repository {
             action,
             status: Status::Uncertain,
             archived_at: None,
+            index_cleaned: None,
         };
         if revision != plan.revision
             || plan.protects(&candidate.id, protected)
@@ -518,14 +525,30 @@ impl Repository {
             action: Action::Delete,
             status: Status::Uncertain,
             archived_at: None,
+            index_cleaned: None,
         }
         .persist(&path, Status::Uncertain)?;
         let receipt = self.remove_session(&op, &paths, intent)?;
         if receipt.status != Status::Completed {
             return Err(io::Error::other("session removal failed"));
         }
-        let indexed = self.forget_deleted(sid).is_ok();
-        Ok(fs::remove_file(path).is_ok() && indexed)
+        Ok(fs::remove_file(path).is_ok() && receipt.index_cleaned == Some(true))
+    }
+
+    pub fn finish_retention_deletions(
+        &self,
+        deleted: &mut HashSet<String>,
+        index_failures: &mut HashSet<String>,
+        cleanup: impl FnOnce(&HashSet<String>) -> Result<()>,
+    ) -> Result<()> {
+        self.with_session_catalog(|sessions| {
+            // A restored receipt must never clear state belonging to a reused client ID.
+            for row in sessions {
+                deleted.remove(&row.id);
+            }
+            index_failures.retain(|id| deleted.contains(id) && self.forget_deleted(id).is_err());
+            cleanup(deleted)
+        })
     }
 
     pub fn with_session_catalog<T>(
@@ -617,7 +640,7 @@ impl Removal {
         path.with_extension(format!("{}.retiring", self.op))
     }
 
-    fn finish(&self, repo: &Repository, intent: Receipt) -> Result<Receipt> {
+    fn finish(&self, repo: &Repository, mut intent: Receipt) -> Result<Receipt> {
         let first = &self.paths[0];
         let committed = !first.try_exists()?;
         let status = if committed {
@@ -643,6 +666,7 @@ impl Removal {
             if self.paths.len() > 1 && tail.try_exists()? {
                 fs::remove_file(tail)?;
             }
+            intent.index_cleaned = Some(repo.forget_deleted(&intent.id).is_ok());
             Status::Completed
         } else {
             for path in &self.paths {

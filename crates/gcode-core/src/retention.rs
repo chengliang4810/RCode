@@ -407,7 +407,8 @@ impl Application {
             .get_mut("results")
             .and_then(Value::as_array_mut)
             .ok_or_else(invalid)?;
-        for row in rows {
+        let mut recovered = Ids::new();
+        for row in rows.iter_mut() {
             let session = id(&row["id"])?;
             if !row["directory"].is_string()
                 || !matches!(row["action"].as_str(), Some("archive" | "delete"))
@@ -421,11 +422,60 @@ impl Application {
             if row["status"] == "uncertain" {
                 let op = operation(&plan, session);
                 if let Some(receipt) = self.sessions.retention_receipt(&op)? {
-                    *row = receipt.value();
+                    let value = receipt.value();
+                    if value["id"] != session
+                        || value["action"] != row["action"]
+                        || value["directory"] != row["directory"]
+                    {
+                        return Err(invalid());
+                    }
+                    if value["action"] == "delete" && value["status"] == "completed" {
+                        recovered.insert(session.to_owned());
+                    }
+                    *row = value;
                 }
             }
         }
+        if !recovered.is_empty() {
+            self.finish_deleted_rows(rows, recovered);
+            settings::write(&path, &journal)?;
+        }
         Ok(journal)
+    }
+
+    fn finish_deleted_rows(&self, rows: &mut [Value], mut deleted: Ids) {
+        if deleted.is_empty() {
+            return;
+        }
+        let mut failures = rows
+            .iter()
+            .filter(|row| row["indexCleaned"] == false)
+            .filter_map(|row| row["id"].as_str().map(str::to_owned))
+            .collect();
+        let layout = self
+            .sessions
+            .finish_retention_deletions(&mut deleted, &mut failures, |ids| self.forget_layouts(ids))
+            .is_ok();
+        for row in rows {
+            if row["action"] != "delete" || row["status"] != "completed" {
+                continue;
+            }
+            let Some(sid) = row["id"].as_str() else {
+                continue;
+            };
+            let indexed = !failures.contains(sid);
+            let cleaned = layout || !deleted.contains(sid);
+            if indexed && cleaned {
+                if let Some(fields) = row.as_object_mut() {
+                    fields.remove("indexCleaned");
+                }
+                continue;
+            }
+            row["status"] = json!("uncertain");
+            row["deletionConfirmed"] = true.into();
+            row["indexCleaned"] = indexed.into();
+            row["layoutCleaned"] = cleaned.into();
+        }
     }
 
     fn ensure_policy(&self, preview: &Preview) -> Result<()> {
@@ -477,6 +527,7 @@ impl Application {
             .get_mut("results")
             .and_then(Value::as_array_mut)
             .ok_or_else(invalid)?;
+        let mut deleted = Ids::new();
         for (item, row) in candidates().zip(rows.iter_mut()) {
             let op = operation(&preview.id, &item.id);
             let receipt = {
@@ -515,7 +566,10 @@ impl Application {
             let mut properties =
                 json!({"sessionID":item.id,"directory":directory,"occurredAt":created});
             match action {
-                Action::Delete => properties["deleted"] = json!(true),
+                Action::Delete => {
+                    properties["deleted"] = json!(true);
+                    deleted.insert(item.id.clone());
+                }
                 Action::Archive => {
                     if let Some(at) = receipt.archived_at() {
                         properties["archivedAt"] = json!(at);
@@ -528,6 +582,7 @@ impl Application {
                 "properties":properties}),
             );
         }
+        self.finish_deleted_rows(rows, deleted);
         settings::write(&path, &journal)?;
         Ok(status(&journal))
     }
