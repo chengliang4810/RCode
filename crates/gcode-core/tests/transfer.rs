@@ -164,7 +164,10 @@ fn oversized_images_are_rejected_for_both_prompt_and_contact_uploads() {
         ]);
         for (transfer, uri) in [
             (&prompt, "/api/fs/prompt-attachments/one"),
-            (&contact, "/api/gcode/assistants/assistant/contact/attachments/one?generation=1"),
+            (
+                &contact,
+                "/api/gcode/assistants/assistant/contact/attachments/one?generation=1",
+            ),
         ] {
             let mut header = [0; 32];
             header[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
@@ -447,4 +450,110 @@ fn downloads_handle_ranges() {
     assert!(t
         .download("GET", "/api/fs/raw?path=%2E%2E/secret", &HashMap::new())
         .is_err());
+}
+
+#[test]
+fn commit_never_publishes_or_unlinks_a_replaced_stage() -> std::io::Result<()> {
+    for cancel in [true, false] {
+        let (root, transfer) = setup();
+        let project = root.0.join("project");
+        let destination = project.join("received.bin");
+        let checked = std::cell::Cell::new(false);
+        let result = transfer.upload_checked(
+            "/api/fs/upload?path=received.bin",
+            &HashMap::from([("Content-Length".into(), "3".into())]),
+            &b"abc"[..],
+            || {
+                if let Some(entry) = fs::read_dir(&project)?.next().transpose()? {
+                    let staged = entry.path();
+                    assert_eq!(fs::read(&staged)?, b"abc");
+                    checked.set(true);
+                    #[cfg(windows)]
+                    {
+                        assert!(fs::write(&staged, b"mutated").is_err());
+                        assert!(fs::rename(&staged, root.0.join("moved")).is_err());
+                        assert!(fs::remove_file(&staged).is_err());
+                    }
+                    #[cfg(unix)]
+                    {
+                        fs::rename(&staged, root.0.join("moved"))?;
+                        fs::write(&staged, b"other")?;
+                    }
+                    if cancel {
+                        return Err(ErrorKind::PermissionDenied.into());
+                    }
+                }
+                Ok(())
+            },
+        );
+        assert!(checked.get());
+        #[cfg(windows)]
+        if cancel {
+            assert_eq!(result.unwrap_err().kind(), ErrorKind::PermissionDenied);
+            assert_eq!(fs::read_dir(&project)?.count(), 0);
+        } else {
+            result?;
+            assert_eq!(fs::read(&destination)?, b"abc");
+            assert_eq!(fs::read_dir(&project)?.count(), 1);
+        }
+        #[cfg(unix)]
+        {
+            assert!(result.is_err());
+            assert!(!destination.exists());
+            assert_eq!(
+                fs::read(fs::read_dir(&project)?.next().unwrap()?.path())?,
+                b"other"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn disconnect_after_a_complete_chunk_discards_only_the_partial_file() -> std::io::Result<()> {
+    use std::io::Write;
+    use std::net::{Shutdown, TcpListener, TcpStream};
+    let (root, transfer) = setup();
+    let project = root.0.join("project");
+    let destination = project.join("existing.bin");
+    fs::write(&destination, b"original")?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let mut sender = TcpStream::connect(listener.local_addr()?)?;
+    let (receiver, _) = listener.accept()?;
+    let writer = std::thread::spawn(move || {
+        sender.write_all(&vec![42; 65537])?;
+        sender.shutdown(Shutdown::Write)
+    });
+    let result = transfer.upload(
+        "/api/fs/upload?path=existing.bin",
+        &HashMap::from([("Content-Length".into(), "131072".into())]),
+        receiver,
+    );
+    writer.join().unwrap()?;
+    assert_eq!(result.unwrap_err().kind(), ErrorKind::UnexpectedEof);
+    assert_eq!(fs::read(destination)?, b"original");
+    assert_eq!(fs::read_dir(project)?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn concurrent_creation_during_upload_keeps_the_original() -> std::io::Result<()> {
+    let (root, transfer) = setup();
+    let project = root.0.join("project");
+    let destination = project.join("original.bin");
+    let result = transfer.upload_checked(
+        "/api/fs/upload?path=original.bin",
+        &HashMap::from([("Content-Length".into(), "3".into())]),
+        &b"abc"[..],
+        || {
+            if fs::read_dir(&project)?.next().is_some() {
+                fs::write(&destination, b"original")?;
+            }
+            Ok(())
+        },
+    );
+    assert_eq!(result.unwrap_err().kind(), ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(destination)?, b"original");
+    assert_eq!(fs::read_dir(project)?.count(), 1);
+    Ok(())
 }

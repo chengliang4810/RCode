@@ -5,7 +5,6 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Error, ErrorKind, Read, Result, Write},
     path::{Component, Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 use url::form_urlencoded::{byte_serialize, parse};
 mod contact;
@@ -93,33 +92,137 @@ fn display(path: &Path) -> String {
     }
     text.into_owned()
 }
-struct Pending(PathBuf);
-impl Drop for Pending {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+struct Pending {
+    file: File,
+    #[cfg(unix)]
+    path: PathBuf,
+    #[cfg(windows)]
+    published: bool,
+}
+
+#[cfg(windows)]
+mod staging {
+    use super::*;
+    use std::{
+        ffi::c_void,
+        mem::{offset_of, size_of, size_of_val},
+        os::windows::{ffi::OsStrExt, io::AsRawHandle},
+    };
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetFileInformationByHandle(
+            handle: *mut c_void,
+            class: i32,
+            buffer: *mut c_void,
+            length: u32,
+        ) -> i32;
+    }
+
+    #[repr(C)]
+    struct Rename {
+        flags: u32,
+        root: usize,
+        bytes: u32,
+        name: [u16; 1],
+    }
+
+    impl Pending {
+        pub(super) fn publish(mut self, target: &Path, _expected: &str) -> Result<()> {
+            let name = target.as_os_str().encode_wide().collect::<Vec<_>>();
+            let bytes = size_of_val(name.as_slice());
+            let length = u32::try_from(size_of::<Rename>() + bytes).map_err(|_| invalid())?;
+            // Zero flags select no replacement; the source is the original open handle.
+            let mut data = vec![0usize; (length as usize).div_ceil(size_of::<usize>())];
+            let rename = data.as_mut_ptr().cast::<Rename>();
+            let ok = unsafe {
+                (*rename).bytes = bytes as u32;
+                let dest = rename
+                    .cast::<u8>()
+                    .add(offset_of!(Rename, name))
+                    .cast::<u16>();
+                std::ptr::copy_nonoverlapping(name.as_ptr(), dest, name.len());
+                SetFileInformationByHandle(self.file.as_raw_handle(), 3, rename.cast(), length)
+            };
+            if ok == 0 {
+                return Err(Error::last_os_error());
+            }
+            self.published = true;
+            Ok(())
+        }
+    }
+    impl Drop for Pending {
+        fn drop(&mut self) {
+            if !self.published {
+                let mut delete = 1i32;
+                unsafe {
+                    SetFileInformationByHandle(
+                        self.file.as_raw_handle(),
+                        4,
+                        (&mut delete as *mut i32).cast(),
+                        size_of::<i32>() as u32,
+                    );
+                }
+            }
+        }
     }
 }
-fn stage(dir: &Path) -> Result<(Pending, File)> {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(unix)]
+impl Pending {
+    fn owns_path(&self) -> Result<bool> {
+        use std::os::unix::fs::MetadataExt;
+        let current = self.path.symlink_metadata()?;
+        let held = self.file.metadata()?;
+        Ok(current.is_file() && current.dev() == held.dev() && current.ino() == held.ino())
+    }
+
+    fn publish(mut self, target: &Path, expected: &str) -> Result<()> {
+        use std::io::Seek;
+        let size = self.file.metadata()?.len();
+        self.file.rewind()?;
+        if stream(&mut self.file, io::sink(), size)? != expected || !self.owns_path()? {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        fs::hard_link(&self.path, target)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if self.owns_path().unwrap_or(false) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn stage(dir: &Path) -> Result<Pending> {
     let mut options = OpenOptions::new();
-    options.create_new(true).write(true);
+    options.create_new(true).read(true).write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    loop {
-        let path = dir.join(format!(
-            ".gcode-{}-{}.upload",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        match options.open(&path) {
-            Ok(file) => return Ok((Pending(path), file)),
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const DELETE: u32 = 0x10000;
+        const GENERIC_READ_WRITE: u32 = 0xc0000000;
+        options
+            .share_mode(1)
+            .access_mode(GENERIC_READ_WRITE | DELETE);
     }
+    let path = dir.join(format!(".gcode-{}.upload", gcode_sessions::new_run_id()?));
+    let file = options.open(&path)?;
+    Ok(Pending {
+        file,
+        #[cfg(unix)]
+        path,
+        #[cfg(windows)]
+        published: false,
+    })
 }
 fn stream_attachment(
     mut input: impl Read,
@@ -307,19 +410,18 @@ impl Transfer {
             }
             parent.join(target.file_name().ok_or_else(invalid)?)
         };
-        let (pending, mut file) = stage(path.parent().ok_or_else(invalid)?)?;
+        let mut pending = stage(path.parent().ok_or_else(invalid)?)?;
         let sha = if attachment {
-            stream_attachment(input, &mut file, len, &mime)?
+            stream_attachment(input, &mut pending.file, len, &mime)?
         } else {
-            stream(input, &mut file, len)?
+            stream(input, &mut pending.file, len)?
         };
         if expected.is_some_and(|s| !s.eq_ignore_ascii_case(&sha)) {
             return Err(ErrorKind::InvalidData.into());
         }
-        file.sync_all()?;
-        drop(file);
+        pending.file.sync_all()?;
         check_access()?;
-        if let Err(e) = fs::hard_link(&pending.0, &path) {
+        if let Err(e) = pending.publish(&path, &sha) {
             if !attachment
                 || e.kind() != ErrorKind::AlreadyExists
                 || !path.symlink_metadata()?.is_file()

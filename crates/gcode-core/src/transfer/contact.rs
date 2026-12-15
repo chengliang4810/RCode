@@ -172,15 +172,14 @@ pub(super) fn upload(
     }
     let desc = json!({"type":"file","attachmentID":id,"generation":generation,"filename":name,"mime":mime,"size":size,"sha256":sha});
     let metadata = dir.join(format!("id-{id}.json"));
-    let (pending, mut file) = stage(&dir)?;
-    if stream_attachment(input, &mut file, size, &mime)? != sha {
+    let mut pending = stage(&dir)?;
+    if stream_attachment(input, &mut pending.file, size, &mime)? != sha {
         return Err(ErrorKind::InvalidData.into());
     }
-    file.sync_all()?;
-    drop(file);
+    pending.file.sync_all()?;
     let path = dir.join(format!("{sha}.bin"));
     check_access()?;
-    if let Err(e) = fs::hard_link(&pending.0, &path) {
+    if let Err(e) = pending.publish(&path, &sha) {
         if e.kind() != ErrorKind::AlreadyExists
             || !path.symlink_metadata()?.is_file()
             || stream(File::open(&path)?, io::sink(), size)? != sha
@@ -188,12 +187,16 @@ pub(super) fn upload(
             return Err(e);
         }
     }
-    let (manifest, mut file) = stage(&dir)?;
-    file.write_all(&serde_json::to_vec(&desc)?)?;
-    file.sync_all()?;
-    drop(file);
+    let mut manifest = stage(&dir)?;
+    let data_bytes = serde_json::to_vec(&desc)?;
+    let digest = stream(
+        data_bytes.as_slice(),
+        &mut manifest.file,
+        data_bytes.len() as u64,
+    )?;
+    manifest.file.sync_all()?;
     check_access()?;
-    if let Err(e) = fs::hard_link(&manifest.0, &metadata) {
+    if let Err(e) = manifest.publish(&metadata, &digest) {
         if e.kind() != ErrorKind::AlreadyExists
             || contact_attachment(data, assistant, id, generation)?.1 != desc
         {
