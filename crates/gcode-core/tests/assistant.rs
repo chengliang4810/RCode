@@ -218,7 +218,10 @@ async fn contact_delivery_uses_steering_by_default_and_retains_queue_preference(
         stale["requireRunning"] = json!(true);
         stale["expectedRunID"] = json!("another_run");
         assert_eq!(
-            request(&app, "POST", &path, stale).await.unwrap_err().kind(),
+            request(&app, "POST", &path, stale)
+                .await
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::WouldBlock
         );
         request(&app, "POST", &path, input("next")).await?;
@@ -595,6 +598,7 @@ async fn group_uses_real_members_scopes_mentions_and_keeps_private_history_separ
     let mut provider = app.models()?.connections().next().unwrap().clone();
     let mut other = provider.models[0].clone();
     other.id = "vendor/review".into();
+    provider.models[0].metadata.input_types.push("image".into());
     provider.models.push(other);
     app.models()?
         .save(provider, gcode_ai::settings::Credential::Clear)
@@ -657,6 +661,40 @@ async fn group_uses_real_members_scopes_mentions_and_keeps_private_history_separ
     )
     .await
     .is_err());
+    let image = json!({"type":"file","url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC","filename":"photo.png"});
+    let error = request(
+        &app,
+        "POST",
+        &format!("{path}/messages"),
+        json!({"messageID":"peer_image","parts":[{"type":"text","text":"@测试 查看图片"}, image]}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    assert!(error.to_string().contains("group organizer"));
+
+    let group_id = group["id"].as_str().unwrap();
+    let generation = app.contact_generation(group_id)?;
+    let transfer = gcode_core::transfer::Transfer::for_contact(
+        &app.sessions.data_dir(),
+        group_id.into(),
+        generation,
+    )?;
+    let descriptor = transfer.upload(
+        &format!(
+            "/api/gcode/assistants/{group_id}/contact/attachments/upload-1?generation={generation}"
+        ),
+        &std::collections::HashMap::from([
+            ("X-Content-Size".into(), "9".into()),
+            (
+                "X-Content-Sha256".into(),
+                "22c11f0cb0b934caa06acdb517f158dc2866670dedc1b68b10dbce499af7bcf4".into(),
+            ),
+            ("X-Attachment-Filename".into(), "mentions.txt".into()),
+            ("Content-Type".into(), "text/plain".into()),
+        ]),
+        &b"@Everyone"[..],
+    )?;
     let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
         for n in 0..3 {
             let (stream, req) = common::receive_json(&listener)?;
@@ -664,22 +702,30 @@ async fn group_uses_real_members_scopes_mentions_and_keeps_private_history_separ
             if n == 1 {
                 assert_eq!(req["model"], "vendor/model");
                 assert!(data.contains("核实结论") && data.contains("验证边界"));
+                assert!(data.contains("data:image/png;base64,"));
                 respond(stream, json!({"content":"汇总意见"}))?;
             } else {
                 assert_eq!(req["model"], "vendor/review");
                 assert!(data.contains("关注测试风险"));
                 assert!(!data.contains("核实结论"));
+                assert!(!data.contains("data:image/png;base64,"));
+                if n == 2 {
+                    assert!(data.contains("@Everyone") && data.contains("请复查"));
+                }
                 respond(stream, json!({"content":"验证边界"}))?;
             }
         }
         Ok(())
     });
-    for (id, text) in [("all", "@所有人 评审"), ("one", "@测试 请复查")] {
+    for (id, text, file) in [
+        ("all", "@所有人 评审", image),
+        ("one", "@测试 请复查", descriptor),
+    ] {
         let (tx, mut rx) = mpsc::unbounded_channel();
         app.assistant(
             "POST",
             &format!("/api/gcode/assistants{path}/messages"),
-            &json!({"messageID":id,"parts":[{"type":"text","text":text}]}),
+            &json!({"messageID":id,"parts":[{"type":"text","text":text},file]}),
             move |_, e| {
                 let _ = tx.send(e);
             },

@@ -141,7 +141,7 @@ impl Contacts {
     pub(crate) fn discussion(
         &self,
         session: &Session,
-        input: &gcode_ai::Message,
+        parts: &Value,
         models: &ModelStore,
     ) -> Result<Option<Discussion>> {
         let Some(identity) = identity(session) else {
@@ -156,12 +156,18 @@ impl Contacts {
         if bot["memberIDs"].is_null() {
             return Ok(None);
         }
-        let gcode_ai::Message::User { text, .. } = input else {
-            return Err(missing());
-        };
+        // Expanded attachment text cannot authorize additional recipients.
+        let text = parts
+            .as_array()
+            .ok_or_else(missing)?
+            .iter()
+            .filter(|part| part["type"] == "text")
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
         let roster = members(bot, list)?;
         let lead = roster[0];
-        let selected = select(bot, list, text)?;
+        let selected = select(bot, list, &text)?;
         let mut speakers = vec![];
         for v in &selected {
             if v["id"] == lead["id"] {

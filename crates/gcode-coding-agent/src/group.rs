@@ -63,11 +63,22 @@ impl Discussion {
                 .clone()
                 .with_retry(tokio::time::sleep)
                 .track_interrupted_usage();
+            let ledger = billing::Recorder {
+                control,
+                client: &inference,
+                model: &req.model,
+                pricing: speaker.pricing.as_ref(),
+            };
             let result = tokio::select! {
                 biased;
-                _=control.cancelled()=>return Err(std::io::ErrorKind::Interrupted.into()),
-                response=inference.stream(&req,|_|{})=>response,
+                _ = control.cancelled() => None,
+                response = inference.stream(&req, |_| {}) => Some(response),
             };
+            let Some(result) = result else {
+                ledger.interrupted(session, turn, &id, emit)?;
+                return Err(std::io::ErrorKind::Interrupted.into());
+            };
+            let completed = result.is_ok();
             let mut reply = match result {
                 Ok(r) if !r.truncated && r.calls.is_empty() && !r.text.trim().is_empty() => r,
                 failure => {
@@ -92,15 +103,11 @@ impl Discussion {
             let message = Message::Assistant(reply);
             let entry =
                 gcode_sessions::history::record_with_parts(session, &message, &id, Some(&parts))?;
-            let ledger = billing::Recorder {
-                control,
-                client: &inference,
-                model: &req.model,
-                pricing: speaker.pricing.as_ref(),
-            };
             ledger.interrupted(session, turn, &entry, emit)?;
-            let cost = ledger.record(session, turn, &entry, &usage)?;
-            emit(Event::Usage(usage, cost));
+            if completed {
+                let cost = ledger.record(session, turn, &entry, &usage)?;
+                emit(Event::Usage(usage, cost));
+            }
             history.push(message);
         }
         Ok(last)

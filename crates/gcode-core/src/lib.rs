@@ -288,11 +288,22 @@ impl Application {
         }
         let client =
             client.with_image_input(model.metadata.input_types.iter().any(|t| t == "image"));
-        gcode_coding_agent::validate_images(&s.input, client.supports_images())?;
         let mut control = Control::new(Inbox::new(s.delivery));
-        if initial.as_ref().is_some_and(|a| a.parts.is_some()) {
-            control.discussion = self.contacts.discussion(&s.session, &s.input, &settings)?;
+        if let Some(parts) = initial.as_ref().and_then(|a| a.parts.as_ref()) {
+            control.discussion = self.contacts.discussion(&s.session, parts, &settings)?;
+            if control
+                .discussion
+                .as_ref()
+                .is_some_and(|d| d.lead.is_none())
+                && matches!(&s.input, gcode_ai::Message::User { images, .. } if !images.is_empty())
+            {
+                return Err(Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "Only the group organizer receives images. Mention the organizer or remove the image.",
+                ));
+            }
         }
+        gcode_coding_agent::validate_images(&s.input, client.supports_images())?;
         if dispatch.is_none() && initial.as_ref().is_some_and(|input| input.parts.is_none()) {
             control.shell = Some((self.shell.clone(), s.session.header().id.clone()));
             control.questions = Some(Default::default());
