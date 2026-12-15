@@ -526,27 +526,28 @@ describe('production favorite closures (no native engine)', () => {
       );
     };
 
-    // Header at index 0, models m0..m2 at indices 1..3 are visible.
-    setVisible(0, 3);
-    bindings.get('down')!(); // m0 -> m1 (index 2, visible)
-    bindings.get('down')!(); // m1 -> m2 (index 3, visible)
-    bindings.get('up')!();   // m2 -> m1 (index 2, visible)
-    bindings.get('down')!(); // m1 -> m2 (index 3, visible)
-    expect(scrollToIndex).not.toHaveBeenCalled();
-
-    // Moving past bottom edge (m3 at index 4) scrolls to bottom edge (viewPosition: 1).
+    expect(allRows.map(row => row.key)).toEqual(
+      Array.from({ length: 8 }, (_, i) => 'provider:' + JSON.stringify(['acme', 'm' + i])),
+    );
+    setVisible(0, 2);
     bindings.get('down')!();
-    expect(scrollToIndex).toHaveBeenLastCalledWith({ index: 4, animated: false, viewPosition: 1 });
-
-    // Once native reports visible window 2..5, moving up inside 2..5 does not scroll.
-    scrollToIndex.mockClear();
-    setVisible(2, 5);
-    bindings.get('up')!(); // m3 -> m2 (index 3, visible)
-    bindings.get('up')!(); // m2 -> m1 (index 2, visible)
+    bindings.get('down')!();
+    bindings.get('up')!();
+    bindings.get('down')!();
     expect(scrollToIndex).not.toHaveBeenCalled();
 
-    // Moving past top edge to first selectable model (m0 at index 1) reveals from top (index 0, viewPosition: 0).
+    bindings.get('down')!();
+    expect(scrollToIndex).toHaveBeenCalledTimes(1);
+    expect(scrollToIndex).toHaveBeenLastCalledWith({ index: 3, animated: false, viewPosition: 1 });
+
+    scrollToIndex.mockClear();
+    setVisible(1, 4);
     bindings.get('up')!();
+    bindings.get('up')!();
+    expect(scrollToIndex).not.toHaveBeenCalled();
+
+    bindings.get('up')!();
+    expect(scrollToIndex).toHaveBeenCalledTimes(1);
     expect(scrollToIndex).toHaveBeenLastCalledWith({ index: 0, animated: false, viewPosition: 0 });
   });
 });
