@@ -46,6 +46,21 @@ export function stageWindowsInput(env, args = []) {
     }`);
   replace('src/editor/view.rs', '        .element_ref(&ed.input)',
     '        .element_ref(&ed.input)\n        .test_id("gcode-editor-input")', base);
+  // Only controlled editors call take_value at mount. Their first batch can outrun the first echo.
+  replace('src/editor/controller.rs', `                // Its own text passed back at mount is no echo.
+                st.echoes |= st.reported_pending;`, '                st.echoes = true;', base);
+  const echo = '                .test_id("echo")';
+  replace('tests/base/editor.rs', echo, `                .test_id("restore-prefix")
+                .w(px(20.0))
+                .h(px(20.0))
+                .on_press(move || value.set("中".to_owned())),
+        )
+        .child(
+            view()
+${echo}`, base);
+  const delay = '/// More keystrokes than any small bound arrive before the parent passes';
+  replace('tests/base/editor.rs', delay,
+    readFileSync(path.join(here, 'editor_echo_test.rs'), 'utf8') + '\n' + delay, base);
   inject('window.rs', '/// Runs the message loop until the last top-level window closes.',
     readFileSync(path.join(here, 'editor_input.rs.inc'), 'utf8'));
   replace('window.rs', '            let _ = TranslateMessage(&msg);\n            DispatchMessageW(&msg);',
