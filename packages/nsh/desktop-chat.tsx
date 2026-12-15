@@ -2159,7 +2159,9 @@ export function DesktopChat(props: DesktopChatProps) {
   // only when message count changes or streaming settles, never on 32ms token deltas.
   const rawMessageCount = computed(() => rawMessages().length);
   const composerUsage = signal<DesktopContextUsage | null>(null);
+  const contextHovered = signal(false);
   const contextSelected = computed(() => desktopState.contextPanelOpen() && desktopState.activeContextTabId() === `context:${props.target.id}`);
+  const contextExpanded = () => contextHovered() || contextSelected();
   const contextRingSrc = computed(() => {
     const usage = composerUsage();
     const progressPct = !usage || usage.pending ? 0 : Math.min(100, Math.max(0, usage.percentage));
@@ -5277,11 +5279,35 @@ export function DesktopChat(props: DesktopChatProps) {
                     </View>
 
                     <If when={!!composerUsage()}>
-                      <View style={{ flex: 1, minWidth: 28, marginRight: 6, alignItems: 'flex-end', opacity: dictation.active() ? 0.4 : 1 }}>
+                      <View style={{ flex: 1, minWidth: 28, marginRight: 6, alignItems: 'flex-end', position: 'relative', opacity: dictation.active() ? 0.4 : 1 }}>
+                        <View
+                          testID="desktop-composer-context-values"
+                          accessible={false}
+                          accessibilityElementsHidden
+                          style={{
+                            position: 'absolute', left: 0, right: 28, top: 0, bottom: 0,
+                            flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center',
+                            overflow: 'hidden', pointerEvents: 'none',
+                            opacity: contextExpanded() ? 1 : 0,
+                            transform: [{ translateX: contextExpanded() || reduceMotion() ? 0 : 10 }],
+                            transitionProperty: 'opacity, transform',
+                            transitionDuration: reduceMotion() ? 0 : 160,
+                            transitionTimingFunction: 'ease-out',
+                          }}
+                        >
+                          <Text style={{ fontSize: 11, color: p().mutedForeground, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: 'ellipsis' }}>
+                            {contextUsedLimitText()}
+                          </Text>
+                          <Text style={{ marginLeft: 6, fontSize: 12, fontWeight: '500', color: p().foreground, numberOfLines: 1 }}>
+                            {contextPercentText()}
+                          </Text>
+                        </View>
                         <Button
                           testID="desktop-composer-context-usage"
                           accessibilityLabel={contextLabel()}
                           tooltip={contextLabel()}
+                          onMouseEnter={() => contextHovered.set(true)}
+                          onMouseLeave={() => contextHovered.set(false)}
                           style={{
                             height: 28, maxWidth: '100%', paddingHorizontal: 6, borderRadius: 8,
                             flexDirection: 'row', alignItems: 'center', gap: 5,

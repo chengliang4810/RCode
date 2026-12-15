@@ -1664,6 +1664,44 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'macos' });
   }, 60_000);
 
+  test('expands the context ring on hover and pins usage while details are open without moving controls', () => {
+    runDesktopSmoke(`
+      await app.press("Desktop smoke session");
+      const ring = "id:desktop-composer-context-usage";
+      const usage = "id:desktop-composer-context-values";
+      const model = "id:desktop-composer-model-button";
+      await app.waitFor(ring);
+      for (const width of [1280, 810]) {
+        await app.setViewport(width, 800);
+        await app.wait(250);
+        expect(app.viewStyle(usage)?.opacity).toBe(0);
+        const before = [ring, model].map(id => app.layout(id));
+        await app.hover(ring);
+        await app.waitUntil(() => app.viewStyle(usage)?.opacity === 1);
+        await app.wait(200);
+        const details = app.layout(usage);
+        expect(details.width).toBeGreaterThan(width === 1280 ? 130 : 40);
+        expect(details.x + details.width).toBeLessThanOrEqual(before[0].x + 1);
+        const check = () => [ring, model].forEach((id, i) => {
+          const box = app.layout(id);
+          expect([box.x, box.y, box.width, box.height]).toEqual([before[i].x, before[i].y, before[i].width, before[i].height]);
+        });
+        check();
+        await app.hover(model);
+        await app.waitUntil(() => app.viewStyle(usage)?.opacity === 0);
+        check();
+      }
+      await app.setViewport(1440, 800);
+      await app.press(ring);
+      await app.hover("id:desktop-composer-input");
+      await app.waitFor("id:desktop-context-usage-pane");
+      await app.waitUntil(() => app.viewStyle(usage)?.opacity === 1);
+      await app.press(ring);
+      await app.hover(model);
+      await app.waitUntil(() => app.viewStyle(usage)?.opacity === 0);
+    `, { platform: 'windows' });
+  }, 60_000);
+
   test('keeps the fixed sidebar toggle aligned on Windows', () => {
     runDesktopSmoke(`
       await app.setViewport(1280, 800);
