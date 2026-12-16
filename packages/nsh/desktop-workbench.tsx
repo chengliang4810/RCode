@@ -1,5 +1,6 @@
+import { createDesktopContextMenu, type DesktopContextMenuItem } from './desktop-context-menu';
 import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
-import { batch, cleanup, computed, effect, Image, keymap, lifecycle, openUrl, platform, Scroll, signal, Text, untracked, View, WebView, windowSize, type Bounds, type JSX, type Point, type ViewRef } from 'nsh';
+import { batch, cleanup, computed, effect, Image, keymap, lifecycle, openUrl, platform, Scroll, signal, Text, untracked, View, WebView, windowSize, type ScrollRef, type Bounds, type JSX, type Point, type ViewRef } from 'nsh';
 import { token } from './appearance-colors';
 import {
   Button,
@@ -1657,6 +1658,7 @@ function DesktopNativeDiffCanvas(props: {
   expandAll: boolean;
   targetLine?: number;
   isTurn: boolean;
+  onContentHeight?: (height: number) => void;
   active?: () => boolean;
 }) {
   const { desktopState, owner, runInWindow } = useDesktopWindowActions();
@@ -1859,7 +1861,8 @@ function DesktopNativeDiffCanvas(props: {
             void readHunks();
           }}
           onLineSelectionChange={e => diffSelection.onLineSelectionChange(e.range)}
-          onScroll={() => {
+          onScroll={event => {
+            if (event.contentSize.height > 0) props.onContentHeight?.(Math.ceil(event.contentSize.height));
             if (!laidOut) {
               laidOut = true;
               maybeJump();
@@ -2407,7 +2410,7 @@ function DesktopDiffTabContent(props: {
   const currentScopeLabel = () => {
     const scope = activeScope();
     if (scope === 'staged') return `${t('diffView.scope.staged')}: ${stagedFiles().length}`;
-    if (scope === 'turn') return `${t('diffView.scope.lastTurn')}: ${turnFiles().length}`;
+    if (scope === 'turn') return t('contextPanel.tab.turnFiles', { count: turnFiles().length });
     return `${t('diffView.scope.changed')}: ${workingFiles().length}`;
   };
 
@@ -2422,6 +2425,7 @@ function DesktopDiffTabContent(props: {
   };
 
   const renderDiffBody = (itemAccessor: () => DesktopDiffFileItem) => {
+    const contentHeight = signal<number | undefined>(undefined);
     const scope = () => activeScope();
     const diff = () => resolvedDiff();
     const isUnavailable = () => !inlineTurnDiff() && bodyQuery.data()?.kind === 'unavailable';
@@ -2430,7 +2434,8 @@ function DesktopDiffTabContent(props: {
     const showActions = () => scope() !== 'turn' && !isBodyLoading() && !!diff() && !isEmptyDiffContent(diff());
 
     return (
-      <View style={{ flex: 1, position: 'relative', flexDirection: 'column' }}>
+      <View style={{ flex: 1, position: 'relative', flexDirection: 'column',
+        maxHeight: !isSingleFileView() && contentHeight() ? contentHeight()! + (showActions() ? 48 : 0) : undefined }}>
         <If when={isBodyLoading()}>
           <WorkbenchCenterState spinner />
         </If>
@@ -2476,6 +2481,7 @@ function DesktopDiffTabContent(props: {
                         : undefined
                     }
                     isTurn={scope() === 'turn'}
+                    onContentHeight={isSingleFileView() ? undefined : height => contentHeight.set(height)}
                     active={props.active}
                   />
                 </If>
@@ -2566,8 +2572,7 @@ function DesktopDiffTabContent(props: {
     </View>
   );
 
-  // Split stacked files into headers before/at expanded file and headers after expanded file
-  // so the expanded file's native DiffView always owns full flex:1 virtualized viewport height.
+  // Short diffs fit their measured rows. Long diffs keep a bounded virtualized viewport.
   const splitFileGroups = computed(() => {
     const files = scopedFiles();
     const cur = ui.expandedPath();
@@ -2630,6 +2635,7 @@ function DesktopDiffTabContent(props: {
           when={isSingleFileView()}
           else={() => (
             <Popover
+              style={{ minWidth: 0, flexShrink: 1 }}
               open={ui.scopePopoverOpen()}
               placement="bottom"
               align="start"
@@ -2653,9 +2659,10 @@ function DesktopDiffTabContent(props: {
                 gap: 2,
               }}
               trigger={
-                <Button
+                <View role="button"
                   testID="desktop-diff-scope-selector"
-                  accessibilityLabel={t('diffView.scope.selectorAria')}
+                  tooltip={currentScopeLabel()}
+                  accessibilityLabel={t('diffView.scope.selectorAria') + ' · ' + currentScopeLabel()}
                   style={{
                     height: 24,
                     paddingHorizontal: 8,
@@ -2672,14 +2679,14 @@ function DesktopDiffTabContent(props: {
                     {currentScopeLabel()}
                   </Text>
                   <Icon name="arrow-down-s" size={13} color={p().mutedForeground} />
-                </Button>
+                </View>
               }
             >
               {(
                 [
                   ['working', t('diffView.scope.changed'), () => workingFiles().length],
                   ['staged', t('diffView.scope.staged'), () => stagedFiles().length],
-                  ['turn', t('diffView.scope.lastTurn'), () => turnFiles().length],
+                  ['turn', t('contextPanel.tab.turn'), () => turnFiles().length],
                 ] as const
               ).filter(([scopeId]) => DIFF_SCOPES.includes(scopeId)).map(([scopeId, label, countOf], idx) => {
                 const selected = () => activeScope() === scopeId;
@@ -3323,6 +3330,7 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
   const {
     runInWindow,
     desktopCloseContextTab,
+    desktopCloseContextTabs,
     desktopCurrentDirectory,
     desktopOpenContextTab,
     desktopOpenRightSidebar,
@@ -3373,6 +3381,23 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
     </Button>
   );
   const tabs = () => desktopState.contextTabs();
+  const tabMenu = createDesktopContextMenu('workbench-tab');
+  function showTabMenu(id: string, at: Point) {
+    const list = tabs();
+    const index = list.findIndex(tab => tab.id === id);
+    if (index < 0) return;
+    const close = (scope: Parameters<typeof desktopCloseContextTabs>[1]) => () => { void desktopCloseContextTabs(id, scope); };
+    const items: DesktopContextMenuItem[] = [
+      { icon: 'close', label: t('contextPanel.tab.closeCurrent'), onSelect: close('current') },
+      { icon: 'layout-column', label: t('contextPanel.tab.closeOthers'), disabled: list.length === 1, onSelect: close('others') },
+      { type: 'separator' },
+      { icon: 'arrow-left', label: t('contextPanel.tab.closeLeft'), disabled: index === 0, onSelect: close('left') },
+      { icon: 'arrow-right', label: t('contextPanel.tab.closeRight'), disabled: index === list.length - 1, onSelect: close('right') },
+      { type: 'separator' },
+      { icon: 'close-circle', label: t('contextPanel.tab.closeAll'), onSelect: close('all') },
+    ];
+    tabMenu.open(items, at);
+  }
   const activeTab = computed(() => {
     const id = desktopState.activeContextTabId();
     return tabs().find(item => item.id === id) ?? tabs().at(-1) ?? null;
@@ -3494,6 +3519,7 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
           flexDirection: 'column',
         }}
       >
+        <tabMenu.Host />
         <View
           testID="desktop-workbench-toolbar"
           desktop={{ windowDrag: true }}
@@ -3516,8 +3542,16 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
                 {tabAccessor => {
                   const tab = () => tabAccessor();
                   const selected = () => activeTab()?.id === tab().id;
+                  const drag = drop.handlers(() => {
+                    const item = tab();
+                    if (item.kind === 'terminal') return { kind: 'terminal', id: item.id, title: item.title };
+                    if (item.kind === 'file') return { kind: 'file', path: item.path, name: item.title, directory: item.directory };
+                    return null;
+                  });
+                  cleanup(drag.cancel);
                   return (
-                    <View
+                    <View {...drag.events}
+                      onContextMenu={event => showTabMenu(tab().id, event.pagePosition)}
                       desktop={{ windowDrag: false }}
                       style={{
                         height: 26,
@@ -3537,7 +3571,11 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
                         testID={`desktop-workbench-tab-${tab().id}`}
                         accessibilityLabel={tab().title}
                         accessibilityState={{ selected: selected() }}
-                        onPress={() => desktopSelectContextTab(tab().id)}
+                        onPress={() => {
+                          if (drag.suppressed()) return;
+                          if (drop.docked() === tab().id) drop.returnTerminal();
+                          desktopSelectContextTab(tab().id);
+                        }}
                       >
                         <If
                           when={tab().kind === 'file'}

@@ -170,6 +170,7 @@ import { emitDesktopShortcutCommand } from './desktop-shortcuts';
 import {
   createDesktopWindowState,
   desktopCloseContextTab,
+  desktopCloseContextTabs,
   desktopOpenContextTab,
   desktopResetForHostSwitch,
   desktopState,
@@ -297,6 +298,35 @@ describe('desktop selection & btw alignment', () => {
     expect(drafts.read('file')?.content).toBe('base');
     drafts.update('file', { ...draft, content: 'base' });
     expect(drafts.read('file')).toBeUndefined();
+  });
+
+  it('closes groups relative to the clicked tab and preserves the active survivor', async () => {
+    const add = (id: string) => desktopOpenContextTab({ kind: 'file', id, path: id, title: id, directory: '/workspace' });
+    const ids = () => desktopState.contextTabs().map(tab => tab.id);
+    ['a', 'b', 'c', 'd'].forEach(add);
+    await desktopCloseContextTabs('b', 'left');
+    expect(ids()).toEqual(['b', 'c', 'd']);
+    expect(desktopState.activeContextTabId()).toBe('d');
+    await desktopCloseContextTabs('c', 'right');
+    expect(ids()).toEqual(['b', 'c']);
+    await desktopCloseContextTabs('b', 'others');
+    expect(ids()).toEqual(['b']);
+    await desktopCloseContextTabs('b', 'all');
+    expect(ids()).toEqual([]);
+    expect(desktopState.contextPanelOpen()).toBe(false);
+  });
+
+  it('cancelling discard stops a close group and keeps the draft', async () => {
+    const drafts = createDesktopWindowState('main').fileDrafts;
+    const file = { kind: 'file' as const, id: 'draft', path: 'draft', title: 'draft', directory: '/workspace' };
+    drafts.scope = 'host-A';
+    desktopOpenContextTab(file);
+    desktopOpenContextTab({ ...file, id: 'next', path: 'next' });
+    const key = drafts.key(file);
+    drafts.update(key, { content: 'edited', original: 'base', revision: 'a'.repeat(64), confirmDiscard: async () => false });
+    await desktopCloseContextTabs('draft', 'all');
+    expect(desktopState.contextTabs()).toHaveLength(2);
+    expect(drafts.read(key)?.content).toBe('edited');
   });
 
   it('discards only the confirmed draft when closing a file tab', async () => {

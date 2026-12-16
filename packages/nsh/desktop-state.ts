@@ -1203,6 +1203,7 @@ function createWindowActions(win: DesktopWindowState) {
     desktopClearPendingFocusMessage: bind(desktopClearPendingFocusMessage),
     desktopCloseActiveContextPanelTab: bind(desktopCloseActiveContextPanelTab),
     desktopCloseContextTab: bind(desktopCloseContextTab),
+    desktopCloseContextTabs: bind(desktopCloseContextTabs),
     desktopCurrentDirectory: bind(desktopCurrentDirectory),
     desktopHasOpenModal: bind(desktopHasOpenModal),
     desktopOpenAddConnection: bind(desktopOpenAddConnection),
@@ -2038,7 +2039,25 @@ export function desktopUpdateContextTabTitle(tabId: string, title: string) {
   schedulePersistDesktopLayout();
 }
 
-export function desktopCloseContextTab(tabId: string) {
+export type DesktopTabCloseScope = 'current' | 'others' | 'left' | 'right' | 'all';
+
+export async function desktopCloseContextTabs(tabId: string, scope: DesktopTabCloseScope) {
+  const win = resolveDesktopWindowState();
+  const tabs = win.setState.peek().contextTabs;
+  const index = tabs.findIndex(tab => tab.id === tabId);
+  if (index < 0) return;
+  const targets = tabs.filter((_, i) => scope === 'all' || (scope === 'left' ? i < index :
+    scope === 'right' ? i > index : scope === 'others' ? i !== index : i === index));
+  // A prompt can outlive a tab. Never close its replacement or tabs opened meanwhile.
+  for (const tab of targets) {
+    if (!win.setState.peek().contextTabs.includes(tab)) continue;
+    const pending = runWithDesktopWindowState(win, () => desktopCloseContextTab(tab.id));
+    if (pending) await pending;
+    if (win.setState.peek().contextTabs.includes(tab)) break;
+  }
+}
+
+export function desktopCloseContextTab(tabId: string): void | Promise<void> {
   const win = resolveDesktopWindowState();
   const s = win.setState.peek();
   const tab = s.contextTabs.find(item => item.id === tabId);
@@ -2050,10 +2069,9 @@ export function desktopCloseContextTab(tabId: string) {
     const draft = drafts.read(key);
     if (draft) {
       const current = () => drafts.key(tab) === key && win.setState.peek().contextTabs.includes(tab);
-      void drafts.discard(key, draft, current).then(discarded => {
-        if (discarded && current()) runWithDesktopWindowState(win, () => desktopCloseContextTab(tabId));
+      return drafts.discard(key, draft, current).then(discarded => {
+        if (discarded && current()) return runWithDesktopWindowState(win, () => desktopCloseContextTab(tabId));
       });
-      return;
     }
   }
   const remaining = s.contextTabs.filter(tab => tab.id !== tabId);
