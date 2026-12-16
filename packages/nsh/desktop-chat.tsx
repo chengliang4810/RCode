@@ -4432,6 +4432,8 @@ export function DesktopChat(props: DesktopChatProps) {
                                             sessions={() => app.sessions()}
                                             contactBot={assistantSurface() ? resolvedContactBot() : undefined}
                                             live={working()}
+                                            groupTopInset={contextPanel() ? 0 : DESKTOP_GEOMETRY.headerHeight + 8}
+                                            collapseGroup={scroll.collapseGroup}
                                             desktopMode={session && !assistantSurface() ? transcriptMode() : undefined}
                                             autoExpandTools={appearance?.preferences().expandRunningTools === true}
                                             statusGroup={working() ? statusGroup() : undefined}

@@ -1,4 +1,4 @@
-import { computed, signal, untracked, type Accessor, type ScrollEvent, type Signal } from 'nsh';
+import { computed, signal, untracked, type Accessor, type ViewRef, type ScrollEvent, type Signal } from 'nsh';
 import { createNativeReadingHold } from './history-reading-hold';
 import type { TranscriptViewport } from './send-flight-plan';
 
@@ -111,6 +111,7 @@ export type DesktopScrollEndInput =
   | { offset?: { x?: number; y: number }; y?: number; contentHeight?: number; viewportHeight?: number }
   | undefined;
 export type DesktopScrollListRef = Readonly<{
+  measure?: ViewRef['measure'];
   scrollToEnd: (options?: { animated?: boolean }) => void;
   measureScrollPosition: () => Promise<{ index: number; offset: number } | null>;
   scrollToIndex: (options: { index: number; viewOffset: number; animated: boolean }) => void;
@@ -145,6 +146,7 @@ export type DesktopScrollController = Readonly<{
   onScroll: (event: DesktopScrollInput) => void;
   onScrollEnd: (event?: DesktopScrollEndInput) => void;
   resumeFollowing: (options?: { animated?: boolean }) => void;
+  collapseGroup: (root: ViewRef, topInset: number, collapse: () => void) => void;
   pinImmediately: () => void;
   restoreSnapshot: (snapshot: DesktopSessionScrollSnapshot) => boolean;
   captureSnapshot: (extra?: { visibleTailCount?: number }) => DesktopSessionScrollSnapshot | null;
@@ -609,6 +611,19 @@ export function createDesktopScrollController(deps: DesktopScrollControllerDeps)
     resumeFollowing(options?: { animated?: boolean }) {
       following.set(true);
       pinToEnd(options?.animated ?? true);
+    },
+    async collapseGroup(root, topInset, collapse) {
+      const list = deps.listRef();
+      if (!list?.measure || !list.scrollToOffset) return collapse();
+      // Measure the unpinned parent. Commit the fold and its scroll correction together.
+      const interaction = s.interaction;
+      const [group, viewport] = await Promise.all([root.measure(), list.measure()]);
+      if (list !== deps.listRef() || !group || !viewport) return;
+      const delta = group.pagePosition.y - viewport.pagePosition.y - topInset;
+      collapse();
+      if (delta < -0.5 && s.prevY !== null && interaction === s.interaction && !s.dragging) {
+        list.scrollToOffset({ offset: Math.max(0, s.prevY + delta), animated: false });
+      }
     },
     pinImmediately() {
       following.set(true);

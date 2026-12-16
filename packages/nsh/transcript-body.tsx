@@ -44,6 +44,8 @@ type UserClamp = (key: string, value: boolean) => void;
 type BodyProps = Omit<NativeToolRowProps, 'tool' | 'onOpenDiff' | 'materializeReadImage' | 'materializeTool' | 'disclosure' | 'agentGroup'> & {
   onOpenDiff?: (path: string | undefined, target: ChatTarget, messageID: string, files: NativeToolFile[]) => void;
   streaming?: boolean; row: NativeBodyRow; live?: boolean; hasTurnHeader?: boolean; trailingReplyChrome?: boolean; collapsibleUserMessages?: boolean | null;
+  groupTopInset?: number;
+  collapseGroup?: (root: ViewRef, topInset: number, collapse: () => void) => void;
   desktopMode?: 'normal' | 'compact';
   autoExpandTools?: boolean;
   statusGroup?: string;
@@ -210,11 +212,8 @@ function ToolBranch(props: { last: boolean; children?: JSX.Element }) {
   </View>;
 }
 
-function CollapseTools(props: { id: string; close: () => void }) {
-  return <Button testID={`collapse-tools-${props.id}`} class="self-start min-h-6 flex-row items-center gap-1.5 rounded-lg active:bg-foreground/6" hitSlop={4} onPress={props.close}>
-    <Icon name="arrow-up-s" size={14} color={token('muted-foreground')} />
-    <Text class="text-muted-foreground" style={metaStyle()}>{t('chat.activity.collapseAria')}</Text>
-  </Button>;
+function stickyHeader(enabled: boolean, top = 0): ViewStyle | undefined {
+  return enabled ? { position: 'sticky', top, zIndex: 1, backgroundColor: token('background') } : undefined;
 }
 
 function ToolSweep(props: { current: () => boolean }) {
@@ -258,13 +257,17 @@ function GroupRow(props: { node: GroupNode; body: BodyProps }) {
     const body = nativeChatTextStyle('markdown');
     return { ...body, lineHeight: Math.max(desktop ? 24 : 20, Math.ceil(body.fontSize)) };
   };
+  let root: ViewRef | null = null;
   const toggle = () => {
     if (!props.body.current()) return;
     chatPressFeedback();
     // One layout commit on desktop: animating the parent and the inserted
     // children separately moved the final branch relative to the answer.
     if (!desktop) desktopConfigureDisclosureLayout(180);
-    expandedSignal().set(!expanded());
+    const state = expandedSignal();
+    if (expanded() && root && props.body.collapseGroup) {
+      props.body.collapseGroup(root, props.body.groupTopInset ?? 0, () => { if (props.body.current() && expandedSignal() === state) state.set(false); });
+    } else state.set(!expanded());
   };
   const groupIcon = computed(() => {
     if (isAgents()) return 'ai-agent' as const;
@@ -272,9 +275,9 @@ function GroupRow(props: { node: GroupNode; body: BodyProps }) {
     const icons = props.node.parts.map(p => toolIconSpec(text(p.source.name || p.source.tool)).name);
     return icons.every(icon => icon === icons[0]) ? icons[0]! : 'stack' as const;
   });
-  return <View>
+  return <View ref={r => { root = r; }}>
     <If when={merged()}><ToolSweep current={props.body.current} /></If>
-    <Button testID={`body-${props.node.key}`} class={rowToggleBtn} hitSlop={8} accessibilityLabel={t(skill() ? (expanded() ? 'chat.skillGroup.collapseAria' : 'chat.skillGroup.expandAria') : (expanded() ? 'chat.usedGroup.collapseAria' : 'chat.usedGroup.expandAria'))} onPress={toggle}>
+    <Button testID={`body-${props.node.key}`} class={rowToggleBtn} style={stickyHeader(desktop && expanded(), props.body.groupTopInset)} hitSlop={8} accessibilityLabel={t(skill() ? (expanded() ? 'chat.skillGroup.collapseAria' : 'chat.skillGroup.expandAria') : (expanded() ? 'chat.usedGroup.collapseAria' : 'chat.usedGroup.expandAria'))} onPress={toggle}>
       <If when={merged()} else={<>
       <View class="items-center justify-center" style={{ width: desktop ? 14 : 16, height: desktop ? 24 : 20 }}><If when={active()} else={<Icon name={groupIcon()} size={isAgents() ? 14 : 13} color={palette()?.icon ?? token('muted-foreground')} />}><NativeToolOrb current={props.body.current} color={palette()?.icon} /></If></View>
       <NativeShimmerText testID={`body-${props.node.key}-${active() ? 'active' : 'settled'}`} class="text-muted-foreground font-medium" active={active()} text={title()} shimmerBaseColor={palette()?.title} highlightColor={palette()?.foreground} style={{ ...summaryStyle(), color: palette()?.title, ...(isAgents() ? { flexShrink: 1, minWidth: 0, numberOfLines: 1 } : { flexShrink: 0 }) }} current={props.body.current} />
@@ -289,7 +292,6 @@ function GroupRow(props: { node: GroupNode; body: BodyProps }) {
         <NativeVirtualRows each={props.node.parts} rowKey={p => p.key} estimatedHeight={32}>{p =>
           <ToolBranch last={p().key === props.node.parts.at(-1)?.key}><Tool part={p()} body={props.body} agentGroup={isAgents()} /></ToolBranch>
         }</NativeVirtualRows>
-        <If when={props.node.parts.length >= 6}><CollapseTools id={props.node.key} close={toggle} /></If>
       </If>
     </If>
   </View>;
@@ -510,11 +512,18 @@ function SessionBody(props: BodyProps) {
   const requestOutput = (automatic = false, retryErrorsOnly = false) => { if (!props.current() || plan().active || !props.activityMaterialization) return; const prev = requested.get(), ids = unique([...prev, ...plan().materializationMessageIDs]); if (!requested.has() || ids.length !== prev.length) requested.set(ids); void props.activityMaterialization.request(ids, { automatic, retryErrorsOnly }); };
   const fill = () => props.activityMaterialization?.state(requested.get());
   effect(() => { const shouldFill = expanded() && !plan().active && props.current(); plan().materializationMessageIDs; if (shouldFill) untracked(() => requestOutput(true)); });
+  let activityRoot: ViewRef | null = null;
   const toggleActivity = () => {
     if (!props.current() || plan().locked) return;
-    if (!expanded()) requestOutput();
-    if (!liveCompact() && props.onToggleActivity) props.onToggleActivity(turnID(), !expanded());
-    else choice.set(!expanded());
+    const next = !expanded(), id = turnID();
+    if (next) requestOutput();
+    const apply = () => {
+      if (!props.current() || turnID() !== id || plan().locked) return;
+      if (!liveCompact() && props.onToggleActivity) props.onToggleActivity(id, next);
+      else choice.set(next);
+    };
+    if (!next && compact() && activityRoot && props.collapseGroup) props.collapseGroup(activityRoot, props.groupTopInset ?? 0, apply);
+    else apply();
   };
   const restart = () => isRestartNotice(nativeMessageEntry(props.row.head).info), activityHeader = () => plan().hasActivity && (!plan().locked || plan().compaction), activityNodes = () => plan().hasActivity && expanded() ? plan().activity : [], inlineVisible = () => !plan().foldInline || expanded(), fillVisible = () => plan().hasActivity && expanded() && !activityNodes().length && (fill()?.loading || fill()?.empty);
   const isMarkdown = (n: NativeBodyNode | undefined) => n?.kind === 'part' && (n.part.source.type === 'text' || n.part.source.type === 'reasoning' && nativeAppearance.current()?.collapsibleThinkingBlocks === false);
@@ -524,9 +533,9 @@ function SessionBody(props: BodyProps) {
   return <View testID={`turn-body-${props.row.key}`} class={props.row.head.role === 'assistant' || restart() ? '' : 'gap-2'} style={{ paddingTop: firstMarkdown() ? 6 : 0, paddingBottom: replyChromeInset() }}>
     <If when={restart()}><View testID={`restart-notice-${props.row.key}`} class="py-1.5 flex-row items-center gap-1.5"><View class="h-5 items-center justify-center"><Icon name="restart" size={14} color={token('muted-foreground')} /></View><Text class="text-muted-foreground shrink min-w-0" style={metaStyle({ lineHeight: Math.max(20, nativeChatTextStyle('meta').fontSize ?? 13), numberOfLines: 1 })}>{t('chat.response.continuingAfterRestart')}</Text></View></If>
     <If when={plan().hasActivity}>
-      <View>
+      <View ref={r => { activityRoot = r; }} class={compact() && activityHeader() ? "mt-1" : ""}>
       <If when={compact() && props.statusGroup === props.row.key}><ToolSweep current={props.current} /></If>
-      <If when={activityHeader()}><Button testID={`body-activity-${props.row.key}`} class={`my-1 -mx-2 px-2 ${rowToggleBtn}`} hitSlop={8} accessibilityLabel={t(expanded() ? 'chat.activity.collapseAria' : 'chat.activity.expandAria')} disabled={plan().locked} onPress={toggleActivity}>
+      <If when={activityHeader()}><Button testID={`body-activity-${props.row.key}`} style={stickyHeader(compact() && expanded(), props.groupTopInset)} class={`${compact() ? "mb-1" : "my-1"} -mx-2 px-2 ${rowToggleBtn}`} hitSlop={8} accessibilityLabel={t(expanded() ? 'chat.activity.collapseAria' : 'chat.activity.expandAria')} disabled={plan().locked} onPress={toggleActivity}>
         <If when={compact() && props.statusGroup === props.row.key} else={<>
         <If when={plan().compaction}><Icon name="fold-vertical" size={14} color={nativeToolPaletteTokens()?.icon ?? token('muted-foreground')} /></If>
         <NativeShimmerText class={plan().compaction && platform?.desktop === true ? 'text-muted-foreground font-semibold' : 'text-muted-foreground'} active={plan().active} text={plan().compaction ? t(plan().active ? 'chat.activity.compacting' : 'chat.activity.compactionCompleted') : liveCompact() ? t('chat.usedGroup.running') : plan().durationMs !== undefined ? t(compact() ? 'chat.activity.worked' : 'chat.activity.completed', { duration: formatActivityDuration(plan().durationMs!) }) : t('chat.activity.completedStatus')} shimmerBaseColor={plan().compaction && plan().active ? (nativeAgentPaletteTokens()['--status-info'] ?? nativeToolPaletteTokens()?.mutedForeground) : nativeToolPaletteTokens()?.mutedForeground} highlightColor={nativeToolPaletteTokens()?.foreground} style={labelStyle({ ...(plan().compaction && platform?.desktop === true ? nativeChatTextStyle('uiLabel') : {}), color: plan().compaction ? (plan().active ? nativeAgentPaletteTokens()['--status-info'] : (nativeToolPaletteTokens()?.foreground ?? token('foreground'))) : (nativeToolPaletteTokens()?.mutedForeground ?? token('muted-foreground')), opacity: plan().compaction && !plan().active ? 0.85 : undefined, flexShrink: 1, minWidth: 0, numberOfLines: 1 })} current={props.current} />
@@ -540,7 +549,6 @@ function SessionBody(props: BodyProps) {
       </Button></If>
       <If when={activityNodes().length > 0}>
         <Nodes nodes={activityNodes()} body={props} inActivity replyNodes={replyNodes()} />
-        <If when={compact() && activityNodes().length >= 6}><CollapseTools id={props.row.key} close={toggleActivity} /></If>
       </If>
       </View>
       <If when={fillVisible()}><View testID={`activity-fill-${props.row.key}`} class="min-h-9 flex-row items-center gap-2"><If when={fill()?.loading} else={<Text style={{ ...nativeChatTextStyle('meta'), color: token('muted-foreground') }}>{t('chat.toolOutputDialog.noOutputProduced')}</Text>}><NativeToolOrb current={props.current} /></If></View></If>

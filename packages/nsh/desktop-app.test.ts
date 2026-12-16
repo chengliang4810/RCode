@@ -11,7 +11,7 @@ const nshRoot = path.dirname(fileURLToPath(import.meta.url));
 mkdirSync(path.join(nshRoot, '.nsh', 'test'), { recursive: true });
 const cli = resolveNshBinSync();
 
-function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; runningTools?: boolean; platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; modelDelayMs?: number; emptyCatalog?: boolean; assistantDefaultsDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; failLaunch?: 'create' | 'model' | 'mismatch'; commandStarter?: boolean; auditGitStatus?: boolean; auditMiniRetention?: boolean }) {
+function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; longTools?: boolean; runningTools?: boolean; platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; modelDelayMs?: number; emptyCatalog?: boolean; assistantDefaultsDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; failLaunch?: 'create' | 'model' | 'mismatch'; commandStarter?: boolean; auditGitStatus?: boolean; auditMiniRetention?: boolean }) {
   const temp = mkdtempSync(path.join(tmpdir(), 'gcode-nsh-desktop-smoke-'));
   const hostPath = path.join(temp, 'desktop-host.js');
   const imagePath = path.join(temp, 'shot.png');
@@ -278,12 +278,12 @@ function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; runn
               data: ${options?.settledTools === true} ? [
                 { id: 'idle', type: 'idle', outcome: 'succeeded' },
                 { id: 'final', type: 'assistant', parentID: 'prompt', finish: 'stop', modelID: 'fixture-model', providerID: 'fixture',
-                  time: { created: 20500, completed: 21000 }, content: [{ type: 'text', text: 'Inspection complete' }] },
+                  time: { created: 20500, completed: 21000 }, content: [{ type: 'text', text: 'Inspection complete'.repeat(${options?.longTools ? 150 : 1}) }] },
                 { id: 'answer', type: 'assistant', parentID: 'prompt', finish: 'tool-calls', modelID: 'fixture-model', providerID: 'fixture',
                   time: { created: 15000, completed: 20000, requestMs: 4200, firstTokenMs: 200 },
                   tokens: { input: 900, output: 90, reasoning: 10, cache: { read: 100, write: 0 } },
                   content: [
-                    ...Array.from({ length: 8 }, (_, i) => ({ type: 'tool', id: 'read' + i, name: 'read', state: { status: 'completed', input: { filePath: '/workspace/gcode/file' + i }, output: 'ok' } })),
+                    ...Array.from({ length: ${options?.longTools ? 48 : 8} }, (_, i) => ({ type: 'tool', id: 'read' + i, name: 'read', state: { status: 'completed', input: { filePath: '/workspace/gcode/file' + i }, output: 'ok' } })),
                   ] },
                 { id: 'prompt', type: 'user', text: 'Inspect files', time: { created: 1000 } },
               ] : ${options?.runningTools === true} ? [
@@ -898,17 +898,51 @@ describe('GCode NSH Desktop PC client', () => {
       for (let pass = 0; pass < 3; pass++) {
         await app.press(group);
         const last = 'id:tool-expand-read7', close = 'id:collapse-tools-process:answer:read0';
-        await app.waitFor(close);
-        const gap = () => app.layout(close).y - app.layout(last).y - app.layout(last).height;
+        await app.waitFor(last);
+        expect(app.shows(close)).toBe(false);
+        const gap = () => app.layout('id:history-actions-final-assistant').y - app.layout(last).y - app.layout(last).height;
         const before = gap();
         for (const delay of [32, 80, 120]) {
           await app.wait(delay);
           expect(Math.abs(gap() - before) <= 1).toBe(true);
         }
-        await app.press(close);
+        await app.press(group);
         await app.waitFor(last, { state: 'gone' });
       }
     `, { platform: 'windows', settledTools: true });
+  }, 90000);
+
+  test('sticky tool header stays reachable mid-group and anchors collapse', () => {
+    runDesktopSmoke(`
+      await app.waitFor('id:desktop-session-row-ses_desk_1');
+      await app.press('id:desktop-session-row-ses_desk_1');
+      const list = 'id:desktop-chat-transcript';
+      for (const group of ['id:body-process:answer:read0', 'id:body-activity-answer']) {
+        if (group === 'id:body-activity-answer') {
+          await app.press('id:desktop-footer-settings');
+          await app.waitFor('id:settings-general-compact-transcript');
+          await app.press('text:Compact mode');
+          await app.wait(300);
+          await app.press('id:desktop-settings-close');
+          await app.waitFor('id:desktop-settings-window', { state: 'gone' });
+        }
+        await app.waitFor(list);
+        await app.wait(350);
+        await app.scroll(list, -5000);
+        await app.waitFor(group);
+        await app.press(group);
+        await app.waitFor('id:tool-expand-read0');
+        await app.scroll(list, 680);
+        await app.wait(250);
+        const header = app.layout('id:desktop-header');
+        const delta = () => app.layout(group).y - header.y - header.height - 8;
+        expect(Math.abs(delta()) <= 1).toBe(true);
+        await app.press(group);
+        await app.waitFor('id:tool-expand-read0', { state: 'gone' });
+        await app.wait(200);
+        expect(Math.abs(delta()) <= 1).toBe(true);
+      }
+    `, { platform: 'windows', settledTools: true, longTools: true });
   }, 90000);
 
   test('running tool groups share the reply clock and respect desktop display preferences', () => {
