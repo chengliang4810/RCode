@@ -213,7 +213,6 @@ export function NativeMessageActions(props: { footerMetrics?: () => import('nsh'
             onPress={() => { const reply = message().text; if (hasVisibleText(reply)) void perform('copy', async c => { await Clipboard.writeText(reply); if (c.scope.current()) copied.set(true); }); }}
           />
         </If>
-        <If when={!isUser() && !!props.footerMetrics}>{props.footerMetrics?.()}</If>
         <If when={isSession()}>
           <If when={isUser() && !isShellUser() && !!options().onEditDraft}>
             <HistoryActionButton
@@ -256,6 +255,7 @@ export function NativeMessageActions(props: { footerMetrics?: () => import('nsh'
             />
           </If>
         </If>
+        <If when={!isUser() && !!props.footerMetrics}>{props.footerMetrics?.()}</If>
         <If when={isUser() && !!(message().text || message().error)}>
           <HistoryActionButton
             kind="copy"

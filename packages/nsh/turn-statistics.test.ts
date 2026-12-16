@@ -18,6 +18,9 @@ it('counts the current turn only, merges overlapping calls and computes speed fr
     total: { input: 1100, output: 100, cacheInput: 1000, cached: 300 } });
   expect(stats.models.map(([name]) => name)).toEqual(['provider / A', 'B']);
   expect(metricNumber(12000, true)).toBe('1.2万');
+  expect([10_751_654, 9_867_264, 20_022].map(value => metricNumber(value, true)))
+    .toEqual(['1075.2万', '986.7万', '2万']);
+  expect(metricNumber(10_751_654, false)).toBe('10.8M');
 });
 
 it('keeps missing timing, token and cache measurements unknown', () => {

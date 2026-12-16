@@ -4292,6 +4292,8 @@ export function DesktopChat(props: DesktopChatProps) {
                           const isUserRow = () => session && nativeUserActionsVisible(row());
                           const tracksRowHover = () => isUserRow() || (session && row().head.role === 'assistant');
                           const rowHovered = signal(false);
+                          const statsActive = signal(false);
+                          const footerVisible = () => rowHovered() || statsActive();
                           const rowHoverArmed = signal(false);
                           const userActionsMounted = () =>
                             rowHoverArmed() ||
@@ -4338,11 +4340,11 @@ export function DesktopChat(props: DesktopChatProps) {
                               desktop
                               history={rowHistory}
                               message={item}
-                              footerMetrics={footer && row().turn ? () => <DesktopTurnStatistics turn={row().turn!} hovered={rowHovered()} /> : undefined}
+                              footerMetrics={footer && row().turn ? () => <DesktopTurnStatistics turn={row().turn!} onActiveChange={active => statsActive.set(active)} /> : undefined}
                               tps={row().turn ? undefined : presentation()?.tps}
                               duration={row().turn ? undefined : presentation()?.duration}
-                              timestamp={footer ? formatAssistantFooterTimestamp(item().time, effectiveLocale(), systemClockMode()) : undefined}
-                              timestampVisible={footer ? rowHovered() : undefined}
+                              timestamp={footer && footerVisible() ? formatAssistantFooterTimestamp(item().time, effectiveLocale(), systemClockMode()) : undefined}
+                              timestampVisible={footer ? footerVisible() : undefined}
                               provisional={provisionalActions()}
                               concealed={concealedActions()}
                               class={
@@ -4352,7 +4354,7 @@ export function DesktopChat(props: DesktopChatProps) {
                                     : 'pt-0.5 pb-2 justify-center'
                                   : undefined
                               }
-                              style={footer ? { minHeight: footer.followsChanges ? 38 : 34, marginLeft: -5 } : undefined}
+                              style={footer ? { minHeight: footer.followsChanges ? 38 : 34, marginLeft: -5, opacity: footerVisible() ? 1 : 0 } : undefined}
                             />
                           );
 

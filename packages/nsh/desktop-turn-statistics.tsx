@@ -1,4 +1,4 @@
-import { computed, Scroll, signal, Text, View } from 'nsh';
+import { cleanup, computed, effect, Scroll, signal, Text, View } from 'nsh';
 import { Popover } from 'nsh/base';
 import { Icon } from './Icon';
 import { token } from './appearance-colors';
@@ -11,25 +11,28 @@ import type { TurnRecord } from './shared/components/chat/lib/turns/types';
 import { metricNumber, turnStatistics } from './turn-statistics';
 
 type Panel = 'usage' | 'elapsed';
-const duration = (ms?: number) => ms === undefined ? '—' : ms > 0 && ms < 1000 ? Math.round(ms) + ' ms' : formatDuration(ms);
+const duration = (ms?: number) => ms === undefined ? '—' : ms > 0 && ms < 1000 ? t('sessions.scheduledTasks.history.duration.milliseconds', { count: Math.round(ms) }) : formatDuration(ms, t);
 const muted = () => ({ ...nativeChatTextStyle('meta'), color: token('muted-foreground') });
 
-export function DesktopTurnStatistics(props: { turn: TurnRecord; hovered: boolean }) {
+export function DesktopTurnStatistics(props: { turn: TurnRecord; onActiveChange: (active: boolean) => void }) {
   const stats = computed(() => turnStatistics(props.turn));
   const open = signal<Panel | null>(null), focused = signal(false), delay = createTimeout();
+  effect(() => props.onActiveChange(!!open() || focused()));
+  cleanup(() => props.onActiveChange(false));
   const close = () => { delay.clear(); open.set(null); };
   const leave = () => delay.schedule(close, 180);
   const total = () => stats().total;
+  const tokens = (count: number) => metricNumber(count, effectiveLocale().startsWith('zh'));
   const usage = () => total().hasInput || total().hasOutput
-    ? metricNumber(total().input + total().output, effectiveLocale() === 'zh-CN') + ' Token' : '—';
+    ? tokens(total().input + total().output) + ' Token' : '—';
   const field = (label: string, value: string) => <View class="flex-row items-center gap-3">
     <Text style={{ ...muted(), flexShrink: 1 }}>{label}</Text>
     <Text class="text-foreground" style={{ ...nativeChatTextStyle('meta'), flex: 1, textAlign: 'right' }}>{value}</Text>
   </View>;
   const fields = (c: ReturnType<typeof total>) => <>
-    {field(t('chat.turnStats.input'), c.hasInput ? c.input.toLocaleString(effectiveLocale()) : '—')}
-    {field(t('chat.turnStats.cached'), c.hasCache ? c.cached.toLocaleString(effectiveLocale()) : '—')}
-    {field(t('chat.turnStats.output'), c.hasOutput ? c.output.toLocaleString(effectiveLocale()) : '—')}
+    {field(t('chat.turnStats.input'), c.hasInput ? tokens(c.input) : '—')}
+    {field(t('chat.turnStats.cached'), c.hasCache ? tokens(c.cached) : '—')}
+    {field(t('chat.turnStats.output'), c.hasOutput ? tokens(c.output) : '—')}
     {field(t('chat.turnStats.hit'), c.cacheInput ? (100 * c.cached / c.cacheInput).toFixed(1) + '%' : '—')}
   </>;
   const panel = (kind: Panel) => {
@@ -60,11 +63,11 @@ export function DesktopTurnStatistics(props: { turn: TurnRecord; hovered: boolea
             {field(t('chat.turnStats.tools'), duration(stats().toolMs))}
             {field(t('chat.turnStats.first'), duration(stats().firstMs))}
             {field(t('chat.turnStats.decode'), duration(stats().decodeMs))}
-            {field(t('chat.turnStats.speed'), stats().speed === undefined ? '—' : Number(stats().speed!.toFixed(1)) + ' Token/s')}
+            {field(t('chat.turnStats.speed'), stats().speed === undefined ? '—' : Number(stats().speed!.toFixed(1)) + ' Token/' + t('chat.goal.clock.second'))}
           </If>
         </View>
       </Scroll>
     </Popover>;
   };
-  return <If when={stats().requests > 0}><View class="min-w-0 shrink flex-row items-center gap-2" style={{ opacity: props.hovered || open() || focused() ? 1 : 0 }}>{panel('usage')}{panel('elapsed')}</View></If>;
+  return <If when={stats().requests > 0}><View class="min-w-0 shrink flex-row items-center gap-2">{panel('usage')}{panel('elapsed')}</View></If>;
 }
