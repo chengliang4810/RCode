@@ -1260,11 +1260,11 @@ function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 
                   const href = e.url.trim();
                   if (!href) return;
                   const loopback = parseLoopbackHttpUrl(href);
-                  if (loopback) {
+                  if (loopback || /^https?:\/\//i.test(href)) {
                     desktopOpenBrowserTab(
                       props.tab.directory,
                       t('contextPanel.mode.browser'),
-                      loopback.href,
+                      loopback?.href ?? href,
                     );
                     return;
                   }
@@ -1276,7 +1276,7 @@ function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 
                     });
                     return;
                   }
-                  if (/^(?:https?:|mailto:)/i.test(href)) {
+                  if (/^mailto:/i.test(href)) {
                     void openUrl(href).catch(() => {});
                   }
                 }}

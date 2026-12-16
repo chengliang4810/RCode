@@ -321,7 +321,8 @@ export function DesktopBtwTabContent(props: {
       directory: props.tab.directory,
     };
     const link = nativeMarkdownLink(href, target, scope.hostID, app.connection()?.url);
-    if (link?.kind === 'external') void openUrl(link.href).catch(() => {});
+    if (link?.kind === 'external' && /^https?:\/\//i.test(link.href)) desktopOpenBrowserTab(props.tab.directory, t('contextPanel.mode.browser'), link.href);
+    else if (link?.kind === 'external') void openUrl(link.href).catch(() => {});
     else if (link?.kind === 'file') props.onOpenFile?.(link.path, props.tab.directory);
   };
 

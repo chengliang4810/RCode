@@ -11,6 +11,8 @@ import * as appearanceModule from './appearance';
 import { nativeAppearance, nativeChatTextStyle } from './appearance';
 import { referenceChipColors } from './composer-inline-chips';
 import { decorateNativeMessageDocument, nativeReferenceLabel, nativeReferenceNode } from './message-references';
+import { resolveResourcePath } from './resources-model';
+import { decorateFileLinks, fileLinkNode, hasTranscriptLinkCandidate, type TranscriptLink, type TranscriptLinkAction } from './transcript-file-links';
 import { NativeMessageMermaid } from './message-mermaid';
 import { t } from './i18n';
 import {
@@ -83,7 +85,7 @@ function extractStyleMetric(style: unknown, key: 'fontSize' | 'lineHeight'): num
   return undefined;
 }
 
-export function NativeMessageReference(props: { decoration: MessageReferenceDecoration; rawText?: string; textMetrics?: { fontSize?: number; lineHeight?: number }; onOpenSkill?: (name: string) => void; onOpenFile?: (path: string) => void }) {
+export function NativeMessageReference(props: { decoration: MessageReferenceDecoration; rawText?: string; textMetrics?: { fontSize?: number; lineHeight?: number }; onOpenSkill?: (name: string) => void; onOpenFile?: (path: string) => void; onOpenSession?: (id: string) => void }) {
   const color = () => {
     const scheme = colorScheme(), appearance = nativeAppearance.current(), wt = appearance?.webTheme?.[scheme];
     let resolved = wt && wt.metadata?.variant === scheme ? wt : undefined;
@@ -123,6 +125,7 @@ export function NativeMessageReference(props: { decoration: MessageReferenceDeco
   };
   const interactive = () => Boolean(
     (props.decoration.skillName && props.onOpenSkill)
+    || (props.decoration.kind === 'session' && props.decoration.sessionId && props.onOpenSession)
     || (props.decoration.kind === 'file' && props.decoration.path && props.onOpenFile),
   );
   const labelStyle = () => {
@@ -137,10 +140,12 @@ export function NativeMessageReference(props: { decoration: MessageReferenceDeco
   const copyValue = () => props.rawText || `${copyPrefix()}${label()}`;
   return <View testID={`message-reference-${props.decoration.kind}`} class="flex-row items-center"
     style={{ gap: 3, maxWidth: '100%', verticalAlign: 'baseline' }}
+    tooltip={props.decoration.kind === 'session' ? props.decoration.label : undefined}
     copyText={copyValue()}
     role={interactive() ? 'button' : undefined}
     accessibilityLabel={props.decoration.label}
     onPress={interactive() ? () => {
+      if (props.decoration.kind === 'session' && props.decoration.sessionId) props.onOpenSession?.(props.decoration.sessionId);
       if (props.decoration.skillName) props.onOpenSkill?.(props.decoration.skillName);
       if (props.decoration.kind === 'file' && props.decoration.path) props.onOpenFile?.(props.decoration.path);
     } : undefined}>
@@ -170,7 +175,9 @@ function extractStyleColor(style: unknown): string | undefined {
 
 /** Keeps the cheap native Markdown path when there are no reference decorations or active stream fades. */
 export function NativeMessageText(props: TextViewProps & {
-  referenceContext?: MessageReferenceDetectContext; onOpenSkill?: (name: string) => void; onOpenReferenceFile?: (path: string) => void;
+  onTranscriptLink?: TranscriptLinkAction;
+  linkDirectory?: string;
+  referenceContext?: MessageReferenceDetectContext; onOpenSkill?: (name: string) => void; onOpenReferenceFile?: (path: string) => void; onOpenReferenceSession?: (id: string) => void;
   current?: () => boolean;
   onQuoteSelection?: (source: TextViewRef, text: string, event?: TextViewSelectionEvent) => void;
   streamFade?: boolean; streamFadeKey?: string; streamFadeTone?: 'foreground' | 'muted';
@@ -210,7 +217,7 @@ export function NativeMessageText(props: TextViewProps & {
     const linkColor = markdown?.link || primary.base;
     const primaryColor = primary.base;
     const incoming = props.styles;
-    const inlineViews = platform?.os === 'macos' && !!referenceDocument();
+    const inlineViews = platform?.os === 'macos' && (!!referenceDocument() || !!props.onTranscriptLink && hasTranscriptLinkCandidate(props.markdown ?? ''));
     if (prevStyles && prevStyles.linkColor === linkColor && prevStyles.primaryColor === primaryColor && prevStyles.incoming === incoming && prevStyles.inlineViews === inlineViews) {
       return prevStyles.result;
     }
@@ -352,13 +359,37 @@ export function NativeMessageText(props: TextViewProps & {
     const lineHeight = extractStyleMetric(resolvedStyles?.paragraph, 'lineHeight') ?? extractStyleMetric(resolvedStyles?.root, 'lineHeight') ?? extractStyleMetric(props.style, 'lineHeight');
     return fontSize !== undefined || lineHeight !== undefined ? { fontSize, lineHeight } : undefined;
   };
-  const document = computed(() => referenceDocument() ?? fadedDocument());
+  const document = computed(() => {
+    const parsed = referenceDocument() ?? fadedDocument();
+    const source = props.markdown ?? '';
+    if (!props.onTranscriptLink || props.document || !hasTranscriptLinkCandidate(source)) return parsed;
+    return decorateFileLinks(parsed ?? TextView.parse(source, options(), extensions()), platform.desktop);
+  });
+  const renderLink = (link: TranscriptLink, source: string, label = source) => {
+    const href = 'url' in link ? link.url : (/[\\/]/.test(link.path) ? resolveResourcePath(link.path, props.linkDirectory ?? '') : link.path) +
+      (link.line ? ':' + link.line + (link.column ? ':' + link.column : '') : '');
+    const desktop = platform.desktop;
+    const hovered = signal(false);
+    return <View role="link" accessibilityLabel={label} tooltip={href} copyText={source}
+      testID={'url' in link ? 'transcript-web-link' : 'transcript-file-link'}
+      style={{ maxWidth: '100%', verticalAlign: 'baseline', cursor: desktop ? 'pointer' : undefined }}
+      onMouseEnter={desktop ? () => hovered.set(true) : undefined}
+      onMouseLeave={desktop ? () => hovered.set(false) : undefined}
+      onPress={event => props.onTranscriptLink?.(link, undefined, event.pagePosition)}
+      onContextMenu={event => props.onTranscriptLink?.(link, event.pagePosition)}>
+      <Text
+        style={{ ...referenceTextMetrics(), color: themeColors().markdown?.link || themeColors().primary.base,
+          fontWeight: desktop ? '500' : undefined, cursor: desktop ? 'pointer' : undefined,
+          textDecorationLine: !desktop || hovered() ? 'underline' : 'none', textDecorationStyle: desktop ? 'dotted' : undefined }}
+      >{label}</Text>
+    </View>;
+  };
   return <TextView {...props} options={options()} styles={styles()} extensions={extensions()}
     ref={props.onQuoteSelection ? view => { selectionView = view; } : props.ref}
     onSelectionChange={props.onQuoteSelection ? event => { if (selectionView) props.onQuoteSelection?.(selectionView, event.text, event); } : props.onSelectionChange}
     classes={props.classes}
     markdown={document() ? undefined : props.markdown} document={document() ?? props.document}
-    renderCustom={node => node.name === nativeReferenceNode ? <NativeMessageReference decoration={node.data as MessageReferenceDecoration} rawText={node.text} textMetrics={referenceTextMetrics()} onOpenSkill={props.onOpenSkill} onOpenFile={props.onOpenReferenceFile} />
+    renderCustom={node => node.name === fileLinkNode ? renderLink(node.data as TranscriptLink, node.text ?? '', node.attributes?.label) : node.name === nativeReferenceNode ? <NativeMessageReference decoration={node.data as MessageReferenceDecoration} rawText={node.text} textMetrics={referenceTextMetrics()} onOpenSkill={props.onOpenSkill} onOpenFile={props.onOpenReferenceFile} onOpenSession={props.onOpenReferenceSession} />
       : node.name === mermaidExtension.name ? <NativeMessageMermaid source={node.text ?? ''} meta={node.attributes?.meta} current={props.current} styles={props.styles} />
       : props.renderCustom?.(node)} />;
 }

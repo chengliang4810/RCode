@@ -183,6 +183,8 @@ import {
   applyComposerPaste,
   stashComposerCopy,
 } from './composer-clipboard';
+import { createDesktopContextMenu, type DesktopContextMenuItem } from './desktop-context-menu';
+import { transcriptFileCandidates, type TranscriptLinkAction } from './transcript-file-links';
 import { parseLoopbackHttpUrl } from './desktop-browser-url';
 import {
   desktopComposerFocusTargetKey,
@@ -264,7 +266,7 @@ import {
   type Message,
   type Row,
 } from './model';
-import { resolveResourcePath, resourceKind, type ResourceContent } from './resources-model';
+import { resolveResourcePath, resourceAbsolute, resourcePath, resourceKind, type ResourceContent } from './resources-model';
 import {
   isDesktopLocalMachineConnection,
   isDesktopSystemOpenPath,
@@ -638,6 +640,7 @@ export function DesktopChat(props: DesktopChatProps) {
     desktopClearPendingFocusMessage,
     desktopHasOpenModal,
     desktopOpenBrowserTab,
+    desktopOpenFileAtLocation,
     desktopOpenContextTab,
     desktopOpenFileDiff,
     desktopOpenNewSession,
@@ -3276,6 +3279,65 @@ export function DesktopChat(props: DesktopChatProps) {
     });
   });
 
+  const linkMenu = createDesktopContextMenu('transcript-link');
+  const LinkMenu = linkMenu.Host;
+  let linkRequest = 0;
+  const handleTranscriptLink: TranscriptLinkAction = (link, at, pressAt) => {
+    const ticket = ++linkRequest;
+    const directory = props.target.directory;
+    if (!statusCurrent()) return;
+    if ('url' in link || /[\\/]/.test(link.path) || !directory) return activateTranscriptLink(link, at);
+    const owner = lane.lane();
+    if (!owner?.current()) return;
+    const valid = () => ticket === linkRequest && statusCurrent() && owner.current() && props.target.directory === directory;
+    void transcriptFileCandidates(owner.request, directory, link.path).then(paths => {
+      if (!valid()) return;
+      const choose = (path: string) => {
+        if (valid()) activateTranscriptLink({ ...link, path }, at);
+      };
+      if (!paths.length) return showActionToast(t('commandPalette.empty.noResults'), 'info', { description: link.path });
+      if (paths.length === 1) return choose(paths[0]);
+      linkMenu.open(paths.map(path => ({ icon: 'file-text', label: path.slice(directory.replace(/[\\/]+$/, '').length + 1),
+        onSelect: () => choose(path) })), at ?? pressAt);
+    }).catch(() => {
+      if (valid()) showActionToast(t('commandPalette.error.files'), 'error', { description: link.path });
+    });
+  };
+  const activateTranscriptLink: TranscriptLinkAction = (link, at) => {
+    if (!statusCurrent()) return;
+    const directory = props.target.directory;
+    const web = 'url' in link;
+    const resolved = web ? link.url : resolveResourcePath(link.path, directory);
+    const path = web || !resourceAbsolute(resolved) ? resolved : resourcePath(resolved);
+    const open = () => {
+      if (!statusCurrent()) return;
+      if (web) openDesktopMarkdownLink(path);
+      else if (link.line && !assistantSurface()) desktopOpenFileAtLocation({
+        directory, path, line: link.line - 1, column: Math.max(0, (link.column ?? 1) - 1),
+      });
+      else openDesktopFile(path, directory);
+    };
+    if (!at) { open(); return; }
+    const items: DesktopContextMenuItem[] = [
+      { icon: 'file-copy', label: web ? t('sessions.sidebar.session.menu.copyLink') : t('sidebarFilesTree.menu.copyPath'),
+        onSelect: () => {
+          void Clipboard.writeText(path).then(() => showActionToast(t('sessions.sidebar.session.menu.copied'), 'success'))
+            .catch(() => showActionToast(t('sidebarFilesTree.toast.copyFailed'), 'error'));
+        } },
+      { icon: 'folder-open', label: t('openInApp.actions.open'), onSelect: open },
+    ];
+    if (web) {
+      items.push({ icon: 'external-link', label: t('contextPanel.preview.actions.openExternal'),
+        onSelect: () => { void openUrl(path).catch(() => showActionToast(t('native.feedback.failed'), 'error')); } });
+    } else if (isDesktopLocalMachineConnection(app.connection())) {
+      items.push({ icon: 'external-link', label: t('filesView.binary.openSystemApp'),
+        onSelect: () => { if (statusCurrent()) void native('desktop.openInApp', { path }).catch(() => showActionToast(t('native.feedback.failed'), 'error')); } },
+      { icon: 'folder-3', label: t(platform.os === 'macos' ? 'common.revealPath.finder' : 'common.revealPath.fileExplorer'),
+        onSelect: () => { if (statusCurrent()) void native('desktop.revealInFolder', { path }).catch(() => showActionToast(t('sidebarFilesTree.toast.revealFailed'), 'error')); } });
+    }
+    linkMenu.open(items, at);
+  };
+
   function openDesktopMarkdownLink(href: string) {
     const activeLane = lane.lane();
     if (!activeLane?.scope || !statusCurrent()) return;
@@ -3295,7 +3357,7 @@ export function DesktopChat(props: DesktopChatProps) {
     } else if (link.kind === 'publicMedia' || link.kind === 'inlineMedia') {
       const kind = resourceKind(link.name, link.mime);
       if ((kind === 'video' || kind === 'audio') && sessionGallery.openLink(href, kind)) return;
-      if (link.kind === 'publicMedia') void openUrl(link.url).catch(() => {});
+      if (link.kind === 'publicMedia') desktopOpenBrowserTab(props.target.directory, t('contextPanel.mode.browser'), link.url);
       return;
     } else if (link.kind === 'file') {
       const kind = resourceKind(link.path);
@@ -3303,7 +3365,10 @@ export function DesktopChat(props: DesktopChatProps) {
       openDesktopFile(link.path, props.target.directory);
       return;
     }
-    if (link.kind === 'external') void openUrl(link.href).catch(() => {});
+    if (link.kind === 'external') {
+      if (/^https?:\/\//i.test(link.href)) desktopOpenBrowserTab(props.target.directory, t('contextPanel.mode.browser'), link.href);
+      else void openUrl(link.href).catch(() => {});
+    }
   }
 
   function openDesktopAttachment(file: Row) {
@@ -3356,16 +3421,7 @@ export function DesktopChat(props: DesktopChatProps) {
 
     if (source.kind === 'file') openDesktopFile(source.path, props.target.directory);
     else if (source.kind === 'direct' && /^https?:/.test(source.src)) {
-      const loopback = parseLoopbackHttpUrl(source.src);
-      if (loopback) {
-        desktopOpenBrowserTab(
-          props.target.directory,
-          t('contextPanel.mode.browser'),
-          loopback.href,
-        );
-      } else {
-        void openUrl(source.src).catch(() => {});
-      }
+      desktopOpenBrowserTab(props.target.directory, t('contextPanel.mode.browser'), parseLoopbackHttpUrl(source.src)?.href ?? source.src);
     }
   }
 
@@ -5927,6 +5983,7 @@ export function DesktopChat(props: DesktopChatProps) {
           target={props.target} messages={rawMessages} busy={chat.busy} active={viewActive} ready={postRevealReady} />
       </If>
 
+      <LinkMenu />
       <DesktopSelectionActionMenu
         open={textSelection.open}
         anchor={textSelection.anchor}

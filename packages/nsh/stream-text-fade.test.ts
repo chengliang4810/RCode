@@ -1,3 +1,4 @@
+import * as transcriptLinks from './transcript-file-links';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -492,6 +493,7 @@ describe('NativeMessageText streaming fade integration', () => {
       if (id === './message-references') {
         return { decorateNativeMessageDocument: (d: unknown) => d, nativeReferenceLabel: () => '', nativeReferenceNode: 'ref' };
       }
+      if (id === './transcript-file-links') return transcriptLinks;
       if (id === './message-mermaid') return { NativeMessageMermaid: 'Mermaid' };
       if (id === './i18n') return { t: (k: string) => k };
       throw new Error(`Unexpected dependency in message-text.tsx: ${id}`);
@@ -566,7 +568,8 @@ describe('NativeMessageText streaming fade integration', () => {
         if (id === './appearance') return { nativeAppearance: { current: () => null }, nativeChatTextStyle: () => ({ fontSize: 14, lineHeight: 22 }) };
         if (id === './composer-inline-chips') return { referenceChipColors: () => ({ skill: '#000', primary: '#000' }) };
         if (id === './message-references') return { decorateNativeMessageDocument: (d: unknown) => d, nativeReferenceLabel: () => '', nativeReferenceNode: 'ref' };
-        if (id === './message-mermaid') return { NativeMessageMermaid: 'Mermaid' };
+        if (id === './transcript-file-links') return transcriptLinks;
+      if (id === './message-mermaid') return { NativeMessageMermaid: 'Mermaid' };
         if (id === './i18n') return { t: (k: string) => k };
         throw new Error(`Unexpected dependency: ${id}`);
       },
