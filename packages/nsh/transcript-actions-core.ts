@@ -183,7 +183,15 @@ export function createTranscriptActions(options: TranscriptActionOptions) {
         }
         before = live ? await loadForkBoundary(undefined, true, stable) : undefined;
       }
-      stable(); await history!.setReceipt({ action, status: 'pending' }); stable();
+      stable();
+      const pending: NativeSessionHistoryReceipt = { action, status: 'pending' };
+      await history!.setReceipt(pending);
+      try {
+        stable();
+      } catch (failure) {
+        if (history!.receipt() === pending) await history!.setReceipt(null);
+        throw failure;
+      }
       let acknowledged = false; const clearReceipt = async () => { acknowledged = true; await history!.setReceipt(null); stable(); };
       try {
         // No boundary means the entire current session, including its real tail.

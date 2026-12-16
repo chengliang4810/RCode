@@ -379,13 +379,20 @@ export function createNativeTranscriptHistory(input: { chat: HistoryChat; target
           { text: draft.text, files: draft.files, references: draft.references ?? [] }, () => input.onOpenChat(t));
       }, onForkStage: (s: 'preparing' | 'copying' | 'opening' | null) => { if (s === null || current()) input.onForkStage?.(s); },
       onRevert: (v: NativeRevert | null) => { if (current()) { if (v) stagedEdit.set(null); revert.set(v); } }, onChanged: async () => { if (!current()) return; await refresh(lane); if (current()) await chat.load(); },
-      onPending: (v: boolean) => { if (!v) { initialDraft = undefined; if (current()) release(); return; } if (!current()) throw new Error('history_operation_stale'); authority = chat.forkAuthority?.(); chat.historyBusy?.set(true); acquired = true; releaseHistory = release; },
+      onPending: (v: boolean) => { if (!v) { initialDraft = undefined; release(); return; } if (!current()) throw new Error('history_operation_stale'); authority = chat.forkAuthority?.(); chat.historyBusy?.set(true); acquired = true; releaseHistory = release; },
       onUncertain: () => { if (current()) uncertain.set(true); }, onError: (f: unknown, kind: HistoryNoticeAction = 'history') => { if (current()) reportFailure(f, kind); },
     };
   }
   const revertedItems = () => { const marker = revert()?.messageID, rows = marker ? chat.messages() : [], start = marker ? rows.findIndex(m => m.id === marker) : -1; return start < 0 ? [] : rows.slice(start).filter(m => m.role === 'user' && (!m.projectionInfo?.nativeType || m.projectionInfo.nativeType === 'user')).map(m => ({ id: m.id, message: m, text: nativeUserCopyText(m) || t('chat.revertPopover.noTextContent') })); };
   const revertFileSummary = () => (revert()?.files ?? []).map(f => String(f.file || f.path || '')).filter(Boolean).join(', ');
-  const runBarAction = async (kind: 'redo' | 'fork', work: () => Promise<void>) => { const { current } = capture(); if (!current() || pending()) return; pending.set(true); try { await work(); } catch (f) { if (current()) reportFailure(f, kind); } finally { if (current()) pending.set(false); } };
+  const runBarAction = async (kind: 'redo' | 'fork', work: () => Promise<void>) => {
+    const owner = operation(), { current } = capture();
+    if (!current() || pending()) return;
+    pending.set(true);
+    try { await work(); }
+    catch (f) { if (current()) reportFailure(f, kind); }
+    finally { if (alive && operation() === owner) pending.set(false); }
+  };
   const tailActions = () => createTranscriptActions(props(() => undefined as unknown as Message));
   const Indicator = () => <>
     <If when={!committingEdit() && (!!revert() || uncertain())}><NativeRevertIndicator revert={revert} items={revertedItems} fileSummary={revertFileSummary} busy={() => pending() || chat.busy() || chat.sending()} collapsed={dockCollapsed} onToggleCollapsed={() => dockCollapsed.set(!dockCollapsed())} onRedo={() => { void runBarAction('redo', () => tailActions().redo()); }} onFork={item => { void runBarAction('fork', () => createTranscriptActions(props(() => item.message)).fork()); }} onRestore={messageID => { const items = revertedItems(), next = items[items.findIndex(i => i.id === messageID) + 1]; void runBarAction('redo', () => next ? tailActions().revertTo(next.id) : tailActions().redo()); }} /></If>

@@ -299,6 +299,37 @@ it.each([false, true])('slash undo crosses native pages and reconciles a staged 
   expect(requests().filter(input => input.path.includes('/message?') && input.path.includes('cursor='))).toHaveLength(2);
   expect(requests().find(input => input.path.includes('/revert/stage?'))?.body?.messageID).toBe('z-authoritative-before');
 });
+it('clears its pending undo receipt if history changes before dispatch and allows retry', async () => {
+  staged = null;
+  const original = handle;
+  handle = (path, method, body) => {
+    if (path.includes('/revert/stage?')) return { messageID: (body as { messageID: string }).messageID };
+    return original(path, method, body);
+  };
+  const { state, chat: c } = await chat(), { createTranscriptActions } = await import('./transcript-actions-core');
+  const writing = deferred<void>(), resume = deferred<void>();
+  let receipt: import('./transcript-actions-core').NativeSessionHistoryReceipt | null = null;
+  const action = createTranscriptActions({ target, send: state.captureHostRequest(), scope: { key: 'undo-before-dispatch', current: () => true, busy: c.busy, message: () => undefined },
+    onRevert: value => c.revert.set(value), sessionHistory: { refresh: () => c.prepareHistoryAction(() => true), snapshot: c.historyActionSnapshot, loadOlder: c.loadOlder,
+      receipt: () => receipt, setReceipt: async value => {
+        receipt = value;
+        if (value?.status === 'pending') { writing.resolve(); await resume.promise; }
+      } } });
+  const first = action.undoTurn();
+  await writing.promise;
+  staged = { messageID: 'a-boundary' };
+  c.revert.set(staged);
+  resume.resolve();
+  await expect(first).rejects.toThrow('Session history changed');
+  const posts = () => requests().filter(input => input.path.includes('/revert/stage?'));
+  expect(posts()).toHaveLength(0);
+  expect(receipt).toBeNull();
+  await action.undoTurn();
+  expect(posts()).toHaveLength(1);
+  expect(posts()[0]?.body).toMatchObject({ messageID: 'z-before', expectedMessageID: 'a-boundary', files: false });
+  expect(receipt).toBeNull();
+});
+
 it('a second slash undo retries its failed older boundary through the actual adapter without a scroll gesture', async () => {
   const original = handle;
   const tail = [{ id: 'a-boundary', type: 'user', text: 'Boundary' }, ...Array.from({ length: 19 }, (_, i) => ({ id: `tail-${i}`, type: 'assistant', text: 'Tail' }))];
@@ -449,10 +480,28 @@ it('a rejected action acquisition cannot release another in-flight history recov
   expect(c.historyBusy()).toBe(true); c.historyBusy.set(false);
   expect(requests().some(input => input.method === 'DELETE')).toBe(false);
 });
-it('blocks history mutation during async send preparation and releases the shared lane after failure', async () => {
+it('releases only the closing chat’s own history lock and ignores its late release', async () => {
+  const { state, chat: owner } = await chat();
+  const other = state.createChat(target), next = state.createChat(target);
+  await Promise.all([other.draftReady, next.draftReady]);
+  owner.historyBusy.set(true);
+  other.dispose();
+  expect(next.historyBusy()).toBe(true);
+  expect(() => next.historyBusy.set(true)).toThrow('pending');
+  owner.dispose();
+  expect(next.historyBusy()).toBe(false);
+  next.historyBusy.set(true);
+  owner.historyBusy.set(false);
+  expect(next.historyBusy()).toBe(true);
+  next.historyBusy.set(false);
+});
+it.each([false, true])('blocks history mutation during async send preparation until send settles (dispose=%s)', async dispose => {
   staged = null; const { state, chat: c } = await chat(); c.draft.set('Preparing');
-  const gate = deferred<{ text: string }>(); const sending = c.send({ prepare: () => gate.promise }); await flush();
+  const gate = deferred<{ text: string }>(), preparing = deferred<void>();
+  const sending = c.send({ prepare: () => { preparing.resolve(); return gate.promise; } });
+  await preparing.promise;
   const other = state.createChat(target); await other.draftReady;
+  if (dispose) c.dispose();
   expect(() => other.historyBusy.set(true)).toThrow('pending');
   gate.resolve({ text: 'Prepared' }); await sending;
   expect(() => other.historyBusy.set(true)).not.toThrow(); other.historyBusy.set(false);
