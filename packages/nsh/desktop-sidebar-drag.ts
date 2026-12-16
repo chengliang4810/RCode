@@ -1,3 +1,4 @@
+import type { desktopDrop, Payload } from './desktop-drop';
 import { batch, signal, untracked, type GestureResponderEvent, type ListRef, type ScrollEvent, type ViewRef } from 'nsh';
 import {
   createProjectsSessionDrag,
@@ -23,6 +24,7 @@ type DragTouch = Parameters<ReturnType<typeof createProjectsSessionDrag>['start'
  */
 export function createDesktopSidebarDrag(options: {
   zoom: () => number;
+  external?: { drop: ReturnType<typeof desktopDrop>; payload: (id: string) => Payload | null; outside: (x: number) => boolean };
   resolveScope: (scopeKey: string) => DesktopDragScopeConfig | null;
   current: () => boolean;
   generation: () => number;
@@ -91,7 +93,7 @@ export function createDesktopSidebarDrag(options: {
     },
   });
 
-  function start(scopeKey: string, rowKey: string, e: DragTouch) {
+  function start(scopeKey: string, rowKey: string, e: DragTouch, canLeaveList: boolean) {
     const config = options.resolveScope(scopeKey);
     if (!config) {
       activeScope = null;
@@ -100,7 +102,7 @@ export function createDesktopSidebarDrag(options: {
     }
     scale = options.zoom();
     activeScope = { key: scopeKey, config };
-    engine.start(rowKey, e);
+    engine.start(rowKey, e, canLeaveList);
   }
 
   function cancel() {
@@ -135,21 +137,27 @@ export function createDesktopSidebarDrag(options: {
   }
 
   function rowHandlers(scopeKey: () => string | null, rowKey: () => string) {
+    const external = options.external?.drop.handlers(() => options.external?.payload(rowKey()) ?? null);
+    const claimed = () => engine.claimed(rowKey()) || !!external?.claimed();
+    const move = (e: GestureResponderEvent) => {
+      external?.move(e);
+      engine.move(rowKey(), e);
+    };
+    const end = (e: GestureResponderEvent) => {
+      if (external?.end(e) && options.external?.outside(e.pageX)) cancel();
+      else finish(rowKey(), e);
+    };
+    const abort = () => { external?.cancel(); cancel(); };
     return {
       onTouchStartCapture: (e: GestureResponderEvent) => {
         const scope = scopeKey();
         if (!scope) return;
-        start(scope, rowKey(), e);
+        start(scope, rowKey(), e, !!external?.start(e));
       },
-      onTouchMoveCapture: (e: GestureResponderEvent) => engine.move(rowKey(), e),
-      onTouchEndCapture: (e: GestureResponderEvent) => finish(rowKey(), e),
-      onTouchCancelCapture: () => cancel(),
-      onMoveShouldSetResponderCapture: () => engine.claimed(rowKey()),
-      onResponderGrant: () => engine.claimed(rowKey()),
-      onResponderMove: (e: GestureResponderEvent) => engine.move(rowKey(), e),
-      onResponderRelease: (e: GestureResponderEvent) => finish(rowKey(), e),
-      onResponderTerminate: () => cancel(),
-      onResponderTerminationRequest: () => !engine.claimed(rowKey()),
+      onTouchMoveCapture: move, onTouchEndCapture: end, onTouchCancelCapture: abort,
+      onMoveShouldSetResponderCapture: claimed, onResponderGrant: claimed,
+      onResponderMove: move, onResponderRelease: end, onResponderTerminate: abort,
+      onResponderTerminationRequest: () => !claimed(),
     };
   }
 

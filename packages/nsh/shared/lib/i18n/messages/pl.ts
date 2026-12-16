@@ -453,6 +453,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.session.rename.save': 'Zapisz nazwę sesji',
   'sessions.sidebar.session.rename.cancel': 'Anuluj zmianę nazwy sesji',
   'sessions.sidebar.session.menu.unpin': 'Odepnij',
+  'sessions.sidebar.session.menu.split': 'Otwórz w podzielonym widoku',
   'sessions.sidebar.session.menu.pin': 'Przypnij',
   'sessions.sidebar.session.menu.markUnread': 'Oznacz jako nieprzeczytane',
   'sessions.sidebar.session.menu.markRead': 'Oznacz jako przeczytane',

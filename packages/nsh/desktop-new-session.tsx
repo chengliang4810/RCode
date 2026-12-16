@@ -1,3 +1,4 @@
+import { desktopDrop } from './desktop-drop';
 import { lastUsedModel } from './last-used-model';
 import { DesktopInstancePicker } from './desktop-titlebar';
 import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
@@ -2398,6 +2399,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
           props.onSessionCreated({ id: created.id, title: created.title, directory: created.directory, updated: createdAt });
         } else {
           runWithDesktopWindowState(ownerWindow, () => {
+            desktopDrop(ownerWindow).adoptDraft({ ...created, updated: createdAt });
             desktopOpenSession(created, { firstSend: handoff });
           });
         }
@@ -2982,6 +2984,10 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
     },
     onToast: (msg, kind) => showActionToast(msg, kind ?? 'info'),
   });
+  const sinks = desktopDrop(ownerWindow).composers;
+  const sinkKey = '';
+  sinks.set(sinkKey, composer.insertDrop);
+  cleanup(() => { if (sinks.get(sinkKey) === composer.insertDrop) sinks.delete(sinkKey); });
 
   // Preserve composer focus on Escape when no popup/picker/modal is open
   // (preventing NSH macOS `<Input>` cancelOperation from blurring the field).

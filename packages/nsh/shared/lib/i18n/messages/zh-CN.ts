@@ -704,6 +704,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.session.rename.save': '保存会话名称',
   'sessions.sidebar.session.rename.cancel': '取消重命名会话',
   'sessions.sidebar.session.menu.unpin': '取消置顶',
+  'sessions.sidebar.session.menu.split': '分屏打开',
   'sessions.sidebar.session.menu.pin': '置顶',
   'sessions.sidebar.session.menu.markUnread': '标记为未读',
   'sessions.sidebar.session.menu.markRead': '标记已读',

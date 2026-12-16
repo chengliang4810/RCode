@@ -27,6 +27,23 @@ beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 
 describe('homepage body hold-to-sort production owner', () => {
+  it('tracks pure horizontal movement with the grab offset even for a lone desktop session', async () => {
+    const f = fixture(1);
+    const drag = createProjectsSessionDrag({ ...f.options, allowPartialGeometry: true });
+    drag.start('s0', { ...touch(11, 40), pointerType: 'mouse' }, true);
+    drag.move('s0', touch(11, 500));
+    await settle();
+    expect(f.last()).toMatchObject({ x: 472, y: 0 });
+    drag.move('s0', touch(11, 700));
+    expect(f.last()).toMatchObject({ x: 672, y: 0 });
+    drag.move('s0', touch(190, 700));
+    await vi.advanceTimersByTimeAsync(64);
+    expect(f.scrollTo).not.toHaveBeenCalled();
+    drag.cancel();
+    expect(f.last()).toBeNull();
+    expect(f.commit).not.toHaveBeenCalled();
+  });
+
   it('does not lock scrolling, measure rows or suppress a delayed tap until a post-hold vertical move', async () => {
     const f = fixture(500);
     const drag = createProjectsSessionDrag({ ...f.options });

@@ -478,6 +478,7 @@ export const dict = {
   'sessions.sidebar.session.rename.save': 'Enregistrer le nom de la session',
   'sessions.sidebar.session.rename.cancel': 'Annuler la session de changement de nom',
   'sessions.sidebar.session.menu.unpin': 'Désépingler',
+  'sessions.sidebar.session.menu.split': 'Ouvrir en vue fractionnée',
   'sessions.sidebar.session.menu.pin': 'Épingler',
   'sessions.sidebar.session.menu.markUnread': 'Marquer comme non lu',
   'sessions.sidebar.session.menu.markRead': 'Marquer comme lu',

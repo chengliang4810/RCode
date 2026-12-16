@@ -1,3 +1,4 @@
+import { desktopDrop } from './desktop-drop';
 import {
   batch,
   cleanup,
@@ -27,7 +28,7 @@ import {
   desktopSpringTransition,
 } from './desktop-motion';
 import {
-  useDesktopWindowActions,
+  useDesktopWindowActions, useDesktopWindowState,
 } from './desktop-state';
 import {
   desktopGlassDividerColor,
@@ -171,6 +172,7 @@ function FilesHeaderIconButton(props: {
 }
 
 export function DesktopFilesTreePane(props: { directory: string }) {
+  const drop = desktopDrop(useDesktopWindowState());
   const {
     desktopBumpGitStatus,
     desktopCloseContextTab,
@@ -851,7 +853,10 @@ export function DesktopFilesTreePane(props: { directory: string }) {
           {itemAccessor => {
             const item = () => itemAccessor();
             const activeFile = () => activeTabs.has(`file:${item().path}`);
+            const drag = drop.handlers(() => ({ kind: 'file', path: item().path, name: item().name, directory: props.directory }));
+            cleanup(drag.cancel);
             return (
+              <View {...drag.events}>
               <Button
                 style={{
                   height: 26,
@@ -864,7 +869,7 @@ export function DesktopFilesTreePane(props: { directory: string }) {
                   backgroundColor: activeFile() ? p().selection : 'transparent',
                 }}
                 hoverStyle={{ backgroundColor: p().hover }}
-                onPress={() => openFileTab(item().path, item().name)}
+                onPress={() => { if (!drag.suppressed()) openFileTab(item().path, item().name); }}
                 onContextMenu={e => {
                   const cur = item();
                   showEntryContextMenu({ name: cur.name, path: cur.path, isDirectory: false }, e.pagePosition);
@@ -883,6 +888,7 @@ export function DesktopFilesTreePane(props: { directory: string }) {
                   {item().relativePath}
                 </Text>
               </Button>
+              </View>
             );
           }}
         </List>
@@ -899,6 +905,11 @@ export function DesktopFilesTreePane(props: { directory: string }) {
         >
           {entryAccessor => {
             const item = () => entryAccessor().item;
+            const drag = drop.handlers(() => {
+              const entry = item().entry;
+              return entry.isDirectory ? null : { kind: 'file', path: entry.path, name: entry.name, directory: props.directory };
+            });
+            cleanup(drag.cancel);
             let lastChevronPath: string | null = null;
             const chevronStyle = () => {
               const path = item().entry.path;
@@ -916,6 +927,7 @@ export function DesktopFilesTreePane(props: { directory: string }) {
                 itemKey={() => entryAccessor().key}
                 exiting={() => entryAccessor().exiting}
               >
+                <View {...drag.events} testID={'desktop-file-drag-' + item().entry.name}>
                 <Button
                   style={{
                     height: 26,
@@ -930,6 +942,7 @@ export function DesktopFilesTreePane(props: { directory: string }) {
                   }}
                   hoverStyle={{ backgroundColor: p().hover }}
                   onPress={() => {
+                    if (drag.suppressed()) return;
                     const entry = item().entry;
                     if (entry.isDirectory) {
                       void toggleFolder(entry);
@@ -959,6 +972,7 @@ export function DesktopFilesTreePane(props: { directory: string }) {
                     {item().entry.name}
                   </Text>
                 </Button>
+                </View>
               </SessionListAnimatedRow>
             );
           }}

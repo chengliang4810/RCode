@@ -1,6 +1,6 @@
 import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
 import { cleanup, Clipboard, computed, effect, keymap, Scroll, Text, untracked, View } from 'nsh';
-import { Button } from 'nsh/base';
+import { Button, Popover } from 'nsh/base';
 import { mergeWorkStatusSubagents } from './shared/components/chat/work-status/workStatusSubagents';
 import { normalizeDirectoryKey } from './shared/lib/pathNormalization';
 import { inChangeGroup } from './chat-changes-model';
@@ -26,7 +26,7 @@ const DESKTOP_WORK_STATUS_AVATAR_SIZE = 15;
 const DESKTOP_WORK_STATUS_AVATAR_RADIUS = 4;
 
 type GitStatusInfo = { state: 'unknown' | 'not-repository' | 'ready'; branch: string | null; changed: number; stagedOnly: boolean; additions: number; deletions: number };
-type WorktreeInfo = { name: string; path: string };
+type WorktreeInfo = { name: string; path: string; branch: string; linked: boolean };
 type ChildSessionRow = { id: string; title: string; directory: string };
 type DirectoryStatusSnapshot = {
   gitFailed?: boolean;
@@ -60,6 +60,88 @@ function parseGitInfo(value: unknown): GitStatusInfo {
   return { state: 'ready', branch: text(g.current) || null, changed: files.length, stagedOnly, additions, deletions };
 }
 
+export function DesktopCheckoutButton(props: { directory: string; prefix: string; sessionId: string }) {
+  const { desktopState } = useDesktopWindowActions();
+  const lane = createScopeLane({ active: () => !!props.directory });
+  const checkout = createQuery<WorktreeInfo | null>({
+    lane,
+    key: () => props.directory ? ['desktop-checkout', props.directory] : null,
+    staleTime: 5000,
+    keepPreviousData: false,
+    queryFn: async ({ request }) => {
+      const dir = props.directory;
+      return parseWorktree(await request('/api/git/worktrees?directory=' + encodeURIComponent(dir)), dir);
+    },
+  });
+  const busy = computed(() => {
+    const work = sessionWork();
+    return work.executing.has(props.sessionId) || work.running.has(props.sessionId);
+  });
+  let running = untracked(busy);
+  let revision = untracked(desktopState.gitStatusRevision);
+  let focus = untracked(desktopState.gitRevalidateRevision);
+  effect(() => {
+    const next = desktopState.gitStatusRevision();
+    const focused = desktopState.gitRevalidateRevision();
+    const finished = running && !busy();
+    running = busy();
+    if (next === revision && focused === focus && !finished) return;
+    revision = next;
+    focus = focused;
+    void checkout.refetch(true);
+  });
+  const [ui, setUi] = createStore({ hover: false, pinned: false });
+  const leave = createTimeout();
+  const enter = () => { leave.clear(); setUi('hover', true); };
+  const exit = () => leave.schedule(() => setUi('hover', false), 160);
+  const current = () => checkout.error() ? null : checkout.data();
+  const p = () => desktopPalette();
+  const line = () => ({ fontSize: 12, color: p().foreground, minWidth: 0, flexShrink: 1 });
+  const label = () => current()?.linked ? t('sessions.sidebar.sessionDialogs.worktree.label') : props.directory;
+  return (
+    <View desktop={{ windowDrag: false }} style={{ width: 28, height: 28, flexShrink: 0 }}>
+      <Popover
+        open={ui.hover() || ui.pinned()}
+        placement="bottom" align="start" offset={4} margin={8} closeOnEscape closeOnPressOutside
+        onOpenChange={e => {
+          leave.clear();
+          if (!e.open && e.reason !== 'triggerPress') setUi({ pinned: false, hover: false });
+          else setUi({ pinned: !ui.pinned(), hover: false });
+        }}
+        popupStyle={{ ...desktopGlassPopoverStyle(12), width: 290, padding: 12 }}
+        trigger={
+          <View testID={props.prefix + 'checkout'} role="button" accessibilityLabel={label()}
+            onMouseEnter={enter} onMouseLeave={exit}
+            style={{ width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center',
+              backgroundColor: ui.pinned() || ui.hover() ? desktopGlassHoverFill() : 'transparent' }}>
+            <Icon name="folder-open" size={16} color={p().mutedForeground} />
+            <If when={!!current()?.linked}>
+              <View style={{ position: 'absolute', bottom: 2, right: 1, backgroundColor: p().background, borderRadius: 6 }}>
+                <Icon name="git-branch" size={11} color={p().foreground} />
+              </View>
+            </If>
+          </View>
+        }>
+        <View testID={props.prefix + 'checkout-info'} onMouseEnter={enter} onMouseLeave={exit} style={{ gap: 8 }}>
+          <Text style={{ ...line(), color: p().mutedForeground }}>{props.directory}</Text>
+          <If when={!!current()?.linked}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Icon name="node-tree" size={14} color={p().mutedForeground} />
+              <Text testID={props.prefix + 'checkout-tree'} style={line()}>{current()?.name ?? ''}</Text>
+            </View>
+          </If>
+          <If when={!!current()?.branch}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Icon name="git-branch" size={14} color={p().mutedForeground} />
+              <Text testID={props.prefix + 'checkout-branch'} style={line()}>{current()?.branch ?? ''}</Text>
+            </View>
+          </If>
+        </View>
+      </Popover>
+    </View>
+  );
+}
+
 function parseWorktree(value: unknown, dir: string): WorktreeInfo | null {
   if (!Array.isArray(value)) return null;
   const cwd = normalizeDirectoryKey(dir);
@@ -72,7 +154,7 @@ function parseWorktree(value: unknown, dir: string): WorktreeInfo | null {
     if (!key || key.length <= bestLen || (cwd !== key && !cwd.startsWith(key.endsWith('/') ? key : `${key}/`))) {
       continue;
     }
-    match = { path: wtPath, name: text(row.name) || nameOf(key) };
+    match = { path: wtPath, name: text(row.name) || nameOf(wtPath), branch: text(row.branch), linked: item !== value[0] };
     bestLen = key.length;
   }
   return match;

@@ -9,9 +9,20 @@ import {
   DESKTOP_RETAINED_CHAT_MAX_ENTRIES,
   EMPTY_DESKTOP_RETAINED_CHAT_POOL,
   desktopChatSessionKey,
+  canSplitDesktopSession,
   reconcileDesktopRetainedChats,
   type DesktopRetainedChatEntry,
 } from './desktop-session-pool';
+
+it('restricts split sessions to the same project, including its linked worktrees', () => {
+  const owner: ChatTarget = { kind: 'session', id: 'first', title: 'First', directory: '/repo' };
+  const row = { id: 'other', title: 'Other', directory: '/tree', updated: 1 };
+  expect(canSplitDesktopSession(owner, 'project', { ...row, projectID: 'project' })).toBe(true);
+  expect(canSplitDesktopSession(owner, 'project', { ...row, projectID: 'different', directory: '/repo' })).toBe(false);
+  expect(canSplitDesktopSession(owner, undefined, row)).toBe(false);
+  expect(canSplitDesktopSession(owner, undefined, { ...row, directory: '/repo/' })).toBe(true);
+  expect(canSplitDesktopSession(owner, 'project', { ...row, id: owner.id, projectID: 'project' })).toBe(false);
+});
 
 function makeEntry(id: string, dir = '/repo'): DesktopRetainedChatEntry {
   const target: ChatTarget = { kind: 'session', id, directory: dir };

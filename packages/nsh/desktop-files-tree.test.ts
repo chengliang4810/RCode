@@ -231,7 +231,9 @@ function createFilesTreeFixture(options: {
       desktopIconSpringHoverStyle: () => ({}),
       desktopSpringTransition: () => ({}),
     },
+    './desktop-drop': { desktopDrop: () => ({ handlers: () => ({ events: {}, suppressed: () => false }) }) },
     './desktop-state': {
+      useDesktopWindowState: () => ({}),
       useDesktopWindowActions: () => imports['./desktop-state'],
       desktopBumpGitStatus: () => { gitBumps += 1; },
       desktopCloseContextTab: (id: string) => { closedTabs.push(id); },

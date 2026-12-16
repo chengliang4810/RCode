@@ -1,3 +1,6 @@
+import { TerminalSlot, DesktopTerminalLayer } from './desktop-terminal-layer';
+import { desktopDrop, opposite, type Edge } from './desktop-drop';
+import { PaneDivider, PaneOverlay, WorkspaceDragOverlay } from './desktop-drop-views';
 import {
   cleanup,
   computed,
@@ -68,6 +71,7 @@ import {
   DESKTOP_RETAINED_CHAT_MAX_ENTRIES,
   EMPTY_DESKTOP_RETAINED_CHAT_POOL,
   desktopChatSessionKey,
+  canSplitDesktopSession,
   reconcileDesktopRetainedChats,
   type DesktopRetainedChatEntry,
   type DesktopRetainedChatPoolState,
@@ -193,7 +197,7 @@ import {
 } from './desktop-state';
 import { archiveDesktopSessions } from './desktop-session-mutations';
 import { cycleDesktopTheme, DESKTOP_GEOMETRY, desktopPalette, desktopStageOpaqueColor } from './desktop-theme';
-import { DesktopHeader, DesktopRightPanelControls, DesktopTitlebarLeftControls, titleBarRightInset } from './desktop-titlebar';
+import { DesktopHeader, DesktopSessionHeading, DesktopRightPanelControls, DesktopTitlebarLeftControls, titleBarRightInset } from './desktop-titlebar';
 
 const LazyDesktopChat = createLazyComponent<DesktopChatProps>(() =>
   import('./desktop-chat').then(m => m.DesktopChat),
@@ -670,7 +674,117 @@ function GCodeDesktopShell(props: {
       });
     }),
   );
-  const retainedChatEntries = computed(() => retainedChats().rendered);
+  const drop = desktopDrop(winState);
+  type Split = { session?: Session; terminal?: string; edge?: Edge; ratio: number };
+  const pairs = signal(new Map<string, Split>());
+  const draftDirectory = () => normalizePath(desktopCurrentDirectory(app.projects()));
+  const sessionKey = (session: Session) => JSON.stringify([winState.boundConnectionId(),
+    desktopChatSessionKey({ ...session, kind: 'session' })]);
+  const ownerKey = () => JSON.stringify([winState.boundConnectionId(), activeChatKey() || 'draft:' + draftDirectory()]);
+  const split = computed(() => pairs().get(ownerKey()));
+  function setSplit(next: Split | null) {
+    const all = new Map(pairs());
+    if (next) {
+      for (const [key, pair] of all) {
+        if (next.session && (pair.session?.id === next.session.id ||
+          key === sessionKey(next.session))) all.delete(key);
+        if (next.terminal && pair.terminal === next.terminal) all.delete(key);
+      }
+      all.set(ownerKey(), next);
+    } else all.delete(ownerKey());
+    if (all.size > 60) all.delete(all.keys().next().value!);
+    pairs.set(all);
+  }
+  drop.adoptDraft = session => {
+    const draft = split();
+    if (!draft || desktopState.activeChat()) return;
+    const all = new Map(pairs());
+    all.delete(ownerKey());
+    all.set(sessionKey(session), draft);
+    pairs.set(all);
+  };
+  const canSplit = (row: Session) => {
+    const owner = desktopState.activeChat();
+    if (!owner) return !row.parentID && !row.archivedAt && !row.settledAt && !!row.directory && normalizePath(row.directory) === draftDirectory();
+    const project = app.sessions().find(session => session.id === owner?.id)?.projectID;
+    return canSplitDesktopSession(owner, project, row);
+  };
+  const splitTarget = computed(() => {
+    const session = split()?.session;
+    if (!session) return null;
+    const row = app.sessions().find(item => item.id === session.id);
+    if (!row || row.directory !== session.directory || !canSplit(row)) return null;
+    return { ...row, kind: 'session' as const };
+  });
+  const splitTerminal = computed(() => {
+    const id = split()?.terminal;
+    return id ? desktopState.contextTabs().find(tab => tab.kind === 'terminal' && tab.id === id) : undefined;
+  });
+  effect(() => drop.docked.set(splitTerminal()?.id ?? ''));
+  drop.returnTerminal = () => { if (splitTerminal()) setSplit(null); };
+  const hasSplit = () => !!splitTarget() || !!splitTerminal();
+  const reversed = () => split()?.edge === 'left' || split()?.edge === 'top';
+  const paneSize = signal({ width: 0, height: 0 });
+  drop.openGrouped = id => {
+    if (!pairs().size) return false;
+    const row = app.sessions().find(s => s.id === id);
+    if (!row) return false;
+    if (splitTarget()?.id === id) {
+      desktopRequestComposerFocus(desktopChatSessionKey({ ...row, kind: 'session' }));
+      return true;
+    }
+    const key = [...pairs()].find(([, pair]) => pair.session?.id === id)?.[0];
+    if (!key) return false;
+    const owner = app.sessions().find(session => key === sessionKey(session) &&
+      canSplitDesktopSession({ ...session, kind: 'session' }, session.projectID, row));
+    if (!owner) return false;
+    if (desktopState.activeChat()?.id !== owner.id) desktopOpenSession(owner, { focusComposer: false });
+    desktopRequestComposerFocus(desktopChatSessionKey({ ...row, kind: 'session' }));
+    return true;
+  };
+  drop.allowed = (payload, zone) => {
+    if (isExclusive() || desktopHasOpenModal() || !showPrimaryChat()) return false;
+    if (payload.kind === 'pane') return hasSplit() && (zone.edge !== 'center' || payload.pane !== zone.pane);
+    if (payload.kind === 'terminal') return desktopState.contextTabs().some(tab => tab.id === payload.id && tab.kind === 'terminal');
+    const target = zone.pane === 'side' ? splitTarget() : desktopState.activeChat();
+    if (zone.pane === 'side' && !target) return false;
+    if (payload.kind === 'file') return drop.composers.has(target?.id ?? '');
+    const row = payload.session;
+    if (zone.edge === 'center') {
+      return target?.id !== row.id && drop.composers.has(target?.id ?? '') &&
+        (target ? canSplitDesktopSession(target, app.sessions().find(s => s.id === target.id)?.projectID, row) :
+          canSplit(row));
+    }
+    return canSplit(row);
+  };
+  drop.commit = (payload, zone) => {
+    if (!drop.allowed(payload, zone)) return;
+    const { edge, pane } = zone;
+    if (payload.kind === 'pane') {
+      const pair = split();
+      if (!pair) return;
+      const current = pair.edge ?? (stackedChats() ? 'bottom' : 'right');
+      setSplit({ ...pair, edge: edge === 'center' ? opposite[current] : payload.pane === 'main' ? opposite[edge] : edge });
+    } else if (payload.kind === 'terminal') {
+      if (edge === 'center') return;
+      setSplit({ terminal: payload.id, edge, ratio: .5 });
+      desktopState.contextPanelExpanded.set(false);
+      desktopState.contextPanelOpen.set(false);
+    } else if (payload.kind === 'session' && edge !== 'center') {
+      setSplit({ session: payload.session, edge, ratio: .5 });
+    } else {
+      const id = (pane === 'side' ? splitTarget() : desktopState.activeChat())?.id ?? '';
+      const insert = drop.composers.get(id);
+      const ok = payload.kind === 'session'
+        ? insert?.({ kind: 'session', value: payload.session.id, label: payload.session.title || payload.session.id, directory: payload.session.directory })
+        : insert?.({ kind: 'file', value: payload.path, label: payload.name, directory: payload.directory });
+      if (!ok) winState.showToast(t('chat.chatInput.toast.attachFileFailed'), 'error');
+    }
+  };
+  const retainedChatEntries = computed(() => {
+    const side = splitTarget();
+    return side ? retainedChats().rendered.filter(entry => entry.sessionKey !== desktopChatSessionKey(side)) : retainedChats().rendered;
+  });
   const sessionTransitionToken = signal(0);
   let previousSessionStageKey = untracked(() => activeChatKey() || 'draft');
 
@@ -1080,6 +1194,7 @@ function GCodeDesktopShell(props: {
     });
   };
   const toggleTerminal = () => {
+    if (splitTerminal()) { drop.returnTerminal(); desktopState.contextPanelOpen.set(true); return; }
     const existing = sidebarTerminals().at(-1);
     if (!existing) return openNewTerminal();
     if (activeSidebarTerminal() && desktopState.activeMainTab() === 'chat') return desktopToggleContextPanel();
@@ -1735,9 +1850,26 @@ function GCodeDesktopShell(props: {
   });
 
   const showPrimaryChat = () => !workbenchPanel.open() || !workbenchPanel.expanded();
+  const stackedChats = computed(() => {
+    if (!hasSplit()) return false;
+    const edge = split()?.edge;
+    if (edge) return edge === 'top' || edge === 'bottom';
+    return (
+      workspaceWidth() - (workbenchPanel.open() ? desktopState.contextPanelWidth() : 0) <
+      2 * DESKTOP_GEOMETRY.primaryChatMinWidth + (desktopState.contextPanelOpen() ? 0 : titleBarRightInset()));
+  });
+  const openChatFile = (path: string, directory: string) => desktopOpenContextTab({
+    id: `file:${path}`, kind: 'file', title: path.split('/').pop() || path, directory, path,
+  });
+  const openChatDiff = (directory: string, path?: string) => path
+    ? desktopOpenFileDiff(directory, path, false)
+    : desktopOpenRightSidebar('git', { toggle: false });
   const workspaceHeader = () => (
     <DesktopHeader
       sessionTitle={liveTitle()}
+      split={hasSplit() && !stackedChats() && !reversed()}
+      onRenamed={title => setShell('liveTitleOverride', { key: activeChatKey(), title })}
+      onSplit={session => setSplit({ session, ratio: .5 })}
       onRefresh={() => { void run(refresh); }}
     />
   );
@@ -2045,6 +2177,10 @@ function GCodeDesktopShell(props: {
                       maxSize={showPrimaryChat() ? undefined : 0}
                       fixed={!showPrimaryChat()}
                     >
+                      <View style={{ flex: 1, position: 'relative', flexDirection: stackedChats() ?
+                        (reversed() ? 'column-reverse' : 'column') : (reversed() ? 'row-reverse' : 'row') }}
+                        onLayout={e => paneSize.set(e.bounds.size)}>
+                      <View style={{ flex: hasSplit() ? (split()?.ratio ?? .5) * 100 : 1, minWidth: 0, minHeight: 0 }}>
                       <View
                         accessibilityElementsHidden={!showPrimaryChat()}
                         style={{
@@ -2123,20 +2259,8 @@ function GCodeDesktopShell(props: {
                                             setShell('liveTitleOverride', { key: targetKey, title });
                                           }
                                         }}
-                                        onOpenFile={(path, dir) =>
-                                          desktopOpenContextTab({
-                                            id: `file:${path}`,
-                                            kind: 'file',
-                                            title: path.split('/').pop() || path,
-                                            directory: dir,
-                                            path,
-                                          })
-                                        }
-                                        onOpenDiff={(dir, path) =>
-                                          path
-                                            ? desktopOpenFileDiff(dir, path, false)
-                                            : desktopOpenRightSidebar('git', { toggle: false })
-                                        }
+                                        onOpenFile={openChatFile}
+                                        onOpenDiff={openChatDiff}
                                       />
                                     </View>
                                   );
@@ -2145,6 +2269,52 @@ function GCodeDesktopShell(props: {
                             </View>
 
                         {workspaceHeader()}
+                        <PaneOverlay pane="main" split={hasSplit()} title={liveTitle()} />
+                      </View>
+                      </View>
+                      <If when={hasSplit()}>
+                        <PaneDivider vertical={stackedChats()} reversed={reversed()} ratio={split()?.ratio ?? .5}
+                          length={stackedChats() ? paneSize().height : paneSize().width}
+                          resize={ratio => { const pair = split(); if (pair) setSplit({ ...pair, ratio }); }} />
+                        <View style={{ flex: (1 - (split()?.ratio ?? .5)) * 100, minWidth: 0, minHeight: 0, position: 'relative', overflow: 'hidden' }}>
+                        <Each of={splitTarget() ? [splitTarget()!] : []} key={item => desktopChatSessionKey(item)}>
+                          {item => {
+                            const target = untracked(item);
+                            const title = signal('');
+                            return (
+                              <View testID="desktop-split-pane" style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+                                <View desktop={{ windowDrag: true }} style={{
+                                  height: DESKTOP_GEOMETRY.headerHeight, flexShrink: 0, flexDirection: 'row', gap: 6, alignItems: 'center',
+                                  paddingLeft: 8, paddingRight: stackedChats() || desktopState.contextPanelOpen() ? 8 : titleBarRightInset() + 74,
+                                  backgroundColor: desktopStageOpaqueColor(),
+                                }}>
+                                  <DesktopSessionHeading target={item} title={() => title() || item().title}
+                                    onRenamed={value => title.set(value)} onClose={() => setSplit(null)} />
+                                </View>
+                                <View style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+                                  <LazyDesktopChat target={target} contextPanel active={() => !isExclusive() && !!splitTarget()}
+                                    onTitleChange={value => title.set(value)}
+                                    onOpenFile={openChatFile} onOpenDiff={openChatDiff}
+                                  />
+                                </View>
+                              </View>
+                            );
+                          }}
+                        </Each>
+                        <If when={!!splitTerminal()}>
+                          <View style={{ height: DESKTOP_GEOMETRY.headerHeight, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, gap: 8 }}>
+                            <Icon name="terminal-box" size={14} />
+                            <Text style={{ color: p().foreground }}>{splitTerminal()?.title}</Text>
+                            <Button testID="desktop-return-terminal" tooltip={t('layout.mainTab.terminal')} accessibilityLabel={t('contextPanel.tab.closeTabAria', { label: splitTerminal()?.title ?? '' })}
+                              onPress={() => { const tab = splitTerminal(); setSplit(null); if (tab) desktopOpenContextTab(tab); }}>
+                              <Icon name="close" size={14} />
+                            </Button>
+                          </View>
+                          <TerminalSlot id={splitTerminal()?.id ?? ''} split />
+                        </If>
+                        <PaneOverlay pane="side" split title={splitTerminal()?.title ?? splitTarget()?.title ?? ''} terminal={!!splitTerminal()} />
+                        </View>
+                      </If>
                       </View>
                     </ResizablePanel>
 
@@ -2184,6 +2354,8 @@ function GCodeDesktopShell(props: {
             </ResizablePanel>
           </ResizablePanelGroup>
 
+          <DesktopTerminalLayer active={!isExclusive() && !desktopState.firstRunTourActive()} />
+          <WorkspaceDragOverlay />
           {/* Desktop Modals & Overlays (lazy-loaded on first open; kept mounted afterwards for exit motion) */}
           <If when={shell.settingsMounted()}>
             <LazyDesktopSettingsWindow />

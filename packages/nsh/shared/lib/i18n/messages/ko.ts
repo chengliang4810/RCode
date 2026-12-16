@@ -704,6 +704,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.session.rename.save': '세션 이름 저장',
   'sessions.sidebar.session.rename.cancel': '세션 이름 변경 취소',
   'sessions.sidebar.session.menu.unpin': '고정 해제',
+  'sessions.sidebar.session.menu.split': '분할 보기로 열기',
   'sessions.sidebar.session.menu.pin': '고정',
   'sessions.sidebar.session.menu.markUnread': '읽지 않음으로 표시',
   'sessions.sidebar.session.menu.markRead': '읽음으로 표시',

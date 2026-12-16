@@ -703,6 +703,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.session.rename.save": "Guardar nombre de sesión",
   "sessions.sidebar.session.rename.cancel": "Cancelar cambio de nombre de sesión",
   "sessions.sidebar.session.menu.unpin": "Desanclar",
+  'sessions.sidebar.session.menu.split': 'Abrir en vista dividida',
   "sessions.sidebar.session.menu.pin": "Anclar",
   "sessions.sidebar.session.pin.error": "No se pudo anclar la sesión",
   "sessions.sidebar.session.unpin.error": "No se pudo desanclar la sesión",

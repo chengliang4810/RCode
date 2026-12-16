@@ -704,6 +704,7 @@ export const dict = {
   'sessions.sidebar.session.rename.save': 'Save session name',
   'sessions.sidebar.session.rename.cancel': 'Cancel renaming session',
   'sessions.sidebar.session.menu.unpin': 'Unpin',
+  'sessions.sidebar.session.menu.split': 'Open in split view',
   'sessions.sidebar.session.menu.pin': 'Pin',
   'sessions.sidebar.session.menu.markUnread': 'Mark as unread',
   'sessions.sidebar.session.menu.markRead': 'Mark as read',

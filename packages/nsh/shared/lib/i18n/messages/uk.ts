@@ -703,6 +703,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.session.rename.save": "Зберегти назву сесії",
   "sessions.sidebar.session.rename.cancel": "Скасувати перейменування сесії",
   "sessions.sidebar.session.menu.unpin": "Відкріпити",
+  'sessions.sidebar.session.menu.split': 'Відкрити в розділеному поданні',
   "sessions.sidebar.session.menu.pin": "Закріпити",
   "sessions.sidebar.session.pin.error": "Не вдалося закріпити сесію",
   "sessions.sidebar.session.unpin.error": "Не вдалося відкріпити сесію",

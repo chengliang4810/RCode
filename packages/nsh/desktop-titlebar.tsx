@@ -1,14 +1,7 @@
-import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
-import { cleanup, Clipboard, computed, effect, Image, keymap, platform, Scroll, Storage, Text, untracked, View, type ViewRef, type ViewStyle } from 'nsh';
-import { Button, Popover } from 'nsh/base';
+import { cleanup, Clipboard, computed, effect, platform, Scroll, Text, untracked, View, type ViewStyle } from 'nsh';
+import { Button, Input, Popover } from 'nsh/base';
 import { isAvailable as isDesktopAvailable, titleBar, windowState } from 'nsh/desktop';
 import { windowsCaption } from './windows-caption';
-import {
-  DEFAULT_OPEN_IN_APP_ID,
-  OPEN_IN_ALWAYS_AVAILABLE_APP_IDS,
-  OPEN_IN_APPS,
-  type OpenInApp,
-} from './shared/lib/openInApps';
 import { Icon } from './Icon';
 import { t } from './i18n';
 import {
@@ -20,9 +13,12 @@ import {
   type ScopeLaneController,
 } from './kit';
 import { mcpRuntimeDisabled, mcpStatusKey, readMcpServerRows } from './settings-mcp-servers-core';
-import { connectionLabel, record, text, type Connection } from './model';
-import { native } from './runtime';
-import { app } from './state';
+import { connectionLabel, record, text, type Connection, type ChatTarget, type Session } from './model';
+import { DesktopCheckoutButton } from './desktop-work-status';
+import { buildDeepLink } from './shared/apps/deepLinks';
+import { canSplitDesktopSession } from './desktop-session-pool';
+import { app, sessionIndexPins } from './state';
+import { toggleDesktopSessionPinned } from './desktop-session-mutations';
 import {
   desktopInstanceChoices,
   openNewDesktopWindow,
@@ -30,10 +26,8 @@ import {
 } from './desktop-window-manager';
 import {
   desktopState,
-  useDesktopWindowState,
   useDesktopWindowActions,
 } from './desktop-state';
-import { bindDesktopEscapeBlocker } from './desktop-abort-escape';
 import {
   createDesktopSessionTitleMotion,
   DESKTOP_BTN_TRANSITION,
@@ -52,7 +46,6 @@ import {
   desktopGlassHoverFill,
   desktopGlassInsetFill,
   DESKTOP_GLASS_POPOVER_FADE_CLASS,
-  DESKTOP_GLASS_POPOVER_TRANSITION,
   desktopGlassPopoverStyle,
   desktopGlassSelectionStyle,
   desktopGlassToolbarCapsuleActiveStyle,
@@ -61,6 +54,7 @@ import {
   desktopIconButtonStyle,
   desktopPalette,
   desktopStageOpaqueColor,
+  desktopInterfaceFont,
 } from './desktop-theme';
 
 const desktopHostConnectionIcon = ({ isLocal, isRelay }: { isLocal: boolean; isRelay: boolean }) => isLocal ? 'connection-local' : isRelay ? 'connection-relay' : 'connection-lan';
@@ -75,53 +69,6 @@ function isLoopbackHostUrl(raw: string | undefined): boolean {
   } catch {
     return false;
   }
-}
-
-const FINDER_DEFAULT_ICON_DATA_URL =
-  'data:image/png;base64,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';
-
-const TERMINAL_DEFAULT_ICON_DATA_URL =
-  'data:image/png;base64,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';
-
-type DesktopOpenInAppOption = OpenInApp & {
-  iconDataUrl?: string;
-  fallbackIconDataUrl?: string;
-};
-
-type InstalledAppWire = {
-  name?: string;
-  appName?: string;
-  label?: string;
-  iconDataUrl?: string;
-};
-
-const OPEN_IN_APP_STORAGE_KEY = 'openInAppId';
-
-const glassPopoverTransition = (_origin: 'top left' | 'top right') => DESKTOP_GLASS_POPOVER_TRANSITION;
-
-const glassMenuRowStyle = () => ({
-  height: 30,
-  paddingHorizontal: 8,
-  borderRadius: 8,
-  flexDirection: 'row' as const,
-  alignItems: 'center' as const,
-  gap: 8,
-  ...DESKTOP_BTN_TRANSITION,
-});
-
-function GlassDivider(props: { marginVertical?: number; marginBottom?: number }) {
-  return (
-    <View
-      style={{
-        height: 0.5,
-        backgroundColor: desktopGlassDividerColor(),
-        ...(props.marginBottom !== undefined
-          ? { marginBottom: props.marginBottom }
-          : { marginVertical: props.marginVertical ?? 4 }),
-        marginHorizontal: 6,
-      }}
-    />
-  );
 }
 
 /** Connection-aware ScopeLane wrapper for persistent desktop titlebar controls. */
@@ -161,88 +108,6 @@ function createDesktopHostLane(active: () => boolean = () => true): ScopeLaneCon
     onRetire: fn => { retireListeners.add(fn); return () => retireListeners.delete(fn); },
     onLane: fn => { laneListeners.add(fn); return () => laneListeners.delete(fn); },
   };
-}
-
-function platformOpenInApp(item: OpenInApp): OpenInApp {
-  return isWindows() && item.id === 'finder'
-    ? { ...item, label: 'Explorer', appName: 'File Explorer' }
-    : item;
-}
-
-function fallbackAppIconFor(appEntry: OpenInApp): string | undefined {
-  if (appEntry.id === 'finder' && !isWindows()) return FINDER_DEFAULT_ICON_DATA_URL;
-  if (appEntry.id === 'terminal' && appEntry.label === 'Terminal') return TERMINAL_DEFAULT_ICON_DATA_URL;
-  return undefined;
-}
-
-function defaultOpenInApps(): DesktopOpenInAppOption[] {
-  return OPEN_IN_APPS.filter(item => OPEN_IN_ALWAYS_AVAILABLE_APP_IDS.has(item.id)).map(item => {
-    const plat = platformOpenInApp(item);
-    return { ...plat, fallbackIconDataUrl: fallbackAppIconFor(plat) };
-  });
-}
-
-function mergeInstalledApps(installed: readonly InstalledAppWire[]): DesktopOpenInAppOption[] {
-  const byName = new Map<string, InstalledAppWire>();
-  for (const item of installed) if (item.name) byName.set(item.name, item);
-  const merged = OPEN_IN_APPS.filter(
-    item => byName.has(item.appName) || OPEN_IN_ALWAYS_AVAILABLE_APP_IDS.has(item.id),
-  ).map(item => {
-    const plat = platformOpenInApp(item);
-    const hit = byName.get(item.appName) ?? byName.get(plat.appName);
-    const resolved: OpenInApp =
-      item.id === 'terminal' && hit?.appName && hit.label
-        ? { ...plat, appName: hit.appName, label: hit.label }
-        : plat;
-    return { ...resolved, iconDataUrl: hit?.iconDataUrl || undefined, fallbackIconDataUrl: fallbackAppIconFor(resolved) };
-  });
-  return merged.length > 0 ? merged : defaultOpenInApps();
-}
-
-const [openInState, setOpenInState] = createStore({
-  apps: defaultOpenInApps() as DesktopOpenInAppOption[],
-  selectedId: DEFAULT_OPEN_IN_APP_ID as string,
-  cacheStale: false,
-  scanning: false,
-});
-let openInInitialized = false;
-let openInScanFlight: Promise<void> | undefined;
-
-async function refreshInstalledOpenInApps(force = false): Promise<void> {
-  if (openInScanFlight && !force) return openInScanFlight;
-  setOpenInState('scanning', true);
-  const work = (async () => {
-    try {
-      const res = (await native('desktop.getInstalledApps', {
-        apps: OPEN_IN_APPS.map(item => item.appName),
-        force,
-      })) as { apps?: InstalledAppWire[]; isCacheStale?: boolean } | null;
-      if (res && Array.isArray(res.apps) && res.apps.length > 0) {
-        setOpenInState({ apps: mergeInstalledApps(res.apps), cacheStale: Boolean(res.isCacheStale) });
-      }
-    } catch {
-      // Keep always-available defaults (Finder/Explorer + Terminal) when native scan is unavailable.
-    } finally {
-      setOpenInState('scanning', false);
-    }
-  })();
-  openInScanFlight = work;
-  try {
-    await work;
-  } finally {
-    if (openInScanFlight === work) openInScanFlight = undefined;
-  }
-}
-
-function ensureOpenInAppsInitialized() {
-  if (openInInitialized) return;
-  openInInitialized = true;
-  void Storage.getItem(OPEN_IN_APP_STORAGE_KEY)
-    .then(stored => {
-      if (stored && OPEN_IN_APPS.some(item => item.id === stored)) setOpenInState('selectedId', stored);
-    })
-    .catch(() => {});
-  void refreshInstalledOpenInApps(false);
 }
 
 const DESKTOP_DEFAULT_LEFT_INSET = 12;
@@ -365,290 +230,166 @@ export function DesktopSidebarTopBar() {
   );
 }
 
-function DesktopOpenInAppIcon(props: { app: DesktopOpenInAppOption }) {
+export function DesktopSessionHeading(props: {
+  target: () => ChatTarget;
+  title: () => string;
+  onSplit?: (session: Session) => void;
+  onRenamed?: (title: string) => void;
+  onClose?: () => void;
+}) {
+  const { desktopState, desktopShowToast, desktopToggleWorkStatus } = useDesktopWindowActions();
+  const prefix = props.onClose ? 'desktop-split-' : 'desktop-';
   const p = () => desktopPalette();
-  const [st, setSt] = createStore({ failed: false });
-  effect(() => {
-    props.app.iconDataUrl;
-    props.app.fallbackIconDataUrl;
-    untracked(() => setSt('failed', false));
+  const host = createDesktopHostLane();
+  const key = computed(() => props.target()?.id + ':' + props.target()?.directory);
+  const motion = createDesktopSessionTitleMotion(key);
+  const [ui, setUi] = createStore({ open: false, split: false, editing: false, draft: '', saving: false });
+  const close = () => setUi({ open: false, split: false });
+  effect(() => { key(); setUi({ open: false, split: false, editing: false, draft: '', saving: false }); });
+  const pinned = computed(() => sessionIndexPins().includes(props.target()?.id ?? ''));
+  const choices = computed(() => {
+    const chat = props.target();
+    if (!ui.split() || !chat) return [];
+    const sessions = app.sessions();
+    const project = sessions.find(row => row.id === chat.id)?.projectID;
+    return sessions.filter(row => canSplitDesktopSession(chat, project, row));
   });
-  const src = () => props.app.iconDataUrl || props.app.fallbackIconDataUrl;
-  const initial = () => props.app.label.trim().slice(0, 1).toUpperCase() || '?';
-
-  return (
-    <If
-      when={!!src() && !st.failed()}
-      else={() => (
-        <View
-          style={{
-            width: 16,
-            height: 16,
-            borderRadius: 4,
-            backgroundColor: p().muted,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Text style={{ fontSize: 9, fontWeight: '600', color: p().mutedForeground }}>{initial()}</Text>
-        </View>
-      )}
-    >
-      <Image src={src()!} fadeDuration={0} onError={() => setSt('failed', true)} style={{ width: 16, height: 16, borderRadius: 3 }} />
-    </If>
-  );
-}
-
-function DesktopOpenInAppButton(props: { directory: () => string }) {
-  const p = () => desktopPalette();
-  const [st, setSt] = createStore({ menuOpen: false, activeIndex: 0 });
-  const menuRowRefs = new Map<number, ViewRef>();
-  ensureOpenInAppsInitialized();
-
-  const apps = openInState.apps;
-  const selectedApp = computed<DesktopOpenInAppOption | null>(() => {
-    const listItems = apps();
-    const id = openInState.selectedId();
-    return listItems.find(item => item.id === id) ?? listItems.find(item => item.id === DEFAULT_OPEN_IN_APP_ID) ?? listItems[0] ?? null;
-  });
-
-  const launchLabel = () => {
-    const app = selectedApp();
-    return app ? t('openInApp.actions.openInAria', { app: app.label }) : t('openInApp.actions.copyPath');
-  };
-
-  const openIn = (item: DesktopOpenInAppOption) => {
-    const dir = props.directory();
-    if (!dir) return;
-    const launch = () => native('desktop.openInApp', { path: dir, app: item.appName, appId: item.id }).catch(() => {});
-    if (item.id === 'finder') {
-      void native('desktop.revealInFolder', { path: dir }).catch(() => void launch());
-      return;
+  async function rename() {
+    const chat = props.target();
+    const lane = host.lane();
+    const title = ui.draft().trim();
+    if (!ui.editing() || ui.saving() || !chat || !lane?.current()) return;
+    if (!title || title === props.title()) { setUi('editing', false); return; }
+    const start = key();
+    setUi('saving', true);
+    try {
+      await lane.request('/api/session/' + encodeURIComponent(chat.id) + '?directory=' + encodeURIComponent(chat.directory), 'PATCH', { title });
+      if (!lane.current()) return;
+      app.sessions.set(app.sessions().map(row => row.id === chat.id ? { ...row, title } : row));
+      const active = desktopState.activeChat();
+      if (active?.kind === 'session' && active.id === chat.id) desktopState.activeChat.set({ ...active, title });
+      if (key() === start) { props.onRenamed?.(title); setUi('editing', false); }
+    } catch {
+      if (lane.current() && key() === start) desktopShowToast(t('native.feedback.failed'), 'error');
+    } finally {
+      if (lane.current() && key() === start) setUi('saving', false);
     }
-    void launch();
-  };
-
-  const selectAndOpen = (item: DesktopOpenInAppOption) => {
-    setSt('menuOpen', false);
-    setOpenInState('selectedId', item.id);
-    void Storage.setItem(OPEN_IN_APP_STORAGE_KEY, item.id).catch(() => {});
-    openIn(item);
-  };
-
-  const copyPath = () => {
-    setSt('menuOpen', false);
-    const dir = props.directory();
-    if (dir) void Clipboard.writeText(dir).catch(() => {});
-  };
-
-  const menuItemCount = computed(() => 1 + apps().length + (openInState.cacheStale() ? 1 : 0));
-
-  effect(() => {
-    if (!st.menuOpen()) return;
-    if (!desktopWindowAcceptsKeys()) return;
-    const step = (delta: number) => {
-      const len = menuItemCount();
-      if (len > 0) setSt('activeIndex', prev => (prev + delta + len) % len);
-    };
-    const confirm = () => {
-      const idx = st.activeIndex();
-      if (idx === 0) {
-        copyPath();
-        return;
-      }
-      const listItems = apps();
-      if (idx >= 1 && idx <= listItems.length) {
-        selectAndOpen(listItems[idx - 1]!);
-        return;
-      }
-      if (openInState.cacheStale() && idx === listItems.length + 1) {
-        setSt('menuOpen', false);
-        void refreshInstalledOpenInApps(true);
-      }
-    };
-    cleanup(keymap.bind({ up: () => step(-1), down: () => step(1) }, { when: 'always', repeat: true, overFocused: true }));
-    cleanup(keymap.bind({ enter: confirm, escape: () => setSt('menuOpen', false) }, { when: 'always', overFocused: true }));
-  });
-
-  const openInWin = useDesktopWindowState();
-  bindDesktopEscapeBlocker(() => openInWin.windowId, () => st.menuOpen());
-
-  effect(() => {
-    if (!st.menuOpen()) return;
-    const idx = st.activeIndex();
-    untracked(() => {
-      menuRowRefs.get(idx)?.reveal({ vertical: 'nearest', animated: false });
-    });
-  });
-
+  }
+  function copyLink() {
+    const chat = props.target();
+    close();
+    if (!chat) return;
+    void Clipboard.writeText(buildDeepLink({ type: 'session', sessionId: chat.id, directory: chat.directory }))
+      .then(() => desktopShowToast(t('sessions.sidebar.session.menu.copied'), 'success'))
+      .catch(() => desktopShowToast(t('gitView.toast.copyFailed'), 'error'));
+  }
+  const iconStyle = { width: 28, height: 28, flexShrink: 0, alignItems: 'center' as const, justifyContent: 'center' as const, borderRadius: 8 };
+  const rowStyle = { height: 32, paddingHorizontal: 8, flexDirection: 'row' as const, gap: 8, alignItems: 'center' as const, borderRadius: 6 };
+  const rowLabel = () => ({ fontFamily: desktopInterfaceFont(), fontSize: 13, color: p().foreground, numberOfLines: 1, flexShrink: 1, textOverflow: 'ellipsis' as const });
   return (
-    <View
-      testID="desktop-header-open-in-app"
-      style={{
-        width: 44,
-        height: 28,
-        paddingHorizontal: 3,
-        ...desktopGlassSelectionStyle(st.menuOpen(), 14),
-        borderWidth: 0,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        ...DESKTOP_BTN_TRANSITION,
-      }}
-      hoverStyle={st.menuOpen() ? undefined : { backgroundColor: desktopGlassHoverFill() }}
-    >
-      <Button
-        testID="desktop-header-open-in-app-launch"
-        accessibilityLabel={launchLabel()}
-        tooltip={launchLabel()}
-        style={{ width: 28, height: 26, alignItems: 'center', justifyContent: 'center', opacity: openInState.scanning() ? 0.65 : 1 }}
-        onPress={() => {
-          const item = selectedApp();
-          if (item) openIn(item);
-          else copyPath();
-        }}
-      >
-        <Icon name={selectedApp() ? 'external-link' : 'file-copy'} size={16} color={p().mutedForeground} />
-      </Button>
-
-      <Popover
-        open={st.menuOpen()}
-        placement="bottom"
-        align="end"
-        offset={4}
-        margin={8}
-        closeOnEscape
-        closeOnPressOutside
-        onOpenChange={e => {
-          if (e.open) {
-            const listItems = apps();
-            const selIdx = listItems.findIndex(item => item.id === selectedApp()?.id);
-            setSt({ menuOpen: true, activeIndex: selIdx >= 0 ? selIdx + 1 : 0 });
-          } else {
-            setSt('menuOpen', false);
-          }
-        }}
-        popupStyle={{ ...desktopGlassPopoverStyle(14), width: 224, maxHeight: 360, padding: 6, ...glassPopoverTransition('top right') }}
-        popupStartingClass={DESKTOP_GLASS_POPOVER_FADE_CLASS}
-        popupEndingClass={DESKTOP_GLASS_POPOVER_FADE_CLASS}
-        trigger={
-          <View
-            testID="desktop-header-open-in-app-chevron"
-            role="button"
-            accessibilityLabel={t('openInApp.actions.chooseAppAria')}
-            tooltip={t('openInApp.actions.chooseAppAria')}
-            style={{ width: 12, height: 26, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Icon name="arrow-down-s" size={10} color={p().mutedForeground} />
-          </View>
-        }
-      >
-        <Scroll style={{ maxHeight: 344 }}>
-          <View testID="desktop-header-open-in-app-menu" style={{ gap: 1 }}>
-            <Button
-              ref={node => {
-                if (node) menuRowRefs.set(0, node);
-                else menuRowRefs.delete(0);
-              }}
-              testID="desktop-open-in-app-copy-path"
-              style={{
-                ...glassMenuRowStyle(),
-                ...desktopGlassSelectionStyle(st.activeIndex() === 0, 8),
-              }}
-              hoverStyle={st.activeIndex() === 0 ? undefined : { backgroundColor: desktopGlassHoverFill() }}
-              onMouseEnter={() => setSt('activeIndex', 0)}
-              onPress={copyPath}
-            >
-              <Icon name="file-copy" size={15} color={p().mutedForeground} />
-              <Text style={{ flex: 1, fontSize: 13, color: p().foreground }}>{t('openInApp.actions.copyPath')}</Text>
-            </Button>
-
-            <GlassDivider />
-
-            <Each of={apps()} key={item => item.id}>
-              {(item, idx) => {
-                const rowIndex = () => idx() + 1;
-                const focused = () => st.activeIndex() === rowIndex();
-                return (
-                  <Button
-                    ref={node => {
-                      const i = rowIndex();
-                      if (node) menuRowRefs.set(i, node);
-                      else menuRowRefs.delete(i);
-                    }}
-                    testID={`desktop-open-in-app-${item().id}`}
-                    style={{
-                      ...glassMenuRowStyle(),
-                      ...desktopGlassSelectionStyle(focused(), 8),
-                    }}
-                    hoverStyle={focused() ? undefined : { backgroundColor: desktopGlassHoverFill() }}
-                    onMouseEnter={() => setSt('activeIndex', rowIndex())}
-                    onPress={() => selectAndOpen(item())}
-                  >
-                    <DesktopOpenInAppIcon app={item()} />
-                    <Text style={{ flex: 1, fontSize: 13, color: p().foreground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
-                      {item().label}
-                    </Text>
-                    <If when={selectedApp()?.id === item().id}>
-                      <Icon name="check" size={14} color={p().primary} />
-                    </If>
-                  </Button>
-                );
-              }}
-            </Each>
-
-            <If when={openInState.cacheStale()}>
-              <GlassDivider />
-              <Button
-                ref={node => {
-                  const i = apps().length + 1;
-                  if (node) menuRowRefs.set(i, node);
-                  else menuRowRefs.delete(i);
-                }}
-                style={{
-                  ...glassMenuRowStyle(),
-                  ...desktopGlassSelectionStyle(st.activeIndex() === apps().length + 1, 8),
-                }}
-                hoverStyle={
-                  st.activeIndex() === apps().length + 1 ? undefined : { backgroundColor: desktopGlassHoverFill() }
-                }
-                onMouseEnter={() => setSt('activeIndex', apps().length + 1)}
+    <>
+      <Each of={props.target() ? [key()] : []} key={id => id}>
+        {() => <DesktopCheckoutButton prefix={prefix} sessionId={props.target()?.id ?? ''} directory={props.target()?.directory ?? ''} />}
+      </Each>
+      <If when={ui.editing()} else={() => (
+        <View testID={prefix + 'session-title'} tooltip={props.title()} style={{ ...motion.style, flexShrink: 1, minWidth: 0 }}>
+          <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13.5, fontWeight: '500', color: p().foreground, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: 'ellipsis' }}>{props.title()}</Text>
+        </View>
+      )}>
+        <View desktop={{ windowDrag: false }} style={{ flex: 1, minWidth: 0, maxWidth: 340 }}>
+          <Input testID={prefix + 'title-edit'} autoFocus value={ui.draft()} disabled={ui.saving()}
+            onChange={e => setUi('draft', e.value)} onBlur={() => { void rename(); }} onSubmit={() => { void rename(); }}
+            captureKeys={['escape']} onKeyDown={e => { if (e.key === 'Escape') setUi('editing', false); }}
+            style={{ height: 28, fontFamily: desktopInterfaceFont(), fontSize: 13, paddingHorizontal: 6, color: p().foreground, borderColor: p().primary, borderWidth: 1, borderRadius: 6 }} />
+        </View>
+      </If>
+      <View desktop={{ windowDrag: false }} style={{ flexShrink: 0 }}>
+        <Popover open={ui.open()} placement="bottom" align="start" offset={4} margin={8} closeOnEscape closeOnPressOutside
+          onOpenChange={e => setUi({ open: e.open, split: false })}
+          popupStyle={{ ...desktopGlassPopoverStyle(12), width: ui.split() ? 260 : 190, padding: 5 }}
+          trigger={
+            <View testID={prefix + 'session-menu'} role="button" tooltip={t('sessions.sidebar.session.menu.label')} accessibilityLabel={t('sessions.sidebar.session.menu.label')}
+              style={iconStyle} hoverStyle={{ backgroundColor: desktopGlassHoverFill() }}>
+              <Icon name="more" size={16} color={p().mutedForeground} />
+            </View>
+          }>
+          <If when={ui.split()} else={() => (
+            <View>
+              <Button testID={prefix + 'session-title-pin'} style={rowStyle} hoverStyle={{ backgroundColor: desktopGlassHoverFill() }}
                 onPress={() => {
-                  setSt('menuOpen', false);
-                  void refreshInstalledOpenInApps(true);
-                }}
-              >
-                <Icon name="refresh" size={15} color={p().mutedForeground} />
-                <Text style={{ flex: 1, fontSize: 13, color: p().foreground }}>{t('openInApp.actions.refreshApps')}</Text>
+                  const chat = props.target();
+                  const lane = host.lane();
+                  close();
+                  if (chat && lane?.current()) void toggleDesktopSessionPinned(lane, chat.id);
+                }}>
+                <Icon name={pinned() ? 'unpin' : 'pushpin'} size={15} color={p().mutedForeground} />
+                <Text style={rowLabel()}>{pinned() ? t('sessions.sidebar.session.menu.unpin') : t('sessions.sidebar.session.menu.pin')}</Text>
               </Button>
-            </If>
-          </View>
-        </Scroll>
-      </Popover>
-    </View>
+              <Button testID={prefix + 'rename'} style={rowStyle} hoverStyle={{ backgroundColor: desktopGlassHoverFill() }}
+                onPress={() => { close(); setUi({ editing: true, draft: props.title() }); }}>
+                <Icon name="pencil-ai" size={15} color={p().mutedForeground} />
+                <Text style={rowLabel()}>{t('sessions.sidebar.session.menu.rename')}</Text>
+              </Button>
+              <If when={!!props.onSplit}>
+                <Button testID={prefix + 'split'} style={rowStyle} hoverStyle={{ backgroundColor: desktopGlassHoverFill() }} onPress={() => setUi('split', true)}>
+                  <Icon name="layout-column" size={15} color={p().mutedForeground} />
+                  <Text style={rowLabel()}>{t('sessions.sidebar.session.menu.split')}</Text>
+                </Button>
+              </If>
+              <If when={!props.onClose}>
+                <Button testID="desktop-session-overview" style={rowStyle} hoverStyle={{ backgroundColor: desktopGlassHoverFill() }}
+                  onPress={() => { close(); desktopToggleWorkStatus(); }}>
+                  <Icon name="list-check-3" size={15} color={p().mutedForeground} />
+                  <Text style={rowLabel()}>{t('chat.workStatus.ariaLabel')}</Text>
+                </Button>
+              </If>
+              <Button testID={prefix + 'copy-link'} style={rowStyle} hoverStyle={{ backgroundColor: desktopGlassHoverFill() }} onPress={copyLink}>
+                <Icon name="file-copy" size={15} color={p().mutedForeground} />
+                <Text style={rowLabel()}>{t('sessions.sidebar.session.menu.copyLink')}</Text>
+              </Button>
+            </View>
+          )}>
+            <Scroll style={{ maxHeight: 300 }}>
+              <Button style={rowStyle} hoverStyle={{ backgroundColor: desktopGlassHoverFill() }} onPress={() => setUi('split', false)}>
+                <Icon name="arrow-left-s" size={15} color={p().mutedForeground} />
+                <Text style={rowLabel()}>{t('sessions.sidebar.session.menu.split')}</Text>
+              </Button>
+              <If when={!choices().length}><Text style={{ ...rowLabel(), padding: 8 }}>{t('mobile.sessions.empty.noSessionsTitle')}</Text></If>
+              <Each of={choices()} key={row => row.id}>
+                {row => <Button testID={prefix + 'split-' + row().id} style={rowStyle} tooltip={row().title}
+                  hoverStyle={{ backgroundColor: desktopGlassHoverFill() }} onPress={() => { const selected = row(); close(); props.onSplit?.(selected); }}>
+                  <Text style={rowLabel()}>{row().title || row().id}</Text>
+                </Button>}
+              </Each>
+            </Scroll>
+          </If>
+        </Popover>
+      </View>
+      <If when={!!props.onClose}>
+        <Button desktop={{ windowDrag: false }} testID={prefix + 'close'} tooltip={t('gitView.common.close')} accessibilityLabel={t('gitView.common.close')}
+          style={iconStyle} hoverStyle={{ backgroundColor: desktopGlassHoverFill() }} onPress={() => props.onClose?.()}>
+          <Icon name="close" size={15} color={p().mutedForeground} />
+        </Button>
+      </If>
+    </>
   );
 }
 
 export function DesktopHeader(props: {
   sessionTitle?: string;
+  onSplit?: (session: Session) => void;
+  onRenamed?: (title: string) => void;
+  split?: boolean;
   onRefresh?: () => void;
 }) {
   const {
     desktopCurrentDirectory,
     desktopState,
-    desktopToggleWorkStatus,
   } = useDesktopWindowActions();
   const p = () => desktopPalette();
   const leftSpacerWidth = () => (desktopState.sidebarOpen() ? 0 : desktopLeftControlsClearance());
   const activeChat = () => desktopState.activeChat();
-  const activeConnection = () => app.connection();
   const activeDir = () => desktopCurrentDirectory(app.projects());
-
-  const activeSession = computed(() => {
-    const chat = activeChat();
-    return chat?.kind === 'session' ? (app.sessions().find(item => item.id === chat.id) ?? null) : null;
-  });
-
 
   const headerTitle = computed(() => {
     if (desktopState.newSessionDraftOpen() && !activeChat()) return '';
@@ -656,33 +397,6 @@ export function DesktopHeader(props: {
     const chat = activeChat();
     if (chat?.title) return chat.title;
     return app.projects().find(item => item.path === activeDir())?.name ?? 'GCode';
-  });
-
-  const headerSessionIdentityKey = computed(() => {
-    const chat = activeChat();
-    if (desktopState.newSessionDraftOpen() && !chat) return 'draft';
-    if (!chat) return 'none';
-    return `${chat.kind}:${chat.id}:${chat.directory}`;
-  });
-  const headerTitleMotion = createDesktopSessionTitleMotion(headerSessionIdentityKey);
-
-  const isLocalHost = computed(() => {
-    const conn = activeConnection();
-    if (!conn) return true;
-    return conn.transport !== 'relay' && (conn.id === 'local' || isLoopbackHostUrl(conn.url));
-  });
-
-
-  const workStatusSelected = desktopState.workStatusOverlayOpen;
-
-  const toolbarInk = () => isMac() && !p().dark ? p().foreground : p().mutedForeground;
-  const iconBtnStyle = (pressed = false) => ({
-    width: 28,
-    height: 28,
-    ...desktopGlassSelectionStyle(pressed, 14),
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    ...DESKTOP_BTN_TRANSITION,
   });
 
   return (
@@ -694,14 +408,14 @@ export function DesktopHeader(props: {
         top: 0,
         left: 0,
         right: 0,
-        zIndex: 20,
+        zIndex: DESKTOP_GEOMETRY.headerZIndex,
         height: DESKTOP_GEOMETRY.headerHeight,
         flexShrink: 0,
         flexDirection: 'row',
         alignItems: 'center',
         backgroundColor: desktopStageOpaqueColor(),
         paddingLeft: 10,
-        paddingRight: !desktopState.contextPanelOpen() ? rightPanelControlsInset() : 12,
+        paddingRight: !props.split && !desktopState.contextPanelOpen() ? rightPanelControlsInset() : 12,
       }}
     >
       <View
@@ -723,60 +437,16 @@ export function DesktopHeader(props: {
         desktop={{ windowDrag: true }}
         style={{ flex: 1, minWidth: 0, overflow: 'visible', flexDirection: 'row', alignItems: 'center', gap: 6 }}
       >
-        <If when={headerTitle() !== ''}>
-          <View testID="desktop-session-title" style={{ ...headerTitleMotion.style, flexShrink: 1, minWidth: 0 }}>
-            <Text
-              style={{
-                fontSize: 13.5,
-                fontWeight: '500',
-                color: p().foreground,
-                flexShrink: 1,
-                minWidth: 0,
-                numberOfLines: 1,
-                textOverflow: 'ellipsis',
-              }}>{headerTitle()}</Text>
-          </View>
+        <If when={activeChat()?.kind === 'session'} else={() => (
+          <If when={!!headerTitle()}><Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13.5, color: p().foreground, numberOfLines: 1 }}>{headerTitle()}</Text></If>
+        )}>
+          <DesktopSessionHeading target={() => activeChat()!} title={headerTitle} onSplit={props.onSplit} onRenamed={props.onRenamed} />
         </If>
       </View>
 
-      <View
-        desktop={{ windowDrag: false }}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0, paddingLeft: 8 }}
-      >
-        <View
-          style={{
-            ...desktopGlassToolbarCapsuleStyle(999),
-            height: 34,
-            paddingHorizontal: 5,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 2,
-          }}
-        >
-        <If when={isLocalHost() && !!activeDir()}>
-          <DesktopOpenInAppButton directory={activeDir} />
-        </If>
-
-        <If when={activeChat()?.kind === 'session'}>
-          <Button
-            testID="desktop-header-work-status-toggle"
-            accessibilityLabel={t('header.workStatusPanel.toggleAria')}
-            tooltip={t('header.workStatusPanel.toggleAria')}
-            style={{ ...iconBtnStyle(workStatusSelected()), ...desktopSpringTransition() }}
-            hoverStyle={workStatusSelected() ? undefined : desktopIconSpringHoverStyle(desktopGlassHoverFill())}
-            activeStyle={desktopGlassToolbarCapsuleActiveStyle()}
-            onPress={() => desktopToggleWorkStatus()}
-          >
-            <Icon name="list-check-3" size={16} color={workStatusSelected() ? p().foreground : toolbarInk()} />
-          </Button>
-        </If>
-
-        <If when={!!activeChat()}>
-          <DesktopInstancePicker shortcutOnly onRefresh={props.onRefresh} />
-        </If>
-        </View>
-
-      </View>
+      <If when={!!activeChat()}>
+        <DesktopInstancePicker shortcutOnly onRefresh={props.onRefresh} />
+      </If>
     </View>
   );
 }

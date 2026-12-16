@@ -19,6 +19,7 @@ import {
   resolveAdjacentSessionReorder,
   TASK_SESSION_ORDER_SCOPE,
 } from './session-order';
+import { desktopDrop, dropEdge } from './desktop-drop';
 import { createDesktopSidebarDrag } from './desktop-sidebar-drag';
 import type { GestureResponderEvent, ListRef, ViewRef } from 'nsh';
 
@@ -533,4 +534,41 @@ describe('createDesktopSidebarDrag', () => {
     expect(observations).toEqual([{ dragging: false, draggedKey: null, commits: 1 }]);
     f.drag.dispose();
   });
+});
+
+it('classifies four edges, the center and out-of-window drops by source kind', () => {
+  const box = { x: 100, y: 50, width: 600, height: 400 };
+  expect(dropEdge(box, 400, 250, 'session')).toBe('center');
+  expect(dropEdge(box, 110, 250, 'session')).toBe('left');
+  expect(dropEdge(box, 680, 250, 'session')).toBe('right');
+  expect(dropEdge(box, 400, 55, 'session')).toBe('top');
+  expect(dropEdge(box, 400, 435, 'session')).toBe('bottom');
+  expect(dropEdge(box, 110, 250, 'file')).toBe('center');
+  expect(dropEdge(box, 400, 260, 'terminal')).toBe('bottom');
+  expect(dropEdge(box, 99, 260, 'session')).toBeNull();
+});
+
+it('keeps one window-space preview across invalid targets, cancellation and a new drag', async () => {
+  const drop = desktopDrop({
+    state: { zoomFactor: () => .8, activeChat: () => null },
+    boundConnectionId: () => null,
+  } as unknown as Parameters<typeof desktopDrop>[0]);
+  const file = drop.handlers(() => ({ kind: 'file', path: 'src/a.ts', name: 'a.ts', directory: 'src' }));
+  const terminal = drop.handlers(() => ({ kind: 'terminal', title: 'Terminal 1', id: 't1' }));
+  file.start(makeMouseEvent(20, 920));
+  file.move(makeMouseEvent(20, 917));
+  expect(drop.floating()).toBeNull();
+  file.move(makeMouseEvent(220, 620));
+  expect(drop.floating()).toMatchObject({ x: 620, y: 220, payload: { name: 'a.ts' } });
+  terminal.start(makeMouseEvent(20, 880));
+  terminal.move(makeMouseEvent(420, 320));
+  file.move(makeMouseEvent(240, 540));
+  file.cancel();
+  await settle();
+  expect(drop.floating()).toMatchObject({ x: 320, y: 420, payload: { title: 'Terminal 1' } });
+  drop.floating()?.cancel();
+  terminal.end(makeMouseEvent(420, 320, 0));
+  await settle();
+  expect(drop.floating()).toBeNull();
+  expect(drop.preview()).toBeNull();
 });

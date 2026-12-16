@@ -2503,7 +2503,17 @@ export function DesktopSidebar(props: {
       });
   }
 
+  const drop = desktopDrop(desktopWindow);
   const sidebarDrag = createDesktopSidebarDrag({
+    external: {
+      drop,
+      outside: x => x >= desktopState.sidebarWidth() * desktopState.zoomFactor(),
+      payload: key => {
+        const row = untracked(sidebarItems).find(r => r.key === key);
+        if (!row || (row.kind !== 'session-row' && row.kind !== 'task-card') || row.item.origin.kind !== 'local') return null;
+        return { kind: 'session', session: row.item.origin.session };
+      },
+    },
     zoom: desktopState.zoomFactor,
     current: () => alive() && desktopState.sidebarOpen() && !desktopState.renamingSessionId(),
     generation: epoch,
@@ -2512,7 +2522,7 @@ export function DesktopSidebar(props: {
       if (!scope) return null;
       if (scope.kind === 'projects' && !untracked(canDragProjects)) return null;
       const readKeys = () => unifiedRowsForDragScope(untracked(sidebarItems), scopeKey).map(row => row.key);
-      if (readKeys().length < 2) return null;
+      if (!readKeys().length) return null;
       return {
         ids: readKeys,
         onCommit(activeKey, overKey, visibleKeys) {
@@ -3103,7 +3113,7 @@ export function DesktopSidebar(props: {
       pendingFocusScope = { sessionId: session.id, scope: clickedScope };
     }
     try {
-      desktopOpenSession(session);
+      if (!drop.openGrouped(session.id)) desktopOpenSession(session);
       if (clickedScope) {
         preferredFocusScope = {
           sessionId: session.id,
@@ -3133,6 +3143,12 @@ export function DesktopSidebar(props: {
     const pinned = untracked(allPinnedSessionIds).has(session.id);
     const menuLane = hostLane.lane();
     const items: DesktopContextMenuItem[] = [
+      ...(['left', 'right', 'top', 'bottom'] as Edge[]).filter(edge =>
+        drop.allowed({ kind: 'session', session }, { pane: 'main', edge })).map(edge => ({
+        icon: ({ left: 'arrow-left', right: 'arrow-right', top: 'arrow-up', bottom: 'arrow-down' } as const)[edge],
+        label: t(`desktop.drop.${edge}`),
+        onSelect: () => { if (menuLane?.current()) drop.commit({ kind: 'session', session }, { pane: 'main', edge }); },
+      })),
       {
         label: pinned ? t('sessions.sidebar.session.menu.unpin') : t('sessions.sidebar.session.menu.pin'),
         icon: pinned ? 'unpin' : 'pushpin',
@@ -4503,7 +4519,7 @@ export function DesktopSidebar(props: {
 
       <SidebarMenu />
 
-      {/* Floating drag preview matching Electron DragOverlay (vertical-axis locked, pointerEvents none) */}
+      {/* Window-space overlay shared by vertical sorting and session drops */}
       <If when={sidebarDrag.overlay() !== null}>
         {() => {
           const dragItem = computed(() => {

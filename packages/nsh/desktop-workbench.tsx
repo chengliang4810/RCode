@@ -26,7 +26,8 @@ import {
   matchesDiffFilePath,
   relativeDiffPath,
 } from './desktop-diff-core';
-import { DesktopTerminalDock } from './desktop-terminal-dock';
+import { desktopDrop } from './desktop-drop';
+import { TerminalSlot } from './desktop-terminal-layer';
 import { DesktopFilesTreePane } from './desktop-files-tree';
 import { nativeAgentPaletteTokens, nativeAppearance, nativeChatTextStyle } from './appearance';
 import { nativeDiffLayout } from './chat-changes-layout';
@@ -3429,6 +3430,9 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
     }
     return terminals.length ? [...rendered, ...terminals] : rendered;
   });
+  const drop = desktopDrop(owner);
+  effect(() => drop.terminalTabs.set(retainedTabEntries().filter((tab): tab is Extract<DesktopContextTab, { kind: 'terminal' }> => tab.kind === 'terminal')));
+  cleanup(() => drop.terminalTabs.set([]));
   let lastPoolConnKey = untracked(connKey);
   let lastPoolActiveId: string | null = untracked(() => activeTab()?.id ?? null);
   effect(() => {
@@ -3751,11 +3755,7 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
                           />
                         </If>
                         <If when={tab().kind === 'terminal'}>
-                          <DesktopTerminalDock sidebar={{
-                            id: tab().id,
-                            directory: (tab() as Extract<DesktopContextTab, { kind: 'terminal' }>).directory,
-                            selected,
-                          }} />
+                          <If when={selected()}><TerminalSlot id={tab().id} /></If>
                         </If>
                         <If when={tab().kind === 'browser'}>
                           <DesktopBrowserTabContent tab={tab() as Extract<DesktopContextTab, { kind: 'browser' }>} />

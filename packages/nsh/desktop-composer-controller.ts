@@ -762,6 +762,17 @@ export function createDesktopComposerController(options: DesktopComposerControll
     return true;
   }
 
+  function insertDrop(candidate: ReferenceCandidate): boolean {
+    if (disposed || composing() || options.enabled?.() === false) return false;
+    const before = options.draft();
+    const at = Math.min(caret()?.end ?? before.length, before.length);
+    if (!options.insertReference(candidate, at, at)) return false;
+    const after = options.draft();
+    dismissedText.set(after);
+    restoreFocusAndCaret(at + after.length - before.length);
+    return true;
+  }
+
   function selectMention(row: MixedReferenceRow): boolean {
     const trigger = mentionTrigger();
     if (!trigger) return false;
@@ -903,7 +914,7 @@ export function createDesktopComposerController(options: DesktopComposerControll
     return options.send({
       ...intent,
       inputMode: 'normal',
-      ...(needsPrepare ? { prepare: input => compileNativePrompt(input, options.request) } : {}),
+      ...(needsPrepare ? { prepare: input => compileNativePrompt(input, options.request, true) } : {}),
     });
   }
 
@@ -1236,6 +1247,7 @@ export function createDesktopComposerController(options: DesktopComposerControll
   const isBtwDraft = computed(() => isNativeBtwCommand(options.draft(), inputMode()));
 
   return {
+    insertDrop,
     // Reactive state
     inputMode,
     isBtwDraft,

@@ -1,4 +1,13 @@
-import type { ChatTarget } from './model';
+import type { ChatTarget, Session } from './model';
+import { normalizePath } from './shared/lib/pathNormalization';
+
+/** Use authoritative project IDs across worktrees. Missing IDs require an exact directory match. */
+export function canSplitDesktopSession(owner: ChatTarget | null, projectID: string | undefined, row: Session): boolean {
+  if (owner?.kind !== 'session' || row.id === owner.id || row.parentID || row.archivedAt || row.settledAt) return false;
+  if (projectID && row.projectID) return projectID === row.projectID;
+  const directory = normalizePath(owner.directory);
+  return !!directory && directory === normalizePath(row.directory);
+}
 
 /** Maximum number of DesktopChat native view subtrees kept warm per window (aligned with Electron). */
 export const DESKTOP_RETAINED_CHAT_MAX_ENTRIES = 3;

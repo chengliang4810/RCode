@@ -1242,6 +1242,7 @@ export function cycleDesktopTheme(): DesktopThemeMode {
 
 export const DESKTOP_GEOMETRY = Object.freeze({
   headerHeight: 48,
+  headerZIndex: 20,
   sidebarDefaultWidth: 260,
   sidebarMinWidth: 260,
   sidebarMaxWidth: 500,

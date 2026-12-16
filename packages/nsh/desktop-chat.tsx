@@ -1,3 +1,4 @@
+import { desktopDrop } from './desktop-drop';
 import { createEffortWriter, type EffortChoice } from './effort-write';
 import { effortLabel } from './effort-label';
 import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
@@ -2911,6 +2912,10 @@ export function DesktopChat(props: DesktopChatProps) {
     },
     onToast: (msg, kind) => showActionToast(msg, kind ?? 'info'),
   });
+  const sinks = desktopDrop(desktopWindow).composers;
+  const sinkKey = props.target.id;
+  sinks.set(sinkKey, composer.insertDrop);
+  cleanup(() => { if (sinks.get(sinkKey) === composer.insertDrop) sinks.delete(sinkKey); });
   const canSendNow = computed(
     () =>
       !readOnlyPrompt() &&
