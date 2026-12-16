@@ -172,8 +172,11 @@ impl Questions {
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let pending = slot
             .as_mut()
-            .filter(|p| p.form["id"] == id && p.sender.is_some())
+            .filter(|p| p.form["id"] == id)
             .ok_or(ErrorKind::NotFound)?;
+        if pending.sender.is_none() {
+            return Err(ErrorKind::WouldBlock.into());
+        }
         let result = if let Some(answer) = answer {
             let fields = answer.as_object().ok_or_else(invalid)?;
             if fields.len() != pending.questions.len() {
@@ -192,7 +195,7 @@ impl Questions {
         pending
             .sender
             .take()
-            .ok_or(ErrorKind::NotFound)?
+            .ok_or(ErrorKind::WouldBlock)?
             .send(Submission { result, committed })
             .map_err(|_| ErrorKind::NotFound.into())
     }

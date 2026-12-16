@@ -1952,6 +1952,31 @@ describe('native chat authority and lifecycle', () => {
     await expect(pending).rejects.toThrow();
     expect(requests().filter(input => input.method === 'POST')).toEqual([]);
   });
+  it.each(['reply', 'cancel'] as const)('keeps the question after a conflicting %s and allows an explicit retry', async action => {
+    const state = await import('./state'); await state.loadConnections();
+    const normal = handle;
+    const question = { id: 'frm_q', sessionID: 's', metadata: { kind: 'question' }, fields: [{ key: 'q1', type: 'text' }] };
+    const endpoint = `/api/session/s/form/frm_q/${action}?directory=%2Frepo`;
+    let attempts = 0;
+    handle = (path, method, body) => {
+      if (path.includes('/form/frm_q?')) return question;
+      if (path.includes('/form?')) return attempts < 2 ? [question] : [];
+      if (method === 'POST' && path === endpoint) {
+        if (++attempts === 1) throw Object.assign(new Error('Question submission pending'), { status: 409 });
+        return null;
+      }
+      return normal(path, method, body);
+    };
+    const chat = state.createChat(target); await flush();
+    const submit = () => action === 'reply' ? chat.replyQuestion('frm_q', [['first']]) : chat.dismissQuestion('frm_q');
+    await expect(submit()).rejects.toMatchObject({ status: 409 });
+    expect(chat.forms()).toEqual([question]);
+    expect(attempts).toBe(1);
+    await submit();
+    expect(chat.forms()).toEqual([]);
+    const expected = [endpoint, action === 'reply' ? { answer: { q1: 'first' } } : {}];
+    expect(requests().filter(input => input.method === 'POST').map(input => [input.path, input.body])).toEqual([expected, expected]);
+  });
   it('drops a question that is no longer pending without masking the failure', async () => {
     const state = await import('./state'); await state.loadConnections();
     const normal = handle; let gone = false;

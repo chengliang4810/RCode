@@ -63,7 +63,8 @@ impl Session {
         };
         self.call("POST", "prompt", json!({"id":"request-1","text":text}))
             .await?;
-        let (socket, request) = receive(listener)?;
+        let incoming = listener.try_clone()?;
+        let (socket, request) = tokio::task::spawn_blocking(move || receive(&incoming)).await??;
         let tools = request["tools"].as_array().unwrap();
         let has = |name: &str| tools.iter().any(|t| t["function"]["name"] == name);
         assert!(has("question"));
@@ -291,7 +292,35 @@ async fn closing_a_question_continues_while_interrupting_another_session_reclaim
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn submit_with_contenders(
+    session: &Session,
+    form: &Value,
+    path: &str,
+    body: Value,
+) -> io::Result<Value> {
+    let id = form["id"].as_str().unwrap();
+    // Poll the owner first. The single-threaded runtime cannot commit until this task yields.
+    let (result, ()) = tokio::join!(
+        biased;
+        session.call("POST", path, body),
+        async {
+            assert_eq!(session.get("form").await.unwrap(), json!([form]));
+            for action in ["reply", "cancel"] {
+                for (target, expected) in [(id, ErrorKind::WouldBlock), ("wrong", ErrorKind::NotFound)] {
+                    let route = format!("form/{target}/{action}");
+                    let error = session
+                        .call("POST", &route, json!({"answer":answer()}))
+                        .await
+                        .unwrap_err();
+                    assert_eq!(error.kind(), expected, "{route}");
+                }
+            }
+        }
+    );
+    result
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn reply_and_dismiss_wait_for_jsonl_and_retry_the_same_form_after_a_write_conflict(
 ) -> io::Result<()> {
     use std::{
@@ -321,7 +350,9 @@ async fn reply_and_dismiss_wait_for_jsonl_and_retry_the_same_form_after_a_write_
         let size = writer.seek(SeekFrom::End(0))?;
         writer.write_all(b" ")?;
         writer.sync_data()?;
-        let error = session.call("POST", &path, body.clone()).await.unwrap_err();
+        let error = submit_with_contenders(&session, &form, &path, body.clone())
+            .await
+            .unwrap_err();
         assert!(
             error.to_string().contains("session changed externally"),
             "{error}"
@@ -332,13 +363,10 @@ async fn reply_and_dismiss_wait_for_jsonl_and_retry_the_same_form_after_a_write_
         writer.sync_data()?;
         drop(writer);
 
-        let (a, b) = tokio::join!(
-            session.call("POST", &path, body.clone()),
-            session.call("POST", &path, body)
-        );
-        let (ok, duplicate) = if a.is_ok() { (a, b) } else { (b, a) };
-        assert_eq!(ok?, json!({"ok":true}));
-        assert_eq!(duplicate.unwrap_err().kind(), ErrorKind::NotFound);
+        let ok = submit_with_contenders(&session, &form, &path, body.clone()).await?;
+        assert_eq!(ok, json!({"ok":true}));
+        let duplicate = session.call("POST", &path, body).await.unwrap_err();
+        assert_eq!(duplicate.kind(), ErrorKind::NotFound);
         assert_eq!(session.get("form").await?, json!([]));
         let snapshot = app.sessions.snapshot(&session.id)?;
         let history = gcode_sessions::history::history(&snapshot)?;
@@ -346,7 +374,8 @@ async fn reply_and_dismiss_wait_for_jsonl_and_retry_the_same_form_after_a_write_
             matches!(history.last(),Some(gcode_ai::Message::ToolResult{id,content,is_error:false,..})
             if id=="ask" && serde_json::from_str::<Value>(content)?==expected)
         );
-        continuation(&listener, expected)?;
+        let incoming = listener.try_clone()?;
+        tokio::task::spawn_blocking(move || continuation(&incoming, expected)).await??;
         session.finished(&form, dismiss, false).await?;
     }
     Ok(())
