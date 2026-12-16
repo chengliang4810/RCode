@@ -19,9 +19,10 @@ export const newSessionUIScenarios = {
     ...open(), type('id:new-session-composer', 'Keep this local attachment draft'), enabled('id:new-session-attach'),
     press('id:new-session-attach'), press('id:new-session-attach-photos'),
     waitFor('id:new-session-remove-attachment-fixture-photo.png'), enabled('id:new-session-attach'),
-    value('id:new-session-composer', 'Keep this local attachment draft [\u2003fixture-photo.png]', true),
+    // Photos live on their thumbnail card; the draft text keeps no generated filename.
+    value('id:new-session-composer', 'Keep this local attachment draft', true),
     back, press('id:new-session-fixture-open'), waitFor('id:new-session-remove-attachment-fixture-photo.png'),
-    value('id:new-session-composer', 'Keep this local attachment draft [\u2003fixture-photo.png]', true),
+    value('id:new-session-composer', 'Keep this local attachment draft', true),
     press('id:new-session-remove-attachment-fixture-photo.png'), gone('id:new-session-remove-attachment-fixture-photo.png'),
     value('id:new-session-composer', 'Keep this local attachment draft', true),
   ],

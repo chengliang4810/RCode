@@ -51,8 +51,8 @@ describe('native input atomic chip deletion', () => {
   });
   it('clears all cited attachments on select-all clear including while IME composing without rewriting text', () => {
     const picked = insertAttachmentCitations({ text: '', references: [] }, [], [
-      { uri: 'file:///fixture/IMG_2868.png', name: 'IMG_2868.png', mime: 'image/png' },
-      { uri: 'file:///fixture/IMG_2869.png', name: 'IMG_2869.png', mime: 'image/png' },
+      { uri: 'file:///fixture/notes-1.pdf', name: 'notes-1.pdf', mime: 'application/pdf' },
+      { uri: 'file:///fixture/notes-2.pdf', name: 'notes-2.pdf', mime: 'application/pdf' },
     ] as Attachment[]);
     const doc = { ...picked.document, text: picked.document.text + '多行内容' };
     const normalClear = reconcileAttachmentCitations(doc, '', picked.files);
@@ -60,9 +60,18 @@ describe('native input atomic chip deletion', () => {
     const composingClear = reconcileAttachmentCitations(doc, '', picked.files, { expandDeletion: false });
     expect(composingClear).toMatchObject({ text: '', files: [] });
     // Partial deletion during composing keeps literal text (no expansion) while detaching the broken citation.
-    const broken = doc.text.replace('IMG_2869.png]', 'IMG_2869.png');
+    const broken = doc.text.replace('notes-2.pdf]', 'notes-2.pdf');
     const composingPartial = reconcileAttachmentCitations(doc, broken, picked.files, { expandDeletion: false });
     expect(composingPartial?.text).toBe(broken);
-    expect(composingPartial?.files.map(f => f.name)).toEqual(['IMG_2868.png']);
+    expect(composingPartial?.files.map(f => f.name)).toEqual(['notes-1.pdf']);
+  });
+  it('leaves image attachments out of the draft text so select-all clear keeps their cards', () => {
+    const picked = insertAttachmentCitations({ text: '', references: [] }, [], [
+      { uri: 'file:///fixture/IMG_2868.png', name: 'IMG_2868.png', mime: 'image/png' },
+    ] as Attachment[]);
+    expect(picked.document.text).toBe('');
+    expect(picked.files.map(f => f.name)).toEqual(['IMG_2868.png']);
+    // Without a citation the image never becomes an orphaned token when the text is cleared.
+    expect(reconcileAttachmentCitations({ ...picked.document, text: '多行内容' }, '', picked.files)).toBeNull();
   });
 });

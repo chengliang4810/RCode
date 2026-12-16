@@ -25,7 +25,11 @@ export function insertAttachmentCitations(document: ReferenceDocument, existing:
   const { text } = document;
   let { start, end } = selection && Number.isInteger(selection.start) && Number.isInteger(selection.end) && selection.start >= 0 && selection.end >= selection.start && selection.end <= text.length ? selection : { start: text.length, end: text.length };
   for (const r of [...document.references, ...attachmentCitationRanges(text, existing)]) if (start < r.end && end > r.start || start === end && start > r.start && start < r.end) { start = Math.min(start, r.start); end = Math.max(end, r.end); }
-  const citationText = includeIconSlot ? buildAttachmentCitationText(renamed.map(f => f.name)) : renamed.map(f => `[${f.name}]`).join(' ');
+  // Images are represented by the thumbnail card above the input. A `[name]` citation would only
+  // add a generated filename (pasted `image-1.png`) to the draft text the user has to read past.
+  const cited = renamed.filter(f => f.kind === 'contact' || !nativeAttachmentImage(f));
+  if (cited.length === 0) return { document, caret: start, files: [...existing, ...renamed] };
+  const citationText = includeIconSlot ? buildAttachmentCitationText(cited.map(f => f.name)) : cited.map(f => `[${f.name}]`).join(' ');
   const inserted = insertTokenWithReferenceBoundaries(text, start, end, citationText), detached = new Set(collectDetachedAttachmentFilenames(existing.map(f => f.name), text, inserted.text).map(filenameKey));
   return { document: replaceNativeReferenceText(document, start, end, inserted.text.slice(start, inserted.caret)), caret: inserted.caret, files: [...existing.filter(f => !detached.has(filenameKey(f.name))), ...renamed] };
 }

@@ -202,19 +202,22 @@ describe('production session attachment citations', () => {
       { uri: 'file:///host/one.png', name: 'diagram.png', mime: 'image/png' },
       { uri: 'file:///host/two.pdf', name: 'report.pdf', mime: 'application/pdf' },
     ])).toBe(true);
-    expect(chat.draft()).toBe('See [\u2003diagram.png] [\u2003report.pdf] ');
+    // Only the non-image pick lands in the draft text; the image lives on its card.
+    expect(chat.draft()).toBe('See [\u2003report.pdf] ');
+    expect(chat.attachments().map(file => file.name)).toEqual(['diagram.png', 'report.pdf']);
     await picked.commit();
     const reopened = state.createChat(target); reopened.active.set(true); await reopened.restoreDraft();
     expect(reopened.draft()).toBe(chat.draft());
-    const change = reopened.editAttachmentCitations(reopened.draft().replace('diagram', 'diagra'));
-    expect(change?.text).toBe('See [\u2003report.pdf] ');
-    expect(reopened.attachments().map(file => file.name)).toEqual(['report.pdf']);
+    expect(reopened.attachments().map(file => file.name)).toEqual(['diagram.png', 'report.pdf']);
+    const change = reopened.editAttachmentCitations(reopened.draft().replace('report', 'repor'));
+    expect(change?.text).toBe('See ');
+    expect(reopened.attachments().map(file => file.name)).toEqual(['diagram.png']);
     reopened.removeAttachment(reopened.attachments()[0]!);
     expect(reopened.draft().trim()).toBe('See');
     expect(reopened.attachments()).toEqual([]);
   });
 
-  it('sends the host image path and preserves the display names when editing a queued prompt', async () => {
+  it('delivers the non-image citation and restores its display name when editing a queued prompt', async () => {
     const state = await import('./state'); await state.loadConnections();
     const { inboxDraft } = await import('./inbox');
     const chat = state.createChat(target); chat.active.set(true); await chat.restoreDraft();
@@ -232,7 +235,8 @@ describe('production session attachment citations', () => {
     expect(await chat.send({ delivery: 'queue' })).toBe(true);
     const payload = requests().find(input => input.path.includes('/prompt?')).body;
     expect(payload).toMatchObject({ requireRunning: true, expectedRunID: 'run_photo' });
-    expect(payload.text.trim()).toBe('See [/host/photo one.png] [report.pdf]');
+    expect(payload).toMatchObject({ files: [{ name: 'diagram.png' }, { name: 'report.pdf' }] });
+    expect(payload.text.trim()).toBe('See [report.pdf]');
     expect(payload).not.toHaveProperty('agent');
     expect(inboxDraft({ payload }, { directory: target.directory }).text).toBe(original);
     expect(chat.attachments()).toEqual([]);
@@ -2138,7 +2142,9 @@ describe('native chat authority and lifecycle', () => {
     expect(harness.call.mock.calls.filter(([name]) => name === 'runtime.uploadStagedAttachment').map(([, input]) => input.uri)).toEqual([files[0]!.uri, files[1]!.uri, files[1]!.uri]);
     const post = requests().find(input => input.path.includes('/prompt?'));
     expect(post.body.files).toEqual(selected.map(file => ({ uri: `file:///host/${file.name}`, name: file.name })));
-    expect(post.body.text).toContain(`[/host/${selected[0]!.name}]`);
+    // The image is uncited, so the delivered text carries no Host path for it; the non-image pick keeps its token.
+    expect(post.body.text).not.toContain('[/host/');
+    expect(post.body.text).toContain('[two.txt]');
     expect(chat.attachments()).toEqual([]);
     expect(harness.call.mock.calls.filter(([name]) => name === 'runtime.discardStagedAttachment').map(([, input]) => input.uri)).toEqual(files.map(file => file.uri));
   });
@@ -2274,7 +2280,7 @@ describe('native chat authority and lifecycle', () => {
     expect(upload?.[1]).toMatchObject({ ...file, expectedHost: fixtureScope });
     expect(prompt?.[1]).toMatchObject({ expectedHost: fixtureScope, body: { files: [{ uri: 'file:///workspace/note.txt', name: file.name }] } });
   });
-  it('keeps <= 20 MiB images in body.files and demotes > 20 MiB uploaded or host images to <system-reminder> references', async () => {
+  it('keeps <= 20 MiB images in body.files and demotes > 20 MiB images to <system-reminder> references', async () => {
     const state = await import('./state');
     await state.loadConnections();
     const chat = state.createChat(target);
@@ -2307,9 +2313,9 @@ describe('native chat authority and lifecycle', () => {
       { uri: 'file:///tmp/gcode/small.png', name: 'small.png' },
       { uri: 'file:///tmp/gcode/live.jpg', name: 'live.jpg' },
     ]);
-    expect(post.body.text).toContain('[/tmp/gcode/small.png]');
-    expect(post.body.text).toContain('[/tmp/gcode/huge.png]');
-    expect(post.body.text).toContain('[/tmp/gcode/live.jpg]');
+    // Uncited images carry no filename in the text; oversized ones still fall back to a path reminder.
+    expect(post.body.text).not.toContain('[/tmp/gcode/small.png]');
+    expect(post.body.text).not.toContain('[/tmp/gcode/live.jpg]');
     expect(post.body.text).toContain('<system-reminder>');
     expect(post.body.text).toContain('Attachment "huge.png": "/tmp/gcode/huge.png"');
     expect(post.body.text).not.toContain('Attachment "small.png"');

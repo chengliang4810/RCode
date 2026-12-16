@@ -470,7 +470,7 @@ describe('desktop-paste helpers', () => {
 });
 
 describe('desktop attachment citation lifecycle (no unrendered em-space slot)', () => {
-  it('inserts clean [image-1.png], expands to uploaded host path on delivery, and syncs deletion', () => {
+  it('keeps pasted images on their thumbnail card without inserting a generated filename', () => {
     const staged: Attachment = {
       kind: 'session',
       uri: 'local-attachment:22222222-2222-4222-8222-222222222222',
@@ -484,31 +484,51 @@ describe('desktop attachment citation lifecycle (no unrendered em-space slot)', 
       { start: 10, end: 10 },
       { includeIconSlot: false },
     );
-    expect(inserted.document.text).toBe('Check this [image-1.png] ');
+    // The card carries the image; the draft text never mentions `image-1.png`.
+    expect(inserted.document.text).toBe('Check this');
+    expect(inserted.document.references).toEqual([]);
     expect(inserted.files).toHaveLength(1);
     expect(inserted.files[0]?.name).toBe('image-1.png');
 
-    // After relay/local upload to /api/fs/prompt-attachments, citation expands to host path.
+    // Delivery keeps the authored text; the image travels as an inline prompt file part.
     const uploaded: Attachment[] = [
       {
         ...inserted.files[0]!,
         uri: 'file:///tmp/gcode-prompt-attachments/abc/image-1.png',
       },
     ];
-    expect(deliverAttachmentCitations(inserted.document.text, uploaded)).toBe(
-      'Check this [/tmp/gcode-prompt-attachments/abc/image-1.png] ',
-    );
+    expect(deliverAttachmentCitations(inserted.document.text, uploaded)).toBe('Check this');
 
-    // Backspace inside `[image-1.png]` deletes the entire citation and drops the attachment.
-    const backspaced = inserted.document.text.replace('[image-1.png]', '[image-1.pn]');
+    // Removing the card leaves the draft text untouched.
+    expect(removeAttachmentCitation(inserted.document, 'image-1.png').text).toBe('Check this');
+  });
+
+  it('cites non-image files, keeps their token on delivery and drops them with the token', () => {
+    const staged: Attachment = {
+      kind: 'session',
+      uri: 'local-attachment:33333333-3333-4333-8333-333333333333',
+      name: 'spec.pdf',
+      mime: 'application/pdf',
+    };
+    const inserted = insertAttachmentCitations(
+      { text: 'Check this', references: [] },
+      [],
+      [staged],
+      { start: 10, end: 10 },
+      { includeIconSlot: false },
+    );
+    expect(inserted.document.text).toBe('Check this [spec.pdf] ');
+    expect(inserted.files[0]?.name).toBe('spec.pdf');
+    expect(deliverAttachmentCitations(inserted.document.text, inserted.files)).toBe('Check this [spec.pdf] ');
+
+    // Backspace inside `[spec.pdf]` deletes the entire citation and drops the attachment.
+    const backspaced = inserted.document.text.replace('[spec.pdf]', '[spec.pd]');
     const reconciled = reconcileAttachmentCitations(inserted.document, backspaced, inserted.files);
     expect(reconciled).not.toBeNull();
     expect(reconciled?.text).toBe('Check this ');
     expect(reconciled?.files).toEqual([]);
 
-    // Removing the card removes the inline citation cleanly.
-    const removed = removeAttachmentCitation(inserted.document, 'image-1.png');
-    expect(removed.text).toBe('Check this ');
+    expect(removeAttachmentCitation(inserted.document, 'spec.pdf').text).toBe('Check this ');
   });
 
   it('keeps paste/pick staging local-only in desktop chat and delegates new-session uploads to optimistic handoff', () => {
