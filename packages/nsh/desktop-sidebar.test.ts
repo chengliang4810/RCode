@@ -462,6 +462,18 @@ describe('desktop sidebar hover action alpha fade mask', () => {
     expect(rowsSource).toContain('...props.env.hoverActionMask(showHoverActions(), 2, 6)');
     expect(sidebarSource).toContain('...sessionOverlayMask(showHoverActions(), slot() !== null, 3, 10, 6)');
   });
+
+  it('orders project-row hover actions as project menu then new chat and reuses the sidebar-top chat-new icon', () => {
+    const start = rowsSource.indexOf('export function DesktopUnifiedProjectHeaderRow');
+    expect(start).toBeGreaterThan(-1);
+    const block = rowsSource.slice(start, rowsSource.indexOf('export function DesktopUnifiedSessionRow', start));
+    const menu = block.indexOf("t('sessions.sidebar.project.actions.projectMenu')");
+    const newChat = block.indexOf("t('sessions.sidebar.header.actions.newSession')");
+    expect(menu).toBeGreaterThan(-1);
+    expect(newChat).toBeGreaterThan(menu);
+    expect(block).toContain('<Icon name="chat-new" size={14}');
+    expect(block).not.toContain('<Icon name="add"');
+  });
 });
 
 describe('desktop sidebar session unread dot alignment with Electron', () => {

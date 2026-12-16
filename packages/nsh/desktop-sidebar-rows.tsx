@@ -296,17 +296,6 @@ export function DesktopUnifiedProjectHeaderRow(props: {
             backgroundColor: 'transparent',
           }}
         >
-            <Button
-              accessibilityLabel={t('sessions.sidebar.header.actions.newSession')}
-              style={smallActionBtnStyle()}
-              hoverStyle={{ backgroundColor: p().selection }}
-              onPress={() => {
-                setHovered(false);
-                props.env.onNewProjectSession(props.project());
-              }}
-            >
-              <Icon name="add" size={14} color={p().mutedForeground} />
-            </Button>
           <View role="button" focusable
             accessibilityLabel={t('sessions.sidebar.project.actions.projectMenu')}
             style={smallActionBtnStyle()}
@@ -318,6 +307,18 @@ export function DesktopUnifiedProjectHeaderRow(props: {
           >
             <Icon name="more-2" size={13} color={p().mutedForeground} />
           </View>
+          <Button
+            accessibilityLabel={t('sessions.sidebar.header.actions.newSession')}
+            tooltip={t('sessions.sidebar.header.actions.newSession')}
+            style={smallActionBtnStyle()}
+            hoverStyle={{ backgroundColor: p().selection }}
+            onPress={() => {
+              setHovered(false);
+              props.env.onNewProjectSession(props.project());
+            }}
+          >
+            <Icon name="chat-new" size={14} color={p().mutedForeground} />
+          </Button>
         </View>
       </If>
     </View>
