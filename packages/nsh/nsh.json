@@ -4,6 +4,12 @@
   "version": "0.1.0",
   "build": 1,
   "singleInstance": true,
+  "window": {
+    "defaultSize": { "width": 1280, "height": 800 },
+    "defaultPosition": "center",
+    "restoreBounds": true,
+    "titleBar": { "style": "hidden", "height": 48 }
+  },
   "schemes": ["gcode"],
   "appearance": "system",
   "theme": "theme.json",

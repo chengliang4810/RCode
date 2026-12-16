@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const mocks = vi.hoisted(() => {
   type Listener<T> = (v: T) => void;
@@ -154,6 +157,8 @@ vi.mock('./desktop-host-pool', () => ({
 import {
   closeDesktopMainWindow,
   handleDesktopQuitFreeze,
+  newWorkspacePosition,
+  WORKSPACE_WINDOW_SIZE,
   openNewDesktopWindow,
   getDesktopWindowRef,
   prepareDesktopQuit,
@@ -195,6 +200,34 @@ describe('desktop-window-manager multi-window, multi-host & quit/restart restora
     mocks.globalConnections.set([]);
     mocks.globalConnection.set(null);
     mocks.globalRuntimeScope.set(null);
+  });
+
+  test('passes centering and restore policy to the native host before the first frame', () => {
+    const manifest = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'nsh.json'), 'utf8'));
+    expect(manifest.window).toMatchObject({
+      defaultSize: WORKSPACE_WINDOW_SIZE, defaultPosition: 'center', restoreBounds: true, titleBar: { style: 'hidden' },
+    });
+  });
+
+  test('centers on the available display and offsets overlapping workspace windows within its edges', () => {
+    const area = { origin: { x: -1920, y: 40 }, size: { width: 1920, height: 1040 } };
+    const first = newWorkspacePosition(area, []);
+    expect(first).toEqual({ x: -1600, y: 160 });
+    const second = newWorkspacePosition(area, [{ ...area, origin: first }]);
+    expect(second).toEqual({ x: -1568, y: 192 });
+    expect(newWorkspacePosition(area, [first, second].map(origin => ({ ...area, origin })))).toEqual({ x: -1632, y: 128 });
+    const small = { origin: { x: 0, y: 0 }, size: { width: 1024, height: 720 } };
+    expect(newWorkspacePosition(small, [small])).toEqual(small.origin);
+  });
+
+  test('a promoted secondary keeps its own maximized placement instead of the former main window', async () => {
+    const placement = { mode: 'maximized', bounds: { origin: { x: 85, y: 64 }, size: { width: 980, height: 720 } } };
+    mocks.storageMap.set(DESKTOP_WINDOW_SESSION_STORAGE_KEY, JSON.stringify([
+      { windowId: 'main-2', connectionId: 'local', placement },
+    ]));
+    mocks.state.nativeHandler = async () => null;
+    await restoreDesktopWindowSessionOnStartup({ ensureLocalReady: vi.fn() });
+    expect(mocks.restoredPlacements.get('main')).toEqual(placement);
   });
 
   function dirtyWindow(id: string) {
@@ -416,7 +449,7 @@ describe('desktop-window-manager multi-window, multi-host & quit/restart restora
     expect(getDesktopWindowState(win2Id)?.state.activeMainTab()).toBe('assistant');
     expect(getDesktopWindowState(win3Id)?.boundConnectionId()).toBe('remote-devbox');
     expect(getDesktopWindowState(win3Id)?.state.activeChat()?.id).toBe('ses-remote');
-    expect(mocks.restoredPlacements.get('main')).toEqual({ bounds: { x: 40, y: 40, width: 1200, height: 780 } });
+    expect(mocks.restoredPlacements.has('main')).toBe(false);
     expect(mocks.nativeCalls.some(c => c.name === 'connection.activate' && c.body.id === 'remote-devbox')).toBe(true);
     expect(mocks.nativeCalls.some(c => c.name === 'connection.activate' && c.body.id === 'relay-1')).toBe(true);
   });

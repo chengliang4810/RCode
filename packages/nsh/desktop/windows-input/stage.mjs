@@ -40,6 +40,13 @@ export function stageWindowsInput(env, args = []) {
   function inject(file, anchor, code) {
     replace(file, anchor, code + '\n' + anchor);
   }
+  // Show a restored maximized window in its final mode on the very first
+  // ShowWindow call. The SDK still applies its stored normal bounds after it.
+  replace('window.rs', '            if activate && !background {\n                SW_SHOW',
+    `            if activate && !background && held_mode(hwnd) == Some(nsh_core::desktop::WindowMode::Maximized) {
+                SW_SHOWMAXIMIZED
+            } else if activate && !background {
+                SW_SHOW`);
   // A control key cannot own printable text already waiting in the window queue.
   inject('keymap.rs', '    let found = match found {', `    if keystroke.is_some_and(|stroke| !matches!(stroke.key, Key::Char(_))) {
         return found.consumed();

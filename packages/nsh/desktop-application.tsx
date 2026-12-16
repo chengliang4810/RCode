@@ -90,6 +90,8 @@ import {
   getDesktopWindowRef,
   handleDesktopQuitFreeze,
   listMiniChatWindowOwners,
+  newWorkspacePosition,
+  WORKSPACE_WINDOW_SIZE,
   openNewDesktopWindow,
   prepareDesktopQuit,
   registerDesktopWindowRef,
@@ -2777,16 +2779,26 @@ export function GCodeDesktopApp() {
             const mac = platform.os === 'macos';
             const owner = getDesktopWindowState(id);
             const savedPlacement = untracked(() => owner?.placement());
+            const position = untracked(() => {
+              if (savedPlacement) return 'center' as const;
+              const visible = listDesktopWindowIds().flatMap(other => {
+                const state = other === id ? null : getDesktopWindowRef(other)?.state();
+                return state?.visible && !state.minimized ? [state] : [];
+              });
+              const display = (visible.find(w => w.focused) ?? visible[0])?.display;
+              if (!display) return 'center' as const;
+              return newWorkspacePosition(display.visibleBounds, visible.map(w => w.bounds));
+            });
             return (
               <Window
                 id={id}
                 open
                 closeOnPress={false}
                 title={host.params.devMode === true ? 'GCode Dev' : 'GCode'}
-                defaultSize={{ width: 1280, height: 800 }}
+                defaultSize={WORKSPACE_WINDOW_SIZE}
                 minSize={{ width: 900, height: 600 }}
-                defaultPosition="center"
-                restoreBounds
+                defaultPosition={position}
+                restoreBounds={!!savedPlacement}
                 {...(mac ? { backdrop: 'sidebar' as const } : {})}
                 titleBar={{
                   style: 'hidden',

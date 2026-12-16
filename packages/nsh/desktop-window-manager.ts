@@ -1,4 +1,4 @@
-import { signal, untracked } from 'nsh';
+import { host, signal, untracked, type Bounds } from 'nsh';
 import { isAvailable as isDesktopAvailable, Window, type WindowPlacement, type WindowRef } from 'nsh/desktop';
 import { isSupportedConnection, type ChatTarget, type Connection } from './model';
 import { flushAllDrafts } from './drafts';
@@ -27,6 +27,21 @@ import {
 import { desktopHostPool, type HostPoolConnectionSnapshot } from './desktop-host-pool';
 
 const MAIN_WINDOW_ID = 'main';
+export const WORKSPACE_WINDOW_SIZE = { width: 1280, height: 800 };
+
+// Resolve once before mounting a new window. Never reposition an existing one on focus.
+export function newWorkspacePosition(area: Bounds, occupied: Bounds[]) {
+  const roomX = Math.max(0, area.size.width - WORKSPACE_WINDOW_SIZE.width);
+  const roomY = Math.max(0, area.size.height - WORKSPACE_WINDOW_SIZE.height);
+  const center = { x: area.origin.x + roomX / 2, y: area.origin.y + roomY / 2 };
+  for (let step = 0; step <= 2 * occupied.length; step++) {
+    const offset = Math.ceil(step / 2) * 32 * (step % 2 ? 1 : -1);
+    const x = center.x + Math.max(-roomX / 2, Math.min(roomX / 2, offset));
+    const y = center.y + Math.max(-roomY / 2, Math.min(roomY / 2, offset));
+    if (!occupied.some(({ origin }) => Math.abs(origin.x - x) < 24 && Math.abs(origin.y - y) < 24)) return { x, y };
+  }
+  return center;
+}
 
 type DesktopInstanceChoice = Pick<Connection, 'id' | 'label' | 'url' | 'transport'>;
 const LOCAL_INSTANCE_CHOICE: DesktopInstanceChoice = { id: 'local', label: '', url: '' };
@@ -405,7 +420,10 @@ export async function restoreDesktopWindowSessionOnStartup(options: {
         });
       }
       if (item.windowId === MAIN_WINDOW_ID) {
-        if (isDesktopAvailable && item.placement) {
+        // The packaged host fitted "main" before showing it. Only a promoted
+        // secondary or the dev server needs the workspace snapshot here.
+        const promoted = !savedEntries.some(entry => entry.windowId === MAIN_WINDOW_ID);
+        if (isDesktopAvailable && item.placement && (promoted || host.params?.devMode === true)) {
           try {
             Window.get(MAIN_WINDOW_ID)?.setPlacement(item.placement as WindowPlacement);
           } catch {
