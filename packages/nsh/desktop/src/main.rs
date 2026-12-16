@@ -92,7 +92,7 @@ fn resolve_bundle_dir() -> PathBuf {
         if let Ok(exe) = std::env::current_exe()
             && let Some(parent) = exe.parent()
         {
-            let res = parent.join("nsh");
+            let res = parent.join("resources");
             if res.join("bundle.nshc").is_file() {
                 return res;
             }

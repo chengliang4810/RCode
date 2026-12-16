@@ -10,6 +10,11 @@ $ErrorActionPreference = "Stop"
 if (-not (Test-Path $StageDir)) {
   throw "Stage directory not found: $StageDir"
 }
+foreach ($File in @("resources\bundle.nshc", "resources\icon.ico")) {
+  if (-not (Test-Path -LiteralPath (Join-Path $StageDir $File) -PathType Leaf)) {
+    throw "Missing Windows application resource: $File"
+  }
+}
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $ResolvedStage = (Resolve-Path $StageDir).Path

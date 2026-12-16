@@ -293,14 +293,15 @@ ${withDev ? '' : `  <key>CFBundleURLTypes</key>
   console.log(appBundle);
 } else if (process.platform === 'win32') {
   const winOut = path.join(outRoot, `${bundleName}-win`);
+  const resources = path.join(winOut, 'resources');
   rmSync(winOut, { recursive: true, force: true });
-  mkdirSync(path.join(winOut, 'nsh'), { recursive: true });
+  mkdirSync(resources, { recursive: true });
   cpSync(builtBin, path.join(winOut, `${bundleName}.exe`));
-  copyDesktopBundle(bundleDir, path.join(winOut, 'nsh'));
-  cpSync(fileURLToPath(new URL('./windows-installer.ico', import.meta.url)), path.join(winOut, 'nsh', 'icon.ico'));
+  copyDesktopBundle(bundleDir, resources);
+  cpSync(fileURLToPath(new URL('./windows-installer.ico', import.meta.url)), path.join(resources, 'icon.ico'));
   if (!withDev) {
     const otaConfig = await readDesktopOtaConfig(process.env);
-    await writeDesktopOtaConfig(otaConfig, path.join(winOut, 'nsh'), { displayName });
+    await writeDesktopOtaConfig(otaConfig, resources, { displayName });
   }
   console.log(winOut);
 } else {

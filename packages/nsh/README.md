@@ -89,7 +89,7 @@ macOS 和 Windows 正式包复用 Linux 的 `runtimeOnly` 依赖过滤，排除 
 
 macOS 桌面构建将 `scripts/macos-app.icns` 打包为 `Contents/Resources/icon.icns`，并在 `Info.plist` 中声明它。源图标缺失时构建失败。宿主启动后还会通过 `desktop/src/app_icon.rs` 把该 `icon.icns` 显式设为 `NSApplication.applicationIconImage`，保证台前调度、应用切换器和 Dock 都能显示图标（非 `.app` 包内运行时跳过）。
 
-Windows 构建使用 Windows SDK 的 `rc.exe`（可通过 `RC` 指定路径）将 `scripts/windows-installer.ico` 嵌入主程序，图标组编号为 `1`，供资源管理器、窗口和托盘读取。打包时同一文件复制到 `nsh/icon.ico`，供系统通知使用。
+Windows 正式包将界面模块、静态资源和更新配置放在 EXE 同级的 `resources/`，宿主从 `resources/bundle.nshc` 启动。构建使用 Windows SDK 的 `rc.exe`（可通过 `RC` 指定路径）将 `scripts/windows-installer.ico` 嵌入主程序，图标组编号为 `1`，供资源管理器和窗口读取。打包时同一文件复制到 `resources/icon.ico`，供系统通知使用。
 
 Windows 桌面宿主通过 `scripts/build-desktop.mjs` 构建。脚本从 Cargo 解析的 NSH 源码生成 `desktop/target/windows-input`，仅为本次构建覆盖 `nsh-platform-windows` 和 `nsh-base`，接入 RichEdit 行内引用装饰、窗口内弹层、更新前的 Gateway 退出回调和终端粘贴。交互终端支持 `Ctrl+V`、`Ctrl+Shift+V`、`Shift+Insert` 和右键菜单中的粘贴，`Ctrl+C` 仍发送中断。直接运行原始 `cargo build` 缺少这些接口。升级 NSH 时如注入位置变化，构建会报出需要检查的源文件和位置。
 
