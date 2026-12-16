@@ -17,7 +17,9 @@ const SKIP_DIRS = new Set([
 ]);
 
 // Word-boundary prefixes keep identifiers like `imageOnlyUris` from matching `yuri`.
+const oldProductName = /(?:^|[^a-z0-9])rcode(?=$|[^a-z0-9])/i;
 const FORBIDDEN = [
+  oldProductName,
   /\byuri/i,
   /\byee94/i,
   /\byuriai/i,
@@ -36,10 +38,11 @@ const FORBIDDEN = [
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const violations = [];
 
-function walk(dir) {
+function walk(dir, scratch = false) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!scratch && oldProductName.test(entry.name)) violations.push(join(dir, entry.name) + ": legacy product name");
     if (entry.isDirectory()) {
-      if (!SKIP_DIRS.has(entry.name)) walk(join(dir, entry.name));
+      if (!SKIP_DIRS.has(entry.name)) walk(join(dir, entry.name), scratch || entry.name === ".scratch");
       continue;
     }
     if (!entry.isFile()) continue;
@@ -57,6 +60,8 @@ function walk(dir) {
       continue;
     }
     for (const pattern of FORBIDDEN) {
+      // Local diagnostics include the absolute checkout path, which can retain the old directory name.
+      if (scratch && pattern === oldProductName) continue;
       const match = text.match(pattern);
       if (match) {
         const line = text.slice(0, match.index).split("\n").length;
