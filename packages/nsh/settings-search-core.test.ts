@@ -30,6 +30,7 @@ describe('Native Settings field search (streamlined 3-group layout)', () => {
     expect(ids.has('appearance.language')).toBe(true);
     expect(ids.has('appearance.sidebar-brand')).toBe(false);
     expect(ids.has('appearance.code-font')).toBe(true);
+    for (const role of ['ui', 'chat', 'composer', 'editor', 'terminal']) expect(ids.has('appearance.' + role + '-font')).toBe(true);
     expect(ids.has('appearance.font-size')).toBe(true);
     expect(ids.has('appearance.code-font-size')).toBe(true);
     expect(ids.has('appearance.editor-font-size')).toBe(true);

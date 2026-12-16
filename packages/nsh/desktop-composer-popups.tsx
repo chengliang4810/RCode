@@ -31,6 +31,7 @@ import {
   desktopGlassInsetFill,
   desktopGlassKbdStyle,
   desktopPalette,
+  desktopInterfaceFont,
 } from './desktop-theme';
 import { Icon } from './Icon';
 import { t } from './i18n';
@@ -83,7 +84,7 @@ function CategoryBadge(props: { label: string; bg: string; fg: string; borderCol
     >
       <Text
         style={{
-          fontSize: 10,
+          fontFamily: desktopInterfaceFont(), fontSize: 10,
           lineHeight: 12,
           fontWeight: '600',
           color: props.fg,
@@ -182,7 +183,7 @@ function DesktopSlashPopupRow(props: {
             query={props.query}
             color={props.highlightColor}
             style={{
-              fontSize: 13,
+              fontFamily: desktopInterfaceFont(), fontSize: 13,
               lineHeight: 18,
               fontWeight: '600',
               color: p().foreground,
@@ -211,7 +212,7 @@ function DesktopSlashPopupRow(props: {
             query={props.query}
             color={props.highlightColor}
             style={{
-              fontSize: 12,
+              fontFamily: desktopInterfaceFont(), fontSize: 12,
               lineHeight: 16,
               color: p().mutedForeground,
               numberOfLines: 1,
@@ -301,7 +302,7 @@ function DesktopMentionPopupRow(props: {
             style={{
               flex: 1,
               minWidth: 0,
-              fontSize: 13,
+              fontFamily: desktopInterfaceFont(), fontSize: 13,
               lineHeight: 18,
               fontWeight: '500',
               color: p().foreground,
@@ -312,7 +313,7 @@ function DesktopMentionPopupRow(props: {
           <If when={!!props.row.presentation.trailingLabel}>
             <Text
               style={{
-                fontSize: 11.5,
+                fontFamily: desktopInterfaceFont(), fontSize: 11.5,
                 lineHeight: 16,
                 color: p().mutedForeground,
                 flexShrink: 0,
@@ -339,7 +340,7 @@ function DesktopMentionPopupRow(props: {
             query={props.query}
             color={props.highlightColor}
             style={{
-              fontSize: 12,
+              fontFamily: desktopInterfaceFont(), fontSize: 12,
               lineHeight: 16,
               color: p().mutedForeground,
               numberOfLines: 1,
@@ -370,7 +371,7 @@ function PopupKeyboardFooter() {
     >
       <Text
         style={{
-          fontSize: 11,
+          fontFamily: desktopInterfaceFont(), fontSize: 11,
           lineHeight: 15,
           color: p().mutedForeground,
           numberOfLines: 1,
@@ -434,7 +435,7 @@ export function DesktopComposerPopups(props: {
                 backgroundColor: desktopGlassInsetFill(),
               }}
             >
-              <Text style={{ fontSize: 12, color: p().mutedForeground }}>
+              <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().mutedForeground }}>
                 {t('common.unavailable')}
               </Text>
               <View
@@ -455,7 +456,7 @@ export function DesktopComposerPopups(props: {
                 onPress={() => props.controller.retryCommands()}
               >
                 <Icon name="refresh" size={12} color={p().foreground} />
-                <Text style={{ fontSize: 12, fontWeight: '500', color: p().foreground }}>
+                <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, fontWeight: '500', color: p().foreground }}>
                   {t('common.actionRetry')}
                 </Text>
               </View>
@@ -498,7 +499,7 @@ export function DesktopComposerPopups(props: {
             }
           >
             <View style={{ paddingHorizontal: 10, paddingVertical: 10 }}>
-              <Text style={{ fontSize: 13, color: p().mutedForeground }}>
+              <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13, color: p().mutedForeground }}>
                 {t('chat.commandAutocomplete.empty')}
               </Text>
             </View>
@@ -524,7 +525,7 @@ export function DesktopComposerPopups(props: {
                 backgroundColor: desktopGlassInsetFill(),
               }}
             >
-              <Text style={{ fontSize: 12, color: p().mutedForeground }}>
+              <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().mutedForeground }}>
                 {t('commandPalette.error.files')}
               </Text>
               <View
@@ -545,7 +546,7 @@ export function DesktopComposerPopups(props: {
                 onPress={() => props.controller.retryMentionSearch()}
               >
                 <Icon name="refresh" size={12} color={p().foreground} />
-                <Text style={{ fontSize: 12, fontWeight: '500', color: p().foreground }}>
+                <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, fontWeight: '500', color: p().foreground }}>
                   {t('common.actionRetry')}
                 </Text>
               </View>
@@ -610,7 +611,7 @@ export function DesktopComposerPopups(props: {
                 paddingVertical: 8,
               }}
             >
-              <Text style={{ fontSize: 13, color: p().mutedForeground }}>
+              <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13, color: p().mutedForeground }}>
                 {t('chat.fileMentionAutocomplete.empty')}
               </Text>
               <View
@@ -703,7 +704,7 @@ export function DesktopComposerReferenceChips(props: {
                 </If>
                 <Text
                   style={{
-                    fontSize: 12,
+                    fontFamily: desktopInterfaceFont(), fontSize: 12,
                     lineHeight: 16,
                     fontWeight: '500',
                     color: p().foreground,

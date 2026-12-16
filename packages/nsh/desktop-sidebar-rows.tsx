@@ -16,6 +16,7 @@ import {
   desktopGlassTaskCardHoverBg,
   desktopGlassTaskCardStyle,
   desktopPalette,
+  desktopInterfaceFont,
 } from './desktop-theme';
 import { Icon } from './Icon';
 import { t } from './i18n';
@@ -270,7 +271,7 @@ export function DesktopUnifiedProjectHeaderRow(props: {
             style={{
               flex: 1,
               minWidth: 0,
-              fontSize: 13,
+              fontFamily: desktopInterfaceFont(), fontSize: 13,
               fontWeight: '500',
               color: p().sidebarInk,
               numberOfLines: 1,
@@ -352,7 +353,7 @@ export function DesktopUnifiedSessionRow(props: {
   const pinnedMetaTextStyle = () => ({
     flexShrink: 1,
     minWidth: 0,
-    fontSize: 11,
+    fontFamily: desktopInterfaceFont(), fontSize: 11,
     color: p().mutedForeground,
     numberOfLines: 1,
     textOverflow: 'ellipsis' as const,
@@ -479,7 +480,7 @@ export function DesktopUnifiedSessionRow(props: {
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    fontSize: 13,
+                    fontFamily: desktopInterfaceFont(), fontSize: 13,
                     fontWeight: isActive() ? '500' : '400',
                     color: p().sidebarInk,
                     numberOfLines: 1,
@@ -517,7 +518,7 @@ export function DesktopUnifiedSessionRow(props: {
                           style={{
                             flex: 1,
                             minWidth: 0,
-                            fontSize: 11,
+                            fontFamily: desktopInterfaceFont(), fontSize: 11,
                             color: p().mutedForeground,
                             numberOfLines: 1,
                             textOverflow: 'ellipsis',
@@ -550,7 +551,7 @@ export function DesktopUnifiedSessionRow(props: {
                       >
                         <Text
                           style={{
-                            fontSize: 9.5,
+                            fontFamily: desktopInterfaceFont(), fontSize: 9.5,
                             lineHeight: 11,
                             fontWeight: '500',
                             color: isActive()
@@ -565,7 +566,7 @@ export function DesktopUnifiedSessionRow(props: {
                         style={{
                           flex: 1,
                           minWidth: 0,
-                          fontSize: 11,
+                          fontFamily: desktopInterfaceFont(), fontSize: 11,
                           color: isActive() ? desktopColorWithAlpha(p().sidebarInk, 0.72) : p().mutedForeground,
                           numberOfLines: 1,
                           textOverflow: 'ellipsis',
@@ -592,7 +593,7 @@ export function DesktopUnifiedSessionRow(props: {
                   when={busy()}
                   else={() => (
                     <If when={activityAt() > 0}>
-                      <Text style={{ fontSize: 11, color: p().mutedForeground, fontVariant: ['tabular-nums'] }}>
+                      <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().mutedForeground, fontVariant: ['tabular-nums'] }}>
                         {props.env.formatTime(activityAt())}
                       </Text>
                     </If>
@@ -763,7 +764,7 @@ export function DesktopUnifiedTaskCardRow(props: {
               style={{
                 flex: 1,
                 minWidth: 0,
-                fontSize: 11,
+                fontFamily: desktopInterfaceFont(), fontSize: 11,
                 lineHeight: 15,
                 color: isActive()
                   ? desktopColorWithAlpha(p().sidebarInk, 0.80)
@@ -796,7 +797,7 @@ export function DesktopUnifiedTaskCardRow(props: {
                       <If when={activityAt() > 0}>
                         <Text
                           style={{
-                            fontSize: 10,
+                            fontFamily: desktopInterfaceFont(), fontSize: 10,
                             color: isActive()
                               ? desktopColorWithAlpha(p().sidebarInk, 0.70)
                               : desktopColorWithAlpha(p().sidebarMutedForeground, 0.70),
@@ -817,7 +818,7 @@ export function DesktopUnifiedTaskCardRow(props: {
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, flexShrink: 0 }}>
                   <Icon name={'question'} size={10} color={p().warning} />
-                  <Text style={{ fontSize: 10, fontWeight: '500', color: p().warning, flexShrink: 0 }}>
+                  <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 10, fontWeight: '500', color: p().warning, flexShrink: 0 }}>
                     {t(
                       'sessions.sidebar.session.status.questionRequired',
                     )}
@@ -849,7 +850,7 @@ export function DesktopUnifiedTaskCardRow(props: {
             <Text
               style={{
                 width: '100%',
-                fontSize: 13,
+                fontFamily: desktopInterfaceFont(), fontSize: 13,
                 lineHeight: 17,
                 fontWeight: unread() && !busy() ? '500' : '400',
                 color: p().sidebarInk,
@@ -871,7 +872,7 @@ export function DesktopUnifiedTaskCardRow(props: {
                       style={{
                         flex: 1,
                         minWidth: 0,
-                        fontSize: 10,
+                        fontFamily: desktopInterfaceFont(), fontSize: 10,
                         lineHeight: 14,
                         color: footerMutedColor(),
                         numberOfLines: 1,
@@ -902,7 +903,7 @@ export function DesktopUnifiedTaskCardRow(props: {
                   >
                     <Text
                       style={{
-                        fontSize: 9,
+                        fontFamily: desktopInterfaceFont(), fontSize: 9,
                         lineHeight: 11,
                         fontWeight: '500',
                         color: footerMutedColor(),
@@ -915,7 +916,7 @@ export function DesktopUnifiedTaskCardRow(props: {
                     style={{
                       flex: 1,
                       minWidth: 0,
-                      fontSize: 10,
+                      fontFamily: desktopInterfaceFont(), fontSize: 10,
                       lineHeight: 14,
                       color: footerMutedColor(),
                       numberOfLines: 1,
@@ -1007,7 +1008,7 @@ export function DesktopUnifiedProjectFooterRow(props: {
           else props.env.onShowMoreProject(props.project());
         }}
       >
-        <Text style={{ fontSize: 12, color: p().mutedForeground }}>
+        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().mutedForeground }}>
           {t(
             isShowFewer()
               ? 'sessions.sidebar.group.showFewer'

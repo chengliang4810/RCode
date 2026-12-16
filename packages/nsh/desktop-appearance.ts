@@ -1,3 +1,5 @@
+import { resolveTypography, typographyFields } from './desktop-typography';
+import { native } from './runtime';
 import { colorScheme, effect, host, lifecycle, signal, Storage, untracked } from 'nsh';
 import { appearanceFromSettings, nativeCssVarsForVariant, type AppliedNativeAppearance, type NativeAppearanceMode } from './appearance-core';
 import { deviceAppearance, loadDeviceAppearance } from './device-appearance';
@@ -6,7 +8,7 @@ import { settingsObject } from './settings-protocol';
 import { app, epoch, captureHostRequest, resolveActiveHostRuntime } from './state';
 
 const visual = new Set(['themeVariant', 'useSystemTheme', 'lightThemeId', 'darkThemeId',
-  'uiFont', 'monoFont', 'fontSize', 'padding', 'terminalFontSize', 'codeFontSize', 'editorFontSize',
+  ...typographyFields, 'padding',
   'weekStartPreference', 'language', 'compactTranscript', 'expandRunningTools']);
 
 // Keep only the behavior fields consumed by appearanceFromSettings between refreshes.
@@ -42,6 +44,13 @@ export function createDesktopAppearance(windowId: string) {
   let binding: ReturnType<typeof connect> | undefined;
   let revision = 0, modeRevision = 0;
   let ready = Promise.resolve();
+  let available: Set<string> | undefined;
+  async function fontFamilies() {
+    const names = await native<unknown>('appearance.fontFamilies');
+    if (!Array.isArray(names) || !names.length || !names.every(name => typeof name === 'string' && name.trim())) throw new Error('font_enumeration_failed');
+    available = new Set(names);
+    return names as string[];
+  }
   let remote: Row = {};
 
   function connect(key: string, request: ReturnType<typeof captureHostRequest>, sourceHost: { hostID: string; generation: number; url: string }) {
@@ -68,18 +77,29 @@ export function createDesktopAppearance(windowId: string) {
         }
         const next = { ...local, ...patch };
         validateLocal(next);
-        const a = await appearanceFromSettings({ ...remote, ...next }, () => request('/api/config/themes'));
+        if (!available && Object.values(next).some(v => typeof v === 'string' && v.startsWith('local:'))) {
+          await fontFamilies().catch(() => undefined);
+        }
+        const typography = resolveTypography(next, available);
+        const a = await appearanceFromSettings({ ...remote, ...next, uiFont: 'system', monoFont: 'system-mono' }, () => request('/api/config/themes'));
         if (!valid()) throw new Error('Retired desktop appearance');
+        a.fonts.ui = typography.ui.fontFamily;
+        a.fonts.mono = typography.code.fontFamily;
+        a.fonts.assistantLight = a.fonts.assistantDark = typography.chat.fontFamily;
+        if (a.webTheme) {
+          a.webTheme.uiStack = a.fonts.ui;
+          a.webTheme.monoStack = a.fonts.mono;
+        }
         const serialized = JSON.stringify(next);
         if (patch) await Storage.setItem(key, serialized);
         if (binding !== owner) throw new Error('Retired desktop appearance');
         local = next;
-        const nextSignature = JSON.stringify([a, serialized]);
+        const nextSignature = JSON.stringify([a, typography, serialized]);
         if (signature === nextSignature) { error.set(''); return; }
         signature = nextSignature;
         language.set(typeof next.language === 'string' ? next.language : undefined);
         preferences.set(next);
-        current.set({ ...a, sourceHost, codeFontSize: Number(next.codeFontSize), uiFontFamily: a.fonts.ui,
+        current.set({ ...a, typography, sourceHost, codeFontSize: Number(next.codeFontSize), uiFontFamily: a.fonts.ui,
           monoFontFamily: a.fonts.mono, assistantFontFamilies: { light: a.fonts.assistantLight, dark: a.fonts.assistantDark }, unsupportedFonts: [] });
         error.set('');
       };
@@ -158,7 +178,7 @@ export function createDesktopAppearance(windowId: string) {
       };
     });
   }
-  return { windowId, current, preferences, language, showReasoningTraces, error, saving, mode, scheme, colors, merge, mount, refresh, save, saveMode,
+  return { windowId, fontFamilies, current, preferences, language, showReasoningTraces, error, saving, mode, scheme, colors, merge, mount, refresh, save, saveMode,
     ready: () => ready, owns: (key: string) => visual.has(key) };
 }
 

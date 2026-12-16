@@ -37,7 +37,7 @@ export type NativeAppearance = {
    * appearance.apply; UIKit's semantic palette is not a complete Web theme. */
   webTheme?: { light: Theme; dark: Theme; uiStack: string; monoStack: string };
 };
-export type AppliedNativeAppearance = NativeAppearance & NativeFontState & { uiFontFamily: string; monoFontFamily: string; assistantFontFamilies: { light: string; dark: string }; unsupportedFonts: string[]; systemColorScheme?: 'light' | 'dark'; sourceHost?: Readonly<AppearanceScope> };
+export type AppliedNativeAppearance = NativeAppearance & NativeFontState & { typography?: import('./desktop-typography').DesktopTypography; uiFontFamily: string; monoFontFamily: string; assistantFontFamilies: { light: string; dark: string }; unsupportedFonts: string[]; systemColorScheme?: 'light' | 'dark'; sourceHost?: Readonly<AppearanceScope> };
 export type AppearanceScope = { hostID: string; generation: number; url: string };
 
 const nonempty = (v: unknown) => typeof v === 'string' && v.trim() ? v.trim() : undefined;

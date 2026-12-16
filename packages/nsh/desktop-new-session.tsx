@@ -29,7 +29,7 @@ import {
 } from './shared/lib/worktrees/branchSearch';
 import { sanitizeBranchNameInput, slugifyWorktreeName } from './shared/lib/worktrees/worktreeNames';
 import { NativeAttachmentCard } from './attachment-card';
-import { nativeAppearance } from './appearance';
+import { nativeAppearance, desktopComposerStyle } from './appearance';
 import { createNativeSendFlight, NativeSendFlightRow, NativeSubmittedComposerText } from './assistants-send-flight';
 import { localAttachmentURI } from './attachments';
 import { deliverAttachmentCitations } from './composer-attachments';
@@ -181,6 +181,7 @@ import {
   desktopGlassPopoverStyle,
   desktopPalette,
   desktopStageOpaqueColor,
+  desktopInterfaceFont,
 } from './desktop-theme';
 import {
   clearDesktopComposerGlideOrigin,
@@ -307,7 +308,7 @@ function PopoverSearchBar(props: {
         placeholder={props.placeholder}
         style={{
           flex: 1,
-          fontSize: 12.5,
+          fontFamily: desktopInterfaceFont(), fontSize: 12.5,
           color: p().foreground,
           padding: 0,
           borderWidth: 0,
@@ -363,7 +364,7 @@ function InlineGitCreateRow(props: {
         placeholder={props.placeholder}
         style={{
           flex: 1,
-          fontSize: 12,
+          fontFamily: desktopInterfaceFont(), fontSize: 12,
           color: p().foreground,
           padding: 0,
           borderWidth: 0,
@@ -420,20 +421,20 @@ function PopoverFooterHints(props: {
           <DesktopKbd token="↑" variant="hint" />
           <DesktopKbd token="↓" variant="hint" />
         </View>
-        <Text style={{ fontSize: 10.5, color: p().mutedForeground }}>
+        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 10.5, color: p().mutedForeground }}>
           {t('directoryExplorerDialog.footer.navigate')}
         </Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
         <DesktopKbd token="↵" variant="hint" />
-        <Text style={{ fontSize: 10.5, color: p().mutedForeground }}>
+        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 10.5, color: p().mutedForeground }}>
           {t('directoryExplorerDialog.footer.select')}
         </Text>
       </View>
       <If when={!!props.extraToken && (!props.showExtra || props.showExtra())}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
           <DesktopKbd token={props.extraToken!} variant="hint" />
-          <Text style={{ fontSize: 10.5, color: p().mutedForeground }}>
+          <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 10.5, color: p().mutedForeground }}>
             {props.extraLabel?.() ?? ''}
           </Text>
         </View>
@@ -451,7 +452,7 @@ function PopoverSectionLabel(props: { label: string; topPadding?: number; fontSi
   return (
     <Text
       style={{
-        fontSize: props.fontSize ?? 10.5,
+        fontFamily: desktopInterfaceFont(), fontSize: props.fontSize ?? 10.5,
         fontWeight: '600',
         color: p().mutedForeground,
         paddingHorizontal: 8,
@@ -599,10 +600,10 @@ function BranchFollowupOption(props: {
     >
       <Icon name={props.icon} size={14} color={p().foreground} />
       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <Text style={{ fontSize: 12.5, fontWeight: '500', color: p().foreground }}>
+        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12.5, fontWeight: '500', color: p().foreground }}>
           {props.title}
         </Text>
-        <Text style={{ fontSize: 11, color: p().mutedForeground }}>
+        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().mutedForeground }}>
           {props.description}
         </Text>
       </View>
@@ -3182,7 +3183,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
           >
             <Text
               style={{
-                fontSize: miniChat ? 20 : 30,
+                fontFamily: desktopInterfaceFont(), fontSize: miniChat ? 20 : 30,
                 fontWeight: '400',
                 color: p().foreground,
                 textAlign: 'center',
@@ -3235,7 +3236,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                 />
                 <Text
                   style={{
-                    fontSize: 12,
+                    fontFamily: desktopInterfaceFont(), fontSize: 12,
                     fontWeight: '500',
                     color: pickers.projectHovered() ? p().foreground : p().mutedForeground,
                   }}
@@ -3316,7 +3317,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                   </If>
                   <Text
                     style={{
-                      fontSize: 12,
+                      fontFamily: desktopInterfaceFont(), fontSize: 12,
                       fontWeight: '500',
                       color:
                         pickers.projectHovered() || pickers.projectOpen()
@@ -3393,7 +3394,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                             <View style={{ flex: 1, minWidth: 0, flexDirection: 'column', gap: 1 }}>
                               <Text
                                 style={{
-                                  fontSize: 12.5,
+                                  fontFamily: desktopInterfaceFont(), fontSize: 12.5,
                                   fontWeight: isSelected() ? '500' : '400',
                                   color: p().foreground,
                                   numberOfLines: 1,
@@ -3404,7 +3405,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                               </Text>
                               <Text
                                 style={{
-                                  fontSize: 10.5,
+                                  fontFamily: desktopInterfaceFont(), fontSize: 10.5,
                                   color: p().mutedForeground,
                                   numberOfLines: 1,
                                   textOverflow: 'ellipsis',
@@ -3449,7 +3450,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                     }}
                   >
                     <Icon name="folder-add" size={14} color={p().mutedForeground} />
-                    <Text style={{ fontSize: 12, color: p().mutedForeground }}>
+                    <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().mutedForeground }}>
                       {t('chat.chatInput.draftPicker.newProject')}
                     </Text>
                   </Button>
@@ -3525,7 +3526,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                   />
                   <Text
                     style={{
-                      fontSize: 12,
+                      fontFamily: desktopInterfaceFont(), fontSize: 12,
                       fontWeight: '500',
                       color: draftChipTextColor(pickers.branchHovered() || pickers.branchOpen()),
                       maxWidth: miniChat ? 130 : 220,
@@ -3565,7 +3566,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                           <If when={selectableBranchActions().length === 0}>
                             <Text
                               style={{
-                                fontSize: 12,
+                                fontFamily: desktopInterfaceFont(), fontSize: 12,
                                 color: p().mutedForeground,
                                 paddingHorizontal: 8,
                                 paddingVertical: 12,
@@ -3621,7 +3622,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                                             <Text
                                               style={{
                                                 flex: 1,
-                                                fontSize: 12,
+                                                fontFamily: desktopInterfaceFont(), fontSize: 12,
                                                 color: p().foreground,
                                                 fontWeight: isCurrent() ? '500' : '400',
                                                 numberOfLines: 1,
@@ -3635,7 +3636,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                                             when={isCurrent()}
                                             else={
                                               <If when={hasWorktree()}>
-                                                <Text style={{ fontSize: 10.5, color: p().mutedForeground }}>
+                                                <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 10.5, color: p().mutedForeground }}>
                                                   {t('gitView.branch.worktreeBadge')}
                                                 </Text>
                                               </If>
@@ -3677,7 +3678,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                                             <Text
                                               style={{
                                                 flex: 1,
-                                                fontSize: 12,
+                                                fontFamily: desktopInterfaceFont(), fontSize: 12,
                                                 color: p().mutedForeground,
                                                 numberOfLines: 1,
                                                 textOverflow: 'ellipsis',
@@ -3738,7 +3739,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                                         <Text
                                           style={{
                                             flex: 1,
-                                            fontSize: 12,
+                                            fontFamily: desktopInterfaceFont(), fontSize: 12,
                                             color: isLocal() ? p().foreground : p().mutedForeground,
                                             fontWeight: isCurrent() ? '500' : '400',
                                             numberOfLines: 1,
@@ -3752,7 +3753,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                                         when={isCurrent()}
                                         else={
                                           <If when={hasWorktree()}>
-                                            <Text style={{ fontSize: 10.5, color: p().mutedForeground }}>
+                                            <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 10.5, color: p().mutedForeground }}>
                                               {t('gitView.branch.worktreeBadge')}
                                             </Text>
                                           </If>
@@ -3813,7 +3814,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                                       <Text
                                         style={{
                                           flex: 1,
-                                          fontSize: 12,
+                                          fontFamily: desktopInterfaceFont(), fontSize: 12,
                                           color: p().foreground,
                                           fontWeight: isSelectedDir() ? '500' : '400',
                                           numberOfLines: 1,
@@ -3856,7 +3857,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                                     }}
                                   >
                                     <Icon name="add" size={13} color={p().mutedForeground} />
-                                    <Text style={{ fontSize: 12, color: p().mutedForeground }}>
+                                    <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().mutedForeground }}>
                                       {t('gitView.branch.create')}
                                     </Text>
                                   </Button>
@@ -3874,7 +3875,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                                     }}
                                   >
                                     <Icon name="git-branch" size={13} color={p().mutedForeground} />
-                                    <Text style={{ fontSize: 12, color: p().mutedForeground }}>
+                                    <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().mutedForeground }}>
                                       {t('session.newWorktree.title')}
                                     </Text>
                                   </Button>
@@ -3938,7 +3939,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                       <Text
                         style={{
                           flex: 1,
-                          fontSize: 12.5,
+                          fontFamily: desktopInterfaceFont(), fontSize: 12.5,
                           fontWeight: '500',
                           color: p().foreground,
                           numberOfLines: 1,
@@ -4076,7 +4077,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
             paddingVertical={0}
             paddingHorizontal={2}
             justifyContent="flex-start"
-            textStyle={{ fontSize: 14, lineHeight: 22, color: p().foreground }}
+            textStyle={{ ...desktopComposerStyle(), color: p().foreground }}
           />
           <NativeComposerInlineChips
             ownerID="desktop-new-session-editor"
@@ -4155,14 +4156,13 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
             style={{
               minHeight: 44,
               maxHeight: 192,
-              fontSize: 14,
-              lineHeight: 22,
+              ...desktopComposerStyle(),
               color: p().foreground,
               placeholderColor: p().mutedForeground,
               paddingHorizontal: 2,
             }}
           />
-          <DesktopDictationCaret dictation={dictation} paddingLeft={2} paddingTop={0} lineHeight={22} />
+          <DesktopDictationCaret dictation={dictation} paddingLeft={2} paddingTop={0} lineHeight={desktopComposerStyle(22).lineHeight} />
           </View>
 
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 2 }}>
@@ -4234,7 +4234,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1, minWidth: 0 }}>
                       <Text
                         style={{
-                          fontSize: 14,
+                          fontFamily: desktopInterfaceFont(), fontSize: 14,
                           fontWeight: '500',
                           color: manageModels() || draft.selection().model ? p().foreground : p().mutedForeground,
                           maxWidth: miniChat ? 130 : 220,
@@ -4369,7 +4369,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                     onPress={() => { void submitPrompt(starter(), { starterRef: starterButtonRef }); }}
                   >
                     <Icon name={starter().icon} size={13} color={p().mutedForeground} opacity={0.7} />
-                    <Text style={{ fontSize: 12.5, color: p().mutedForeground }}>
+                    <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12.5, color: p().mutedForeground }}>
                       {starter().label}
                     </Text>
                   </Button>
@@ -4437,7 +4437,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                   <If when={starterPickerEntries().length === 0}>
                     <Text
                       style={{
-                        fontSize: 12,
+                        fontFamily: desktopInterfaceFont(), fontSize: 12,
                         color: p().mutedForeground,
                         paddingHorizontal: 8,
                         paddingVertical: 10,
@@ -4511,7 +4511,7 @@ function DesktopNewSessionWelcomeBody(props?: DesktopNewSessionWelcomeProps) {
                                       <Text
                                         style={{
                                           flex: 1,
-                                          fontSize: 12.5,
+                                          fontFamily: desktopInterfaceFont(), fontSize: 12.5,
                                           color: p().foreground,
                                           numberOfLines: 1,
                                           textOverflow: 'ellipsis',

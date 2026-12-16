@@ -341,6 +341,8 @@ function resolveDesktopPaletteFromTheme(
   };
 }
 
+export const desktopInterfaceFont = () => nativeAppearance.current()?.uiFontFamily ?? 'system-ui';
+
 const desktopScheme = () => nativeAppearance.desktop?.()?.scheme() ?? colorScheme();
 const palettes = new WeakMap<Theme, DesktopPalette>();
 export function desktopPalette(): DesktopPalette {

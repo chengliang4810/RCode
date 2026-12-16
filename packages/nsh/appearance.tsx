@@ -189,10 +189,22 @@ export function NativeAppearanceSync() {
   return null;
 }
 
+export function desktopComposerStyle(baseHeight = 22) {
+  const face = nativeAppearance.current()?.typography?.composer;
+  const scale = (face?.size ?? 100) / 100;
+  return { fontFamily: face?.fontFamily ?? 'system-ui', fontSize: 14 * scale, lineHeight: Math.round(baseHeight * scale) };
+}
+
 /** Pass as `style={nativeChatTextStyle('markdown')}`; NSH tracks the signal read. */
 export function nativeChatTextStyle(role: SemanticTypographyKey | 'user' | 'assistant' | 'composer' = 'markdown'): Omit<TextStyle, 'fontSize' | 'lineHeight'> & { fontSize: number; lineHeight?: number } {
   const v = nativeAppearance.current(), desktop = isDesktopPlatform();
   const style: Omit<TextStyle, 'fontSize' | 'lineHeight'> & { fontSize: number; lineHeight?: number } = nativeTypographyStyle(v, role === 'user' || role === 'assistant' || role === 'composer' ? 'markdown' : role, { desktop });
+  if (v?.typography && (role === 'user' || role === 'assistant' || role === 'markdown' || role === 'composer')) {
+    const face = role === 'composer' ? v.typography.composer : v.typography.chat;
+    style.fontFamily = face.fontFamily;
+    style.fontSize = style.fontSize * face.size / v.fontSize;
+    style.lineHeight = style.fontSize * (face.line || 1.625);
+  }
   if (role === 'assistant' && v) style.fontFamily = v.assistantFontFamilies[appearanceScheme()];
   // mobile.css's iOS input zoom floor wins over semantic percentages for composer input.
   if (role === 'composer' && !desktop) { style.fontSize = 16; style.lineHeight = 24; }

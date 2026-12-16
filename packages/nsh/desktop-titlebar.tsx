@@ -871,7 +871,7 @@ export function DesktopInstancePicker(props: { onRefresh?: () => void; shortcutO
           activeStyle={desktopGlassToolbarCapsuleActiveStyle()}
         >
           <Icon name={icon()} size={15} color={p().mutedForeground} />
-          <Text style={{ fontSize: 12, fontWeight: '500', color: p().mutedForeground, maxWidth: 120, numberOfLines: 1, textOverflow: 'ellipsis' }}>{label()}</Text>
+          <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, fontWeight: '500', color: p().mutedForeground, maxWidth: 120, numberOfLines: 1, textOverflow: 'ellipsis' }}>{label()}</Text>
           <Icon name="arrow-down-s" size={12} color={p().mutedForeground} />
         </View>
       )}
@@ -1019,7 +1019,7 @@ function DesktopServicesPopover(props: {
             <Icon name={icon} size={14} color={activeTab() === id ? p().foreground : detailInk()} />
             <Text
               style={{
-                fontSize: 12.5,
+                fontFamily: desktopInterfaceFont(), fontSize: 12.5,
                 fontWeight: activeTab() === id ? '500' : '400',
                 color: activeTab() === id ? p().foreground : detailInk(),
               }}
@@ -1101,7 +1101,7 @@ function DesktopServicesPopover(props: {
                         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                           <Text
                             style={{
-                              fontSize: 13,
+                              fontFamily: desktopInterfaceFont(), fontSize: 13,
                               fontWeight: '500',
                               color: p().foreground,
                               numberOfLines: 1,
@@ -1111,7 +1111,7 @@ function DesktopServicesPopover(props: {
                             {label()}
                           </Text>
                           <If when={!!connectionDetail()}>
-                            <Text style={{ fontSize: 11, color: detailInk(), numberOfLines: 1, textOverflow: 'ellipsis' }}>
+                            <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: detailInk(), numberOfLines: 1, textOverflow: 'ellipsis' }}>
                               {connectionDetail()}
                             </Text>
                           </If>
@@ -1157,7 +1157,7 @@ function DesktopServicesPopover(props: {
               onPress={() => desktopOpenAddConnection()}
             >
               <Icon name="add" size={14} color={detailInk()} />
-              <Text style={{ fontSize: 12.5, fontWeight: '500', color: p().foreground }}>
+              <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12.5, fontWeight: '500', color: p().foreground }}>
                 {t('desktopHostSwitcher.actions.addInstance')}
               </Text>
             </Button>
@@ -1182,9 +1182,9 @@ function DesktopServicesPopover(props: {
         <View style={{ gap: 8 }}>
           <View style={sectionHeaderStyle()}>
             <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
-              <Text style={{ fontSize: 13, fontWeight: '600', color: p().foreground }}>{t('mcpDropdown.title')}</Text>
+              <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13, fontWeight: '600', color: p().foreground }}>{t('mcpDropdown.title')}</Text>
               <If when={!!dirBasename()}>
-                <Text style={{ fontSize: 11, color: p().mutedForeground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
+                <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().mutedForeground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
                   {dirBasename()}
                 </Text>
               </If>
@@ -1204,7 +1204,7 @@ function DesktopServicesPopover(props: {
           <If when={mcpLoading() && mcpServers().length === 0}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 14 }}>
               <DesktopSpinner size={14} color={p().mutedForeground} />
-              <Text style={{ fontSize: 12, color: p().mutedForeground }}>{t('common.loading')}</Text>
+              <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().mutedForeground }}>{t('common.loading')}</Text>
             </View>
           </If>
 
@@ -1247,7 +1247,7 @@ function DesktopServicesPopover(props: {
                         <View style={{ flex: 1, minWidth: 0 }}>
                           <Text
                             style={{
-                              fontSize: 12.5,
+                              fontFamily: desktopInterfaceFont(), fontSize: 12.5,
                               fontWeight: '500',
                               color: p().foreground,
                               numberOfLines: 1,
@@ -1256,7 +1256,7 @@ function DesktopServicesPopover(props: {
                           >
                             {srv().name}
                           </Text>
-                          <Text style={{ fontSize: 11, color: p().mutedForeground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
+                          <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().mutedForeground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
                             {statusLabel()}
                           </Text>
                         </View>
@@ -1285,7 +1285,7 @@ function DesktopServicesPopover(props: {
 
           <If when={!mcpLoading() && mcpServers().length === 0}>
             <View style={{ paddingVertical: 14, alignItems: 'center' }}>
-              <Text style={{ fontSize: 12.5, color: p().mutedForeground }}>
+              <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12.5, color: p().mutedForeground }}>
                 {mcpQuery.error() ? t('settings.mcp.page.toast.refreshStatusFailed') : t('mcpDropdown.empty.configureInConfig')}
               </Text>
             </View>
@@ -1306,7 +1306,7 @@ function DesktopServicesPopover(props: {
               }}
             >
               <Icon name="settings-3" size={14} color={p().mutedForeground} />
-              <Text style={{ fontSize: 12.5, fontWeight: '500', color: p().foreground }}>
+              <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12.5, fontWeight: '500', color: p().foreground }}>
                 {t('sessions.sidebar.footer.actions.settings')}
               </Text>
               <Icon name="arrow-right-s" size={14} color={p().mutedForeground} />

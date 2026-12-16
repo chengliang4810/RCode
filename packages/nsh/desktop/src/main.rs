@@ -2,6 +2,7 @@
 
 mod app_icon;
 mod bridge;
+mod installed_fonts;
 mod core_host;
 mod gui_network;
 mod lan;

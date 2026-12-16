@@ -56,7 +56,7 @@ import {
   type ContextBaselineMessage,
   type ContextTokenRecord,
 } from './shared/sync/context-token-baseline';
-import { nativeAppearance } from './appearance';
+import { nativeAppearance, desktopComposerStyle } from './appearance';
 import { DesktopTurnStatistics } from './desktop-turn-statistics';
 import { createLazyComponent } from './lazy-component';
 
@@ -215,6 +215,7 @@ import {
   desktopPalette,
   desktopStageOpaqueColor,
   desktopStageSurfaceColor,
+  desktopInterfaceFont,
 } from './desktop-theme';
 import {
   createDesktopDictation,
@@ -594,7 +595,7 @@ function DesktopContactCard(props: {
         style={{
           flex: 1,
           minWidth: 0,
-          fontSize: 13,
+          fontFamily: desktopInterfaceFont(), fontSize: 13,
           color: p().foreground,
           numberOfLines: 1,
           textOverflow: 'ellipsis',
@@ -4118,11 +4119,11 @@ export function DesktopChat(props: DesktopChatProps) {
             >
               <Icon name="error-warning" size={20} color={p().error} />
             </View>
-            <Text role="alert" style={{ fontSize: 15, fontWeight: '600', color: p().foreground, textAlign: 'center' }}>
+            <Text role="alert" style={{ fontFamily: desktopInterfaceFont(), fontSize: 15, fontWeight: '600', color: p().foreground, textAlign: 'center' }}>
               {t(session ? 'chat.history.loadFailedTitle' : 'assistants.contact.loadFailed')}
             </Text>
             <If when={session}>
-              <Text style={{ fontSize: 13, color: p().mutedForeground, textAlign: 'center', maxWidth: 360 }}>
+              <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13, color: p().mutedForeground, textAlign: 'center', maxWidth: 360 }}>
                 {t('chat.history.loadFailedDescription')}
               </Text>
             </If>
@@ -4145,7 +4146,7 @@ export function DesktopChat(props: DesktopChatProps) {
               onPress={() => { void chat.load(false, ['messages']); }}
             >
               <Icon name="refresh" size={14} color={p().foreground} />
-              <Text style={{ fontSize: 13, fontWeight: '500', color: p().foreground }}>{t('chat.history.retry')}</Text>
+              <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13, fontWeight: '500', color: p().foreground }}>{t('chat.history.retry')}</Text>
             </Button>
           </View>
         </If>
@@ -4778,12 +4779,12 @@ export function DesktopChat(props: DesktopChatProps) {
                     testID="desktop-assistant-empty-avatar"
                   />
                 </If>
-                <Text style={{ fontSize: 15, fontWeight: '600', color: p().foreground, textAlign: 'center' }}>
+                <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 15, fontWeight: '600', color: p().foreground, textAlign: 'center' }}>
                   {t('assistants.conversation.emptyTitle', {
                     name: text(resolvedContactBot().name) || props.target.title || t('assistants.title'),
                   })}
                 </Text>
-                <Text style={{ fontSize: 13, lineHeight: 20, color: p().mutedForeground, textAlign: 'center' }}>
+                <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13, lineHeight: 20, color: p().mutedForeground, textAlign: 'center' }}>
                   {Array.isArray(resolvedContactBot().memberIDs) ? t('assistants.group.hint') : t('assistants.contact.empty')}
                 </Text>
               </View>
@@ -4871,7 +4872,7 @@ export function DesktopChat(props: DesktopChatProps) {
               }}
             >
               <Icon name="refresh" size={13} color={p().foreground} />
-              <Text style={{ fontSize: 12, color: p().foreground }}>
+              <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().foreground }}>
                 {chat.hasGap() ? t('sessions.sidebar.session.menu.refreshTranscript') : t('chat.history.loadOlderFailed')}
               </Text>
             </Button>
@@ -5036,7 +5037,7 @@ export function DesktopChat(props: DesktopChatProps) {
                       text={t('chat.statusRow.abortPrompt')}
                       shimmerBaseColor={p().mutedForeground}
                       highlightColor={p().foreground}
-                      style={{ fontSize: 13, lineHeight: 20, color: p().mutedForeground, numberOfLines: 1 }}
+                      style={{ fontFamily: desktopInterfaceFont(), fontSize: 13, lineHeight: 20, color: p().mutedForeground, numberOfLines: 1 }}
                       current={statusCurrent}
                     />
                   </View>
@@ -5197,7 +5198,7 @@ export function DesktopChat(props: DesktopChatProps) {
                       paddingVertical={0}
                       paddingHorizontal={2}
                       justifyContent="flex-start"
-                      textStyle={{ fontSize: 14, lineHeight: 22, color: p().foreground }}
+                      textStyle={{ ...desktopComposerStyle(), color: p().foreground }}
                     />
                     <NativeComposerInlineChips
                       ownerID="desktop-composer-editor"
@@ -5271,8 +5272,7 @@ export function DesktopChat(props: DesktopChatProps) {
                       style={{
                         minHeight: 44,
                         maxHeight: 192,
-                        fontSize: 14,
-                        lineHeight: 22,
+                        ...desktopComposerStyle(),
                         color: p().foreground,
                         placeholderColor: p().mutedForeground,
                         paddingHorizontal: 2,
@@ -5281,7 +5281,7 @@ export function DesktopChat(props: DesktopChatProps) {
                     <If when={!!nextPrompt.text() && !submittedText()}>
                       <View style={{ position: 'absolute', left: 2, right: 2, top: 0, flexDirection: 'row', alignItems: 'center', gap: 6, pointerEvents: 'box-none' }}>
                         <View style={{ minWidth: 0, flexShrink: 1, pointerEvents: 'none' }}>
-                          <Text testID="desktop-next-prompt-text" style={{ fontSize: 14, lineHeight: 22, numberOfLines: 1, color: p().mutedForeground }}>{nextPrompt.text()}</Text>
+                          <Text testID="desktop-next-prompt-text" style={{ ...desktopComposerStyle(), numberOfLines: 1, color: p().mutedForeground }}>{nextPrompt.text()}</Text>
                         </View>
                         <Button testID="desktop-next-prompt-key" accessibilityLabel={nextPrompt.text()} onPress={() => composer.acceptNextPrompt()}
                           style={{ flexShrink: 0, opacity: 0.65 }} hoverStyle={{ opacity: 0.9 }} activeStyle={{ opacity: 1, transform: [{ scale: 0.94 }] }}>
@@ -5289,7 +5289,7 @@ export function DesktopChat(props: DesktopChatProps) {
                         </Button>
                       </View>
                     </If>
-                    <DesktopDictationCaret dictation={dictation} paddingLeft={2} paddingTop={0} lineHeight={22} />
+                    <DesktopDictationCaret dictation={dictation} paddingLeft={2} paddingTop={0} lineHeight={desktopComposerStyle(22).lineHeight} />
                   </View>
 
                   <View
@@ -5339,10 +5339,10 @@ export function DesktopChat(props: DesktopChatProps) {
                             transitionTimingFunction: 'ease-out',
                           }}
                         >
-                          <Text style={{ fontSize: 11, color: p().mutedForeground, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: 'ellipsis' }}>
+                          <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().mutedForeground, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: 'ellipsis' }}>
                             {contextUsedLimitText()}
                           </Text>
-                          <Text style={{ marginLeft: 6, fontSize: 12, fontWeight: '500', color: p().foreground, numberOfLines: 1 }}>
+                          <Text style={{ marginLeft: 6, fontFamily: desktopInterfaceFont(), fontSize: 12, fontWeight: '500', color: p().foreground, numberOfLines: 1 }}>
                             {contextPercentText()}
                           </Text>
                         </View>
@@ -5408,7 +5408,7 @@ export function DesktopChat(props: DesktopChatProps) {
                               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1, minWidth: 0 }}>
                                 <Text
                                   style={{
-                                    fontSize: 14,
+                                    fontFamily: desktopInterfaceFont(), fontSize: 14,
                                     fontWeight: '500',
                                     color: p().foreground,
                                     maxWidth: 220,
@@ -5491,8 +5491,7 @@ export function DesktopChat(props: DesktopChatProps) {
                         <Icon name="lock" size={14} color={p().mutedForeground} />
                         <Text
                           style={{
-                            fontSize: 14,
-                            lineHeight: 20,
+                            ...desktopComposerStyle(20),
                             color: p().mutedForeground,
                             flexShrink: 1,
                             minWidth: 0,
@@ -5525,7 +5524,7 @@ export function DesktopChat(props: DesktopChatProps) {
                         >
                           <Icon name="settings-3" size={13} color={p().mutedForeground} />
                           <If when={!compactReadOnlySettings()}>
-                            <Text style={{ fontSize: 12, fontWeight: '500', color: p().mutedForeground, numberOfLines: 1 }}>
+                            <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, fontWeight: '500', color: p().mutedForeground, numberOfLines: 1 }}>
                               {t('gitView.pr.actions.openSettings')}
                             </Text>
                           </If>
@@ -5561,7 +5560,7 @@ export function DesktopChat(props: DesktopChatProps) {
                               <NativeAgentAvatar name={readOnlyExecution().agentName} size={18} />
                               <Text
                                 style={{
-                                  fontSize: 13,
+                                  fontFamily: desktopInterfaceFont(), fontSize: 13,
                                   fontWeight: '500',
                                   color: p().foreground,
                                   minWidth: 0,
@@ -5598,7 +5597,7 @@ export function DesktopChat(props: DesktopChatProps) {
                               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0, flexShrink: 1 }}>
                                 <Text
                                   style={{
-                                    fontSize: 13,
+                                    fontFamily: desktopInterfaceFont(), fontSize: 13,
                                     fontWeight: '500',
                                     color: p().foreground,
                                     maxWidth: 220,
@@ -5613,7 +5612,7 @@ export function DesktopChat(props: DesktopChatProps) {
                                 <If when={!!effortLabel(readOnlyExecution().variant)}>
                                   <Text
                                     style={{
-                                      fontSize: 13,
+                                      fontFamily: desktopInterfaceFont(), fontSize: 13,
                                       fontWeight: '400',
                                       color: p().mutedForeground,
                                       flexShrink: 0,
@@ -5720,7 +5719,7 @@ export function DesktopChat(props: DesktopChatProps) {
                   paddingVertical={5}
                   paddingHorizontal={2}
                   justifyContent="flex-start"
-                  textStyle={{ fontSize: 14, lineHeight: 20, color: p().foreground }}
+                  textStyle={{ ...desktopComposerStyle(20), color: p().foreground }}
                 />
                 <Input
                   ref={r => {
@@ -5767,15 +5766,14 @@ export function DesktopChat(props: DesktopChatProps) {
                   style={{
                     minHeight: 32,
                     maxHeight: 160,
-                    fontSize: 14,
-                    lineHeight: 20,
+                    ...desktopComposerStyle(20),
                     color: p().foreground,
                     placeholderColor: p().mutedForeground,
                     paddingVertical: 5,
                     paddingHorizontal: 2,
                   }}
                 />
-                <DesktopDictationCaret dictation={dictation} paddingLeft={2} paddingTop={5} lineHeight={20} />
+                <DesktopDictationCaret dictation={dictation} paddingLeft={2} paddingTop={5} lineHeight={desktopComposerStyle(20).lineHeight} />
               </View>
 
               <DesktopComposerSendButton
@@ -5828,7 +5826,7 @@ export function DesktopChat(props: DesktopChatProps) {
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    fontSize: 14,
+                    fontFamily: desktopInterfaceFont(), fontSize: 14,
                     fontWeight: '600',
                     color: p().foreground,
                     numberOfLines: 1,
@@ -5911,7 +5909,7 @@ export function DesktopChat(props: DesktopChatProps) {
               <If when={!preview.loading && preview.kind === 'unsupported'}>
                 <View style={{ padding: 36, alignItems: 'center', gap: 10 }}>
                   <Icon name="file-text" size={28} color={p().mutedForeground} />
-                  <Text style={{ fontSize: 13, color: p().mutedForeground, textAlign: 'center' }}>
+                  <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13, color: p().mutedForeground, textAlign: 'center' }}>
                     {preview.error || t('assistants.contact.attachment.loadFailed')}
                   </Text>
                   <If
@@ -5941,7 +5939,7 @@ export function DesktopChat(props: DesktopChatProps) {
                           });
                         }}
                       >
-                        <Text style={{ fontSize: 12, color: p().foreground }}>
+                        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().foreground }}>
                           {t('filesView.binary.openSystemApp')}
                         </Text>
                       </Button>
@@ -5966,7 +5964,7 @@ export function DesktopChat(props: DesktopChatProps) {
                           });
                         }}
                       >
-                        <Text style={{ fontSize: 12, color: p().foreground }}>
+                        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().foreground }}>
                           {t(platform.os === 'windows' ? 'common.revealPath.fileExplorer' : 'common.revealPath.finder')}
                         </Text>
                       </Button>

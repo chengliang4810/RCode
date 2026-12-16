@@ -124,6 +124,7 @@ import {
   desktopGlassPopoverStyle,
   desktopGlassToolbarCapsuleStyle,
   desktopPalette,
+  desktopInterfaceFont,
 } from './desktop-theme';
 import { DesktopFilePreviewError, DesktopGitCleanEmpty } from './desktop-illustrations';
 import { desktopLeftControlsClearance, rightPanelControlsInset } from './desktop-titlebar';
@@ -250,7 +251,7 @@ function WorkbenchCenterState(props: { text?: string; spinner?: boolean; padding
         <DesktopSpinner name="loader-4" size={16} color={p().mutedForeground} spinning />
       </If>
       <If when={!!props.text}>
-        <Text style={{ fontSize: props.fontSize ?? 13, color: p().mutedForeground }}>{props.text}</Text>
+        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: props.fontSize ?? 13, color: p().mutedForeground }}>{props.text}</Text>
       </If>
     </View>
   );
@@ -261,10 +262,10 @@ function DiffStatBadges(props: { insertions: number; deletions: number }) {
     <If when={props.insertions > 0 || props.deletions > 0}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 }}>
         <If when={props.insertions > 0}>
-          <Text style={{ fontSize: 11, color: String(token('success')) }}>+{props.insertions}</Text>
+          <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: String(token('success')) }}>+{props.insertions}</Text>
         </If>
         <If when={props.deletions > 0}>
-          <Text style={{ fontSize: 11, color: String(token('destructive')) }}>-{props.deletions}</Text>
+          <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: String(token('destructive')) }}>-{props.deletions}</Text>
         </If>
       </View>
     </If>
@@ -1074,11 +1075,11 @@ function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 
           }}
         >
           <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
-            <Text style={{ fontSize: 12, color: p().mutedForeground, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: 'ellipsis-middle' }}>
+            <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().mutedForeground, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: 'ellipsis-middle' }}>
               {props.tab.path}
             </Text>
             <If when={dirty()}>
-              <Text accessibilityLabel={t('filesView.unsaved.title')} style={{ fontSize: 12, flexShrink: 0, color: p().foreground }}>•</Text>
+              <Text accessibilityLabel={t('filesView.unsaved.title')} style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, flexShrink: 0, color: p().foreground }}>•</Text>
             </If>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 }}>
@@ -1170,7 +1171,7 @@ function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 
               />
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <If when={!!st.imageContent()?.width && !!st.imageContent()?.height}>
-                  <Text style={{ fontSize: 12, color: p().mutedForeground }}>
+                  <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().mutedForeground }}>
                     {`${st.imageContent()?.width} × ${st.imageContent()?.height}`}
                   </Text>
                 </If>
@@ -1190,7 +1191,7 @@ function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 
                     hoverStyle={{ backgroundColor: p().hover }}
                     onPress={openFileExternally}
                   >
-                    <Text style={{ fontSize: 12, color: p().foreground }}>{t('filesView.binary.openSystemApp')}</Text>
+                    <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().foreground }}>{t('filesView.binary.openSystemApp')}</Text>
                   </Button>
                   <Button
                     style={{
@@ -1207,7 +1208,7 @@ function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 
                     hoverStyle={{ backgroundColor: p().hover }}
                     onPress={revealFile}
                   >
-                    <Text style={{ fontSize: 12, color: p().foreground }}>{revealLabel()}</Text>
+                    <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().foreground }}>{revealLabel()}</Text>
                   </Button>
                 </If>
               </View>
@@ -1218,10 +1219,10 @@ function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 
         <If when={!loading() && isSystemOpen()}>
           <View testID="desktop-file-system-open-fallback" style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 10 }}>
             <NativeFileTypeIcon path={props.tab.path} size={32} />
-            <Text style={{ fontSize: 14, fontWeight: '500', color: p().foreground, textAlign: 'center' }}>
+            <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 14, fontWeight: '500', color: p().foreground, textAlign: 'center' }}>
               {nameOf(props.tab.path)}
             </Text>
-            <Text style={{ fontSize: 12, color: p().mutedForeground, textAlign: 'center', maxWidth: 320 }}>
+            <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().mutedForeground, textAlign: 'center', maxWidth: 320 }}>
               {t('filesView.binary.description')}
             </Text>
             <If when={canOpenLocally()}>
@@ -1241,7 +1242,7 @@ function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 
                   activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
                   onPress={openFileExternally}
                 >
-                  <Text style={{ fontSize: 12, color: p().foreground }}>{t('filesView.binary.openSystemApp')}</Text>
+                  <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().foreground }}>{t('filesView.binary.openSystemApp')}</Text>
                 </Button>
                 <Button
                   testID="desktop-file-reveal-in-folder"
@@ -1259,7 +1260,7 @@ function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 
                   hoverStyle={{ backgroundColor: p().hover }}
                   onPress={revealFile}
                 >
-                  <Text style={{ fontSize: 12, color: p().foreground }}>{revealLabel()}</Text>
+                  <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().foreground }}>{revealLabel()}</Text>
                 </Button>
               </View>
             </If>
@@ -1297,6 +1298,8 @@ function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 
                 }}
                 decorations={targetLineDecorations()}
                 language={basename(props.tab.path) || undefined}
+                fontFamily={nativeAppearance.current()?.typography?.editor.fontFamily}
+                lineHeight={Math.round(desktopEditorFontSize() * (nativeAppearance.current()?.typography?.editor.line ?? 1.4))}
                 fontSize={desktopEditorFontSize()}
                 lineNumbers
                 style={{ flex: 1 }}
@@ -1760,7 +1763,7 @@ function DesktopNativeDiffCanvas(props: {
                   const item = () => sideAccessor();
                   return (
                     <View style={{ flex: 1, alignItems: 'center', gap: 6 }}>
-                      <Text style={{ fontSize: 11, color: p().mutedForeground }}>
+                      <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().mutedForeground }}>
                         {t(
                           item().side === 'before'
                             ? 'diffView.image.original'
@@ -2530,7 +2533,7 @@ function DesktopDiffTabContent(props: {
           style={{
             width: 14,
             textAlign: 'center',
-            fontSize: 11,
+            fontFamily: desktopInterfaceFont(), fontSize: 11,
             fontWeight: '600',
             color: diffStatusColor(item().statusCode, p()),
           }}
@@ -2541,7 +2544,7 @@ function DesktopDiffTabContent(props: {
         <Text
           style={{
             flex: 1,
-            fontSize: 12,
+            fontFamily: desktopInterfaceFont(), fontSize: 12,
             color: p().foreground,
             numberOfLines: 1,
             textOverflow: 'ellipsis-middle',
@@ -2663,15 +2666,8 @@ function DesktopDiffTabContent(props: {
                   }}
                   hoverStyle={{ backgroundColor: p().hover }}
                   activeStyle={DESKTOP_SOLID_ACTIVE_STYLE}
-                  onPress={() => {
-                    if (!ui.scopePopoverOpen()) {
-                      const idx = DIFF_SCOPES.indexOf(activeScope());
-                      scopeActiveIndex.set(idx >= 0 ? idx : 0);
-                    }
-                    setUi('scopePopoverOpen', v => !v);
-                  }}
                 >
-                  <Text style={{ fontSize: 12, fontWeight: '600', color: p().foreground }}>
+                  <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, fontWeight: '600', color: p().foreground, minWidth: 0, flexShrink: 1, numberOfLines: 1, textOverflow: 'ellipsis' }}>
                     {currentScopeLabel()}
                   </Text>
                   <Icon name="arrow-down-s" size={13} color={p().mutedForeground} />
@@ -2712,8 +2708,8 @@ function DesktopDiffTabContent(props: {
                         <Icon name="check" size={13} color={p().foreground} />
                       </If>
                     </View>
-                    <Text style={{ flex: 1, fontSize: 12, color: p().foreground }}>{label}</Text>
-                    <Text style={{ fontSize: 11, color: p().mutedForeground }}>{countOf()}</Text>
+                    <Text style={{ flex: 1, fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().foreground }}>{label}</Text>
+                    <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().mutedForeground }}>{countOf()}</Text>
                   </Button>
                 );
               })}
@@ -2726,7 +2722,7 @@ function DesktopDiffTabContent(props: {
                 style={{
                   width: 14,
                   textAlign: 'center',
-                  fontSize: 11,
+                  fontFamily: desktopInterfaceFont(), fontSize: 11,
                   fontWeight: '600',
                   color: diffStatusColor(activeFileItem()!.statusCode, p()),
                 }}
@@ -2738,7 +2734,7 @@ function DesktopDiffTabContent(props: {
             <Text
               style={{
                 flex: 1,
-                fontSize: 12,
+                fontFamily: desktopInterfaceFont(), fontSize: 12,
                 color: p().foreground,
                 numberOfLines: 1,
                 textOverflow: 'ellipsis-middle',
@@ -3207,7 +3203,7 @@ function DesktopBrowserTabContent(props: {
             borderColor: p().border,
             backgroundColor: p().muted,
             color: p().foreground,
-            fontSize: 12,
+            fontFamily: desktopInterfaceFont(), fontSize: 12,
           }}
         />
         <View style={{ width: 24, height: 24, flexShrink: 0 }}>
@@ -3239,12 +3235,12 @@ function DesktopBrowserTabContent(props: {
             }}
           >
             <Icon name="global" size={28} color={p().mutedForeground} />
-            <Text style={{ fontSize: 14, fontWeight: '500', color: p().foreground }}>
+            <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 14, fontWeight: '500', color: p().foreground }}>
               {t('contextPanel.browser.empty')}
             </Text>
             <Text
               style={{
-                fontSize: 12,
+                fontFamily: desktopInterfaceFont(), fontSize: 12,
                 color: p().mutedForeground,
                 maxWidth: 320,
                 textAlign: 'center',
@@ -3372,7 +3368,7 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
       onPress={() => openAction(kind)}
     >
       <Icon name={icon} size={16} color={p().mutedForeground} />
-      <Text style={{ fontSize: 13, color: p().foreground }}>{label}</Text>
+      <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13, color: p().foreground }}>{label}</Text>
     </Button>
   );
   const tabs = () => desktopState.contextTabs();
@@ -3556,7 +3552,7 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
                         </If>
                         <Text
                           style={{
-                            fontSize: 12,
+                            fontFamily: desktopInterfaceFont(), fontSize: 12,
                             color: selected() ? p().foreground : p().mutedForeground,
                             maxWidth: 140,
                             numberOfLines: 1,
@@ -3613,7 +3609,7 @@ export function DesktopWorkbench(props: { onNewTerminal: () => void }) {
                     onPress={() => openAction(kind)}
                   >
                     <Icon name={icon} size={14} color={p().mutedForeground} />
-                    <Text style={{ fontSize: 13, color: p().foreground }}>{label}</Text>
+                    <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13, color: p().foreground }}>{label}</Text>
                   </Button>
                 ))}
               </Popover>

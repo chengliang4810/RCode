@@ -374,9 +374,14 @@ describe('NativeAppearanceSync root integration', () => {
     await saving;
     await a.saveMode('light', () => true);
     const size = nativeChatTextStyle('markdown').fontSize;
+    const uiSize = nativeChatTextStyle('uiLabel').fontSize;
     expect(nativeAppearance.current()).toBe(prior);
     selected = a;
-    expect(nativeChatTextStyle('markdown').fontSize).toBeGreaterThan(size);
+    expect(nativeChatTextStyle('uiLabel').fontSize).toBeGreaterThan(uiSize);
+    expect(nativeChatTextStyle('markdown').fontSize).toBe(size);
+    await a.save({ chatFontSize: 125, chatFontLine: 2, terminalFontSize: 16 }, () => true);
+    expect(nativeChatTextStyle('markdown')).toMatchObject({ fontSize: size * 1.25, lineHeight: size * 2.5 });
+    expect(nativeChatTextStyle('code').fontFamily).toBe('monospace');
     expect(a.current()?.webTheme?.light.metadata.id).toBe('flexoki-light');
     harness.request.mockResolvedValue({ fontSize: 70, themeVariant: 'dark', showReasoningTraces: true });
     await a.refresh();
@@ -385,6 +390,7 @@ describe('NativeAppearanceSync root integration', () => {
     const restored = createDesktopAppearance('main');
     restored.mount(); await flush();
     expect(restored.preferences().editorFontSize).toBe(17);
+    expect(restored.preferences()).toMatchObject({ chatFontSize: 125, chatFontLine: 2, terminalFontSize: 16 });
     expect(restored.mode()).toBe('light');
     harness.connection = { id: 'other', url: 'https://other.example' };
     rerun(); await flush();

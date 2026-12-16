@@ -704,8 +704,9 @@ export function DesktopTerminalDock(props: { sidebar: { id: string; directory: s
                         }
                       }}
                       scrollback={10000}
-                      fontSize={nativeAppearance.current()?.terminalFontSize ?? 12}
-                      lineHeight={Math.round((nativeAppearance.current()?.terminalFontSize ?? 12) * 1.55)}
+                      fontFamily={nativeAppearance.current()?.typography?.terminal.fontFamily}
+                      fontSize={nativeAppearance.current()?.terminalFontSize ?? 13}
+                      lineHeight={Math.round((nativeAppearance.current()?.terminalFontSize ?? 13) * (nativeAppearance.current()?.typography?.terminal.line ?? 1.55))}
                       cursorStyle={{ width: 2, backgroundColor: p().foreground }
                       }
                       style={{ flex: 1, backgroundColor: p().background }}

@@ -1,7 +1,8 @@
 import { token } from './appearance-colors';
 import { SettingsSessionRetentionSection } from './settings-retention';
 import type { RetentionController } from './settings-retention-controller';
-import { effect, lifecycle, platform, Scroll, Storage, Text, untracked, View, type ScrollRef } from 'nsh';
+import { DesktopTypographySettings } from './settings-typography';
+import { signal, effect, lifecycle, platform, Scroll, Storage, Text, untracked, View, type ScrollRef } from 'nsh';
 import { Button } from 'nsh/base';
 import { CODE_FONT_OPTIONS, DEFAULT_MONO_FONT } from './shared/lib/fontOptions';
 import { themes } from './shared/lib/theme/themes';
@@ -144,8 +145,21 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
     }
   }
 
+  const families = signal<string[] | null>(null);
+  async function loadFonts(op: SettingsOperation | null) {
+    if (!desktop || !op?.current()) return;
+    families.set(null);
+    try {
+      const names = await desktop.fontFamilies();
+      if (op.current()) families.set(names);
+    } catch {
+      if (op.current()) families.set([]);
+    }
+  }
+
   async function load(op: SettingsOperation | null = state.operation()) {
     if (!op?.current()) return;
+    void loadFonts(op);
     await state.perform(async lane => {
       const [confirmed] = await Promise.all([
         lane.request('/api/config/settings').then(settingsObject),
@@ -493,10 +507,29 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
           </SettingsTarget>
         </SettingsGroup>
 
-        {/* 2. Typography & Spacing (dedicated section for font & size controls) */}
+        <If when={isDesktop()}>
+          <DesktopTypographySettings target={props.target} reveal={navigation.reveal} prefs={desktop?.preferences() ?? {}}
+            families={families()} retry={() => { void loadFonts(state.operation()); }}
+            save={async patch => {
+              const op = state.operation();
+              if (!desktop || !op?.current()) return false;
+              try {
+                await desktop.save(patch, op.current);
+                if (!op.current()) return false;
+                const settings = desktop.merge(s.settings());
+                setS({ settings, typo: { ...initialTypography(settings), padding: s.typo().padding } });
+                showSaved();
+                return true;
+              } catch {
+                if (op.current()) showError(t('filesView.toast.saveFailed'));
+                return false;
+              }
+            }} />
+        </If>
         <SettingsGroup label={t('settings.gcode.visual.section.spacingAndLayout')}>
+          <If when={!isDesktop()}>
           <SettingsTarget id="appearance.code-font" target={props.target} onReveal={navigation.reveal}>
-            <SettingsRow label={t('settings.gcode.visual.field.codeFont')}>
+            <SettingsRow separated={isDesktop()} label={t('settings.gcode.visual.field.codeFont')}>
               <View class="flex-row items-center gap-1">
                 <SettingsSelect
                   testID="settings-general-code-font"
@@ -610,8 +643,9 @@ export function SettingsGeneral(props: SettingsCallbacks & SettingsRoute & { act
             </SettingsRow>
           </SettingsTarget>
 
+          </If>
           <SettingsTarget id="appearance.spacing-density" target={props.target} onReveal={navigation.reveal}>
-            <SettingsRow separated label={t('settings.gcode.visual.field.spacingDensity')}>
+            <SettingsRow separated={!isDesktop()} label={t('settings.gcode.visual.field.spacingDensity')}>
               <View class="flex-row items-center gap-1">
                 <SettingsTextInput
                   testID="settings-general-padding"

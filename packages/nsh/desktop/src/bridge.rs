@@ -3491,6 +3491,12 @@ pub fn register(
             let next = rev_reset.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
             call.resolve(json!({ "revision": next }));
         });
+        handle_async(host, "appearance.fontFamilies", rt.clone(), move |call| async move {
+            match tokio::task::spawn_blocking(crate::installed_fonts::families).await {
+                Ok(names) if !names.is_empty() => call.resolve(json!(names)),
+                _ => call.reject("font_enumeration_failed"),
+            }
+        });
         host.handle("appearance.apply", move |call| {
             let payload = {
                 let fonts = call.data().get("fonts").and_then(Value::as_object);

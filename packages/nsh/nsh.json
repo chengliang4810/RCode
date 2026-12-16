@@ -91,6 +91,7 @@
       "voiceRecognition.cancel",
       "appearance.reset",
       "appearance.apply",
+      "appearance.fontFamilies",
       "appearance.fonts.retry",
       "navigation.anchor",
       "navigation.back",

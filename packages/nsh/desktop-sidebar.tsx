@@ -93,6 +93,7 @@ import {
   desktopGlassTaskCardStyle,
   desktopIconButtonStyle,
   desktopPalette,
+  desktopInterfaceFont,
 } from './desktop-theme';
 import { DesktopConnectingState, DesktopTasksAllDoneEmpty } from './desktop-illustrations';
 import { DesktopSidebarTopBar } from './desktop-titlebar';
@@ -706,7 +707,7 @@ function DesktopTaskRunElapsed(props: {
       <DesktopBusyRing size={10} color={props.color()} active={spinning()} />
       <Text
         style={{
-          fontSize: 10,
+          fontFamily: desktopInterfaceFont(), fontSize: 10,
           fontWeight: '500',
           color: props.color(),
           fontVariant: ['tabular-nums'],
@@ -1040,11 +1041,11 @@ function DesktopDeviceConnectionsButton() {
     >
       <View testID="desktop-device-connections-popover">
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 8 }}>
-          <Text style={{ fontSize: 13, fontWeight: '500', color: p().foreground }}>
+          <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13, fontWeight: '500', color: p().foreground }}>
             {t('settings.remoteInstances.quick.title')}
           </Text>
           <If when={st.devices().length > 0}>
-            <Text style={{ fontSize: 11, color: p().mutedForeground, fontVariant: ['tabular-nums'] }}>
+            <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().mutedForeground, fontVariant: ['tabular-nums'] }}>
               {String(st.devices().length)}
             </Text>
           </If>
@@ -1053,12 +1054,12 @@ function DesktopDeviceConnectionsButton() {
         <Scroll style={{ maxHeight: 256 }}>
           <View style={{ paddingHorizontal: 12, paddingBottom: 8, gap: 4 }}>
             <If when={st.loading() && !st.loaded()}>
-              <Text style={{ paddingHorizontal: 8, paddingVertical: 12, fontSize: 12, color: p().mutedForeground }}>
+              <Text style={{ paddingHorizontal: 8, paddingVertical: 12, fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().mutedForeground }}>
                 {t('common.loading')}
               </Text>
             </If>
             <If when={st.error()}>
-              <Text style={{ paddingHorizontal: 8, paddingVertical: 12, fontSize: 12, color: p().mutedForeground }}>
+              <Text style={{ paddingHorizontal: 8, paddingVertical: 12, fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().mutedForeground }}>
                 {t('settings.remoteInstances.quick.error')}
               </Text>
             </If>
@@ -1071,10 +1072,10 @@ function DesktopDeviceConnectionsButton() {
                     color={desktopColorWithAlpha(p().mutedForeground, 0.45)}
                   />
                 </View>
-                <Text style={{ fontSize: 13, fontWeight: '500', color: p().foreground, textAlign: 'center' }}>
+                <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13, fontWeight: '500', color: p().foreground, textAlign: 'center' }}>
                   {t('settings.remoteInstances.clientAuth.state.empty')}
                 </Text>
-                <Text style={{ marginTop: 6, fontSize: 12, lineHeight: 18, color: p().mutedForeground, textAlign: 'center' }}>
+                <Text style={{ marginTop: 6, fontFamily: desktopInterfaceFont(), fontSize: 12, lineHeight: 18, color: p().mutedForeground, textAlign: 'center' }}>
                   {t('settings.remoteInstances.quick.emptyHint')}
                 </Text>
               </View>
@@ -1100,10 +1101,10 @@ function DesktopDeviceConnectionsButton() {
                       />
                     </View>
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={{ fontSize: 13, fontWeight: '500', color: p().foreground, numberOfLines: 1 }}>
+                      <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13, fontWeight: '500', color: p().foreground, numberOfLines: 1 }}>
                         {device().label}
                       </Text>
-                      <Text style={{ marginTop: 2, fontSize: 11, color: p().success, numberOfLines: 1 }}>
+                      <Text style={{ marginTop: 2, fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().success, numberOfLines: 1 }}>
                         {t('desktopHostSwitcher.status.connected')}
                       </Text>
                     </View>
@@ -1124,7 +1125,7 @@ function DesktopDeviceConnectionsButton() {
             onPress={openAddDevice}
           >
             <Icon name="add" size={14} color={p().foreground} />
-            <Text style={{ fontSize: 12, fontWeight: '500', color: p().foreground }}>
+            <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, fontWeight: '500', color: p().foreground }}>
               {t('settings.remoteInstances.clientAuth.actions.addDevice')}
             </Text>
           </Button>
@@ -3337,7 +3338,7 @@ export function DesktopSidebar(props: {
             flex: 1,
             minWidth: 0,
             height: 24,
-            fontSize: 13,
+            fontFamily: desktopInterfaceFont(), fontSize: 13,
             paddingHorizontal: 6,
             borderRadius: 5,
             borderWidth: 1,
@@ -3639,7 +3640,7 @@ export function DesktopSidebar(props: {
                 style={{
                   flex: 1,
                   minWidth: 0,
-                  fontSize: 13,
+                  fontFamily: desktopInterfaceFont(), fontSize: 13,
                   fontWeight: isActive() ? '500' : '400',
                   color: titleColor(),
                   numberOfLines: 1,
@@ -3656,7 +3657,7 @@ export function DesktopSidebar(props: {
                   }}
                 >
                   <If when={activityAt() > 0}>
-                    <Text style={{ fontSize: 11, color: timeColor(), fontVariant: ['tabular-nums'] }}>
+                    <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: timeColor(), fontVariant: ['tabular-nums'] }}>
                       {formatRelativeCompact(activityAt())}
                     </Text>
                   </If>
@@ -3913,7 +3914,7 @@ export function DesktopSidebar(props: {
   });
 
   const navLabelStyle = () => ({
-    fontSize: 13,
+    fontFamily: desktopInterfaceFont(), fontSize: 13,
     color: p().sidebarInk,
     flex: 1,
     numberOfLines: 1 as const,
@@ -3978,7 +3979,7 @@ export function DesktopSidebar(props: {
               value={desktopState.sidebarSearchQuery()}
               onChange={e => desktopState.sidebarSearchQuery.set(e.value)}
               placeholder={t('sessions.sidebar.header.search.placeholder')}
-              style={{ flex: 1, fontSize: 12, color: p().foreground }}
+              style={{ flex: 1, fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().foreground }}
             />
             <Button
               accessibilityLabel={t('dialog.common.actions.close')}
@@ -4082,7 +4083,7 @@ export function DesktopSidebar(props: {
                   opacity: assistantHintSlot() ? 0 : 1,
                 }}
               >
-                <Text style={{ fontSize: 10, fontWeight: '600', color: '#FFFFFF' }}>
+                <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 10, fontWeight: '600', color: '#FFFFFF' }}>
                   {assistantUnreadCount() > 99 ? '99+' : String(assistantUnreadCount())}
                 </Text>
               </View>
@@ -4179,7 +4180,7 @@ export function DesktopSidebar(props: {
               >
                 <Icon name={icon} size={15} color={active() ? p().foreground : p().mutedForeground} />
                 <If when={active()}>
-                  <Text style={{ fontSize: 12, fontWeight: '500', color: p().foreground }}>{label}</Text>
+                  <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, fontWeight: '500', color: p().foreground }}>{label}</Text>
                 </If>
               </Tab>
             );
@@ -4264,7 +4265,7 @@ export function DesktopSidebar(props: {
                 {row => (
                   <Text
                     style={{
-                      fontSize: 11,
+                      fontFamily: desktopInterfaceFont(), fontSize: 11,
                       fontWeight: '500',
                       color: p().mutedForeground,
                       paddingHorizontal: 8,
@@ -4310,7 +4311,7 @@ export function DesktopSidebar(props: {
                       when={!!searchQuery()}
                       else={() => (
                         <View style={{ paddingVertical: 28, paddingHorizontal: 12, alignItems: 'center', gap: 10 }}>
-                          <Text style={{ fontSize: 12, color: p().mutedForeground, textAlign: 'center' }}>
+                          <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, color: p().mutedForeground, textAlign: 'center' }}>
                             {t('mobile.sessions.empty.noProjectsTitle')}
                           </Text>
                           <Button
@@ -4326,7 +4327,7 @@ export function DesktopSidebar(props: {
                             hoverStyle={{ backgroundColor: p().buttonSolidHover }}
                             onPress={() => desktopOpenAddProject()}
                           >
-                            <Text style={{ fontSize: 12, fontWeight: '500', color: p().foreground }}>
+                            <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, fontWeight: '500', color: p().foreground }}>
                               {t('sessions.sidebar.header.actions.addProject')}
                             </Text>
                           </Button>
@@ -4334,10 +4335,10 @@ export function DesktopSidebar(props: {
                       )}
                     >
                       <View testID="desktop-sidebar-search-empty" style={{ paddingVertical: 24, paddingHorizontal: 12, alignItems: 'center', gap: 4 }}>
-                        <Text style={{ fontSize: 12, fontWeight: '600', color: p().mutedForeground, textAlign: 'center' }}>
+                        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, fontWeight: '600', color: p().mutedForeground, textAlign: 'center' }}>
                           {t('sessions.sidebar.empty.noMatches.title')}
                         </Text>
-                        <Text style={{ fontSize: 11, color: p().mutedForeground, textAlign: 'center' }}>
+                        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().mutedForeground, textAlign: 'center' }}>
                           {t('sessions.sidebar.empty.noMatches.description')}
                         </Text>
                       </View>
@@ -4360,10 +4361,10 @@ export function DesktopSidebar(props: {
                       else={() => <DesktopTasksAllDoneEmpty />}
                     >
                       <View testID="desktop-sidebar-search-empty" style={{ paddingVertical: 24, paddingHorizontal: 12, alignItems: 'center', gap: 4 }}>
-                        <Text style={{ fontSize: 12, fontWeight: '600', color: p().mutedForeground, textAlign: 'center' }}>
+                        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, fontWeight: '600', color: p().mutedForeground, textAlign: 'center' }}>
                           {t('sessions.sidebar.empty.noMatches.title')}
                         </Text>
-                        <Text style={{ fontSize: 11, color: p().mutedForeground, textAlign: 'center' }}>
+                        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().mutedForeground, textAlign: 'center' }}>
                           {t('sessions.sidebar.empty.noMatches.description')}
                         </Text>
                       </View>
@@ -4417,7 +4418,7 @@ export function DesktopSidebar(props: {
             </View>
             <Text
               style={{
-                fontSize: 12,
+                fontFamily: desktopInterfaceFont(), fontSize: 12,
                 fontWeight: '400',
                 color: p().dark ? 'rgba(237, 237, 237, 0.60)' : 'rgba(33, 33, 33, 0.62)',
               }}
@@ -4441,7 +4442,7 @@ export function DesktopSidebar(props: {
             <View style={{ flex: 1 }} />
             <Text
               style={{
-                fontSize: 12,
+                fontFamily: desktopInterfaceFont(), fontSize: 12,
                 fontVariant: ['tabular-nums'],
                 color: p().dark ? 'rgba(237, 237, 237, 0.50)' : 'rgba(33, 33, 33, 0.52)',
               }}
@@ -4566,7 +4567,7 @@ export function DesktopSidebar(props: {
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    fontSize: 13,
+                    fontFamily: desktopInterfaceFont(), fontSize: 13,
                     fontWeight: dragItem()?.kind === 'project-header' ? '500' : '400',
                     color: p().foreground,
                     numberOfLines: 1,

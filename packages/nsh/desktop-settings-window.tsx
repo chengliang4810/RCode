@@ -47,6 +47,7 @@ import {
   desktopIconButtonHoverStyle,
   desktopIconButtonStyle,
   desktopPalette,
+  desktopInterfaceFont,
 } from './desktop-theme';
 import {
   DesktopShortcutKbd,
@@ -485,10 +486,10 @@ function DesktopSettingsWindowBody(props: {
                         } as SettingsRoute);
                       }}
                     >
-                      <Text style={{ fontSize: 12, fontWeight: '500', color: p().foreground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
+                      <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, fontWeight: '500', color: p().foreground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
                         {t(item().title)}
                       </Text>
-                      <Text style={{ fontSize: 11, color: p().mutedForeground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
+                      <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().mutedForeground, numberOfLines: 1, textOverflow: 'ellipsis' }}>
                         {DESKTOP_PAGE_TITLE(item().page)}
                       </Text>
                     </Button>
@@ -502,7 +503,7 @@ function DesktopSettingsWindowBody(props: {
                   <View style={{ gap: 2 }}>
                     <Text
                       style={{
-                        fontSize: 11,
+                        fontFamily: desktopInterfaceFont(), fontSize: 11,
                         fontWeight: '600',
                         color: p().mutedForeground,
                         paddingHorizontal: 8,
@@ -555,7 +556,7 @@ function DesktopSettingsWindowBody(props: {
                             />
                             <Text
                               style={{
-                                fontSize: 13,
+                                fontFamily: desktopInterfaceFont(), fontSize: 13,
                                 fontWeight: selected() ? '500' : '400',
                                 color: p().sidebarInk,
                                 numberOfLines: 1,
@@ -811,7 +812,7 @@ function DesktopSettingsMasterDetailLayout(props: {
                 <Icon name={pageIcon()} size={36} color={p().mutedForeground} opacity={0.45} />
                 <Text
                   style={{
-                    fontSize: 14,
+                    fontFamily: desktopInterfaceFont(), fontSize: 14,
                     fontWeight: '500',
                     color: p().mutedForeground,
                     textAlign: 'center',
@@ -823,7 +824,7 @@ function DesktopSettingsMasterDetailLayout(props: {
                 <If when={!!emptyHint()?.description}>
                   <Text
                     style={{
-                      fontSize: 12,
+                      fontFamily: desktopInterfaceFont(), fontSize: 12,
                       color: p().mutedForeground,
                       opacity: 0.75,
                       textAlign: 'center',
@@ -1005,7 +1006,7 @@ function DesktopShortcutsSettingsPane() {
       >
         <Text
           style={{
-            fontSize: 14,
+            fontFamily: desktopInterfaceFont(), fontSize: 14,
             fontWeight: '600',
             color: p().foreground,
             flex: 1,
@@ -1031,7 +1032,7 @@ function DesktopShortcutsSettingsPane() {
               setState('editing', null);
             }}
           >
-            <Text style={{ fontSize: 12, fontWeight: '500', color: p().foreground }}>
+            <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, fontWeight: '500', color: p().foreground }}>
               {t('settings.gcode.keyboardShortcuts.actions.resetAll')}
             </Text>
           </Button>
@@ -1047,7 +1048,7 @@ function DesktopShortcutsSettingsPane() {
         style={{ flex: 1, backgroundColor: 'transparent' }}
         contentStyle={{ paddingHorizontal: 24, paddingTop: 18, paddingBottom: 32, gap: 14, width: '100%' }}
       >
-        <Text style={{ fontSize: 12.5, color: p().mutedForeground }}>
+        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12.5, color: p().mutedForeground }}>
           {t('settings.gcode.keyboardShortcuts.tooltip')}
         </Text>
 
@@ -1154,7 +1155,7 @@ function DesktopShortcutsSettingsPane() {
           when={visibleRows().length > 0}
           else={() => (
             <View style={{ paddingVertical: 28, paddingHorizontal: 16, alignItems: 'center' }}>
-              <Text style={{ fontSize: 12.5, color: p().mutedForeground }}>
+              <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12.5, color: p().mutedForeground }}>
                 {t('settings.gcode.keyboardShortcuts.empty')}
               </Text>
             </View>
@@ -1202,14 +1203,14 @@ function DesktopShortcutsSettingsPane() {
                     }}
                   >
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text style={{ fontSize: 13, color: p().foreground }}>{row().label}</Text>
+                      <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 13, color: p().foreground }}>{row().label}</Text>
                       <If when={row().action.context === 'terminal'}>
-                        <Text style={{ fontSize: 11, color: p().mutedForeground }}>
+                        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().mutedForeground }}>
                           {t('settings.gcode.keyboardShortcuts.context.terminal')}
                         </Text>
                       </If>
                       <If when={!isEditing() && row().conflictLabels.length > 0}>
-                        <Text style={{ fontSize: 11, color: p().warning }}>
+                        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().warning }}>
                           {t('settings.gcode.keyboardShortcuts.conflict.alsoUsedBy', {
                             actions: row().conflictLabels.join(', '),
                           })}
@@ -1252,7 +1253,7 @@ function DesktopShortcutsSettingsPane() {
                                   setState('editing', { id: row().action.id, index: 0, draft: null });
                                 }}
                               >
-                                <Text style={{ fontSize: 11.5, color: p().mutedForeground }}>
+                                <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11.5, color: p().mutedForeground }}>
                                   {t('settings.gcode.keyboardShortcuts.field.unassigned')}
                                 </Text>
                               </Button>
@@ -1317,7 +1318,7 @@ function DesktopShortcutsSettingsPane() {
                           <If
                             when={!!draft()}
                             else={() => (
-                              <Text style={{ fontSize: 11.5, color: p().mutedForeground }}>
+                              <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11.5, color: p().mutedForeground }}>
                                 {t('settings.gcode.keyboardShortcuts.field.pressKeys')}
                               </Text>
                             )}
@@ -1386,7 +1387,7 @@ function DesktopShortcutsSettingsPane() {
                           activeStyle={canSave() ? DESKTOP_BUTTON_ACTIVE_STYLE : undefined}
                           onPress={saveEditing}
                         >
-                          <Text style={{ fontSize: 11.5, fontWeight: '500', color: p().foreground }}>
+                          <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11.5, fontWeight: '500', color: p().foreground }}>
                             {draftConflicts().length > 0
                               ? t('settings.gcode.keyboardShortcuts.actions.overwrite')
                               : t('settings.common.actions.saveChanges')}
@@ -1426,11 +1427,11 @@ function DesktopShortcutsSettingsPane() {
 
                   <If when={isEditing()}>
                     <View style={{ gap: 2 }}>
-                      <Text style={{ fontSize: 11, color: p().mutedForeground }}>
+                      <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().mutedForeground }}>
                         {t('settings.gcode.keyboardShortcuts.edit.hint')}
                       </Text>
                       <If when={draftConflicts().length > 0}>
-                        <Text style={{ fontSize: 11, color: p().warning }}>
+                        <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11, color: p().warning }}>
                           {t('settings.gcode.keyboardShortcuts.conflict.alsoUsedBy', {
                             actions: draftConflicts().join(', '),
                           })}
@@ -1473,7 +1474,7 @@ function DesktopHostsSettingsPane(props: {
       >
         <Text
           style={{
-            fontSize: 14,
+            fontFamily: desktopInterfaceFont(), fontSize: 14,
             fontWeight: '600',
             color: p().foreground,
             flex: 1,
@@ -1495,7 +1496,7 @@ function DesktopHostsSettingsPane(props: {
             onPress={props.onAddHost}
           >
             <Icon name="add" size={14} color={p().foreground} />
-            <Text style={{ fontSize: 12, fontWeight: '500', color: p().foreground }}>
+            <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12, fontWeight: '500', color: p().foreground }}>
               {t('desktopHostSwitcher.actions.addInstance')}
             </Text>
           </Button>
@@ -1512,7 +1513,7 @@ function DesktopHostsSettingsPane(props: {
         contentStyle={{ paddingHorizontal: 24, paddingTop: 18, paddingBottom: 32, gap: 18, width: '100%' }}
       >
         <View style={{ gap: 8 }}>
-          <Text style={{ fontSize: 12.5, fontWeight: '600', color: p().mutedForeground }}>
+          <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 12.5, fontWeight: '600', color: p().mutedForeground }}>
             {t('desktopHostSwitcher.title')}
           </Text>
 
@@ -1594,7 +1595,7 @@ function DesktopHostsSettingsPane(props: {
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                         <Text
                           style={{
-                            fontSize: 13,
+                            fontFamily: desktopInterfaceFont(), fontSize: 13,
                             fontWeight: '500',
                             color: p().foreground,
                             numberOfLines: 1,
@@ -1612,7 +1613,7 @@ function DesktopHostsSettingsPane(props: {
                               backgroundColor: desktopGlassActiveFill(),
                             }}
                           >
-                            <Text style={{ fontSize: 10, fontWeight: '500', color: p().foreground }}>
+                            <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 10, fontWeight: '500', color: p().foreground }}>
                               {t('desktopHostSwitcher.header.current')}
                             </Text>
                           </View>
@@ -1657,7 +1658,7 @@ function DesktopHostsSettingsPane(props: {
                               .finally(() => { if (alive()) setState('busyId', null); });
                           }}
                         >
-                          <Text style={{ fontSize: 11.5, fontWeight: '500', color: p().foreground }}>
+                          <Text style={{ fontFamily: desktopInterfaceFont(), fontSize: 11.5, fontWeight: '500', color: p().foreground }}>
                             {t('mobile.connect.connectButton')}
                           </Text>
                         </Button>

@@ -132,7 +132,7 @@ it('discovers every production TextView, including import aliases, and explicitl
     'application.tsx': 1, 'chat-btw.tsx': 2, 'desktop-btw.tsx': 2, 'desktop-prompt-navigator.tsx': 2,
     'desktop-schedules.tsx': 1, 'desktop-workbench.tsx': 1, 'resources.tsx': 1, 'schedules.tsx': 1, 'schedules-run-view.tsx': 2,
     'search-output-inspector.tsx': 1, 'settings-archive.tsx': 2, 'settings-collections.tsx': 1,
-    'settings-skill-files.tsx': 1,
+    'settings-skill-files.tsx': 1, 'settings-typography.tsx': 1,
     'transcript-body.tsx': 6, 'transcript-tools.tsx': 3, 'message-text.tsx': 3, 'message-mermaid.tsx': 1,
     'settings-about-update-view.tsx': 1, 'settings-voice-test.tsx': 1, 'shell-output-inspector.tsx': 2,
   });
@@ -157,7 +157,7 @@ it.each([50, 100, 200])('every actual code TextView uses %i%% code size while pr
       if (file === 'resources.tsx') {
         expect(styles.tableScroll, file).toEqual(nativeMarkdownTableStyles().tableScroll);
         expect(props.style, file).toBeUndefined();
-      } else if (file === 'schedules-run-view.tsx' && !props.document) {
+      } else if (file === 'settings-typography.tsx' || (file === 'schedules-run-view.tsx' && !props.document)) {
         expect(styles).toEqual(nativeTranscriptMarkdownStyles('assistant'));
       } else if (['schedules-run-view.tsx', 'desktop-schedules.tsx', 'settings-collections.tsx', 'settings-skill-files.tsx'].includes(file)) {
         expect(styles).toEqual({ ...nativeCodeTextViewStyles(), root: { color: nativeAppearance.current()?.cssVars.light.foreground } });
