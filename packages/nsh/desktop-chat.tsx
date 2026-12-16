@@ -5,6 +5,7 @@ import { desktopWindowAcceptsKeys } from './desktop-window-keyboard';
 import { shake } from 'radashi';
 import {
   batch,
+  Clipboard,
   cleanup,
   computed,
   createMotion,
@@ -1938,7 +1939,7 @@ export function DesktopChat(props: DesktopChatProps) {
         prepare: !initialFirstSend.isCommand && initialFirstSend.workspaceContext
           ? req => async input =>
               appendWorkspacePromptContext(
-                await compileNativePrompt(input, req),
+                await compileNativePrompt(input, req, true),
                 initialFirstSend.workspaceContext!,
               )
           : undefined,
@@ -1980,7 +1981,7 @@ export function DesktopChat(props: DesktopChatProps) {
     const prepare: SendOptions['prepare'] = workspaceContext
       ? async input =>
           appendWorkspacePromptContext(
-            await compileNativePrompt(input, activeLane.request),
+            await compileNativePrompt(input, activeLane.request, true),
             workspaceContext,
           )
       : undefined;
@@ -3744,7 +3745,7 @@ export function DesktopChat(props: DesktopChatProps) {
     const prepare: SendOptions['prepare'] = firstTurnWorkspaceContext
       ? async input =>
           appendWorkspacePromptContext(
-            await (basePrepare ? basePrepare(input) : compileNativePrompt(input, activeLane.request)),
+            await (basePrepare ? basePrepare(input) : compileNativePrompt(input, activeLane.request, true)),
             firstTurnWorkspaceContext,
           )
       : basePrepare;
@@ -4550,6 +4551,11 @@ export function DesktopChat(props: DesktopChatProps) {
                                             }}
                                             childExecuting={id => sessionWork().executing.has(id)}
                                             onOpenChat={target => openSubagentTarget(target)}
+                                            onOpenReferenceSession={id => {
+                                              const row = app.sessions().find(item => item.id === id);
+                                              if (row) desktopOpenSession(row);
+                                              else desktopShowToast(t('common.unavailable'), 'error');
+                                            }}
                                             onOpenFile={(filePath, target) => openDesktopFile(filePath, target.directory)}
                                             onOpenReadImageFile={(filePath, directory) => {
                                               if (!sessionGallery.openReadImage(filePath)) openDesktopFile(filePath, directory);

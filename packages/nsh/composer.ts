@@ -1,7 +1,8 @@
+import { stripSessionMentionInstruction } from './shared/composer/session-mention-display';
 import { magicCommands } from './prompt-commands';
 import { nativeMagicDefaults } from './settings-magic-defaults';
 import { parseMagicOverrides } from './settings-magic-state';
-import { slashCommand, type Attachment, type CompiledSubmission } from './model';
+import { messageFrom, record, slashCommand, type Attachment, type CompiledSubmission } from './model';
 import { contactDescriptor } from './attachments';
 import { compileNativeReferences, sameReferenceScope, type ReferenceScope, type ScopedReferenceDocument } from './composer-references';
 
@@ -17,22 +18,49 @@ export const renderNativeTemplate = (template: string, variables: Record<string,
 export async function compileNativePrompt(
   input: { text: string; files: Attachment[]; references?: ScopedReferenceDocument; scope?: ReferenceScope; isCurrentScope?: () => boolean },
   send: (path: string) => Promise<unknown>,
+  includeSessionHistory = false,
 ): Promise<CompiledSubmission> {
   const scope = input.scope && { ...input.scope };
   const references = input.references && { ...input.references, scope: { ...input.references.scope }, references: input.references.references.map(r => ({ ...r, ...(r.scope ? { scope: { ...r.scope } } : {}) })) };
+  const history = new Map<string, { role: string; text: string }[]>();
   const finish = (compiledText?: string): CompiledSubmission => {
     if (input.isCurrentScope && !input.isCurrentScope()) throw new Error('native-reference-scope-changed');
     if (references && (!scope || references.text !== input.text || !sameReferenceScope(references.scope, scope))) throw new Error('native-reference-snapshot-mismatch');
     if (!references?.references.length) return { text: compiledText ?? input.text, files: input.files };
     if (!scope) throw new Error('native-reference-snapshot-mismatch');
-    const compiled = compileNativeReferences(references, scope, compiledText), files = [...input.files, ...(compiled.files ?? [])];
+    const compiled = compileNativeReferences(references, scope, compiledText, history), files = [...input.files, ...(compiled.files ?? [])];
     const key = (f: NonNullable<CompiledSubmission['files']>[number]) => f.kind === 'contact' ? JSON.stringify([f.hostID, f.assistantID, contactDescriptor(f)]) : f.uri;
     return { ...compiled, files: files.filter((f, i) => files.findIndex(o => key(o) === key(f)) === i) };
   };
   const command = magicCommand(input.text);
-  if (!command) return finish();
-  // Validate before any network read; a cross-Host draft must never reach admission.
+  // Validate the complete snapshot before issuing any scoped message read.
   if (references) finish();
+  for (const ref of includeSessionHistory ? references?.references ?? [] : []) {
+    if (ref.kind !== 'session' || history.has(ref.value)) continue;
+    if (input.isCurrentScope && !input.isCurrentScope()) throw new Error('native-reference-scope-changed');
+    const directory = ref.directory || scope!.directory;
+    const page = record(await send('/api/session/' + encodeURIComponent(ref.value) + '/message?directory=' +
+      encodeURIComponent(directory) + '&limit=20&order=desc'));
+    if (!Array.isArray(page.data)) throw new Error('session-reference-unavailable');
+    const messages: { role: string; text: string }[] = [];
+    let room = Math.floor(32000 / new Set(references!.references.filter(r => r.kind === 'session').map(r => r.value)).size);
+    for (const raw of page.data.slice(0, 20)) {
+      const row = record(raw);
+      if (row.type === 'idle') continue;
+      if ((record(row.info).sessionID ?? row.sessionID) !== ref.value) throw new Error('session-reference-mismatch');
+      const info = record(row.info);
+      const role = info.role ?? info.type ?? row.role ?? row.type;
+      if (role !== 'user' && role !== 'assistant' && role !== 'peer') continue;
+      const message = messageFrom(row);
+      if (!message || (message.role !== 'user' && message.role !== 'assistant')) continue;
+      const body = stripSessionMentionInstruction(message.text).trim().slice(0, room);
+      if (body) messages.unshift({ role: message.role, text: body });
+      room -= body.length;
+      if (!room) break;
+    }
+    history.set(ref.value, messages);
+  }
+  if (!command) return finish();
   if (input.isCurrentScope && !input.isCurrentScope()) throw new Error('native-reference-scope-changed');
   // Unlike silently substituting defaults after a network error, a failed read
   // leaves the original draft intact so a saved custom prompt cannot be lost.

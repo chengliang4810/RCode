@@ -2584,7 +2584,7 @@ export function createChat(target: ChatTarget, dependencies: {
       assertRefScope(references, refCurr);
       if (prepareInput) {
         const input: SendPreparationInput = { text: submission.text, files: submission.files.map(f => ({ ...f })), references, scope: { ...durable.scope }, isCurrentScope: refCurr };
-        const compiled = await (options.prepare ? options.prepare(input) : compileNativePrompt(input, request));
+        const compiled = await (options.prepare ? options.prepare(input) : compileNativePrompt(input, request, isDesktopLifecycle()));
         if (!curr()) return false;
         if (nativeGoal && !refCurr()) throw new Error('Connection changed');
         assertRefScope(references, refCurr);

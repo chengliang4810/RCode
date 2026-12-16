@@ -258,7 +258,7 @@ function fileUri(path: string, directory: string): string {
   const encoded = root + parts.map(p => /^[A-Za-z]:$/.test(p) ? p : encodeURIComponent(p)).join('/');
   return `file://${/^[A-Za-z]:/.test(encoded) ? '/' : ''}${encoded}`;
 }
-export function compileNativeReferences(document: ScopedReferenceDocument, scope: ReferenceScope, compiledText?: string): CompiledSubmission {
+export function compileNativeReferences(document: ScopedReferenceDocument, scope: ReferenceScope, compiledText?: string, history?: ReadonlyMap<string, SessionMentionContext['messages']>): CompiledSubmission {
   if (!isScopeValid(scope)) throw new Error('native-reference-scope-invalid');
   const references = validateNativeReferences(document);
   if (!sameReferenceScope(document.scope, scope) || references.some(r => r.scope && !sameReferenceScope(r.scope, scope))) throw new Error('native-reference-scope-mismatch');
@@ -270,7 +270,7 @@ export function compileNativeReferences(document: ScopedReferenceDocument, scope
     const key = `${r.kind}:${r.value}`; if (seen.has(key)) continue; seen.add(key);
     if (isPathKind(r.kind)) { const uri = fileUri(r.value, scope.directory); if (!files.some(f => f.kind !== 'contact' && f.uri === uri)) files.push({ uri, name: normSlash(r.value).replace(/\/$/, '').split('/').pop() }); }
     else if (r.kind === 'agent') agents.push({ name: r.value }); else if (r.kind === 'skill') skills.push({ id: r.value });
-    else sessions.push({ id: r.value, title: r.label, directory: r.directory || scope.directory, messages: [] });
+    else sessions.push({ id: r.value, title: r.label, directory: r.directory || scope.directory, messages: history?.get(r.value) ?? [] });
   }
   authored = compiledText ?? (authored + document.text.slice(cursor));
   const instruction = buildSessionMentionInstruction(sessions);

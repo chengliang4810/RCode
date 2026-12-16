@@ -136,21 +136,27 @@ test('compiler merges upload attachments, references and existing magic syntheti
   expect(result.text).not.toContain('gcodeSyntheticParts');
 });
 
-test('session references deduplicate lookup entries and compile without any Host reads', async () => {
+test('session references deduplicate lookup entries and read only on submission', async () => {
   const prior = { ...candidate('session', 's', 'Previous conversation'), directory: '/other' };
   const doc = document(prior, prior, candidate('session', 'another', 'Another conversation'));
-  const send = vi.fn(async () => { throw new Error('offline'); });
+  const send = vi.fn(async (url: string) => ({
+    data: [{ info: { id: 'm1', role: 'user', sessionID: url.split('/')[3] }, parts: [{ type: 'text', text: 'Continue here' }] }],
+  }));
   const input = { text: doc.text, files: [], references: doc, scope };
-  const result = await compileNativePrompt(input, send);
+  await compileNativePrompt(input, send);
+  expect(send).not.toHaveBeenCalled();
+  const result = await compileNativePrompt(input, send, true);
   expect(result.text.startsWith(doc.text + '\n')).toBe(true);
   const context = JSON.parse(result.text.slice(result.text.lastIndexOf('\n') + 1));
   expect(context).toEqual([
-    { id: 's', title: 'Previous conversation', directory: '/other', messages: [] },
-    { id: 'another', title: 'Another conversation', directory: '/workspace', messages: [] },
+    { id: 's', title: 'Previous conversation', directory: '/other', messages: [{ role: 'user', text: 'Continue here' }] },
+    { id: 'another', title: 'Another conversation', directory: '/workspace', messages: [{ role: 'user', text: 'Continue here' }] },
   ]);
   expect(result).toMatchObject({ files: [] });
   expect(result.agents).toBeUndefined();
   expect(result.skills).toBeUndefined();
-  await expect(compileNativePrompt({ ...input, isCurrentScope: () => false }, send)).rejects.toThrow('scope-changed');
-  expect(send).not.toHaveBeenCalled();
+  await expect(compileNativePrompt({ ...input, isCurrentScope: () => false }, send, true)).rejects.toThrow('scope-changed');
+  expect(send).toHaveBeenCalledTimes(2);
+  await expect(compileNativePrompt(input, async () => { throw new Error('offline'); }, true)).rejects.toThrow('offline');
+  await expect(compileNativePrompt(input, async () => ({ data: [{ sessionID: 'wrong' }] }), true)).rejects.toThrow('mismatch');
 });
