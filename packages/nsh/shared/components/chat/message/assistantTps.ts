@@ -67,9 +67,9 @@ export const canPresentAssistantTps = (input: {
 };
 
 /** runtime TUI renders assistant throughput with one decimal place. */
-export const formatAssistantTps = (tps: number): string => {
+export const formatAssistantTps = (tps: number, second = 's'): string => {
   if (!Number.isFinite(tps) || tps <= 0) {
     return '';
   }
-  return `${tps.toFixed(1)} tok/s`;
+  return `${tps.toFixed(1)} tok/${second}`;
 };

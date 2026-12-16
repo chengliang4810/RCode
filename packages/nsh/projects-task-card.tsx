@@ -1,3 +1,4 @@
+import { formatDuration } from './shared/lib/formatDuration';
 import { batch, colorScheme, computed, effect, Image, lifecycle, PanResponder, reduceMotion, signal, Text, token, untracked, View } from 'nsh';
 import { Button } from 'nsh/base';
 import { Haptics } from 'nsh/mobile';
@@ -37,7 +38,7 @@ function TaskRunningStatus(props: { startedAt?: number; observedRunningAt?: numb
     const tick = () => { const s = Math.max(0, Date.now() - start); elapsed.set(s); if (ticking) { const u = s < 60_000 ? 1_000 : 60_000; timer.schedule(tick, u - s % u); } };
     tick();
   });
-  const duration = computed(() => { const s = Math.floor(elapsed() / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60); return s < 60 ? `${s}s` : !h ? `${m}m` : `${h}h${m % 60 ? `${m % 60}m` : ''}`; });
+  const duration = computed(() => formatDuration(elapsed(), t, 'sidebar'));
   return <View class="flex-row items-center gap-1">
     <View accessibilityLabel={t('sessions.sidebar.session.status.active')}><Image accessible={false} fadeDuration={0} src={svg()} style={{ width: 11, height: 11, animationName: props.active && lifecycle() === 'active' && !reduceMotion() && !androidMotionInFlight() ? 'spin' : 'none', animationDuration: 900, animationIterationCount: 'infinite', animationTimingFunction: 'linear' }} /></View>
     <If when={startAt() !== undefined}><Text class="font-medium" style={{ ...meta, color: projectsStatusColor('info'), fontVariant: ['tabular-nums'] }}>{t('sessions.sidebar.task.runningFor', { duration: props.startedAt === undefined ? `≥${duration()}` : duration() })}</Text></If>

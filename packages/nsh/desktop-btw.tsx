@@ -187,7 +187,7 @@ function DesktopBtwTurnRow(props: {
               duration={
                 turn().durationMs === undefined
                   ? undefined
-                  : formatTurnDuration(turn().durationMs!) ?? undefined
+                  : formatTurnDuration(turn().durationMs!, t) ?? undefined
               }
               timestamp={
                 turn().answer && typeof turn().completedAt === 'number' && turn().completedAt! > 0

@@ -390,6 +390,7 @@ function extractMessageProviderModel(info: Message | null | undefined): { provid
 }
 
 export function buildDesktopContextUsageViewModel(input: {
+  secondUnit?: string;
   session: Row | null;
   messages: DesktopContextMessage[];
   providers: Row[];
@@ -442,7 +443,7 @@ export function buildDesktopContextUsageViewModel(input: {
     }
   }
   const sessionTps = computeAssistantTps(sessionTpsSteps);
-  const sessionTpsLabel = sessionTps !== null ? formatAssistantTps(sessionTps) : null;
+  const sessionTpsLabel = sessionTps !== null ? formatAssistantTps(sessionTps, input.secondUnit) : null;
 
   // Resolve active model identity: latest token-bearing assistant -> latest assistant -> latest user -> session metadata.
   let modelIdentity = extractMessageProviderModel(contextMessage?.info);

@@ -2042,7 +2042,7 @@ export function DesktopChat(props: DesktopChatProps) {
         for (const r of rows) {
           knownRowKeys.add(r.key);
           if (session && r.head.role === 'assistant') {
-            const pres = nativeRowTurnPresentation(r, r.isLastTurn && chat.busy());
+            const pres = nativeRowTurnPresentation(r, r.isLastTurn && chat.busy(), t);
             if (pres.footer) settledFooterOnLoad.add(r.key);
           }
         }
@@ -4238,7 +4238,7 @@ export function DesktopChat(props: DesktopChatProps) {
                           const streaming = computed(() => chat.streamingMessageIDs().has(item().id));
                           const working = () => row().isLastTurn && chat.busy();
                           const presentation = computed(() =>
-                            session ? nativeRowTurnPresentation(row(), working()) : undefined,
+                            session ? nativeRowTurnPresentation(row(), working(), t) : undefined,
                           );
                           const hasReplyFooter = () => {
                             if (!session) return false;

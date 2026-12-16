@@ -72,7 +72,7 @@ const Metric = (props: { label: I18nKey; value: string; boxed?: boolean }) =>
   <View class={props.boxed ? `${cell} flex-1 min-w-0` : 'min-w-0'}><Text class={small} style={{ opacity: .7 }}>{t(props.label)}</Text><Text class="text-sm text-foreground mt-0.5" style={{ fontVariant: ['tabular-nums'] }}>{props.value}</Text></View>;
 
 function ContextUsageSummary(props: { owner: ContextUsageOwner; revision: number; showAssistantTps: boolean; locale: string; timeFormat: ClockMode; palette: ContextUsagePalette }) {
-  const value = computed(() => { props.revision; return props.owner.view()!; }), known = computed(() => { props.revision; return props.owner.known(); });
+  const value = computed(() => { props.revision; return props.owner.view(t('chat.goal.clock.second'))!; }), known = computed(() => { props.revision; return props.owner.known(); });
   const num = (n: number) => contextUsageNumber(n, props.locale);
   const tokenCells = computed(() => {
     const v = value(), k = known().tokens, b = v.tokenBreakdown;
@@ -113,7 +113,7 @@ function ContextUsageSummary(props: { owner: ContextUsageOwner; revision: number
 function ContextUsageRawRow(props: { owner: ContextUsageOwner; id: string; revision: number; expanded: boolean; copied: boolean; onToggle: () => void; onCopy: (value: string) => void; showAssistantTps: boolean; locale: string; timeFormat: ClockMode }) {
   const entry = computed(() => { props.revision; return props.owner.message(props.id)!; }), role = computed(() => deriveMessageRole(entry().info));
   const label = computed(() => { const parts = derivePartsLabel(entry().parts); return role().isUser ? `user: ${deriveUserSnippet(entry().parts)}` : role().role === 'assistant' ? parts || '—' : parts ? `${role().role || 'unknown'}: ${parts}` : role().role || 'unknown'; });
-  const counters = computed(() => { const tokens = contextUsageTokens(entry()), known = contextUsageKnownTokens(entry()); return role().role === 'assistant' ? formatAssistantTokensWithTps(known.input ? tokens.input : NaN, known.output ? tokens.output : NaN, c => Number.isFinite(c) ? contextUsageNumber(c, props.locale) : '—', props.showAssistantTps ? props.owner.tps(props.id) : null) : ''; });
+  const counters = computed(() => { const tokens = contextUsageTokens(entry()), known = contextUsageKnownTokens(entry()); return role().role === 'assistant' ? formatAssistantTokensWithTps(known.input ? tokens.input : NaN, known.output ? tokens.output : NaN, c => Number.isFinite(c) ? contextUsageNumber(c, props.locale) : '—', props.showAssistantTps ? props.owner.tps(props.id, t('chat.goal.clock.second')) : null) : ''; });
   const json = computed(() => { entry(); return props.expanded ? props.owner.json(props.id) : ''; });
   return <View testID={`context-usage-raw-${props.id}`} class="overflow-hidden rounded-lg bg-card/70">
     <View role="button" testID={`context-usage-expand-${props.id}`} class="px-3 py-1.5 flex-row items-center gap-2 active:bg-accent" accessibilityLabel={label()} accessibilityState={{ expanded: props.expanded }} onPress={props.onToggle}>

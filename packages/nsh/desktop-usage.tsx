@@ -1170,7 +1170,7 @@ function AppleActivityHeatmap(props: {
         </View>
         <View style={{ ...ROW_WRAP, gap: 6 }}>
           {statChip(t('usageInsights.heatmap.activeDays'), () => String(props.activeDays()))}
-          {statChip(t('usageInsights.heatmap.currentStreak'), () => `${props.currentStreakDays()}d`)}
+          {statChip(t('usageInsights.heatmap.currentStreak'), () => props.currentStreakDays() + t('chat.goal.clock.day'))}
           <If when={props.backfilling()}>
             <View style={{ ...ROW, gap: 5, height: 26, paddingHorizontal: 10, borderRadius: 999, backgroundColor: u().accentBg }}>
               <DesktopSpinner name="refresh" size={11} color={u().accentText} />
@@ -1446,7 +1446,7 @@ export function DesktopUsageView() {
       { label: t('usageInsights.metrics.avgTurnsPerSession'), value: sum.sessions > 0 ? (sum.turns / sum.sessions).toFixed(1) : '0' },
       { label: t('usageInsights.metrics.errors'), value: sum.errors == null ? '—' : formatInt(sum.errors), tone: (sum.errors ?? 0) > 0 ? 'warn' : 'default' },
       { label: t('usageInsights.heatmap.activeDays'), value: formatInt(sum.activeDays) },
-      { label: t('usageInsights.heatmap.currentStreak'), value: `${sum.currentStreakDays}d` },
+      { label: t('usageInsights.heatmap.currentStreak'), value: sum.currentStreakDays + t('chat.goal.clock.day') },
     ];
   });
 

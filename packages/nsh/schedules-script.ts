@@ -1,3 +1,4 @@
+import { formatDuration } from './shared/lib/formatDuration';
 import { cleanup, signal } from 'nsh';
 import type { Icon } from './Icon';
 import { t } from './i18n';
@@ -602,7 +603,9 @@ export function runResultPreview(value: unknown) {
   return { markdown: '', fields: fields.length ? fields : [{ name: '', value: Array.isArray(value) ? '[]' : typeof value === 'object' && value !== null ? '{}' : String(value) }] };
 }
 export function traceFailure(e: ScriptTraceEntry): string { const code = e.error?.code ?? ''; return (KNOWN as readonly string[]).includes(code) ? t(`sessions.scheduledTasks.script.error.${code}` as Parameters<typeof t>[0]) : t('sessions.scheduledTasks.script.error.call_failed'); }
-export const formatTraceMs = (ms: number) => ms < 1000 ? `${Math.max(0, Math.round(ms))} ms` : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+export const formatTraceMs = (ms: number) => ms < 1000
+  ? t('sessions.scheduledTasks.history.duration.milliseconds', { count: Math.max(0, Math.round(ms)) })
+  : formatDuration(ms, t, ms < 10_000 ? 'tenths' : 'compact');
 /** `sessions.create` summaries carry the created session; anything else has none. */
 export function traceSession(e: ScriptTraceEntry): { id: string; directory: string } | null {
   if (e.name !== 'sessions.create' || !e.ok || !e.result) return null;

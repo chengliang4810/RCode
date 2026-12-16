@@ -1,3 +1,4 @@
+import { formatDuration, type ClockTranslate } from './shared/lib/formatDuration';
 import { list, record, text, type ChatTarget, type Row } from './model';
 import { nativeAttachmentSource } from './attachment-presentation';
 import { resolveResourcePath, resourceAbsolute, resourceKind, resourcePath } from './resources-model';
@@ -38,10 +39,10 @@ function firstChangedLineFromDiff(diffText: string | undefined): number | undefi
   }
 }
 /** Same seconds/minutes display as Web ToolPart; absent terminal time is not fabricated. */
-export const nativeToolDuration = (start: number | undefined, end: number | undefined, now?: number): string => {
+export const nativeToolDuration = (start: number | undefined, end: number | undefined, now?: number, t?: ClockTranslate): string => {
   const s = finiteNum(start), finish = finiteNum(end ?? now); if (s === undefined || finish === undefined) return '';
-  const sec = Math.max(0, finish - s) / 1000;
-  return sec >= 60 ? `${Math.floor(sec / 60)}m ${Math.floor(sec % 60)}s` : `${(sec < 0.05 && end !== undefined ? 0.1 : sec).toFixed(1)}s`;
+  const elapsed = Math.max(0, finish - s);
+  return formatDuration(elapsed < 50 && end !== undefined ? 100 : elapsed, t, 'tenths');
 };
 /** Typed leaves preserve unknown plugin inputs without replacing the tool UI with JSON. */
 const fields = (v: unknown, p = ''): NativeToolField[] => v === null || ['string', 'number', 'boolean'].includes(typeof v) ? [{ key: p, value: String(v) }] : Array.isArray(v) ? v.flatMap((x, i) => fields(x, `${p}[${i}]`)) : Object.entries(record(v)).flatMap(([k, x]) => fields(x, p ? `${p}.${k}` : k));

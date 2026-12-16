@@ -309,7 +309,7 @@ function DesktopRunCard(props: {
   const target = () => scheduledRunTarget(props.run);
   const tone = () => resolveRunStatusTone(props.run.status);
   const elapsed = () =>
-    formatCompactRunDuration(resolveRunDurationMs(props.run, props.now)) ??
+    formatCompactRunDuration(resolveRunDurationMs(props.run, props.now), t) ??
     (props.run.status === 'running' ? t('sessions.scheduledTasks.history.duration.pending') : '');
   const location = () => {
     const projectLabel = props.project?.name || (props.project ? directoryName(props.project.path) : props.run.projectId || t('sessions.scheduledTasks.script.scope.global'));

@@ -99,7 +99,7 @@ function NativeBtwTurn(props: Omit<BtwContext, 'model'> & { turn: BtwTurn; id: s
     <If when={turn().status !== 'pending' && (!!turn().answer || !!props.retry)}><View class="flex-row items-center gap-2">
       <If when={!!turn().answer}><Button class={iconAction} hitSlop={10} disabled={!props.active} accessibilityLabel={copied() ? t('chat.messageBody.shellCommand.copied') : t('chat.messageBody.actions.copyMessage')} onPress={() => { void copy(); }}><Icon name={copied() ? 'check' : 'file-copy'} size={16} color={color()} /></Button></If>
       <If when={!!props.retry}><Button class={iconAction} hitSlop={10} disabled={!props.active} accessibilityLabel={t('contextPanel.preview.actions.retry')} onPress={props.retry}><Icon name="refresh" size={16} color={color()} /></Button></If>
-      <NativeTurnMetrics duration={turn().durationMs === undefined ? undefined : formatTurnDuration(turn().durationMs!) ?? undefined} />
+      <NativeTurnMetrics duration={turn().durationMs === undefined ? undefined : formatTurnDuration(turn().durationMs!, t) ?? undefined} />
     </View></If>
   </View>;
 }

@@ -319,7 +319,7 @@ describe('production native tool projection', () => {
         if (id === 'nsh/base') return { Button: 'Button', TextView: 'TextView' };
         if (id === './kit') return { createActive: (fn: () => boolean) => fn, createInterval: () => {}, createStore: <T extends Record<string, unknown>>(init: T) => [Object.fromEntries(Object.keys(init).map(k => [k, () => init[k]])), Object.assign(() => {}, { reset: () => {} })] };
         if (id === './chat-haptics') return { chatPressFeedback: () => {} };
-        if (id === './i18n') return { t: (k: string) => k };
+        if (id === './i18n') return { t: (k: string) => k === 'chat.goal.clock.second' ? '秒' : k === 'chat.goal.clock.minute' ? '分' : k === 'chat.goal.clock.hour' ? '时' : k };
         if (id === './model') return { record: (v: unknown) => (v && typeof v === 'object' ? v : {}), text: (v: unknown) => (typeof v === 'string' ? v : '') };
         if (id === './state') return { app: { runtimeScope: () => null }, sessionWork: () => ({ identities: new Map() }) };
         if (id === './transcript-tools-model') return transcriptToolsModel;
@@ -464,10 +464,11 @@ describe('production native tool projection', () => {
 
     const execRow = renderRow(execTool, true);
     expect((execRow.fadeTexts[0]?.props.style as Record<string, unknown>)?.textOverflow).toBe('ellipsis');
-    expect(execRow.texts.find(t => t.props.testID === 'tool-duration-t8')?.children.join('')).toBe('3.2s');
+    expect(execRow.texts.find(t => t.props.testID === 'tool-duration-t8')?.children.join('')).toBe('3.2秒');
     for (const ms of [800, 10_000, 61_000, 6_125_000]) {
       const row = renderRow({ id: 'timed', name: 'bash', state: { status: 'completed', input: { command: 'pwd' }, time: { start: 1, end: 1 + ms } } });
       const time = row.texts.find(t => t.props.testID === 'tool-duration-timed')!;
+      expect(time.children.join('')).toBe(new Map([[800, '0.8秒'], [10_000, '10.0秒'], [61_000, '1分1秒'], [6_125_000, '1时42分']]).get(ms));
       expect(time.props.style).toMatchObject({ width: 72, textAlign: 'right', numberOfLines: 1, flexShrink: 0, fontVariant: ['tabular-nums'] });
       expect(row.all.indexOf(time)).toBeGreaterThan(row.all.indexOf(row.fadeTexts[0]!));
       expect(row.all.indexOf(time)).toBeLessThan(row.all.findIndex(n => n.type === exports.NativeToolChevron));

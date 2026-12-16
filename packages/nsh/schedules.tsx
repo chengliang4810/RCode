@@ -100,7 +100,7 @@ async function runTaskMenuAction(catalog: Catalog, item: Row, action: string, on
 
 function RunCard(props: { run: ScheduledTaskRun; count: number; project?: Project; started: string; now: number; current: () => boolean; onOpenSession: (target: ChatTarget) => void; onOpen: () => void }) {
   const target = () => scheduledRunTarget(props.run), status = () => runStatus[props.run.status], color = () => runStatusColor(status());
-  const elapsed = () => formatCompactRunDuration(resolveRunDurationMs(props.run, props.now)) ?? (props.run.status === 'running' ? t('sessions.scheduledTasks.history.duration.pending') : '');
+  const elapsed = () => formatCompactRunDuration(resolveRunDurationMs(props.run, props.now), t) ?? (props.run.status === 'running' ? t('sessions.scheduledTasks.history.duration.pending') : '');
   const location = () => { const p = props.project ? directoryName(props.project.path) : props.run.projectId || t('sessions.scheduledTasks.script.scope.global'), d = props.run.directory ? directoryName(props.run.directory) : ''; return d && d !== p ? `${p} · ${d}` : p; };
   const body = () => <View class="flex-row items-start gap-2.5">
     <View class="mt-0.5 size-7 shrink-0 rounded-full border border-border/40 bg-secondary items-center justify-center" style={{ borderColor: nativeAgentPaletteTokens()[`--status-${status().tone}-border`], backgroundColor: nativeAgentPaletteTokens()[`--status-${status().tone}-background`] }}><View class={props.run.status === 'running' && props.current() && !reduceMotion() ? 'animate-spin' : ''}><Icon size={14} name={status().icon} color={color()} /></View></View>

@@ -1,3 +1,4 @@
+import type { ClockTranslate } from './shared/lib/formatDuration';
 import type { Message, Row } from './model';
 import { computeAssistantTps, formatAssistantTps } from './shared/components/chat/message/assistantTps';
 import { formatTurnDuration } from './shared/components/chat/message/turnDurationFormat';
@@ -23,23 +24,23 @@ type NativeReplyStatusInput = {
   /** The pending send is a new session's first message; it keeps the draft page's label until the reply starts. */ establishing?: boolean;
 };
 
-function turnPresentation(turn: TurnRecord | undefined, working: boolean) {
+function turnPresentation(turn: TurnRecord | undefined, working: boolean, t?: ClockTranslate) {
   const assistants = turn?.assistantMessages, last = assistants?.at(-1);
   if (!turn || !assistants || !last) return undefined;
   const settled = resolveTurnSettledForPresentation({ completionDisposition: turn.completionDisposition, isLastTurn: working, sessionIsWorking: working, hasConfirmedSettledAssistant: turn.hasConfirmedFinalBody });
-  const duration = settled && turn.durationMs !== undefined ? formatTurnDuration(turn.durationMs) : '';
+  const duration = settled && turn.durationMs !== undefined ? formatTurnDuration(turn.durationMs, t) : '';
   const rate = settled ? computeAssistantTps(assistants.map(({ info }) => ({ createdAt: info.time?.created, streamedAt: info.time?.streamed, outputTokens: info.tokens?.output, reasoningTokens: info.tokens?.reasoning }))) : null;
   const error = resolveAssistantErrorPresentation(last.info.error, key => key);
   return {
     firstID: assistants[0]!.info.id, lastID: last.info.id, header: !(turn.userMessage && isUserShellMessage(turn.userMessage)),
     footer: settled && error?.variant !== 'error' && (last.parts.some(p => p.type === 'text' && hasVisibleText(p.text)) || !!last.info.error || isAssistantMessageCompleted(last)),
-    tps: rate ? formatAssistantTps(rate) : '', duration, startedAt: duration ? turn.startedAt : undefined,
+    tps: rate ? formatAssistantTps(rate, t?.('chat.goal.clock.second')) : '', duration, startedAt: duration ? turn.startedAt : undefined,
     changes: settled && turn.activityPresentationKind !== 'compaction' && turn.diffStats?.hasDiffs && (turn.turnDiffFromMessageId ? !!turn.turnIdleOutcome || isAssistantMessageCompleted(last) || last.info.finish === 'stop' || !!last.info.error : hasConfirmedTerminalStop(last.info.finish, last.parts) && !last.info.error),
   };
 }
 
-export function nativeRowTurnPresentation(row: NativeBodyRow, working: boolean) {
-  const turn = turnPresentation(row.turn, working), tail = turn?.lastID === row.tail.id ? turn : undefined;
+export function nativeRowTurnPresentation(row: NativeBodyRow, working: boolean, t?: ClockTranslate) {
+  const turn = turnPresentation(row.turn, working, t), tail = turn?.lastID === row.tail.id ? turn : undefined;
   return { header: turn?.firstID === row.head.id && turn.header, footer: tail?.footer, tps: tail?.tps, duration: tail?.duration, startedAt: tail?.startedAt, changes: tail?.changes };
 }
 /** Sequence is authoritative. Never consult mutable composer/session selections. */

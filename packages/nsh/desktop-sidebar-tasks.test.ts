@@ -1,3 +1,4 @@
+import { formatDuration } from './shared/lib/formatDuration';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -86,7 +87,7 @@ function loadSidebarFunction<T extends (...args: never[]) => unknown>(
 }
 
 describe('desktop sidebar running duration', () => {
-  const format = loadSidebarFunction<(elapsedMs: number) => string>('formatDesktopRunElapsed');
+  const format = (ms: number) => formatDuration(ms, undefined, 'sidebar');
   const delay = loadSidebarFunction<(elapsedMs: number) => number>('desktopRunElapsedRefreshMs');
 
   it.each([

@@ -67,7 +67,7 @@ export function NativeUserShellCard(props: NativeUserShellCardProps) {
   );
 
   const durationText = computed(() =>
-    nativeToolDuration(startedAt(), isRunning() ? undefined : completedAt(), isRunning() ? now() : undefined),
+    nativeToolDuration(startedAt(), isRunning() ? undefined : completedAt(), isRunning() ? now() : undefined, t),
   );
   const parsed = computed(() => parseShellOutput(props.action.output, props.action.exit));
   const preview = computed(() => buildNativeShellPreview(parsed()));
@@ -194,7 +194,7 @@ export function NativeUserShellCard(props: NativeUserShellCardProps) {
           <If when={!!durationText()}>
             <Text
               testID={`user-shell-duration-${props.partKey}`}
-              style={{ color: token('muted-foreground'), ...inspectorMicroCodeStyle(), width: 60, flexShrink: 0, fontVariant: ['tabular-nums'], numberOfLines: 1, textAlign: 'right' }}
+              style={{ color: token('muted-foreground'), ...inspectorMicroCodeStyle(), width: Math.ceil(Number(inspectorMicroCodeStyle().fontSize ?? 12) * 5.5), flexShrink: 0, fontVariant: ['tabular-nums'], numberOfLines: 1, textAlign: 'right' }}
             >
               {durationText()}
             </Text>

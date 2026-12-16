@@ -39,7 +39,7 @@ export function FeaturesTaskHistory(props: { identity: TaskIdentity; active: boo
       const run = () => group().head;
       const openSession = (target: ChatTarget) => props.onOpenSession?.(target);
       return <View class="gap-3"><SettingsGroup testID={`features-history-run-${run().id}`}>
-      <SettingsRow label={run().taskName} description={`${runStatusLabel(run())} · ${localTimestamp(run().startedAt)} · ${formatCompactRunDuration(resolveRunDurationMs(run(), run().status === 'running' ? now() : 0)) ?? '—'}`} layout="stacked">
+      <SettingsRow label={run().taskName} description={`${runStatusLabel(run())} · ${localTimestamp(run().startedAt)} · ${formatCompactRunDuration(resolveRunDurationMs(run(), run().status === 'running' ? now() : 0), t) ?? '—'}`} layout="stacked">
         <If when={!!skipReasonText(run())}><Text class="text-sm text-muted-foreground">{skipReasonText(run())}</Text></If>
         <If when={group().runs.length > 1}><Text class="text-xs text-muted-foreground">{t('sessions.scheduledTasks.script.run.folded', { count: group().runs.length })}</Text></If>
       </SettingsRow>

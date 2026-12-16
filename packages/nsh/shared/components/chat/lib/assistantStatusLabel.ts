@@ -94,9 +94,9 @@ export type AssistantRetryInfo = { attempt?: number; next?: number; message?: st
 
 export function formatAssistantRetryLabel(retry: AssistantRetryInfo, seconds: number, locale: string, t: Translate): string {
     const duration = seconds > 0
-        ? (typeof Intl.RelativeTimeFormat === 'function'
+        ? (!/^zh(?:-|$)/i.test(locale) && typeof Intl.RelativeTimeFormat === 'function'
             ? new Intl.RelativeTimeFormat(locale, { numeric: 'always', style: 'short' }).format(seconds, 'second')
-            : `${seconds}s`)
+            : seconds + t('chat.goal.clock.second'))
         : null;
     const attempt = retry.attempt && retry.attempt > 0 ? retry.attempt : null;
     const label = duration

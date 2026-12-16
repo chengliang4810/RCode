@@ -1766,6 +1766,7 @@ export function DesktopContextUsagePane(props: {
       messages: data?.messages ?? [],
       providers: data?.providers ?? [],
       showAssistantTps: showAssistantTps(),
+      secondUnit: t('chat.goal.clock.second'),
       untitledLabel: t('contextSidebar.session.untitled'),
     });
   });

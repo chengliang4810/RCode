@@ -186,7 +186,7 @@ export function NativeSessionReplyStatus(props: {
   const status = props.presentation.displayed, now = signal(Date.now()), deadline = computed(() => status()?.retry?.next), started = computed(() => status()?.retry ? undefined : status()?.turnStartedAt);
   const abortPromptActive = () => Boolean(props.abortPrompt?.());
   createInterval(() => now.set(Date.now()), () => { const r = deadline(), s = started(); return abortPromptActive() || (s === undefined && r === undefined) || (r !== undefined && r <= now()) ? false : r === undefined ? 1000 : 500; }, { active: () => props.current(), immediate: true });
-  const elapsed = () => started() === undefined ? '' : formatDuration(Math.max(0, now() - started()!)).replace(/m(?=\d)/u, 'm\u2009');
+  const elapsed = () => started() === undefined ? '' : formatDuration(Math.max(0, now() - started()!), t).replace(/m(?=\d)/u, 'm\u2009');
   const retryLabel = computed(() => { const r = status()?.retry; return r ? formatAssistantRetryLabel(r, r.next === undefined ? 0 : Math.max(0, Math.ceil((r.next - now()) / 1000)), currentLocale(), t) : ''; });
   const muted = () => palette()?.mutedForeground ?? token('muted-foreground');
   const bodyStyle = () => nativeChatTextStyle('markdown');

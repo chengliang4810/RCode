@@ -58,7 +58,7 @@ export const contextUsageEntryStructureKey = (e: ContextUsageEntry) => { const i
 export function createContextUsageOwner(scope: ContextUsageScope, options: { showAssistantTps: boolean; current: () => boolean; changed?: () => void }) {
   const captured = Object.freeze({ ...scope }), key = contextUsageScopeKey(captured);
   const entries = new Map<string, ContextUsageEntry>(), contributions = new Map<string, Contribution>(), positions = new Map<string, number>();
-  const turnByMessage = new Map<string, string>(), turns = new Map<string, TurnUsage>(), tps = new Map<string, string>();
+  const turnByMessage = new Map<string, string>(), turns = new Map<string, TurnUsage>(), tps = new Map<string, number>();
   let snapshot: Pick<ContextUsageSnapshot, 'session'> | undefined, order: string[] = [], reversed: string[] = [], chars = zero();
   let users = 0, assistants = 0, cost = 0, unknownCosts = 0, partial = 0, contextID: string | undefined, systemID: string | undefined, latestAssistantID: string | undefined;
   let generated = 0, duration = 0, loading = false, error = '', alive = true, showTps = options.showAssistantTps;
@@ -78,7 +78,7 @@ export function createContextUsageOwner(scope: ContextUsageScope, options: { sho
     const turn = projectTurnRecords(ids.map(mid => entries.get(mid)!)).turns[0];
     const steps: AssistantTpsInput[] = (turn?.assistantMessages ?? []).map(({ info }) => ({ createdAt: info.time.created, streamedAt: info.time.streamed, outputTokens: info.tokens?.output, reasoningTokens: info.tokens?.reasoning }));
     const rates = computeAssistantTpsByStep(steps);
-    rates.forEach((rate, idx) => { if (rate !== null) tps.set(turn!.assistantMessageIds[idx], formatAssistantTps(rate)); });
+    rates.forEach((rate, idx) => { if (rate !== null) tps.set(turn!.assistantMessageIds[idx], rate); });
     const rate = rates.at(-1) ?? null;
     const next: TurnUsage = { ids, finalID: turn?.assistantMessageIds.at(-1), rate, generated: steps.reduce((s, x) => s + count(x.outputTokens) + count(x.reasoningTokens), 0), duration: steps.reduce((s, x) => s + Math.max(0, (x.streamedAt ?? 0) - (x.createdAt ?? 0)), 0), settled: !!turn && turn.completionDisposition !== 'active' && rate !== null };
     turns.set(id, next);
@@ -135,7 +135,11 @@ export function createContextUsageOwner(scope: ContextUsageScope, options: { sho
     dirtyTurns.forEach(id => updateTurn(id, turns.get(id)!.ids));
     error = ''; loading = false; notify();
   }
-  function view(): ContextUsageView | undefined {
+  function tpsLabel(id: string, second?: string) {
+    const rate = tps.get(id);
+    return rate === undefined ? null : formatAssistantTps(rate, second);
+  }
+  function view(second?: string): ContextUsageView | undefined {
     if (!snapshot) return;
     const context = contextID ? entries.get(contextID) : undefined;
     const tokens = contextID ? contributions.get(contextID)!.tokens : { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
@@ -153,12 +157,12 @@ export function createContextUsageOwner(scope: ContextUsageScope, options: { sho
       providerModel: model, contextLimit: model.contextLimit, tokenBreakdown: tokens,
       usagePercent: model.contextLimit && model.contextLimit > 0 ? Math.min(999, tokens.total / model.contextLimit * 100) : 0,
       cacheHitRate: computeCacheHitRate({ input: tokens.input, cache: { read: tokens.cacheRead, write: tokens.cacheWrite } }), totalAssistantCost: cost,
-      sessionTpsLabel: showTps && rate !== null ? formatAssistantTps(rate) : null, lastAssistantTpsLabel: contextTurn?.finalID ? tps.get(contextTurn.finalID) ?? null : null,
+      sessionTpsLabel: showTps && rate !== null ? formatAssistantTps(rate, second) : null, lastAssistantTpsLabel: contextTurn?.finalID ? tpsLabel(contextTurn.finalID, second) : null,
       breakdown, breakdownTotal: breakdown.user + breakdown.assistant + breakdown.tool + breakdown.other,
     };
   }
   return {
-    scope: captured, reset, patch, view, order: () => reversed, message: (id: string) => entries.get(id), tps: (id: string) => tps.get(id) ?? null,
+    scope: captured, reset, patch, view, order: () => reversed, message: (id: string) => entries.get(id), tps: tpsLabel,
     known() {
       const latest = contributions.get(contextID ?? latestAssistantID ?? ''), empty = !!snapshot && assistants === 0;
       const tokens = latest?.known ?? { input: empty, output: empty, reasoning: empty, cacheRead: empty, cacheWrite: empty, total: empty };

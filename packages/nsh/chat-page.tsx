@@ -643,7 +643,7 @@ export function Chat(props: ChatPageProps) {
                   const item = () => row().tail, floorState = signal({ key: '', height: 0 }), rowID = () => row().key;
                   const floor = () => { const s = floorState(); return s.key === row().key ? s.height : 0; };
                   const streaming = computed(() => chat.streamingMessageIDs().has(item().id)), working = () => row().isLastTurn && chat.busy();
-                  const presentation = computed(() => session ? nativeRowTurnPresentation(row(), working()) : undefined);
+                  const presentation = computed(() => session ? nativeRowTurnPresentation(row(), working(), t) : undefined);
                   const executionError = () => row().isLastTurn && chat.active() && !readOnlyPrompt() ? chat.executionError() : undefined;
                   const hasTurnHeader = () => row().head.role === 'assistant' && presentation()?.header === true, hasPendingHeader = () => session && latestRowKey() !== row().key && pendingHeaders().has(row().head.id);
                   const hasReplyFooter = () => session && presentation()?.footer === true, followedByStatus = () => latestRowKey() === row().key && statusBelowRows();

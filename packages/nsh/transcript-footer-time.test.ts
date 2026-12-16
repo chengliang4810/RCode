@@ -108,8 +108,13 @@ describe('assistant footer timestamp', () => {
     const created = new Date(2026, 11, 8, 8, 45).getTime();
     expect(formatAbsoluteMessageTimestamp(completed, 'zh-CN', '24h')).toBe('2026年12月8日 09:05:00');
     expect(formatAbsoluteMessageTimestamp(completed, 'zh-CN', '24h')).toBe(sharedFormatAbsoluteMessageTimestamp(completed, 'zh-CN', '24h'));
-    expect(formatAssistantFooterTimestamp({ created, completed }, 'zh-CN', '24h')).toBe('2026年12月8日 09:05:00');
-    expect(formatAssistantFooterTimestamp({ created }, 'zh-CN', '24h')).toBe('2026年12月8日 08:45:00');
+    expect(formatAssistantFooterTimestamp({ created, completed }, 'zh-CN', '24h', new Date(2027, 0, 1))).toBe('2026年12月8日 09:05:00');
+    expect(formatAssistantFooterTimestamp({ created }, 'zh-CN', '24h', new Date(2027, 0, 1))).toBe('2026年12月8日 08:45:00');
+    const stamp = (now: Date) => formatAssistantFooterTimestamp({ created, completed }, 'zh-CN', '24h', now);
+    expect(stamp(new Date(2026, 11, 8, 9, 58))).toBe('05:00');
+    expect(stamp(new Date(2026, 11, 8, 10))).toBe('09:05:00');
+    expect(stamp(new Date(2026, 11, 9, 9))).toBe('8日 09:05:00');
+    expect(stamp(new Date(2026, 10, 8, 9))).toBe('12月8日 09:05:00');
     expect(formatAssistantFooterTimestamp({ created: 0, completed: 0 }, 'zh-CN', '24h')).toBeUndefined();
     expect(formatAssistantFooterTimestamp(undefined, 'zh-CN', '24h')).toBeUndefined();
   });

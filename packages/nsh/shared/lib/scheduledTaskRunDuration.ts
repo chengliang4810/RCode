@@ -1,3 +1,4 @@
+import { formatDuration, type ClockTranslate } from './formatDuration';
 type RunDurationSource = { status: string; startedAt: number; finishedAt?: number | null; durationMs?: number | null };
 
 /** Prefer wall-clock span when finished; live elapsed while running. */
@@ -24,17 +25,8 @@ export const resolveRunDurationMs = (run: RunDurationSource, nowMs: number): num
  * Compact wall-clock duration beside status (e.g. 12s, 2m 50s, 1h 2m).
  * Units are symbols shared with goal-strip duration; no prose labels.
  */
-export const formatCompactRunDuration = (durationMs: number | null): string | null => {
+export const formatCompactRunDuration = (durationMs: number | null, t: ClockTranslate): string | null => {
   if (durationMs === null || !Number.isFinite(durationMs) || durationMs < 0) return null;
-  if (durationMs < 1_000) return '<1s';
-  const totalSeconds = Math.floor(durationMs / 1_000);
-  if (totalSeconds < 60) return `${totalSeconds}s`;
-  const totalMinutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  if (totalMinutes < 60) {
-    return seconds > 0 ? `${totalMinutes}m ${seconds}s` : `${totalMinutes}m`;
-  }
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  if (durationMs < 1_000) return '<1' + t('chat.goal.clock.second');
+  return formatDuration(durationMs, t);
 };

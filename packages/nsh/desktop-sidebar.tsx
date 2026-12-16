@@ -1,3 +1,5 @@
+import { desktopDrop, type Edge } from './desktop-drop';
+import { formatDuration } from './shared/lib/formatDuration';
 import { orderedAssistants } from './assistants-core';
 import { assistantUnreadTotal } from './desktop-badge';
 import { batch, cleanup, colorScheme, computed, effect, Image, lifecycle, List, Overlay, platform, reduceMotion, Scroll, signal, Text, untracked, View, type ListRef, type Point, type PressEvent, type Signal, type ViewRef, type ViewStyle } from 'nsh';
@@ -195,16 +197,6 @@ function readSessionBusyChangedAt(session: Session): number | undefined {
     : undefined;
 }
 
-/** Matches Electron `formatRunElapsed` (`taskRunElapsed.ts`): `45s`, `2m`, `1h5m`. */
-export function formatDesktopRunElapsed(elapsedMs: number): string {
-  const seconds = Math.max(0, Math.floor(elapsedMs / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  const remMinutes = minutes % 60;
-  return remMinutes > 0 ? `${hours}h${remMinutes}m` : `${hours}h`;
-}
 
 /** Wake at the next displayed boundary, including a row mounted mid-minute. */
 export function desktopRunElapsedRefreshMs(elapsedMs: number): number {
@@ -702,7 +694,7 @@ function DesktopTaskRunElapsed(props: {
     const start = props.startedAt();
     if (start === undefined) return t('miniChat.status.busy');
     return t('sessions.sidebar.task.runningFor', {
-      duration: formatDesktopRunElapsed(Math.max(0, st.now() - start)),
+      duration: formatDuration(st.now() - start, t, 'sidebar'),
     });
   });
 
