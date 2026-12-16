@@ -11,7 +11,7 @@ const nshRoot = path.dirname(fileURLToPath(import.meta.url));
 mkdirSync(path.join(nshRoot, '.nsh', 'test'), { recursive: true });
 const cli = resolveNshBinSync();
 
-function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; longTools?: boolean; runningTools?: boolean; platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; modelDelayMs?: number; emptyCatalog?: boolean; assistantDefaultsDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; failLaunch?: 'create' | 'model' | 'mismatch'; commandStarter?: boolean; auditGitStatus?: boolean; auditMiniRetention?: boolean }) {
+function runDesktopSmoke(steps: string, options?: { stackedDiff?: boolean; taskLog?: boolean; transcriptLinks?: boolean; settledTools?: boolean; longTools?: boolean; runningTools?: boolean; platform?: 'macos' | 'windows'; leaderKey?: string; localConnection?: boolean; draftDir?: string; urlScheme?: string; createSessionDelayMs?: number; modelDelayMs?: number; emptyCatalog?: boolean; assistantDefaultsDelayMs?: number; promptDelayMs?: number; pasteImage?: boolean; quoteControls?: boolean; windowModeControls?: boolean; clock?: boolean; manualQuestions?: boolean; extraSessionCount?: number; pinnedAssistant?: boolean; pagedSessions?: boolean; smartTitle?: 'local'; pinnedSessions?: boolean; savedInstances?: boolean; longHistoryCount?: number; invalidSchedules?: boolean; skillStarter?: boolean; failFirstSkillWrite?: boolean; failLaunch?: 'create' | 'model' | 'mismatch'; commandStarter?: boolean; auditGitStatus?: boolean; auditMiniRetention?: boolean }) {
   const temp = mkdtempSync(path.join(tmpdir(), 'gcode-nsh-desktop-smoke-'));
   const hostPath = path.join(temp, 'desktop-host.js');
   const imagePath = path.join(temp, 'shot.png');
@@ -130,6 +130,7 @@ function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; long
             }
             return { saved: true, path: '/Users/dev/Downloads/' + input.filename };
           }
+          if (name === 'appearance.fontFamilies') return ['Arial', 'Segoe UI', '楷体'];
           if (name !== 'runtime.request') return null;
 
           const p = input.path;
@@ -145,7 +146,7 @@ function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; long
           }
           if (p === '/api/config/settings') {
             if (input.method === 'PUT' && Array.isArray(input.body?.recentSearches)) recentSearches = [...input.body.recentSearches];
-            body = { ...${JSON.stringify(options?.skillStarter ? {draftStarters: [{type: 'skill', name: 'audit-docs'}]} : {})}, recentSearches: [...recentSearches], ...${JSON.stringify(options?.leaderKey ? { shortcutOverrides: { leader_key: options.leaderKey } } : {})}, projects: [
+            body = { showReasoningTraces: ${options?.transcriptLinks === true}, ...${JSON.stringify(options?.skillStarter ? {draftStarters: [{type: 'skill', name: 'audit-docs'}]} : {})}, recentSearches: [...recentSearches], ...${JSON.stringify(options?.leaderKey ? { shortcutOverrides: { leader_key: options.leaderKey } } : {})}, projects: [
               { id: 'proj_1', name: 'GCode Workspace', path: '/workspace/gcode' },
               ...(pinnedSessions ? [{ id: 'proj_2', name: 'Tools Workspace', path: '/workspace/tools' }] : []),
             ] };
@@ -251,6 +252,13 @@ function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; long
           } else if (p.startsWith('/api/gcode/scripts/runs/')) {
             const id = p.split('/').pop();
             body = { run: { ...scheduleRun(id), logs: 'Log for ' + id, trace: [] } };
+          } else if (p === '/api/session/ses_desk_1/commands/status') {
+            body = { data: { waiting: ${options?.taskLog === true && options?.runningTools === true}, commands: ${options?.taskLog === true} ? [{
+              id: 'run_' + '1'.repeat(32), logPath: '/tasks/ses_desk_1/run_' + '1'.repeat(32) + '.log',
+              background: true, status: 'running', seconds: 48, command: 'build'
+            }] : [] } };
+          } else if (p.startsWith('/api/session/ses_desk_1/commands/log/')) {
+            body = { data: { start: 0, next: 13, length: 13, running: false, text: 'Log from task' } };
           } else if (p === '/api/session/active') {
             body = { data: {
               ...(${options?.runningTools === true} ? { ses_desk_1: { type: 'running' } } : {}),
@@ -265,6 +273,8 @@ function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; long
               { id: 'run_ast_1', type: 'assistant', parentID: 'run_usr_1', finish: 'stop', content: [{ type: 'text', text: 'First reply' }] },
               { id: 'run_usr_1', type: 'user', text: 'First prompt' },
             ] };
+          } else if (p.startsWith('/api/session/ses_desk_run/message')) {
+            body = { complete: true, data: [{ id:'msg_prior', sessionID:'ses_desk_run', type:'assistant', text:'Prior task handoff' }] };
           } else if (p.startsWith('/api/session/ses_desk_1/message')) {
             const olderTurns = [];
             for (let i = longHistoryCount; i >= 1; i--) {
@@ -275,7 +285,16 @@ function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; long
               );
             }
             body = {
-              data: ${options?.settledTools === true} ? [
+              data: ${options?.transcriptLinks === true} ? [
+                { id: 'idle', type: 'idle', outcome: 'succeeded' },
+                { id: 'reply', type: 'assistant', parentID: 'prompt', finish: 'stop', content: [
+                  { type: 'reasoning', id: 'r1', text: 'Inspect the project files' },
+                  { type: 'tool', id: 'read', name: 'read', state: { status: 'completed', input: { filePath: '/workspace/gcode/GUIDE.md' }, output: 'ok' } },
+                  { type: 'reasoning', id: 'r2', text: 'Verify output' },
+                  { type: 'text', id: 'final', text: 'Read \`GUIDE.md\` and [the site](https://example.org/guide).' },
+                ] },
+                { id: 'prompt', type: 'user', text: 'Inspect files' },
+              ] : ${options?.settledTools === true} ? [
                 { id: 'idle', type: 'idle', outcome: 'succeeded' },
                 { id: 'final', type: 'assistant', parentID: 'prompt', finish: 'stop', modelID: 'fixture-model', providerID: 'fixture',
                   time: { created: 20500, completed: 21000 }, content: [{ type: 'text', text: 'Inspection complete'.repeat(${options?.longTools ? 150 : 1}) }] },
@@ -283,6 +302,13 @@ function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; long
                   time: { created: 15000, completed: 20000, requestMs: 4200, firstTokenMs: 200 },
                   tokens: { input: 900, output: 90, reasoning: 10, cache: { read: 100, write: 0 } },
                   content: [
+                    ...(${options?.taskLog === true} ? [{ type: 'tool', id: 'build', name: 'bash', state: {
+                      status: 'completed', input: { command: 'build' },
+                      output: JSON.stringify({ status: 'background', task_id: 'run_' + '1'.repeat(32), logPath: '/tasks/ses_desk_1/run_' + '1'.repeat(32) + '.log' })
+                    } }, { type: 'tool', id: 'blocked', name: 'bash', state: {
+                      status: 'completed', input: { command: 'Start-Sleep 280' },
+                      output: JSON.stringify({ status: 'blocked', code: 'foreground_wait' })
+                    } }] : []),
                     ...Array.from({ length: ${options?.longTools ? 48 : 8} }, (_, i) => ({ type: 'tool', id: 'read' + i, name: 'read', state: { status: 'completed', input: { filePath: '/workspace/gcode/file' + i }, output: 'ok' } })),
                   ] },
                 { id: 'prompt', type: 'user', text: 'Inspect files', time: { created: 1000 } },
@@ -303,7 +329,7 @@ function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; long
                   type: 'assistant',
                   parentID: 'msg_user_1',
                   finish: 'stop',
-                  snapshot: { start: 'snap_a', end: 'snap_b', files: ['snapshot-only.ts'] },
+                  snapshot: { start: 'snap_a', end: 'snap_b', files: ${options?.stackedDiff ? "['snapshot-only.ts','z.ts']" : "['snapshot-only.ts']"} },
                   content: [{ type: 'text', text: sent ? 'Desktop reply received' : 'Welcome to GCode Desktop NSH' }],
                 },
                 {
@@ -318,6 +344,7 @@ function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; long
           } else if (p.startsWith('/api/session/ses_desk_1/diff')) {
             body = {
               data: [
+                ...(${options?.stackedDiff === true} ? [{ file: 'z.ts', status: 'modified', additions: 120, deletions: 1, patch: '@@ -1 +1,120 @@\\n-old\\n' + '+new\\n'.repeat(120) }] : []),
                 {
                   file: 'snapshot-only.ts',
                   status: 'modified',
@@ -330,6 +357,7 @@ function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; long
           } else if (p.startsWith('/api/gcode/sessions/ses_desk_1/changes')) {
             body = {
               files: [
+                ...(${options?.stackedDiff === true} ? [{ file: 'z.ts', status: 'modified', additions: 120, deletions: 1, patch: '@@ -1 +1,120 @@\\n-old\\n' + '+new\\n'.repeat(120) }] : []),
                 {
                   file: 'snapshot-only.ts',
                   status: 'modified',
@@ -489,6 +517,7 @@ function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; long
           } else if (/^\\/api\\/session\\/ses_[0-9a-f]{12}[0-9A-Za-z]{14}\\/prompt/.test(p) && (input.method || 'GET') === 'POST') {
             const sid = p.split('/')[3];
             console.log('desktop-test-prompt:' + sid + ':' + input.body.id);
+            if (input.body.text?.includes('Prior task handoff') && input.body.text?.includes('ses_desk_run')) console.log('desktop-test-handoff-ready');
             createdMessagesBySession[sid] = createdMessagesBySession[sid] || [];
             if (${options?.commandStarter === true}) {
               const valid = !input.body.text.includes('private unsent') && !input.body.files?.length && !input.body.skills?.length;
@@ -595,6 +624,11 @@ function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; long
                 : [],
               index: { phase: 'ready', initializationRequired: false, sessions: 1, messages: 2 },
             };
+          } else if (${options?.transcriptLinks === true} && p.startsWith('/api/fs/stat?')) {
+            const path = decodeURIComponent(p.split('path=')[1].split('&')[0]);
+            body = path === '/workspace/gcode/docs/GUIDE.md' ? { isFile: true } : { exists: false };
+          } else if (${options?.transcriptLinks === true} && p.startsWith('/api/fs/find?') && p.includes('query=GUIDE.md')) {
+            body = { files: [{ relativePath: 'docs/GUIDE.md', type: 'file' }, { relativePath: 'OLD_GUIDE.md', type: 'file' }] };
           } else if (p.startsWith('/api/fs/find')) {
             body = {
               root: '/workspace/gcode',
@@ -614,6 +648,7 @@ function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; long
               ],
             };
           } else if (p.startsWith('/api/fs/read')) {
+            if (${options?.transcriptLinks === true} && decodeURIComponent(p.split('path=')[1].split('&')[0]) !== '/workspace/gcode/docs/GUIDE.md') throw new Error('Incorrect transcript path');
             body = { content: p.includes('GUIDE.md') ? markdownGuide : savedContent };
           } else if (p === '/api/fs/write') {
             savedContent = input.body.content;
@@ -622,6 +657,11 @@ function runDesktopSmoke(steps: string, options?: { settledTools?: boolean; long
             body = p.includes('tools')
               ? { isGitRepository: false, current: '', all: [], branches: {} }
               : { isGitRepository: true, current: 'main', all: [], branches: {} };
+          } else if (p.startsWith('/api/git/worktrees?')) {
+            body = p.includes('tools') ? [] : [
+              ...(pinnedSessions ? [{ path: '/workspace', name: 'workspace', branch: 'main' }] : []),
+              { path: '/workspace/gcode', name: 'gcode', branch: pinnedSessions ? 'feature/review' : 'main' },
+            ];
           } else if (p.startsWith('/api/git/status')) {
             body = pinnedSessions && p.includes('directory=%2Fworkspace%2Ftools')
               ? { isGitRepository: false }
@@ -875,6 +915,78 @@ test("steps", async () => {
 }
 
 describe('GCode NSH Desktop PC client', () => {
+  test('desktop transcript links open local files and web pages in workbench tabs with targeted context menus', () => {
+    runDesktopSmoke(`
+      await app.waitFor('id:desktop-session-row-ses_desk_1');
+      await app.press('id:desktop-session-row-ses_desk_1');
+      await app.waitFor('id:body-process:reply:r1');
+      expect(app.shows('id:body-reasoning-reply:r2')).toBe(false);
+      await app.press('id:body-process:reply:r1');
+      await app.waitFor('id:body-reasoning-reply:r2');
+      await app.press('id:body-process:reply:r1');
+      await app.waitFor('id:transcript-file-link');
+      const links = ['id:transcript-file-link', 'id:transcript-web-link'];
+      const positions = () => links.map(id => app.layout(id));
+      const before = positions();
+      const marks = () => ['GUIDE.md', 'the site'].map(text => app.spanStyle('text:' + text).underline);
+      expect(app.spanStyle('text:GUIDE.md').fontWeight).toBe(500);
+      expect(marks()).toEqual([false, false]);
+      for (const link of links) {
+        await app.hover(link);
+        await app.waitUntil(() => marks()[links.indexOf(link)]);
+        expect(marks()).toEqual(links.map(id => id === link));
+        expect(positions()).toEqual(before);
+      }
+      await app.hover('id:desktop-session-row-ses_desk_1');
+      expect(positions()).toEqual(before);
+      expect(marks()).toEqual([false, false]);
+      await app.rightClick('id:transcript-file-link');
+      await app.waitFor('id:transcript-link-menu-folder-3');
+      await app.waitFor('id:transcript-link-menu-external-link');
+      await app.press('id:transcript-link-menu-folder-open');
+      await app.waitFor('id:desktop-file-editor-pane');
+      await app.press('id:transcript-file-link');
+      await app.waitFor('id:desktop-file-editor-pane');
+      await app.rightClick('id:transcript-web-link');
+      await app.waitFor('id:transcript-link-menu-external-link');
+      expect(app.shows('id:transcript-link-menu-folder-3')).toBe(false);
+      await app.keyboard.press('Escape');
+      await app.press('id:transcript-web-link');
+      await app.waitFor('id:desktop-browser-pane');
+      await app.waitUntil(() => app.value('id:desktop-browser-address-input').includes('example.org/guide'));
+    `, { platform: 'windows', localConnection: true, transcriptLinks: true });
+  }, 60_000);
+
+  test('background log opens a paged tab from the original command', () => {
+    runDesktopSmoke(`
+      await app.waitFor('id:desktop-session-row-ses_desk_1');
+      await app.press('id:desktop-session-row-ses_desk_1');
+      await app.waitFor('id:body-process:answer:build');
+      await app.press('id:body-process:answer:build');
+      await app.waitFor('id:tool-expand-blocked >> text:Blocked');
+      expect(app.shows('id:tool-background-blocked')).toBe(false);
+      await app.waitFor('id:tool-log-build');
+      await app.waitFor('id:tool-stop-build');
+      expect(app.shows('id:tool-background-build')).toBe(false);
+      await app.rightClick('id:tool-log-build');
+      await app.waitFor('id:transcript-link-menu-folder-3');
+      await app.waitFor('id:transcript-link-menu-file-copy');
+      await app.keyboard.press('Escape');
+      await app.press('id:tool-log-build');
+      await app.waitFor('id:desktop-task-log');
+      await app.waitFor('text:Log from task');
+    `, { platform: 'windows', localConnection: true, settledTools: true, taskLog: true });
+  }, 90_000);
+
+  test('waiting for background tasks replaces the thinking label', () => {
+    runDesktopSmoke(`
+      await app.waitFor('id:desktop-session-row-ses_desk_1');
+      await app.press('id:desktop-session-row-ses_desk_1');
+      await app.waitFor('id:session-reply-status >> text:Waiting for background tasks (1)');
+      expect(app.shows('id:session-reply-status >> nth=1')).toBe(false);
+    `, { platform: 'windows', runningTools: true, taskLog: true });
+  }, 90_000);
+
   test('settled tools keep the last branch stable and show per-turn metrics', () => {
     runDesktopSmoke(`
       await app.waitFor('id:desktop-session-row-ses_desk_1');
@@ -882,13 +994,23 @@ describe('GCode NSH Desktop PC client', () => {
       const group = 'id:body-process:answer:read0';
       await app.waitFor(group);
       await app.waitFor('id:history-actions-final-assistant');
+      await app.hover('id:desktop-session-row-ses_desk_1');
+      expect(app.shows('id:history-timestamp-final')).toBe(false);
+      const footerY = app.layout('id:history-actions-final-assistant').y;
       await app.hover('id:history-actions-final-assistant');
       await app.waitFor('id:turn-usage-prompt');
+      await app.waitFor('id:history-timestamp-final');
+      expect(app.layout('id:history-actions-final-assistant').y).toBe(footerY);
+      const footerOrder = ['history-copy-final', 'history-fork-final', 'turn-usage-prompt', 'turn-elapsed-prompt', 'history-timestamp-final'];
+      for (let i = 1; i < footerOrder.length; i++) {
+        expect(app.layout('id:' + footerOrder[i - 1]).x < app.layout('id:' + footerOrder[i]).x).toBe(true);
+      }
       expect(app.shows('id:turn-header-answer')).toBe(false);
       expect(app.shows('text:fixture-model')).toBe(false);
       await app.hover('id:turn-usage-prompt');
       await app.waitFor('id:turn-panel-usage');
       await app.waitFor('text:10.0%');
+      await app.waitFor('id:turn-panel-usage >> text:1K');
       await app.keyboard.press('Escape');
       await app.waitFor('id:turn-panel-usage', { state: 'gone' });
       await app.press('id:turn-elapsed-prompt');
@@ -943,6 +1065,45 @@ describe('GCode NSH Desktop PC client', () => {
         expect(Math.abs(delta()) <= 1).toBe(true);
       }
     `, { platform: 'windows', settledTools: true, longTools: true });
+  }, 90000);
+
+  test('desktop interface font changes locally and can be reset', () => {
+    runDesktopSmoke(`
+      await app.waitFor('id:desktop-session-row-ses_desk_1');
+      const openFontSettings = async () => {
+        await app.press('id:desktop-footer-settings');
+        await app.waitFor('id:settings-general-ui-font');
+        await app.wait(300);
+      };
+      await openFontSettings();
+      await app.press('id:settings-general-ui-font');
+      await app.waitFor('text:楷体');
+      await app.press('text:楷体');
+      await app.wait(400);
+      expect(app.spanStyle('text:Interface Font >> nth=0').fontFamily).toBe('楷体');
+      await app.press('id:desktop-settings-close');
+      await app.waitFor('id:desktop-settings-window', { state: 'gone' });
+      expect(app.spanStyle('id:desktop-session-row-ses_desk_1 >> text:Desktop smoke session').fontFamily).toBe('楷体');
+      await openFontSettings();
+      expect(app.shows('text:楷体')).toBe(true);
+      await app.press('id:settings-general-chat-font');
+      await app.waitFor('text:Arial');
+      await app.press('text:Arial');
+      await app.wait(300);
+      await app.press('id:settings-advanced-chatFont');
+      await app.press('id:settings-cjk-chatFont');
+      await app.waitFor('text:楷体 >> nth=1');
+      await app.press('text:楷体 >> nth=1');
+      await app.wait(300);
+      const preview = 'id:settings-typography-preview >> text:GCode · Aa 123';
+      expect(app.spanStyle(preview).fontFamily).toBe('Arial, 楷体');
+      await app.press('id:settings-reset-chatFont');
+      await app.wait(300);
+      expect(app.spanStyle(preview).fontFamily).toBe('楷体');
+      await app.press('id:settings-reset-uiFont');
+      await app.waitFor('text:System default');
+      expect(app.spanStyle('text:Interface Font >> nth=0').fontFamily).toBe('system-ui');
+    `, { platform: 'windows' });
   }, 90000);
 
   test('running tool groups share the reply clock and respect desktop display preferences', () => {
@@ -1859,6 +2020,9 @@ describe('GCode NSH Desktop PC client', () => {
       const toggle = "id:desktop-sidebar-toggle-button";
       await app.waitFor("id:desktop-new-session-input");
       expect(app.shows("id:desktop-session-title")).toBe(false);
+      expect(app.shows("id:desktop-session-menu")).toBe(false);
+      expect(app.shows("id:desktop-checkout")).toBe(false);
+      expect(app.shows("id:desktop-checkout-footer")).toBe(false);
       expect(app.shows("id:desktop-session-title-button")).toBe(false);
       const instance = app.layout("id:desktop-draft-instance-chip");
       expect(instance.x + instance.width).toBeLessThanOrEqual(app.layout("id:desktop-draft-project-chip").x);
@@ -1957,6 +2121,158 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'macos', windowModeControls: true });
   }, 60_000);
 
+  test('drops a session into a new conversation without opening it', () => {
+    const trace = runDesktopSmoke(`
+      const row = 'id:desktop-session-row-ses_desk_run';
+      await app.waitFor(row);
+      await app.waitFor('id:desktop-new-session-input');
+      await app.wait(350);
+      const a = app.layout(row), b = app.layout('id:desktop-drop-main');
+      await app.dragAndHold(row, { x: b.x + b.width/2 - a.x - a.width/2, y: b.y + b.height/2 - a.y - a.height/2 }, {hold:0});
+      await app.waitFor('id:desktop-drop-preview-main', {timeout:1500});
+      await app.drop();
+      await app.waitUntil(() => app.value('id:desktop-new-session-input').includes('Live running task'));
+      expect(app.shows('id:desktop-split-pane')).toBe(false);
+      await app.dragAndHold(row, { x: b.x + b.width*.95 - a.x - a.width/2, y: b.y + b.height/2 - a.y - a.height/2 }, {hold:0});
+      await app.waitFor('id:desktop-drop-preview-main');
+      const right = app.layout('id:desktop-drop-preview-main');
+      expect(right.y).toBeGreaterThan(b.y + app.layout('id:desktop-header').height);
+      expect(right.x + right.width).toBeLessThan(b.x + b.width);
+      await app.drop();
+      await app.waitFor('id:desktop-split-pane');
+      expect(app.value('id:desktop-new-session-input')).toContain('Live running task');
+      await app.press('id:desktop-new-session-send-button');
+      await app.waitFor('text:Created desktop session 1');
+      await app.waitFor('id:desktop-split-pane >> id:desktop-composer-input');
+      await app.waitFor('id:desktop-drop-main');
+      expect(app.shows('id:desktop-new-session-input')).toBe(false);
+      await app.wait(800);
+    `, { platform: 'windows', localConnection: true });
+    expect(trace).toContain('desktop-test-handoff-ready');
+  }, 90000);
+
+  test('drops sidebar sessions into the draft or a directional pane and swaps the panes', () => {
+    runDesktopSmoke(`
+      const main = 'id:desktop-drop-main', other = 'id:desktop-drop-side';
+      const source = 'id:desktop-session-row-ses_desk_run';
+      await app.waitFor('id:desktop-session-row-ses_desk_1');
+      await app.press('id:desktop-session-row-ses_desk_1');
+      await app.waitFor('id:desktop-composer-input');
+      await app.wait(500);
+      let grabOffset;
+      const dragTo = async (from, dest, u, v) => {
+        const a = app.layout(from), b = app.layout(dest);
+        await app.dragAndHold(from, { x: b.x + b.width*u - a.x - a.width/2, y: b.y + b.height*v - a.y - a.height/2 }, {hold:0});
+        await app.wait(200);
+        const border = app.layout(dest === main ? 'id:desktop-drop-preview-main' : 'id:desktop-drop-preview-side');
+        const header = app.layout('id:desktop-header');
+        expect(border.y).toBeGreaterThan(b.y + header.height);
+        expect(border.x).toBeGreaterThan(b.x);
+        expect(border.x + border.width).toBeLessThan(b.x + b.width);
+        expect(border.y + border.height).toBeLessThan(b.y + b.height);
+        const floating = from === source ? 'id:desktop-sidebar-drag-overlay' : 'id:desktop-workspace-drag-overlay';
+        if (from === source) {
+          const card = app.layout(floating);
+          // The session hit area is inset within the full row used by the overlay.
+          const dx = b.x + b.width * u - card.x, dy = b.y + b.height * v - card.y;
+          expect(dx).toBeGreaterThan(0);
+          expect(dx).toBeLessThan(card.width);
+          expect(dy).toBeGreaterThan(0);
+          expect(dy).toBeLessThan(card.height);
+          grabOffset ??= { dx, dy };
+          expect(Math.abs(dx - grabOffset.dx)).toBeLessThan(2);
+          expect(Math.abs(dy - grabOffset.dy)).toBeLessThan(2);
+        } else {
+          const card = app.layout(floating);
+          expect(Math.abs(card.x + card.width / 2 - (b.x + b.width * u))).toBeLessThan(2);
+          expect(Math.abs(card.y + card.height + 12 - (b.y + b.height * v))).toBeLessThan(2);
+        }
+        await app.drop();
+        await app.wait(80);
+        expect(app.shows(floating)).toBe(false);
+        await app.wait(400);
+      };
+      await dragTo(source, main, .5, .5);
+      expect(app.value('id:desktop-composer-input')).toContain('Live running task');
+      await dragTo(source, main, .08, .5);
+      await app.waitFor('id:desktop-split-pane');
+      expect(app.layout(other).x).toBeLessThan(app.layout(main).x);
+      await dragTo('id:desktop-move-side', main, .5, .5);
+      expect(app.layout(other).x).toBeGreaterThan(app.layout(main).x);
+      await dragTo('id:desktop-move-side', main, .5, .9);
+      expect(app.layout(other).y).toBeGreaterThan(app.layout(main).y);
+      await dragTo('id:desktop-move-main', other, .5, .1);
+      expect(app.layout(main).y).toBeLessThan(app.layout(other).y);
+      const height = app.layout(main).height;
+      await app.drag('id:desktop-pane-divider', { y: -70 }, {hold:0});
+      await app.wait(180);
+      expect(app.layout(main).height).toBeLessThan(height - 20);
+      await app.press('id:desktop-session-row-ses_scroll_1');
+      await app.waitFor(other, {state:'gone'});
+      await app.press(source);
+      await app.waitFor(other);
+      await app.rightClick(source);
+      await app.waitFor('text:Split above');
+      await app.press('text:Split above');
+      await app.wait(300);
+      expect(app.layout(other).y).toBeLessThan(app.layout(main).y);
+    `, { platform: 'windows', localConnection: true, extraSessionCount: 1 });
+  }, 90000);
+
+  test('drops file rows as references and moves a live terminal without replacing its PTY', () => {
+    runDesktopSmoke(`
+      const main = 'id:desktop-drop-main';
+      await app.waitFor('id:desktop-session-row-ses_desk_1');
+      await app.press('id:desktop-session-row-ses_desk_1');
+      await app.waitFor('id:desktop-composer-input');
+      const dragTo = async (from, u, v) => {
+        await app.waitFor(from);
+        await app.wait(400);
+        const a = app.layout(from), b = app.layout(main);
+        await app.dragAndHold(from, { x: b.x + b.width*u - a.x - a.width/2, y: b.y + b.height*v - a.y - a.height/2 }, {hold:0});
+        await app.waitFor('id:desktop-drop-preview-main', {timeout: 1400});
+        const floating = 'id:desktop-workspace-drag-overlay';
+        const card = app.layout(floating);
+        expect(Math.abs(card.x + card.width / 2 - (b.x + b.width * u))).toBeLessThan(2);
+        expect(Math.abs(card.y + card.height + 12 - (b.y + b.height * v))).toBeLessThan(2);
+        await app.drop();
+        await app.wait(450);
+        expect(app.shows(floating)).toBe(false);
+      };
+      await app.press('id:desktop-header-files-button');
+      await dragTo('id:desktop-file-drag-GUIDE.md', .1, .5);
+      await app.type('id:desktop-files-search', 'vps');
+      await dragTo('text:vps-config.ts', .45, .35);
+      expect(app.value('id:desktop-composer-input')).toContain('vps-config.ts');
+      await app.press('id:desktop-files-search-clear');
+      await app.waitFor('id:desktop-file-drag-GUIDE.md');
+      await app.press('text:index.ts');
+      await dragTo('id:desktop-workbench-tab-file:/workspace/gcode/index.ts', .5, .5);
+      expect(app.value('id:desktop-composer-input')).toContain('GUIDE.md');
+      expect(app.shows('id:desktop-split-pane')).toBe(false);
+      await app.press('id:desktop-header-files-button');
+      await app.wait(350);
+      await app.press('id:desktop-workbench-new-tab');
+      await app.press('id:desktop-workbench-new-terminal');
+      await app.waitFor('text:Terminal 1');
+      const terminal = 'id:desktop-terminal-surface-term-1';
+      await app.waitFor(terminal);
+      await dragTo('text:Terminal 1', .5, .92);
+      await app.waitFor('id:desktop-return-terminal');
+      expect(app.layout(terminal).y).toBeGreaterThan(240);
+      await app.press('id:desktop-return-terminal');
+      await app.waitFor('id:desktop-return-terminal', {state:'gone'});
+      await app.waitFor(terminal);
+      expect(app.layout(terminal).x).toBeGreaterThan(app.layout(main).x);
+      await app.host.send("terminal.event", {
+        sessionId: "pty_1", hostID: "local",
+        expectedHost: { hostID: "local", lease: "desktop-lease" },
+        event: { type: "exit" },
+      });
+      await app.waitFor("Terminal session ended");
+    `, { platform: 'windows', localConnection: true });
+  }, 90000);
+
   test('reorders sidebar sessions with a Windows mouse drag without opening the session', () => {
     runDesktopSmoke(`
       const source = 'id:desktop-session-row-ses_desk_1';
@@ -1979,6 +2295,53 @@ describe('GCode NSH Desktop PC client', () => {
       expect(app.shows('Welcome to GCode Desktop NSH')).toBe(false);
     `, { platform: 'windows' });
   }, 60_000);
+
+  test('short stacked diffs fit their rows and switch scope on one click', () => {
+    runDesktopSmoke(`
+      await app.waitFor('id:desktop-session-row-ses_desk_1');
+      await app.press('id:desktop-session-row-ses_desk_1');
+      await app.waitFor('id:turn-changes-open');
+      await app.press('id:turn-changes-open');
+      await app.waitFor('export const turnSnap = 2;');
+      const diff = 'id:desktop-native-diff-view';
+      const next = 'id:desktop-diff-file-header-z.ts';
+      await app.waitFor(next);
+      await app.waitUntil(() => app.layout(diff).height < 100);
+      expect(app.layout(next).y - app.layout(diff).y < 102).toBe(true);
+      await app.press('id:desktop-diff-toggle-expand');
+      await app.waitFor(diff, { state: 'gone' });
+      await app.press('id:desktop-diff-file-header-z.ts >> text:z.ts');
+      await app.waitFor(diff);
+      await app.waitUntil(() => app.layout(diff).height > 200);
+      expect(app.layout(diff).height < 800).toBe(true);
+      await app.press('id:desktop-diff-scope-selector');
+      await app.waitFor('id:desktop-diff-scope-working');
+      await app.press('id:desktop-diff-scope-working');
+      await app.waitFor('id:desktop-diff-file-header-index.ts');
+    `, { platform: 'windows', stackedDiff: true });
+  }, 90_000);
+
+  test('right click closes tabs relative to the target without selecting it', () => {
+    runDesktopSmoke(`
+      const toggle = 'id:desktop-header-right-panel-button';
+      await app.waitFor(toggle);
+      await app.press(toggle);
+      await app.press('id:desktop-workbench-start-browser');
+      await app.waitFor('id:desktop-browser-address-input');
+      await app.type('id:desktop-browser-address-input', 'first.example');
+      await app.press('id:desktop-workbench-new-tab');
+      await app.press('id:desktop-workbench-new-browser');
+      await app.waitFor('text:Browser >> nth=1');
+      await app.rightClick('text:Browser >> nth=1');
+      await app.waitFor('id:workbench-tab-menu-arrow-left');
+      await app.press('id:workbench-tab-menu-arrow-left');
+      await app.waitFor('text:Browser >> nth=1', { state: 'gone' });
+      expect(app.value('id:desktop-browser-address-input')).toBe('');
+      await app.rightClick('text:Browser >> nth=0');
+      await app.press('id:workbench-tab-menu-close-circle');
+      await app.waitFor('id:desktop-workbench-toolbar', {state:'gone'});
+    `, { platform: 'windows' });
+  }, 90_000);
 
   test('creates independent browser and terminal tabs from the workbench', () => {
     runDesktopSmoke(`
@@ -2062,6 +2425,21 @@ describe('GCode NSH Desktop PC client', () => {
       await app.press("Desktop smoke session");
       await app.waitFor("Welcome to GCode Desktop NSH");
       await app.waitFor("id:desktop-session-title");
+      expect(app.shows("id:desktop-checkout-footer")).toBe(false);
+      await app.hover("id:desktop-checkout");
+      await app.waitFor("id:desktop-checkout-branch");
+      await app.press("id:desktop-checkout");
+      await app.hover("id:desktop-composer-input");
+      await app.wait(300);
+      expect(app.shows("id:desktop-checkout-info")).toBe(true);
+      await app.keyboard.press("escape");
+      await app.waitFor("id:desktop-checkout-info", { state: "gone" });
+      await app.press("id:desktop-session-menu");
+      await app.press("id:desktop-session-title-pin");
+      await app.waitFor("id:desktop-session-pin-ses_desk_1");
+      await app.press("id:desktop-session-menu");
+      await app.press("id:desktop-session-title-pin");
+      await app.waitUntil(() => !app.shows("id:desktop-session-pin-ses_desk_1"));
       expect(app.shows("id:desktop-session-title-button")).toBe(false);
       checkCaption("desktop-header-right-panel-button");
       await app.keyboard.press("ctrl+p");
@@ -2218,7 +2596,8 @@ describe('GCode NSH Desktop PC client', () => {
       expect(app.enabled("id:desktop-working-changes >> id:changes-commit")).toBe(false);
       await app.press("id:desktop-working-changes >> id:desktop-diff-action-stage");
       await app.waitUntil(() => app.enabled("id:desktop-working-changes >> id:changes-commit"));
-      await app.press("id:desktop-header-work-status-toggle");
+      await app.press("id:desktop-session-menu");
+      await app.press("id:desktop-session-overview");
       await app.waitFor("id:desktop-work-status-changes");
       await app.press("id:desktop-work-status-changes");
       await app.waitFor("id:desktop-working-changes >> id:desktop-diff-action-unstage");
@@ -2958,7 +3337,8 @@ describe('GCode NSH Desktop PC client', () => {
       await app.press("GUIDE.md");
       await app.waitFor("id:desktop-file-editor-pane");
       for (let i = 0; i < 2; i++) {
-        await app.press("id:desktop-header-work-status-toggle");
+        await app.press("id:desktop-session-menu");
+        await app.press("id:desktop-session-overview");
         await app.waitFor("id:desktop-work-status-changes");
         await app.press("id:desktop-work-status-changes");
         await app.waitFor("id:desktop-diff-pane");
@@ -2975,6 +3355,48 @@ describe('GCode NSH Desktop PC client', () => {
     `, { platform: 'windows', localConnection: true });
   }, 60_000);
 
+  test('splits a same-project session beside the primary chat without opening the workbench', () => {
+    runDesktopSmoke(`
+      await app.setViewport(1600, 900);
+      await app.waitFor("GCode Workspace");
+      await app.press("Desktop smoke session");
+      await app.waitFor("id:desktop-session-menu");
+      await app.press("id:desktop-session-menu");
+      await app.press("id:desktop-rename");
+      await app.waitFor("id:desktop-title-edit");
+      await app.keyboard.press("ctrl+a");
+      await app.type("id:desktop-title-edit", "Review checkout");
+      await app.keyboard.press("enter");
+      await app.waitFor("Review checkout");
+      await app.hover("id:desktop-checkout");
+      await app.waitFor("id:desktop-checkout-tree");
+      await app.waitFor("feature/review");
+      await app.hover("id:desktop-composer-input");
+      await app.waitFor("id:desktop-checkout-info", { state: "gone" });
+      await app.press("id:desktop-session-menu");
+      await app.press("id:desktop-split");
+      await app.waitFor("id:desktop-split-ses_desk_run");
+      expect(app.shows("id:desktop-split-ses_pin_tools")).toBe(false);
+      await app.press("id:desktop-split-ses_desk_run");
+      await app.waitFor("id:desktop-split-session-title");
+      expect(app.layout("id:desktop-split-pane").width).toBeGreaterThan(280);
+      expect(app.layout("id:desktop-split-checkout").x).toBeGreaterThan(app.layout("id:desktop-session-menu").x);
+      await app.waitFor("id:desktop-split-pane >> id:desktop-composer-input");
+      await app.type("id:desktop-split-pane >> id:desktop-composer-input", "Independent draft");
+      await app.setViewport(850, 900);
+      await app.waitUntil(() => app.layout("id:desktop-split-pane").y > 180);
+      expect(app.value("id:desktop-split-pane >> id:desktop-composer-input")).toBe("Independent draft");
+      await app.waitFor("id:desktop-split-pane >> id:desktop-composer-input");
+      await app.press("id:desktop-split-session-menu");
+      await app.waitFor("id:desktop-split-copy-link");
+      await app.keyboard.press("escape");
+      await app.press("id:desktop-split-close");
+      await app.waitFor("id:desktop-split-pane", { state: "gone" });
+      expect(app.value("id:desktop-composer-input")).toBe("");
+      await app.waitFor("id:desktop-session-title");
+    `, { platform: 'windows', pinnedSessions: true });
+  }, 60_000);
+
   test('keeps the composer fixed when opening the session overview on Windows', () => {
     runDesktopSmoke(`
       await app.waitFor("GCode Workspace");
@@ -2982,11 +3404,16 @@ describe('GCode NSH Desktop PC client', () => {
       await app.waitFor("id:desktop-composer-card");
       for (const width of [1280, 900, 1680]) {
         await app.setViewport(width, 800);
-        const launcher = app.layout("id:desktop-header-open-in-app");
-        const overview = app.layout("id:desktop-header-work-status-toggle");
-        expect(launcher.x + launcher.width).toBeLessThanOrEqual(overview.x);
+        const folder = app.layout("id:desktop-checkout");
+        const heading = app.layout("id:desktop-session-title");
+        expect(folder.x + folder.width).toBeLessThanOrEqual(heading.x);
+        expect(heading.x + heading.width).toBeLessThanOrEqual(app.layout("id:desktop-session-menu").x);
+        expect(app.shows("id:desktop-header-open-in-app")).toBe(false);
+        expect(app.shows("id:desktop-header-work-status-toggle")).toBe(false);
+        expect(app.shows("id:desktop-header-right-panel-button")).toBe(true);
         const before = app.layout("id:desktop-composer-card");
-        await app.press("id:desktop-header-work-status-toggle");
+        await app.press("id:desktop-session-menu");
+        await app.press("id:desktop-session-overview");
         await app.waitFor("id:desktop-work-status-changes");
         expect(app.layout("id:desktop-work-status-panel").width).toBe(312);
         const project = app.layout("id:desktop-work-status-project-name");
@@ -3039,10 +3466,11 @@ describe('GCode NSH Desktop PC client', () => {
       await app.setViewport(1680, 900);
       await app.waitUntil(() => Math.abs(app.layout("id:desktop-composer-card").width - 912) <= 2);
       const before = app.layout("id:desktop-composer-card");
-      await app.press("id:desktop-header-work-status-toggle");
+      await app.press("id:desktop-session-menu");
+      await app.press("id:desktop-session-overview");
       await app.waitFor("id:desktop-work-status-panel");
       expect(app.layout("id:desktop-composer-card")).toEqual(before);
-      await app.press("id:desktop-header-work-status-toggle");
+      await app.keyboard.press("escape");
       await app.waitFor("id:desktop-work-status-backdrop", { state: "gone" });
 
       // Resize to narrow 900px (<1024px): shrinks smoothly with 16px responsive padding and no overflow
