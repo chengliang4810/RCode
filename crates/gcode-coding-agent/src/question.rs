@@ -247,7 +247,17 @@ async fn ask(
     }
     let _registration = Registration(questions);
     emit(Event::FormOpened(form.clone()));
-    while let Ok(submission) = receiver.await {
+    loop {
+        let submission = tokio::select! {
+            _ = control.rename_ready.notified() => {
+                control.persist_rename(session);
+                continue;
+            }
+            result = &mut receiver => match result {
+                Ok(submission) => submission,
+                Err(_) => break,
+            }
+        };
         let cancelled = submission.result["cancelled"] == true;
         let message = Message::ToolResult {
             id: call.id.clone(),

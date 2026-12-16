@@ -216,6 +216,26 @@ impl Application {
                 )
             }));
         }
+        if matches!(method, "PATCH" | "PUT") {
+            let sid = tail.strip_suffix("/title").unwrap_or(tail);
+            if !sid.is_empty() && !sid.contains('/') {
+                let control = match self.running(sid) {
+                    Ok(Some(control)) => control,
+                    Ok(None) => return None,
+                    Err(error) => return Some(Err(error)),
+                };
+                let Some(title) = body["title"].as_str() else {
+                    return Some(Err(ErrorKind::InvalidInput.into()));
+                };
+                let response = match control.request_rename(title.to_owned()) {
+                    Ok(response) => response,
+                    Err(error) => return Some(Err(error)),
+                };
+                drop(control);
+                // If the owner stopped before accepting the edit, use the idle route.
+                return response.await.ok();
+            }
+        }
         let (sid, action) = tail.split_once('/')?;
         if method == "POST" && matches!(action, "prompt" | "command") && body.get("agent").is_some()
         {

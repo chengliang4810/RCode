@@ -172,6 +172,18 @@ async fn question_recovers_and_only_valid_replies_resume_regular_and_plan_turns(
     for plan in [false, true] {
         let mut session = Session::new(&app, &dir.0)?;
         let form = session.ask(&listener, plan).await?;
+        let path = format!("/api/session/{}", session.id);
+        let saved = timeout(
+            Duration::from_secs(3),
+            session.call("PATCH", &path, json!({"title":"renamed while running"})),
+        )
+        .await
+        .unwrap()?;
+        assert_eq!(saved["title"], "renamed while running");
+        assert_eq!(
+            app.sessions.route("GET", &path, &Value::Null).unwrap()?["title"],
+            saved["title"]
+        );
         let route = format!("form/{}", form["id"].as_str().unwrap());
         let reply = format!("{route}/reply");
         assert_eq!(session.get(&index).await?, json!([form]));

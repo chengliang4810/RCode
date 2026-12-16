@@ -115,6 +115,7 @@ pub async fn run(
     loop {
         tokio::select! {
             biased;
+            _ = control.rename_ready.notified() => control.persist_rename(session),
             Some(event) = rx.recv() => emit(event),
             result = pending.next() => {
                 let Some((index,message)) = result else { break };

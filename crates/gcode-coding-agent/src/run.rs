@@ -326,6 +326,7 @@ impl<'a> Run<'a> {
         let mut continuation = None;
         loop {
             check()?;
+            self.control.persist_rename(self.session);
             let final_step = remaining == Some(1);
             while let Ok(edit) = edits.try_recv() {
                 edit.persist(objective, self.session, &mut emit);
@@ -524,6 +525,7 @@ impl<'a> Run<'a> {
                     tokio::select! {
                         biased;
                         _ = self.control.notify.notified() => break Err(Error::new(std::io::ErrorKind::Interrupted, "cancelled")),
+                        _ = self.control.rename_ready.notified() => self.control.persist_rename(self.session),
                         Some(edit) = edits.recv() => {
                             edited |= edit.persist(objective, self.session, &mut |event| sink.lock().unwrap_or_else(|e| e.into_inner())(event));
                         }
@@ -791,7 +793,7 @@ impl<'a> Run<'a> {
                     )
                     .await?
                 } else {
-                    execute(
+                    let execution = execute(
                         changes.clone(),
                         self.mcp,
                         self.profile,
@@ -799,8 +801,14 @@ impl<'a> Run<'a> {
                         self.control,
                         self.progress,
                         |_| {},
-                    )
-                    .await
+                    );
+                    tokio::pin!(execution);
+                    loop {
+                        tokio::select! {
+                            _ = self.control.rename_ready.notified() => self.control.persist_rename(self.session),
+                            result = &mut execution => break result,
+                        }
+                    }
                 };
                 record(self.session, &result)?;
                 if todo {

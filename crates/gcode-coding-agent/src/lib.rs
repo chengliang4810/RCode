@@ -71,6 +71,8 @@ pub struct Control {
     pub contact_parts: Option<serde_json::Value>,
     pub initial_goal: Option<goal::Goal>,
     pub allow_goal_creation: bool,
+    rename: Mutex<Option<Rename>>,
+    rename_ready: Notify,
     goal_edits: Mutex<Option<tokio::sync::mpsc::Sender<goal::EditRequest>>>,
     pub inbox: Mutex<Queue>,
     pub initial_id: Option<String>,
@@ -86,7 +88,40 @@ pub struct Control {
     delegation: delegate::Registry,
 }
 
+struct Rename {
+    title: String,
+    reply: tokio::sync::oneshot::Sender<std::io::Result<serde_json::Value>>,
+}
+
 impl Control {
+    // Only the execution loop owns the writable journal. Acknowledge after persistence.
+    pub fn request_rename(
+        &self,
+        title: String,
+    ) -> std::io::Result<tokio::sync::oneshot::Receiver<std::io::Result<serde_json::Value>>> {
+        let (reply, response) = tokio::sync::oneshot::channel();
+        let mut pending = self.rename.lock().unwrap_or_else(|e| e.into_inner());
+        if pending
+            .as_ref()
+            .is_some_and(|request| !request.reply.is_closed())
+        {
+            return Err(std::io::ErrorKind::WouldBlock.into());
+        }
+        *pending = Some(Rename { title, reply });
+        self.rename_ready.notify_one();
+        Ok(response)
+    }
+
+    fn persist_rename(&self, session: &mut Session) {
+        let pending = self.rename.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(request) = pending.filter(|r| !r.reply.is_closed()) {
+            let result = session
+                .rename(&request.title)
+                .and_then(|_| gcode_sessions::projection::session_info(session));
+            let _ = request.reply.send(result);
+        }
+    }
+
     pub fn new(inbox: Inbox<Pending>) -> Self {
         Self {
             initial_id: None,
@@ -105,6 +140,8 @@ impl Control {
             prompt_source: None,
             initial_goal: None,
             allow_goal_creation: false,
+            rename: Mutex::new(None),
+            rename_ready: Notify::new(),
             goal_edits: Mutex::new(None),
             inbox: Mutex::new(Queue {
                 current_images: false,

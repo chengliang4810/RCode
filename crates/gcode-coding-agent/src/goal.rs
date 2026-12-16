@@ -403,6 +403,7 @@ impl Review<'_> {
                 tokio::select! {
                     biased;
                     _ = self.control.cancelled() => break None,
+                    _ = self.control.rename_ready.notified() => self.control.persist_rename(session),
                     Some(edit) = edits.recv() => {
                         edited = edit.persist(current,session,emit);
                         if edited { break None; }
