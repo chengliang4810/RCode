@@ -192,7 +192,8 @@ describe('NativeSessionReplyStatus & NativeTurnHeader desktop parity', () => {
     const nodes = h.collect(h.exports.NativeSessionReplyStatus({ presentation, current }));
     const orb = nodes.find(n => n.props.testID === 'session-reply-orb');
     const label = nodes.find(n => n.props.testID === 'session-reply-status-label');
-    const elapsed = nodes.find(n => n.props.testID === 'session-reply-status-elapsed');
+    const elapsed = label?.props.suffix as { style: unknown; text: string } | undefined;
+    expect(elapsed?.text).toBeTruthy();
 
     expect(orb?.props.style).toEqual({ width: 14, height: 14 });
     expect(label?.props).toMatchObject({
@@ -200,7 +201,7 @@ describe('NativeSessionReplyStatus & NativeTurnHeader desktop parity', () => {
       highlightColor: '#DEDEDE',
       style: expect.objectContaining({ fontSize: 14, lineHeight: 24, color: '#848484' }),
     });
-    expect(elapsed?.props.style).toMatchObject({
+    expect(elapsed?.style).toMatchObject({
       fontSize: 14,
       lineHeight: 24,
       color: '#848484',
@@ -286,7 +287,7 @@ describe('NativeSessionReplyStatus & NativeTurnHeader desktop parity', () => {
     });
     expect(icon?.props).toMatchObject({ name: 'error-warning', size: 14 });
     expect(nodes.find(n => n.props.testID === 'session-reply-orb')).toBeUndefined();
-    expect(nodes.find(n => n.props.testID === 'session-reply-status-elapsed')).toBeUndefined();
+    expect(nodes.find(n => n.props.testID === 'session-reply-status-label')?.props.suffix).toBeUndefined();
     h.dispose();
   });
 
@@ -304,12 +305,13 @@ describe('NativeSessionReplyStatus & NativeTurnHeader desktop parity', () => {
       const statusNodes = h.collect(h.exports.NativeSessionReplyStatus({ presentation, current }));
       const row = statusNodes.find(n => n.props.testID === 'session-reply-status');
       const label = statusNodes.find(n => n.props.testID === 'session-reply-status-label');
-      const elapsed = statusNodes.find(n => n.props.testID === 'session-reply-status-elapsed');
+      const elapsed = label?.props.suffix as { style: unknown; text: string } | undefined;
+      expect(elapsed?.text).toBeTruthy();
       expect(row?.props.style).toMatchObject({ height: expectedRowHeight });
       const { fontSize, fontFamily } = nativeTypographyStyle(null, 'markdown', { desktop });
       const statusText = { fontSize, fontFamily, lineHeight: expectedRowHeight, height: expectedRowHeight };
       expect(label?.props.style).toMatchObject(statusText);
-      expect(elapsed?.props.style).toMatchObject({ ...statusText, width: Math.ceil(fontSize * 5), numberOfLines: 1, flexShrink: 0 });
+      expect(elapsed?.style).toMatchObject({ ...statusText, width: Math.ceil(fontSize * 5.5), numberOfLines: 1, flexShrink: 0 });
 
       const abortNodes = h.collect(h.exports.NativeSessionReplyStatus({ presentation, current, abortPrompt: () => true }));
       const abortRow = abortNodes.find(n => n.props.testID === 'session-reply-abort-prompt');

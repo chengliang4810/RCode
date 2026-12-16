@@ -2583,6 +2583,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.contextGroup.searchPlural': '{count} 次搜尋',
   'chat.contextGroup.listSingle': '{count} 次列舉',
   'chat.contextGroup.listPlural': '{count} 次列舉',
+  'chat.usedGroup.thoughts': '思考 {count} 次',
   'chat.usedGroup.running': '執行中',
   'chat.usedGroup.used': '執行了',
   'chat.usedGroup.expandAria': '展開已執行的工具',

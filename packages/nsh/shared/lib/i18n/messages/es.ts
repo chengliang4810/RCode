@@ -2573,6 +2573,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.contextGroup.searchPlural": "{count} búsquedas",
   "chat.contextGroup.listSingle": "{count} lista",
   "chat.contextGroup.listPlural": "{count} listas",
+  'chat.usedGroup.thoughts': 'Reflexiones: {count}',
   "chat.usedGroup.running": "En ejecución",
   "chat.usedGroup.used": "Usado",
   "chat.usedGroup.expandAria": "Expandir herramientas usadas",

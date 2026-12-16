@@ -216,22 +216,6 @@ function stickyHeader(enabled: boolean, top = 0): ViewStyle | undefined {
   return enabled ? { position: 'sticky', top, zIndex: 1, backgroundColor: token('background') } : undefined;
 }
 
-function ToolSweep(props: { current: () => boolean }) {
-  const width = signal(0), motion = createMotion();
-  effect(() => {
-    const w = width();
-    motion.stop();
-    if (!w || reduceMotion() || !props.current()) return;
-    void motion.play({ keyframes: [{ translateX: -w * .35 }, { translateX: w }], duration: 2300, iterations: 'infinite', easing: 'linear' });
-  });
-  cleanup(() => motion.stop());
-  return <If when={!reduceMotion() && props.current()}>
-    <View accessibilityElementsHidden style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, overflow: 'hidden', pointerEvents: 'none', borderRadius: 6 }} onLayout={e => width.set(e.bounds.size.width)}>
-      <View style={{ ...motion.style, width: '35%', height: '100%', backgroundColor: token('foreground'), opacity: .065, maskImage: 'linear-gradient(to right, #00000000 0%, #000000ff 50%, #00000000 100%)' }} />
-    </View>
-  </If>;
-}
-
 function GroupRow(props: { node: GroupNode; body: BodyProps }) {
   const isAgents = () => props.node.kind === 'agents', skill = () => props.node.kind === 'skill', palette = nativeToolPaletteTokens;
   const process = () => !!props.body.desktopMode && props.node.kind === 'process';
@@ -250,7 +234,7 @@ function GroupRow(props: { node: GroupNode; body: BodyProps }) {
     return [...byID.values()];
   });
   const busyCount = () => members().filter(m => m.busy).length, active = () => props.node.kind === 'agents' ? busyCount() > 0 : !process() && props.node.active, diffs = () => props.node.kind === 'process' ? props.node.diffs : undefined;
-  const desc = () => props.node.kind === 'process' ? processSummary(props.node.counts) : props.node.kind === 'skill' ? (props.node.names.hiddenCount > 0 ? t('chat.skillGroup.summaryOverflow', { names: props.node.names.joinedVisible, count: props.node.names.hiddenCount, total: props.node.names.visibleNames.length + props.node.names.hiddenCount }) : props.node.names.joinedVisible) : '';
+  const desc = () => props.node.kind === 'process' ? [props.node.thoughts ? t('chat.usedGroup.thoughts', { count: props.node.thoughts }) : '', processSummary(props.node.counts)].filter(Boolean).join(', ') : props.node.kind === 'skill' ? (props.node.names.hiddenCount > 0 ? t('chat.skillGroup.summaryOverflow', { names: props.node.names.joinedVisible, count: props.node.names.hiddenCount, total: props.node.names.visibleNames.length + props.node.names.hiddenCount }) : props.node.names.joinedVisible) : '';
   const title = () => isAgents() ? t(busyCount() > 0 ? 'chat.activity.agentsWorking' : 'chat.activity.agentsInvolved', { count: busyCount() > 0 ? busyCount() : members().length }) : t(skill() ? 'chat.tools.display.skill' : active() ? 'chat.usedGroup.running' : 'chat.usedGroup.used');
   const desktop = platform?.desktop === true;
   const summaryStyle = () => {
@@ -272,15 +256,16 @@ function GroupRow(props: { node: GroupNode; body: BodyProps }) {
   const groupIcon = computed(() => {
     if (isAgents()) return 'ai-agent' as const;
     if (skill()) return 'book' as const;
-    const icons = props.node.parts.map(p => toolIconSpec(text(p.source.name || p.source.tool)).name);
+    const icons = props.node.parts.map(p => p.source.type === 'reasoning' ? 'brain-ai-3' as const : toolIconSpec(text(p.source.name || p.source.tool)).name);
     return icons.every(icon => icon === icons[0]) ? icons[0]! : 'stack' as const;
   });
   return <View ref={r => { root = r; }}>
-    <If when={merged()}><ToolSweep current={props.body.current} /></If>
     <Button testID={`body-${props.node.key}`} class={rowToggleBtn} style={stickyHeader(desktop && expanded(), props.body.groupTopInset)} hitSlop={8} accessibilityLabel={t(skill() ? (expanded() ? 'chat.skillGroup.collapseAria' : 'chat.skillGroup.expandAria') : (expanded() ? 'chat.usedGroup.collapseAria' : 'chat.usedGroup.expandAria'))} onPress={toggle}>
       <If when={merged()} else={<>
       <View class="items-center justify-center" style={{ width: desktop ? 14 : 16, height: desktop ? 24 : 20 }}><If when={active()} else={<Icon name={groupIcon()} size={isAgents() ? 14 : 13} color={palette()?.icon ?? token('muted-foreground')} />}><NativeToolOrb current={props.body.current} color={palette()?.icon} /></If></View>
-      <NativeShimmerText testID={`body-${props.node.key}-${active() ? 'active' : 'settled'}`} class="text-muted-foreground font-medium" active={active()} text={title()} shimmerBaseColor={palette()?.title} highlightColor={palette()?.foreground} style={{ ...summaryStyle(), color: palette()?.title, ...(isAgents() ? { flexShrink: 1, minWidth: 0, numberOfLines: 1 } : { flexShrink: 0 }) }} current={props.body.current} />
+      <If when={props.node.kind !== 'process' || !props.node.thoughts}>
+        <NativeShimmerText testID={`body-${props.node.key}-${active() ? 'active' : 'settled'}`} class="text-muted-foreground font-medium" active={active()} text={title()} shimmerBaseColor={palette()?.title} highlightColor={palette()?.foreground} style={{ ...summaryStyle(), color: palette()?.title, ...(isAgents() ? { flexShrink: 1, minWidth: 0, numberOfLines: 1 } : { flexShrink: 0 }) }} current={props.body.current} />
+      </If>
       <If when={isAgents()} else={<><NativeFlipUpText class={process() ? "shrink min-w-0" : "flex-1 min-w-0"} active={active()} text={desc()} current={props.body.current} style={{ ...summaryStyle(), color: palette()?.description ?? palette()?.mutedForeground ?? token('muted-foreground'), numberOfLines: 1 }} /><NativeDiffCounts added={diffs()?.added} removed={diffs()?.removed} style={summaryStyle()} slashColor={palette()?.description} gap /></>}>
         <View class="flex-1" /><If when={!expanded()}><NativeAgentAvatarStack items={members().slice(0, 3).map(m => ({ key: m.id, seed: m.seed }))} size={12} radius={3} ringWidth={2} overlap={-6} ringColor={String(token('background'))} /></If>
       </If>
@@ -290,7 +275,11 @@ function GroupRow(props: { node: GroupNode; body: BodyProps }) {
     <If when={expanded()}>
       <If when={desktop} else={<DisclosureReveal class="ml-2 pl-3 pt-2 border-l gap-2" style={nativeToolRailStyle()}><NativeVirtualRows each={props.node.parts} rowKey={p => p.key} estimatedHeight={24} gap={8}>{p => <Tool part={p()} body={props.body} agentGroup={isAgents()} />}</NativeVirtualRows></DisclosureReveal>}>
         <NativeVirtualRows each={props.node.parts} rowKey={p => p.key} estimatedHeight={32}>{p =>
-          <ToolBranch last={p().key === props.node.parts.at(-1)?.key}><Tool part={p()} body={props.body} agentGroup={isAgents()} /></ToolBranch>
+          <ToolBranch last={p().key === props.node.parts.at(-1)?.key}>
+            <If when={p().source.type === 'reasoning'} else={() => <Tool part={p()} body={props.body} agentGroup={isAgents()} />}>
+              <Reasoning part={p()} body={props.body} inActivity />
+            </If>
+          </ToolBranch>
         }</NativeVirtualRows>
       </If>
     </If>
@@ -534,7 +523,6 @@ function SessionBody(props: BodyProps) {
     <If when={restart()}><View testID={`restart-notice-${props.row.key}`} class="py-1.5 flex-row items-center gap-1.5"><View class="h-5 items-center justify-center"><Icon name="restart" size={14} color={token('muted-foreground')} /></View><Text class="text-muted-foreground shrink min-w-0" style={metaStyle({ lineHeight: Math.max(20, nativeChatTextStyle('meta').fontSize ?? 13), numberOfLines: 1 })}>{t('chat.response.continuingAfterRestart')}</Text></View></If>
     <If when={plan().hasActivity}>
       <View ref={r => { activityRoot = r; }} class={compact() && activityHeader() ? "mt-1" : ""}>
-      <If when={compact() && props.statusGroup === props.row.key}><ToolSweep current={props.current} /></If>
       <If when={activityHeader()}><Button testID={`body-activity-${props.row.key}`} style={stickyHeader(compact() && expanded(), props.groupTopInset)} class={`${compact() ? "mb-1" : "my-1"} -mx-2 px-2 ${rowToggleBtn}`} hitSlop={8} accessibilityLabel={t(expanded() ? 'chat.activity.collapseAria' : 'chat.activity.expandAria')} disabled={plan().locked} onPress={toggleActivity}>
         <If when={compact() && props.statusGroup === props.row.key} else={<>
         <If when={plan().compaction}><Icon name="fold-vertical" size={14} color={nativeToolPaletteTokens()?.icon ?? token('muted-foreground')} /></If>

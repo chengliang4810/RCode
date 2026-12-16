@@ -3,7 +3,7 @@ import { record, text, type Message, type Row } from './model';
 import type { Part } from './shared/lib/session/projection';
 import { resolveActivityExpansionDisposition, resolveDefaultActivityExpanded, resolveTurnActivityPresentation } from './shared/components/chat/lib/activityExpansion';
 import { filterVisibleParts, hasVisibleText } from './shared/components/chat/message/partUtils';
-import { collectConsecutiveProcessTools, isProcessSuccessorPart, isProcessGroupActive, summarizeProcessTools, summarizeUsedToolDiffs } from './shared/components/chat/message/parts/processToolGrouping';
+import { isProcessSuccessorPart, isProcessGroupActive, summarizeProcessTools, summarizeUsedToolDiffs } from './shared/components/chat/message/parts/processToolGrouping';
 import { getToolPartLineDiffTotals } from './shared/components/chat/message/parts/toolDiffUtils';
 import { isProcessGroupTool, isSkillGroupTool, isToolPartActive, normalizeContextToolName } from './shared/components/chat/message/parts/toolRenderUtils';
 import { collectConsecutiveSkillTools, getSkillNameFromToolPart, summarizeSkillNames } from './shared/components/chat/message/parts/skillToolGrouping';
@@ -26,7 +26,7 @@ export type NativeBodyRow = { key: string; head: Message; tail: Message; message
 export type NativeBodyPart = { key: string; messageID: string; source: Row; projection: Part };
 export type NativeBodyNode =
   | { kind: 'part'; key: string; part: NativeBodyPart }
-  | { kind: 'process'; key: string; parts: NativeBodyPart[]; active: boolean; counts: ReturnType<typeof summarizeProcessTools>; diffs: ReturnType<typeof summarizeUsedToolDiffs> }
+  | { kind: 'process'; key: string; parts: NativeBodyPart[]; active: boolean; thoughts: number; counts: ReturnType<typeof summarizeProcessTools>; diffs: ReturnType<typeof summarizeUsedToolDiffs> }
   | { kind: 'skill'; key: string; parts: NativeBodyPart[]; active: boolean; names: ReturnType<typeof summarizeSkillNames> }
   /** Adjacent subagent calls (parallel delegation); a lone call stays a plain part. */
   | { kind: 'agents'; key: string; parts: NativeBodyPart[] };
@@ -238,12 +238,30 @@ function projectPart(message: Message, source: Row, index: number): NativeBodyPa
   else projection = (source.type === 'file' ? { ...source, ...base, type: 'file', mime: text(source.mime), url: text(source.url) || text(source.uri) } : { ...source, ...base }) as Part;
   return { key, messageID: message.id, source, projection };
 }
-function nodes(parts: NativeBodyPart[], live: boolean, groupProcess = true): NativeBodyNode[] {
+function nodes(parts: NativeBodyPart[], live: boolean, groupProcess = true, includeThoughts = false): NativeBodyNode[] {
   const result: NativeBodyNode[] = [], successor: boolean[] = Array(parts.length + 1).fill(false), toolNameOf = (e: NativeBodyPart) => e.projection.type === 'tool' ? e.projection.tool : undefined;
   for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i]!.projection; successor[i] = successor[i + 1]! || isProcessSuccessorPart({ type: p.type, toolName: p.type === 'tool' ? p.tool : undefined }); }
   for (let i = 0; i < parts.length;) {
     const part = parts[i]!, tool = toolNameOf(part);
-    if (groupProcess && tool && isProcessGroupTool(tool)) { const g = collectConsecutiveProcessTools(parts, i, toolNameOf), proj = g.items.map(p => p.projection); result.push({ kind: 'process', key: `process:${part.key}`, parts: g.items, active: isProcessGroupActive({ parts: proj, hasFollowingOtherType: successor[g.end]!, isTurnLive: live }), counts: summarizeProcessTools(proj.map(p => p.type === 'tool' ? p.tool : '')), diffs: summarizeUsedToolDiffs(proj) }); i = g.end; }
+    if (groupProcess && (tool && isProcessGroupTool(tool) || includeThoughts && part.projection.type === 'reasoning')) {
+      const start = i;
+      let thoughts = 0;
+      const names: string[] = [];
+      while (i < parts.length) {
+        const next = parts[i]!.projection;
+        if (includeThoughts && next.type === 'reasoning') thoughts++;
+        else if (next.type === 'tool' && isProcessGroupTool(next.tool)) names.push(next.tool);
+        else break;
+        i++;
+      }
+      const items = parts.slice(start, i);
+      const projections = items.map(item => item.projection);
+      result.push({
+        kind: 'process', key: `process:${part.key}`, parts: items, thoughts,
+        active: isProcessGroupActive({ parts: projections, hasFollowingOtherType: successor[i]!, isTurnLive: live }),
+        counts: summarizeProcessTools(names), diffs: summarizeUsedToolDiffs(projections),
+      });
+    }
     else if (tool && isSkillGroupTool(tool)) { const g = collectConsecutiveSkillTools(parts, i, toolNameOf); result.push({ kind: 'skill', key: `skill:${part.key}`, parts: g.items, active: g.items.some(e => isToolPartActive(e.projection)), names: summarizeSkillNames(g.items.map(e => getSkillNameFromToolPart(e.projection))) }); i = g.end; }
     else if (isTaskPart(part)) { let end = i + 1; while (end < parts.length && isTaskPart(parts[end]!)) end++; result.push(end - i > 1 ? { kind: 'agents', key: `agents:${part.key}`, parts: parts.slice(i, end) } : { kind: 'part', key: part.key, part }); i = end; }
     else { result.push({ kind: 'part', key: part.key, part }); i++; }
@@ -296,7 +314,7 @@ function computeNativeBodyPlan(row: NativeBodyRow, options: BodyPlanOptions) {
     headerRemoved += d.removed;
   }
   return {
-    activity: nodes(activityParts, live, options.mode !== 'compact' || compaction), inline: options.mode === 'live' ? [...byMessage.values()].flatMap(p => nodes(p, live)) : nodes(inline, live),
+    activity: nodes(activityParts, live, options.mode !== 'compact' || compaction), inline: options.mode === 'live' ? [...byMessage.values()].flatMap(p => nodes(p, live)) : nodes(inline, live, true, options.mode === 'normal' && !compaction),
     hasActivity: hasActivity && (compaction || (options.mode === 'compact' ? activityParts.length > 0 : rowActivity.length > 0)), compaction, active: live, foldInline: compaction && options.mode !== 'live',
     header: { agents: activityTaskAvatarSeeds(rowActivity), diffs: { added: headerAdded, removed: headerRemoved } },
     materializationMessageIDs: slimActivityMessageIds(rowActivity), locked: live && (options.mode !== 'compact' || compaction), durationMs: turn?.durationMs,

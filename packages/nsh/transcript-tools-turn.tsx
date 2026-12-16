@@ -196,7 +196,7 @@ export function NativeSessionReplyStatus(props: {
     const multiline = !!retryLabel();
     return { ...statusStyle(), ...(multiline ? {} : { height: lineBoxHeight() }), numberOfLines: multiline ? undefined : 1 };
   };
-  const elapsedStyle = () => ({ ...statusStyle(), height: lineBoxHeight(), width: Math.ceil(bodyStyle().fontSize * (props.inline ? 3.6 : 5)), numberOfLines: 1, opacity: .7, fontVariant: ['tabular-nums' as const], flexShrink: 0 });
+  const elapsedStyle = () => ({ ...statusStyle(), height: lineBoxHeight(), width: Math.ceil(bodyStyle().fontSize * (props.inline ? 5 : 5.5)), numberOfLines: 1, opacity: .7, fontVariant: ['tabular-nums' as const], flexShrink: 0 });
   // With the preceding block's 4pt, the 20pt mobile status and 24pt footer both occupy 38pt; desktop matches Web's 24px (h-6) row with 14px (w-3.5) orb slot.
   return (
     <>
@@ -233,9 +233,8 @@ export function NativeSessionReplyStatus(props: {
           <View class="items-center justify-center" style={{ width: desktop ? 14 : 16, height: lineBoxHeight() }} accessibilityElementsHidden><If when={props.inline && !!status()?.activeToolName} else={<NativeReplyOrb current={props.current} color={palette()?.mutedForeground} />}>
             <RunningToolIcon name={toolIconSpec(status()?.activeToolName ?? '').name} current={props.current} color={palette()?.mutedForeground} />
           </If></View>
-          <View class="min-w-0 shrink flex-row items-center gap-1.5" style={{ ...(retryLabel() ? { minHeight: lineBoxHeight() } : { height: lineBoxHeight(), overflow: 'hidden' as const }), opacity: props.presentation.opacity }}>
-            <NativeShimmerText class="shrink min-w-0 text-muted-foreground" testID="session-reply-status-label" active={!retryLabel()} text={retryLabel() || props.presentation.paintedLabel()} shimmerBaseColor={palette()?.mutedForeground} highlightColor={palette()?.foreground} style={labelStyle()} current={props.current} />
-            <If when={!!elapsed()}><Text testID="session-reply-status-elapsed" class="text-muted-foreground" style={elapsedStyle()}>{elapsed()}</Text></If>
+          <View class="min-w-0 shrink flex-row items-center" style={{ ...(retryLabel() ? { minHeight: lineBoxHeight() } : { height: lineBoxHeight(), overflow: 'hidden' as const }), opacity: props.presentation.opacity }}>
+            <NativeShimmerText class="shrink min-w-0 text-muted-foreground" testID="session-reply-status-label" suffix={elapsed() ? { text: elapsed(), style: elapsedStyle(), testID: 'session-reply-status-elapsed' } : undefined} active={!retryLabel()} text={retryLabel() || props.presentation.paintedLabel()} shimmerBaseColor={palette()?.mutedForeground} highlightColor={palette()?.foreground} style={labelStyle()} current={props.current} />
           </View>
         </View></View>
       </If>

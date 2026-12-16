@@ -2612,6 +2612,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.contextGroup.searchPlural': '{count} 件の検索',
   'chat.contextGroup.listSingle': '{count} 件の一覧',
   'chat.contextGroup.listPlural': '{count} 件の一覧',
+  'chat.usedGroup.thoughts': '思考 {count} 回',
   'chat.usedGroup.running': '実行中',
   'chat.usedGroup.used': '実行済み',
   'chat.usedGroup.expandAria': '実行したツールを展開',

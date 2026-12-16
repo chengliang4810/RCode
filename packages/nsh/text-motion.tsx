@@ -25,6 +25,7 @@ const lineHeight = (style: TextStyle | undefined) => Math.max(FLIP_VIEWPORT_HEIG
  * not restart the sweep. Settled labels do not mount a shader source.
  */
 type NativeShimmerTextProps = {
+  suffix?: { text: string; testID: string; style: TextStyle };
   text: string;
   active: boolean;
   class?: string;
@@ -101,6 +102,13 @@ function shimmerContainerStyle(s: TextStyle | undefined, cls: SplitShimmerClass,
   };
 }
 
+function shimmerSuffix(props: NativeShimmerTextProps, highlight = false) {
+  return <If when={!!props.suffix}><Text testID={highlight ? undefined : props.suffix?.testID}
+    style={{ ...props.suffix?.style, marginLeft: 6, ...(highlight ? { color: props.highlightColor ?? token('foreground'), opacity: 1 } : {}) }}>
+    {props.suffix?.text}
+  </Text></If>;
+}
+
 function SweepShimmerTextActive(p: { source: NativeShimmerTextProps; running: () => boolean }) {
   // True left-to-right sweeping highlight band matching Electron `.animate-text-shimmer` (1.7s linear)
   // The native mask avoids initializing a separate graphics device for a status label.
@@ -144,6 +152,7 @@ function SweepShimmerTextActive(p: { source: NativeShimmerTextProps; running: ()
     const { flex: _f, flexGrow: _fg, flexShrink: _fs, minWidth: _mw, maxWidth: _mxw, width: _w, height: _h, ...rest } = s ?? {};
     return {
       ...rest,
+      ...(props.suffix ? { flexShrink: 1, minWidth: 0 } : {}),
       ...(fillsWidth ? { width: '100%' } : {}),
       ...(overrideColor ? { color: overrideColor } : {}),
     };
@@ -151,7 +160,7 @@ function SweepShimmerTextActive(p: { source: NativeShimmerTextProps; running: ()
 
   return (
     <View
-      style={shimmerContainerStyle(props.style, splitShimmerClass(props.class), true)}
+      style={{ ...shimmerContainerStyle(props.style, splitShimmerClass(props.class), true), ...(props.suffix ? { flexDirection: 'row' as const, alignItems: 'center' as const } : {}) }}
       onLayout={event => {
         const w = Math.ceil(event.bounds.size.width);
         if (w <= 0) return;
@@ -171,6 +180,7 @@ function SweepShimmerTextActive(p: { source: NativeShimmerTextProps; running: ()
       >
         {props.text}
       </Text>
+      {shimmerSuffix(props)}
       <If when={p.running() && sweepWidth() > 0}>
         <View
           accessible={false}
@@ -191,6 +201,7 @@ function SweepShimmerTextActive(p: { source: NativeShimmerTextProps; running: ()
           <View
             style={{
               width: measuredWidth(),
+              ...(props.suffix ? { flexDirection: 'row' as const, alignItems: 'center' as const } : {}),
               transform: [{ translateX: counterX }],
             }}
           >
@@ -200,6 +211,7 @@ function SweepShimmerTextActive(p: { source: NativeShimmerTextProps; running: ()
             >
               {props.text}
             </Text>
+            {shimmerSuffix(props, true)}
           </View>
         </View>
       </If>
@@ -254,12 +266,15 @@ export function NativeShimmerText(props: NativeShimmerTextProps) {
   // Runtime playback gate: pauses animation on background or Android scroll/navigation without
   // tearing down and remounting the native view subtree.
   const running = () => mounted() && isVisible() && !androidMotionInFlight();
-  const settled = () => (
+  const label = () => (
     <Text testID={props.testID} class={props.class} style={props.style}>
       {props.text}
     </Text>
   );
-  if (platform.os === 'android' || platform.os === 'macos' || platform.os === 'windows') {
+  const settled = () => props.suffix
+    ? <View class="min-w-0 shrink flex-row items-center">{label()}{shimmerSuffix(props)}</View>
+    : label();
+  if (props.suffix || platform.os === 'android' || platform.os === 'macos' || platform.os === 'windows') {
     return (
       <If when={mounted()} else={settled()}>
         <SweepShimmerTextActive source={props} running={running} />

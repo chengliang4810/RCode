@@ -1578,6 +1578,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.contextGroup.searchPlural': '{count} wyszukiwania',
   'chat.contextGroup.listSingle': '{count} lista',
   'chat.contextGroup.listPlural': '{count} listy',
+  'chat.usedGroup.thoughts': 'Rozważania: {count}',
   'chat.usedGroup.running': 'W toku',
   'chat.usedGroup.used': 'Użyto',
   'chat.usedGroup.expandAria': 'Rozwiń użyte narzędzia',

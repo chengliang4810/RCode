@@ -2613,6 +2613,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.contextGroup.searchPlural': '검색 {count}회',
   'chat.contextGroup.listSingle': '목록 {count}회',
   'chat.contextGroup.listPlural': '목록 {count}회',
+  'chat.usedGroup.thoughts': '생각 {count}회',
   'chat.usedGroup.running': '실행 중',
   'chat.usedGroup.used': '실행함',
   'chat.usedGroup.expandAria': '실행한 도구 펼치기',

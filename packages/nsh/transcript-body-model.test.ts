@@ -156,6 +156,16 @@ describe('native original-order turn body', () => {
     expect(plan.hasActivity).toBe(false); expect(plan.inline[0]!.kind).toBe('part');
     if (plan.inline[0]!.kind === 'part') expect(plan.inline[0]!.part.source.text).toBe(value);
   });
+  it('groups visible desktop thoughts and tools in order without crossing narration or counting thoughts as calls', () => {
+    const thought = (id: string) => ({ id, type: 'reasoning', text: 'Considering' });
+    const row = nativeBodyRows([msg('step', [thought('r1'), tool('a'), thought('r2'), tool('b'), txt('note'), thought('r3'), txt('answer')])])[0]!;
+    const plan = nativeBodyPlan(row, { mode: 'normal' });
+    expect(order(plan.inline)).toEqual(['r1', 'a', 'r2', 'b', 'note', 'r3', 'answer']);
+    expect(plan.inline.map(n => n.kind)).toEqual(['process', 'part', 'process', 'part']);
+    expect(plan.inline[0]).toMatchObject({ thoughts: 2, counts: { command: 2, other: 0 } });
+    expect(order(nativeBodyPlan(row, { mode: 'normal', showReasoning: false }).inline)).toEqual(['a', 'b', 'note', 'answer']);
+  });
+
   it('hidden reasoning and empty Thought do not split tools, visible reasoning/narration does', () => {
     const parts = [tool('a'), { type: 'reasoning', text: 'Thinking' }, tool('b'), txt('empty', '\u200B'), tool('c'), txt('narration'), tool('d'), txt('final')];
     const row = nativeBodyRows([msg('m', parts.slice(0, -1), { finish: 'tool-calls' }), msg('last', [txt('final')])])[0]!;

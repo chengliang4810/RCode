@@ -2614,6 +2614,7 @@ export const dict = {
   'chat.contextGroup.searchPlural': '{count} searches',
   'chat.contextGroup.listSingle': '{count} list',
   'chat.contextGroup.listPlural': '{count} lists',
+  'chat.usedGroup.thoughts': 'Thoughts: {count}',
   'chat.usedGroup.running': 'Running',
   'chat.usedGroup.used': 'Used',
   'chat.usedGroup.expandAria': 'Expand used tools',

@@ -395,3 +395,21 @@ it('iOS ShaderEffect strips hex alpha on glyph Text while preserving translucent
   expect(tree.children[0].props.style.color).toBe('#848484ff');
   h.dispose();
 });
+
+it('keeps the clock inside the same desktop sweep and visible with reduced motion', () => {
+  const h = harness('windows');
+  const mounted = h.mountShimmer({
+    text: '正在思考', active: true, highlightColor: '#eeeeee',
+    suffix: { testID: 'clock', text: '5m 28s', style: { width: 70, opacity: 0.7 } },
+  });
+  const tree = mounted.tree();
+  expect(tree.children[1]).toMatchObject({ children: [{ props: { testID: 'clock' }, children: ['5m 28s'] }] });
+  expect(tree.children[2]).toMatchObject({ children: [{ children: [{ children: [
+    { children: ['正在思考'] },
+    { children: [{ props: { style: { width: 70, color: '#eeeeee', opacity: 1 } }, children: ['5m 28s'] }] },
+  ] }] }] });
+  expect(h.values).toHaveLength(2);
+  h.reduceMotion.set(true);
+  expect(mounted.tree().children[1]).toMatchObject({ children: [{ children: ['5m 28s'] }] });
+  h.dispose();
+});

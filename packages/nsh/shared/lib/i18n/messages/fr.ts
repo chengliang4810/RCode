@@ -2313,6 +2313,7 @@ export const dict = {
   'chat.contextGroup.searchPlural': '{count} recherches',
   'chat.contextGroup.listSingle': '{count} liste',
   'chat.contextGroup.listPlural': '{count} listes',
+  'chat.usedGroup.thoughts': 'Réflexions : {count}',
   'chat.usedGroup.running': 'En cours',
   'chat.usedGroup.used': 'Utilisé',
   'chat.usedGroup.expandAria': 'Développer les outils utilisés',
