@@ -607,6 +607,8 @@ impl<'a> Run<'a> {
             let truncated = reply.truncated;
             let usage = reply.usage.clone();
             let assistant = Message::Assistant(reply);
+            let _live_reply =
+                (!finished && !truncated).then(|| self.session.track_tool_reply(&assistant_id));
             let entry = gcode_sessions::history::record_timed_reply(
                 self.session,
                 &assistant,

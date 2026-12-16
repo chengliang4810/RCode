@@ -2971,7 +2971,9 @@ fn permanent_delete_checks_directory_and_writer_and_survives_reopen() -> Result<
     let path = repo.resolve(&id)?;
     assert!(repo.delete_local(&id, &scratch.0).is_err());
     drop(session);
-    assert!(repo.delete_local(&id, &scratch.0.join("elsewhere")).is_err());
+    assert!(repo
+        .delete_local(&id, &scratch.0.join("elsewhere"))
+        .is_err());
     assert!(path.exists());
     repo.delete_local(&id, &scratch.0)?;
     assert!(!path.exists());
@@ -3091,5 +3093,53 @@ fn retry_ledger_preserves_reported_tokens_and_unknown_counts() -> Result<()> {
     let rows = gcode_sessions::projection::messages(&session)?;
     assert!(rows[2]["tokens"]["input"].is_null());
     assert!(rows[2]["tokens"]["output"].is_null());
+    Ok(())
+}
+
+#[test]
+fn only_live_tool_reply_is_running_on_history_refresh() -> Result<()> {
+    let scratch = Scratch::create()?;
+    let repo = Repository::open(&scratch.0)?;
+    let mut writer = repo.create(&scratch.0)?;
+    let sid = writer.header().id.clone();
+    writer.append_message(json!({"role":"user","content":"run"}))?;
+    let reply = Message::Assistant(Reply {
+        calls: vec![ToolCall {
+            id: "cmd".into(),
+            name: "bash".into(),
+            arguments: json!({}),
+        }],
+        ..Default::default()
+    });
+    let id = record(&mut writer, &reply)?;
+    let live = writer.track_tool_reply(&id);
+    let read = || -> Result<_> {
+        Ok(repo
+            .route(
+                "GET",
+                &format!("/api/session/{sid}/message"),
+                &serde_json::Value::Null,
+            )
+            .unwrap()?["data"][0]
+            .clone())
+    };
+    let row = read()?;
+    assert_eq!(row["parts"][0]["state"]["status"], "running");
+    assert!(row["parts"][0]["state"]["error"].is_null());
+    assert!(row["finish"].is_null() && row["time"]["completed"].is_null());
+    drop(live);
+    assert_eq!(read()?["finish"], "interrupted");
+    let current = writer.track_tool_reply(&id);
+    record(
+        &mut writer,
+        &Message::ToolResult {
+            id: "cmd".into(),
+            content: "failed".into(),
+            is_error: true,
+            images: vec![],
+        },
+    )?;
+    assert_eq!(read()?["parts"][0]["state"]["error"], "failed");
+    drop(current);
     Ok(())
 }

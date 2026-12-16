@@ -1221,6 +1221,18 @@ async fn completed_tools_are_durable_while_another_is_running() -> io::Result<()
     .await
     .unwrap();
     let snapshot = client.app.sessions.snapshot(&client.id)?;
+    let rows = gcode_sessions::projection::messages(&snapshot)?;
+    let reply = rows.last().unwrap();
+    assert_eq!(reply["parts"][0]["state"]["status"], "running");
+    assert_eq!(reply["parts"][1]["state"]["status"], "completed");
+    assert!(reply["finish"].is_null());
+    let saved = timeout(
+        Duration::from_secs(3),
+        client.call("PATCH", "title", json!({"title": "running shell"})),
+    )
+    .await
+    .unwrap()?;
+    assert_eq!(saved["title"], "running shell");
     assert!(snapshot.entries().iter().any(|entry| matches!(&entry.body,gcode_sessions::Body::Message{message} if message["toolCallId"]=="fast" && message["isError"]==false)));
     drop(snapshot);
     let active = client.call("GET", "active", Value::Null).await?;

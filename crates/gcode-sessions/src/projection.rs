@@ -380,6 +380,7 @@ impl Session {
 }
 
 fn assistant_parts(
+    session: &Session,
     entries: &[&Entry],
     reply: gcode_ai::Reply,
     info: &mut Value,
@@ -440,6 +441,13 @@ fn assistant_parts(
             }
             _ => {}
         }
+    }
+    if !calls.is_empty() && !reply.truncated && session.tool_reply_running(&entries[0].id) {
+        for &index in calls.values() {
+            parts[index]["state"]["status"] = "running".into();
+        }
+        info["tokens"] = tokens(&reply.usage);
+        return Ok(parts);
     }
     for &index in calls.values() {
         parts[index]["state"]["status"] = "error".into();
@@ -583,7 +591,7 @@ fn project(
                             info["time"][key] = ms.into();
                         }
                     }
-                    let parts = assistant_parts(segment, reply, &mut info)?;
+                    let parts = assistant_parts(session, segment, reply, &mut info)?;
                     match message["stopReason"].as_str() {
                         Some("aborted") => {
                             info["finish"] = "aborted".into();

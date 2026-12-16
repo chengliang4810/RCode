@@ -33,10 +33,62 @@ pub(super) fn archive_time(data: &Value, timestamp: &str) -> Result<Option<i64>>
 
 #[derive(Clone)]
 pub(crate) struct Storage {
+    live_replies: Arc<Mutex<HashMap<String, String>>>,
     pub(super) authority: PathBuf,
     roots: Arc<RwLock<Arc<[PathBuf]>>>,
     namespace: Option<&'static str>,
 }
+// Read snapshots (including cached pages) must not infer execution from missing results.
+#[must_use]
+pub struct LiveReply {
+    storage: Option<Storage>,
+    session: String,
+    reply: String,
+}
+
+impl Drop for LiveReply {
+    fn drop(&mut self) {
+        if let Some(storage) = &self.storage {
+            let mut replies = storage
+                .live_replies
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if replies.get(&self.session) == Some(&self.reply) {
+                replies.remove(&self.session);
+            }
+        }
+    }
+}
+
+impl Session {
+    pub fn track_tool_reply(&self, id: &str) -> LiveReply {
+        let session = self.header.id.clone();
+        if let Some(storage) = &self.storage {
+            storage
+                .live_replies
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(session.clone(), id.to_owned());
+        }
+        LiveReply {
+            storage: self.storage.clone(),
+            session,
+            reply: id.to_owned(),
+        }
+    }
+
+    pub(super) fn tool_reply_running(&self, id: &str) -> bool {
+        self.storage.as_ref().is_some_and(|storage| {
+            storage
+                .live_replies
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&self.header.id)
+                .is_some_and(|current| current == id)
+        })
+    }
+}
+
 impl Storage {
     fn scoped(&self, roots: Arc<[PathBuf]>) -> Arc<[PathBuf]> {
         match self.namespace {
@@ -272,6 +324,7 @@ impl Repository {
             config: config.clone(),
             namespaces: Vec::new(),
             storage: Storage {
+                live_replies: Default::default(),
                 authority: config.with_file_name("session-retention-authority.lock"),
                 roots: Arc::new(RwLock::new(roots)),
                 namespace: None,
@@ -300,6 +353,7 @@ impl Repository {
         }
         let mut child = Self::open(&self.config_dir().join(name))?;
         child.storage = Storage {
+            live_replies: Default::default(),
             authority: self.storage.authority.clone(),
             roots: self.storage.roots.clone(),
             namespace: Some(name),
