@@ -479,14 +479,14 @@ describe('Multi-window session persistence, quit-freeze protection, and restart 
       desktopSelectContextTab('browser:/repo');
 
       // Switch to Session B with its own file + git rail so Session A moves into sessionWorkspaceSnapshots.
-      desktopOpenSession({ kind: 'session', id: 'ses-b', title: 'Session B', directory: '/repo' });
+      desktopOpenSession({ kind: 'session', id: 'ses-b', title: 'Session B', directory: '/another' });
       desktopOpenRightSidebar('git', { toggle: false });
       desktopOpenContextTab({
-        id: 'file:/repo/b.ts',
+        id: 'file:/another/b.ts',
         kind: 'file',
         title: 'b.ts',
-        directory: '/repo',
-        path: '/repo/b.ts',
+        directory: '/another',
+        path: '/another/b.ts',
       });
     });
 
@@ -496,7 +496,7 @@ describe('Multi-window session persistence, quit-freeze protection, and restart 
     const rawSaved = JSON.parse(hoisted.rt.Storage._map.get('gcode.nsh.desktop.layout.v1')!);
     expect(rawSaved.contextPanelOpen).toBe(true);
     expect(rawSaved.contextTabsConnectionId).toBe('local');
-    expect(rawSaved.contextTabs.map((t: { id: string }) => t.id)).toEqual(['file:/repo/b.ts']);
+    expect(rawSaved.contextTabs.map((t: { id: string }) => t.id)).toEqual(['file:/another/b.ts']);
     expect(rawSaved.sessionWorkspaces['session:ses-a'].contextTabs.some((t: { kind: string }) => t.kind === 'btw')).toBe(false);
     const savedDiff = rawSaved.sessionWorkspaces['session:ses-a'].contextTabs.find((t: { kind: string }) => t.kind === 'diff');
     expect(savedDiff.turnSource.files[0].patch).toBeUndefined();
@@ -511,20 +511,20 @@ describe('Multi-window session persistence, quit-freeze protection, and restart 
     expect(restarted.state.contextPanelOpen()).toBe(true);
     expect(restarted.state.rightSidebarOpen()).toBe(true);
     expect(restarted.state.rightSidebarTab()).toBe('git');
-    expect(restarted.state.contextTabs().map(t => t.id)).toEqual(['file:/repo/b.ts']);
-    expect(restarted.state.activeContextTabId()).toBe('file:/repo/b.ts');
+    expect(restarted.state.contextTabs().map(t => t.id)).toEqual(['file:/another/b.ts']);
+    expect(restarted.state.activeContextTabId()).toBe('file:/another/b.ts');
 
     // Switching back to Session A restores Session A's tabs, browser URL, and active tab.
     runWithDesktopWindowState(restarted, () => {
-      restarted.setState('activeChat', { kind: 'session', id: 'ses-b', title: 'Session B', directory: '/repo' });
+      restarted.setState('activeChat', { kind: 'session', id: 'ses-b', title: 'Session B', directory: '/another' });
       desktopOpenSession({ kind: 'session', id: 'ses-a', title: 'Session A', directory: '/repo' });
     });
     expect(restarted.state.contextPanelOpen()).toBe(true);
     expect(restarted.state.rightSidebarOpen()).toBe(false);
     expect(restarted.state.contextTabs().map(t => t.id)).toEqual([
       'file:/repo/a.ts',
-      'diff:/repo',
       'browser:/repo',
+      'diff:/repo',
       'context:ses-a',
       'session:ses-sub',
     ]);
@@ -607,7 +607,23 @@ describe('Multi-window session persistence, quit-freeze protection, and restart 
     expect(listDesktopWindowIds()).toEqual(['main-2']);
   });
 
-  it('keeps draft terminal tabs on first send and restores them only in their session', () => {
+  it('shares project tabs across worktrees without exposing another session’s usage or turn', () => {
+    const win = createDesktopWindowState('main', { initialConnectionId: 'local' });
+    const first = { id: 'one', directory: '/repo', projectID: 'project', title: 'First', updated: 1 };
+    runWithDesktopWindowState(win, () => {
+      desktopOpenSession(first);
+      desktopOpenContextTab({ id: 'term:1', kind: 'terminal', title: 'Shell', directory: '/repo' });
+      desktopToggleContextUsageTab('one', '/repo', 'Context');
+      desktopOpenSession({ ...first, directory: '/worktree', id: 'two' });
+      expect(win.state.contextTabs().map(t => t.id)).toEqual(['term:1']);
+      desktopOpenSession({ ...first, id: 'three', projectID: 'other' });
+      expect(win.state.contextTabs()).toEqual([]);
+      desktopOpenSession(first);
+      expect(win.state.contextTabs().map(t => t.id)).toEqual(['term:1', 'context:one']);
+    });
+  });
+
+  it('keeps draft terminals across conversations in one project and isolates other projects', () => {
     const win = createDesktopWindowState('main', { initialConnectionId: 'local' });
     const first = { id: 'first', directory: '/repo', title: 'First', updated: 1 };
     runWithDesktopWindowState(win, () => {
@@ -615,6 +631,8 @@ describe('Multi-window session persistence, quit-freeze protection, and restart 
       desktopOpenSession(first, { firstSend: { messageID: 'send-1', text: 'hello', files: [], quotes: [], createdAt: 1 } });
       expect(win.state.activeContextTabId()).toBe('term:1');
       desktopOpenSession({ ...first, id: 'second' });
+      expect(win.state.activeContextTabId()).toBe('term:1');
+      desktopOpenSession({ ...first, directory: '/other', id: 'other' });
       expect(win.state.contextTabs()).toEqual([]);
       desktopOpenSession(first);
       expect(win.state.contextTabs().map(tab => tab.id)).toEqual(['term:1']);

@@ -619,48 +619,50 @@ function buildSessionWorkspaceSwitchPatch(
   previousChat: ChatTarget | null | undefined,
   nextChat: ChatTarget | null | undefined,
   draftDirectory?: string,
+  draftProjectID?: string,
 ): Partial<DesktopStateFields> {
   const prevKey = desktopChatSessionScopeKey(previousChat);
   const nextKey = desktopChatSessionScopeKey(nextChat);
-  if (prevKey === nextKey) return {};
-
   const s = win.setState.peek();
+  const projectKey = (chat: ChatTarget | null | undefined, directory: string, projectID?: string) => {
+    if (chat?.kind === 'assistant') return 'assistant:' + chat.id;
+    const id = chat ? (chat as ChatTarget & { projectID?: string }).projectID : projectID;
+    return id ? 'project:' + id : 'directory:' + (chat?.directory || directory).replace(/\\/g, '/').replace(/\/+$/, '');
+  };
+  const from = projectKey(previousChat, s.draftDirectory, s.draftProject?.id);
+  const to = projectKey(nextChat, draftDirectory ?? previousChat?.directory ?? s.draftDirectory, draftProjectID);
+  if (prevKey === nextKey && from === to) return {};
+  const shared = (tab: DesktopContextTab) => tab.kind === 'file' || tab.kind === 'terminal' ||
+    tab.kind === 'browser' || (tab.kind === 'diff' && !tab.turnSource && tab.scope !== 'turn' && !tab.sessionID);
+  const snapshot = captureSessionWorkspaceSnapshot(s);
+  const project = { ...snapshot, contextTabs: snapshot.contextTabs.filter(shared), latestTurnChanges: null };
   if (prevKey) {
-    win.sessionWorkspaceSnapshots.set(prevKey, captureSessionWorkspaceSnapshot(s));
-  } else if (s.contextTabs.some(tab => tab.kind === 'terminal')) {
-    // A draft has no session ID. Keep its live shells until the draft is resumed.
-    win.sessionWorkspaceSnapshots.set(desktopTerminalScopeKey(null, s.draftDirectory), captureSessionWorkspaceSnapshot(s));
+    const privateTabs = snapshot.contextTabs.filter(tab => !shared(tab));
+    if (privateTabs.length || snapshot.latestTurnChanges) {
+      win.sessionWorkspaceSnapshots.set(prevKey, { ...snapshot, contextTabs: privateTabs, rightSidebarOpen: false });
+    } else win.sessionWorkspaceSnapshots.delete(prevKey);
   }
+  if (from !== to && (previousChat || s.draftDirectory || s.draftProject)) {
+    win.sessionWorkspaceSnapshots.set(from, project);
+  }
+  const destination = from === to ? project : win.sessionWorkspaceSnapshots.get(to);
+  const local = nextKey ? win.sessionWorkspaceSnapshots.get(nextKey) : undefined;
+  win.sessionWorkspaceSnapshots.delete(to);
+  if (nextKey) win.sessionWorkspaceSnapshots.delete(nextKey);
   clampSessionWorkspaceSnapshots(win.sessionWorkspaceSnapshots);
-
-  const destination = nextKey ?? desktopTerminalScopeKey(null, draftDirectory ?? s.draftDirectory);
-  const nextSnapshot = win.sessionWorkspaceSnapshots.get(destination);
-  if (!nextKey) win.sessionWorkspaceSnapshots.delete(destination);
-  // Preserve persisted startup layout on the very first session selection before any snapshot exists.
-  if (!prevKey && !nextSnapshot && win.sessionWorkspaceSnapshots.size === 0 && s.contextTabs.length === 0) {
-    return {};
-  }
-
-  if (nextSnapshot) {
-    return {
-      contextPanelOpen: nextSnapshot.contextPanelOpen,
-      contextPanelExpanded: nextSnapshot.contextPanelExpanded,
-      contextPanelWidth: nextSnapshot.contextPanelWidth,
-      contextTabs: [...nextSnapshot.contextTabs],
-      activeContextTabId: nextSnapshot.activeContextTabId,
-      rightSidebarOpen: nextSnapshot.rightSidebarOpen,
-      rightSidebarTab: nextSnapshot.rightSidebarTab,
-      latestTurnChanges: nextSnapshot.latestTurnChanges,
-    };
-  }
-
+  if (!previousChat && !s.draftDirectory && !s.draftProject && !destination && !local) return {};
+  const tabs = [...(destination?.contextTabs ?? []), ...(local?.contextTabs ?? [])];
+  const selected = [destination?.activeContextTabId, local?.activeContextTabId].find(id => tabs.some(tab => tab.id === id));
+  const open = !!(destination?.contextPanelOpen ?? local?.contextPanelOpen) && (!!tabs.length || !!destination?.rightSidebarOpen);
   return {
-    contextPanelOpen: false,
-    contextPanelExpanded: false,
-    contextTabs: [],
-    activeContextTabId: null,
-    rightSidebarOpen: false,
-    latestTurnChanges: null,
+    contextPanelOpen: open,
+    contextPanelExpanded: open && !!destination?.contextPanelExpanded,
+    contextPanelWidth: destination?.contextPanelWidth ?? s.contextPanelWidth,
+    contextTabs: tabs,
+    activeContextTabId: selected ?? tabs[0]?.id ?? null,
+    rightSidebarOpen: !!destination?.rightSidebarOpen,
+    rightSidebarTab: destination?.rightSidebarTab ?? 'files',
+    latestTurnChanges: local?.latestTurnChanges ?? null,
   };
 }
 
@@ -1720,7 +1722,7 @@ export function desktopOpenNewSession(
 ) {
   const win = resolveDesktopWindowState();
   const prevChat = untracked(win.state.activeChat);
-  const workspacePatch = buildSessionWorkspaceSwitchPatch(win, prevChat, null, directory);
+  const workspacePatch = buildSessionWorkspaceSwitchPatch(win, prevChat, null, directory ?? project?.path, project?.id);
   const patch: Partial<DesktopStateFields> = {
     ...workspacePatch,
     activeMainTab: 'chat',
