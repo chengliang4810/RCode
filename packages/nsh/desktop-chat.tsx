@@ -226,7 +226,7 @@ import {
   desktopVoiceInputPlaceholder,
 } from './desktop-voice';
 import { NativeChatBackgroundWork } from './chat-background-work';
-import { DesktopWorkStatusPanel } from './desktop-work-status';
+import { DesktopWorkStatusPanel, type ShellSnapshot } from './desktop-work-status';
 import { DesktopPromptNavigatorRail } from './desktop-prompt-navigator';
 import {
   buildDesktopPromptNavigatorModel,
@@ -2086,7 +2086,8 @@ export function DesktopChat(props: DesktopChatProps) {
     markReadMutation.mutate({ botID, tip, readKey });
   });
 
-  const replyStatus = computed(() =>
+  const shellSnapshot = signal<ShellSnapshot | undefined>(undefined);
+  const baseReplyStatus = computed(() =>
     session && statusCurrent() && !chat.forms().length && !failedMessageID()
       ? nativeSessionReplyStatus(bodyRows().at(-1), {
           preferCommandDescription: true,
@@ -2104,12 +2105,19 @@ export function DesktopChat(props: DesktopChatProps) {
         })
       : null,
   );
+  const replyStatus = computed(() => {
+    const base = baseReplyStatus();
+    const count = shellSnapshot()?.waiting;
+    return count && session && statusCurrent() && !chat.forms().length && !failedMessageID() && chat.busy() && !chat.sending()
+      ? { ...base, label: t('chat.shell.waiting', { count }), generic: false, waiting: true as const, activeToolName: undefined }
+      : base;
+  });
   const replyStatusPresentation = session ? createNativeReplyStatusPresentation(replyStatus, statusCurrent) : undefined;
   const appearance = nativeAppearance.desktop?.();
   const transcriptMode = computed(() => appearance?.preferences().compactTranscript === true ? 'compact' as const : 'normal' as const);
   const statusGroup = computed(() => {
     const status = replyStatusPresentation?.displayed();
-    if (!status || !chat.busy() || status.retry || status.waiting || assistantSurface()) return undefined;
+    if (!status || !chat.busy() || status.retry || (status.waiting && !shellSnapshot()?.waiting) || assistantSurface()) return undefined;
     return desktopStatusGroup(bodyRows(), status.turnID, transcriptMode(), nativeAppearance.showReasoningTraces());
   });
   const statusBelowRows = () => !!latestRowKey() && !!replyStatusPresentation?.displayed() && !statusGroup();
@@ -3148,6 +3156,12 @@ export function DesktopChat(props: DesktopChatProps) {
 
   function openDesktopFile(filePath: string, directory: string) {
     const resolved = resolveResourcePath(filePath, directory);
+    const log = resolved.replaceAll('\\', '/').match(/\/tasks\/([\w-]+)\/(run_[a-f0-9]{32})\.log$/i);
+    if (log && log[1] === props.target.id && !assistantSurface()) {
+      desktopOpenContextTab({ kind: 'file', id: 'task-log:' + log[1] + ':' + log[2], title: t('chat.shell.log') + ' · ' + log[2].slice(4, 11), path: resolved, directory });
+      return;
+    }
+
     if (assistantSurface()) {
       openAssistantFilePreview(resolved, directory);
       return;
@@ -4553,6 +4567,7 @@ export function DesktopChat(props: DesktopChatProps) {
                                               );
                                             }}
                                             onOpenAttachment={openDesktopAttachment}
+                                            shellSnapshot={shellSnapshot} onTranscriptLink={handleTranscriptLink}
                                             onOpenLink={openDesktopMarkdownLink}
                                             onQuoteSelection={
                                               session && !assistantSurface() ? textSelection.onQuoteSelection : undefined
@@ -5978,8 +5993,8 @@ export function DesktopChat(props: DesktopChatProps) {
         )}
       </DesktopModalOverlay>
 
-      <If when={session && !assistantSurface() && !props.miniChat && !contextPanel()}>
-        <DesktopWorkStatusPanel
+      <If when={session && !assistantSurface() && !props.miniChat}>
+        <DesktopWorkStatusPanel statusOnly={contextPanel()} onSnapshot={snapshot => shellSnapshot.set(snapshot)}
           target={props.target} messages={rawMessages} busy={chat.busy} active={viewActive} ready={postRevealReady} />
       </If>
 

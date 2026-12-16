@@ -64,6 +64,7 @@ export type DesktopSidebarRowEnv = Readonly<{
   isProjectCollapsed: (projectId: string) => boolean;
   isLocalProjectLoadingMore?: (projectId: string) => boolean;
   isActive: (entityKey: string) => boolean;
+  isWaiting?: (id: string) => boolean;
   isBusy: (entityKey: string) => boolean;
   isUnread: (entityKey: string) => boolean;
   isPinned: (entityKey: string) => boolean;
@@ -597,11 +598,13 @@ export function DesktopUnifiedSessionRow(props: {
                     </If>
                   )}
                 >
+                  <If when={props.env.isWaiting?.(sessionId()) === true} else={
                   <DesktopBusyRing
                     size={14}
                     color={p().primary}
                     active={!showHoverActions() && slot() === null && props.env.sidebarOpen() && props.env.alive()}
                   />
+                  }><Icon name="time" size={14} color={p().primary} /></If>
                 </If>
               </View>
             </If>

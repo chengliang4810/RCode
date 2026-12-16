@@ -300,6 +300,7 @@ describe('production native tool projection', () => {
       };
       return ts.visitNode(sourceFile, visit) as ts.SourceFile;
     };
+    const platform = { os: 'android', desktop: false };
     const js = ts.transpileModule(readFileSync(path.join(root, 'transcript-tools.tsx'), 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, jsxFactory: 'h', jsxFragmentFactory: 'Fragment' },
       transformers: { before: [lazyIfTransformer] },
@@ -315,7 +316,7 @@ describe('production native tool projection', () => {
           vm.runInNewContext(ts.transpileModule(code, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023 } }).outputText, module);
           return module.exports;
         }
-        if (id === 'nsh') return { cleanup: () => {}, computed: (fn: () => unknown) => fn, createMotion: () => ({ opacity: signal(1), play: async () => {}, stop: () => {} }), effect: () => {}, lifecycle: () => 'active', platform: { os: 'android', desktop: false }, reduceMotion: () => false, safeArea: () => ({ top: 0, bottom: 0 }), Scroll: 'Scroll', signal, Text: 'Text', token: (k: string) => k, untracked: (fn: () => unknown) => fn(), View: 'View', windowSize: () => ({ width: 390, height: 844 }) };
+        if (id === 'nsh') return { cleanup: () => {}, computed: (fn: () => unknown) => fn, createMotion: () => ({ opacity: signal(1), play: async () => {}, stop: () => {} }), effect: () => {}, lifecycle: () => 'active', platform, reduceMotion: () => false, safeArea: () => ({ top: 0, bottom: 0 }), Scroll: 'Scroll', signal, Text: 'Text', token: (k: string) => k, untracked: (fn: () => unknown) => fn(), View: 'View', windowSize: () => ({ width: 390, height: 844 }) };
         if (id === 'nsh/base') return { Button: 'Button', TextView: 'TextView' };
         if (id === './kit') return { createActive: (fn: () => boolean) => fn, createInterval: () => {}, createStore: <T extends Record<string, unknown>>(init: T) => [Object.fromEntries(Object.keys(init).map(k => [k, () => init[k]])), Object.assign(() => {}, { reset: () => {} })] };
         if (id === './chat-haptics') return { chatPressFeedback: () => {} };
@@ -384,6 +385,16 @@ describe('production native tool projection', () => {
       });
       return { fadeTexts, texts, all };
     };
+
+    platform.desktop = true;
+    platform.os = 'windows';
+    for (const command of ['Start-Sleep -Seconds 280; echo waited', '  START-SLEEP 420', 'sleep 10', 'timeout /t 10', 'timeout.exe /t 20', 'cargo build']) {
+      const row = renderRow({ id: 'live', name: 'bash', state: { status: 'running', input: { command } } });
+      expect(row.all.some(n => n.props.testID === 'tool-background-live'), command).toBe(command === 'cargo build');
+      expect(row.all.some(n => n.props.testID === 'tool-stop-live'), command).toBe(true);
+    }
+    platform.desktop = false;
+    platform.os = 'android';
 
     const readRow = renderRow({ id: 't1', name: 'read', state: { status: 'completed', input: { filePath: '/fixture/packages/gateway/src/domains/relay/session.ts' } } });
     expect(readRow.fadeTexts[0]?.props.class).toContain('min-w-0');

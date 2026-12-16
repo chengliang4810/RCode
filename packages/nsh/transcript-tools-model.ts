@@ -199,3 +199,8 @@ export function nativeMultiFileEntries(details: ReturnType<typeof nativeToolDeta
   }
   return [...entries.values()];
 }
+
+// Keep in sync with ShellTasks' first-token rule. A running command can always be stopped.
+export function canDetachShellCommand(command: unknown): boolean {
+  return typeof command === 'string' && !!command.trim() && !/^\s*(?:sleep|start-sleep|timeout(?:\.exe)?)(?:\s|$)/i.test(command);
+}

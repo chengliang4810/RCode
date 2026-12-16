@@ -95,8 +95,11 @@ function parseChildren(value: unknown, sessionId: string, dir: string): ChildSes
   return parsed;
 }
 
+export type ShellSnapshot = { waiting: number; byCall: Map<string, string>; jobs: Map<string, { status: string; seconds: number; logPath: string }> };
 export function DesktopWorkStatusPanel(props: {
   target: ChatTarget;
+  onSnapshot?: (rows: ShellSnapshot) => void;
+  statusOnly?: boolean;
   messages: () => readonly Message[];
   busy: () => boolean;
   active?: () => boolean;
@@ -111,7 +114,7 @@ export function DesktopWorkStatusPanel(props: {
   const p = () => desktopPalette();
   const active = () => props.active?.() ?? true;
   const ready = () => props.ready?.() ?? true;
-  const visible = computed(() => active() && desktopState.workStatusOverlayOpen());
+  const visible = computed(() => active() && !props.statusOnly && desktopState.workStatusOverlayOpen());
 
   const alive = createActive(undefined, false);
   const copyTimer = createTimeout();
@@ -152,6 +155,17 @@ export function DesktopWorkStatusPanel(props: {
   // The agent can finish a turn before its shell tasks exit. Track status without fetching output.
   let known = new Map<string, string>();
   let initialized = false;
+  effect(() => {
+    if (!active()) return;
+    const id = props.target.id;
+    cleanup(() => {
+      const ids = untracked(desktopState.waitingShell);
+      if (!ids.has(id)) return;
+      const updated = new Map(ids);
+      updated.delete(id);
+      desktopState.waitingShell.set(updated);
+    });
+  });
   const status = createQuery<null>({
     active: () => active() && ready(),
     client: createQueryClient(),
@@ -159,7 +173,8 @@ export function DesktopWorkStatusPanel(props: {
     staleTime: 0,
     refetchInterval: () => active() && (ui.polling() || props.busy()) ? 2000 : false,
     queryFn: async ({ request, current }) => {
-      const rows = record(unwrap(await request(commandPath + '/status'))).commands;
+      const data = record(unwrap(await request(commandPath + '/status')));
+      const rows = data.commands;
       if (!Array.isArray(rows)) throw new Error('Invalid shell status');
       if (!current()) return null;
       const next = new Map<string, string>();
@@ -176,6 +191,19 @@ export function DesktopWorkStatusPanel(props: {
         }
       }
       if (initialized && changed && visible()) void commands.refetch(true);
+      const jobs: ShellSnapshot['jobs'] = new Map(rows.filter(r => r.background && r.logPath).map(r => [r.id, r]));
+      const byCall = new Map<string, string>();
+      for (const item of rows) {
+        if (item.callID && jobs.has(item.id) && !byCall.has(item.callID)) byCall.set(item.callID, item.id);
+      }
+      const waiting = data.waiting === true ? rows.filter(r => r.background && r.status === 'running').length : 0;
+      if (changed || known.size !== next.size || !initialized || ui.polling() || waiting) props.onSnapshot?.({ jobs, waiting, byCall });
+      const ids = untracked(desktopState.waitingShell);
+      if (ids.get(props.target.id) !== !!waiting) {
+        const updated = new Map(ids);
+        updated.set(props.target.id, !!waiting);
+        desktopState.waitingShell.set(updated);
+      }
       initialized = true;
       known = next;
       setUi('polling', [...next.values()].includes('running'));

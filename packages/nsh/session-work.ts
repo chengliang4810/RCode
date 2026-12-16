@@ -1,8 +1,8 @@
 import { createSessionStatusEventFence, eventBusy, eventSessionID, record, text, unwrap, type RuntimeEvent, type Session } from './model';
 
 type Identity = Pick<Session, 'id' | 'title' | 'directory' | 'parentID'>;
-type Snapshot = { authoritative: boolean; executing: ReadonlySet<string>; running: ReadonlySet<string>; executionStartedAt: ReadonlyMap<string, number>; runStartedAt: ReadonlyMap<string, number>; identities: ReadonlyMap<string, Identity> };
-export const emptySessionWork: Snapshot = { authoritative: false, executing: new Set(), running: new Set(), executionStartedAt: new Map(), runStartedAt: new Map(), identities: new Map() };
+type Snapshot = { waitingShell?: ReadonlySet<string>; authoritative: boolean; executing: ReadonlySet<string>; running: ReadonlySet<string>; executionStartedAt: ReadonlyMap<string, number>; runStartedAt: ReadonlyMap<string, number>; identities: ReadonlyMap<string, Identity> };
+export const emptySessionWork: Snapshot = { waitingShell: new Set(), authoritative: false, executing: new Set(), running: new Set(), executionStartedAt: new Map(), runStartedAt: new Map(), identities: new Map() };
 
 const workRecheckMs = 15_000, indexRecheckMs = 750, minRecheckGapMs = 3_000;
 const workTimestamp = (v: unknown): number | undefined => typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined;
@@ -12,6 +12,7 @@ const sameMap = <K, V>(a: ReadonlyMap<K, V>, b: ReadonlyMap<K, V>) => a.size ===
 /** One owner per foreground Host lease. Its projection serves navigation, never send or queue admission. */
 export function createSessionWork(input: { current: () => boolean; request: (path: string) => Promise<unknown>; publish: (snapshot: Snapshot) => void; previous?: Snapshot }) {
   let last = input.previous ?? emptySessionWork, catalog = new Map<string, Identity>();
+  const waitingShell = new Set(last.waitingShell);
   const executing = new Set(last.executing), executionStartedAt = new Map(last.executionStartedAt), identities = new Map(last.identities);
   const identityFlights = new Set<string>(), retryIdentityAt = new Map<string, number>();
   let activeRead: Map<string, boolean> | undefined;
@@ -58,6 +59,7 @@ export function createSessionWork(input: { current: () => boolean; request: (pat
       for (const id of executing) addRunning(id, executionStartedAt.get(id));
       for (const id of retryIdentityAt.keys()) if (!missing.has(id)) retryIdentityAt.delete(id);
       const next: Snapshot = {
+        waitingShell: last.waitingShell && sameSet(waitingShell, last.waitingShell) ? last.waitingShell : new Set(waitingShell),
         authoritative: liveEvents && loadedActive,
         executing: sameSet(executing, last.executing) ? last.executing : new Set(executing),
         running: sameSet(running, last.running) ? last.running : running,
@@ -104,6 +106,10 @@ export function createSessionWork(input: { current: () => boolean; request: (pat
         if (activeRefreshPending) continue;
         const next = new Set(Object.keys(data));
         for (const [id, busy] of touched) busy ? next.add(id) : next.delete(id);
+        waitingShell.clear();
+        for (const [id, status] of Object.entries(data)) {
+          if (next.has(id) && !touched.has(id) && record(status).waitingShell === true) waitingShell.add(id);
+        }
         executing.clear(); next.forEach(id => executing.add(id));
         for (const id of executionStartedAt.keys()) if (!next.has(id)) executionStartedAt.delete(id);
         loadedActive = true; schedule();
@@ -126,6 +132,7 @@ export function createSessionWork(input: { current: () => boolean; request: (pat
         if (!acceptStatus(id, event)) return;
         const created = workTimestamp(event.created), prev = executionStartedAt.get(id);
         activeRead?.set(id, busy);
+        if ((!busy || event.type === 'session.execution.started') && waitingShell.delete(id)) schedule();
         if ((event.type === 'session.execution.started' || child && event.body.status === 'running' && prev === undefined) && created !== undefined && created !== prev) { executionStartedAt.set(id, created); schedule(); }
         else if (!busy && prev !== undefined) { executionStartedAt.delete(id); schedule(); }
         if (executing.has(id) !== busy) { busy ? executing.add(id) : executing.delete(id); schedule(); }

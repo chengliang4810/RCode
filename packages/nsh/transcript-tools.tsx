@@ -6,7 +6,7 @@ import { chatPressFeedback } from './chat-haptics';
 import { t } from './i18n';
 import { record, text, unwrap, type ChatTarget, type Row } from './model';
 import { app, captureHostOperation, sessionWork } from './state';
-import { CODE_EXEC_TOOLS, DIFF_FILE_TOOLS, DIRECT_FILE_TOOLS, SHELL_TOOLS, TODO_TOOLS, isFileSearchToolName, isPathToolName, isWebMarkdownToolName, nativeMultiFileEntries, nativeQuestionBody, nativeQuestionCount, nativeReadImagePath, nativeReadImageResult, nativeSearchOutput, nativeToolDescription, nativeToolDescriptionIsPath, nativeToolDetails, nativeToolDuration, nativeToolLineDiffTotals, type NativeQuestionBody, type NativeToolFile } from './transcript-tools-model';
+import { canDetachShellCommand, CODE_EXEC_TOOLS, DIFF_FILE_TOOLS, DIRECT_FILE_TOOLS, SHELL_TOOLS, TODO_TOOLS, isFileSearchToolName, isPathToolName, isWebMarkdownToolName, nativeMultiFileEntries, nativeQuestionBody, nativeQuestionCount, nativeReadImagePath, nativeReadImageResult, nativeSearchOutput, nativeToolDescription, nativeToolDescriptionIsPath, nativeToolDetails, nativeToolDuration, nativeToolLineDiffTotals, type NativeQuestionBody, type NativeToolFile } from './transcript-tools-model';
 import { toolIconSpec } from './shared/components/chat/message/parts/toolIconModel';
 import { getSkillNameFromToolPart } from './shared/components/chat/message/parts/skillToolGrouping';
 import { parseShellOutput } from './shared/components/chat/message/parts/shellOutputModel';
@@ -31,6 +31,8 @@ import { NativeSearchOutputInspector } from './search-output-inspector';
 import { sameRuntimeScope, type RuntimeScope } from './runtime-scope';
 
 export type NativeToolRowProps = {
+  shellSnapshot?: () => import('./desktop-work-status').ShellSnapshot | undefined;
+  onTranscriptLink?: import('./transcript-file-links').TranscriptLinkAction;
   childExecuting?: (id: string) => boolean; tool: Row; target: ChatTarget;
   /** Host generation + active chat fence; also checked before every navigation. */ current: () => boolean;
   onOpenChat?: (target: ChatTarget) => void; onOpenFile?: (path: string, target: ChatTarget, line?: number) => void; onOpenReadImageFile?: (path: string, directory: string) => void;
@@ -128,7 +130,29 @@ export function NativeToolRow(props: NativeToolRowProps) {
     target={props.target}
     current={current}
   />;
-  const isTodo = () => TODO_TOOLS.has(details().name), todoDone = () => details().todos.filter(x => x.status === 'completed').length, active = () => details().active, shell = () => SHELL_TOOLS.has(details().name), codeExec = () => CODE_EXEC_TOOLS.has(details().name), fileSearch = () => isFileSearchToolName(details().name), sheetInspector = () => shell() || codeExec() || fileSearch(), toolID = () => String(props.tool.id || details().name);
+  const shellResult = computed(() => {
+    const d = details();
+    if (d.name !== 'bash') return;
+    if (d.slim || !d.output) {
+      const snapshot = props.shellSnapshot?.();
+      const id = snapshot?.byCall.get(String(props.tool.id));
+      const path = id && snapshot?.jobs.get(id)?.logPath;
+      if (id && path) return { id, path, blocked: false };
+    }
+    if (!d.output.startsWith('{') || d.output.length > 8192) return;
+    try {
+      const result = record(JSON.parse(d.output));
+      if (result.status === 'blocked' && result.code === 'foreground_wait') return { blocked: true, id: '', path: '' };
+      if (result.status === 'background' && typeof result.task_id === 'string' &&
+          /^run_[a-f0-9]{32}$/i.test(result.task_id) && typeof result.logPath === 'string' &&
+          result.logPath.replaceAll('\\', '/').endsWith('/tasks/' + props.target.id + '/' + result.task_id + '.log')) {
+        return { blocked: false, id: result.task_id, path: result.logPath };
+      }
+    } catch { /* Ordinary shell output. */ }
+  });
+  const logPath = () => shellResult()?.path;
+  const background = () => logPath() ? props.shellSnapshot?.()?.jobs.get(shellResult()!.id) : undefined;
+  const isTodo = () => TODO_TOOLS.has(details().name), todoDone = () => details().todos.filter(x => x.status === 'completed').length, active = () => details().active || background()?.status === 'running', shell = () => SHELL_TOOLS.has(details().name), codeExec = () => CODE_EXEC_TOOLS.has(details().name), fileSearch = () => isFileSearchToolName(details().name), sheetInspector = () => shell() || codeExec() || fileSearch(), toolID = () => String(props.tool.id || details().name);
   async function controlShell(action: 'background' | 'stop') {
     if (!current() || ui.shellAction()) return;
     const op = captureHostOperation();
@@ -139,7 +163,7 @@ export function NativeToolRow(props: NativeToolRowProps) {
     try {
       const rows = record(unwrap(await op.request(path + '/status'))).commands;
       if (!valid()) return;
-      const job = Array.isArray(rows) && rows.find(row => row.callID === id && row.status === 'running' && !row.background);
+      const job = Array.isArray(rows) && rows.find(row => row.status === 'running' && (logPath() ? row.id === shellResult()?.id && action === 'stop' : row.callID === id && !row.background));
       if (!job || !active()) throw new Error('Command ended');
       const result = record(unwrap(await op.request(path + '/' + action, 'POST', { id: job.id })));
       if (result[action === 'stop' ? 'stopping' : 'background'] !== true) throw new Error('Action not confirmed');
@@ -152,7 +176,7 @@ export function NativeToolRow(props: NativeToolRowProps) {
   let openingReadImage = false, previousToolID: string | undefined;
   // Reset transient per-tool state when a recycled List cell switches to another tool.
   effect(() => { const id = toolID(); if (previousToolID !== undefined && id !== previousToolID) untracked(() => { localExpanded.set(false); setUi.reset(); openingReadImage = false; }); previousToolID = id; });
-  const parsedShell = computed(() => shell() && ui.shellMounted() ? parseShellOutput(details().output, details().exitCode) : null);
+  const parsedShell = computed(() => shell() && ui.shellMounted() ? parseShellOutput(shellResult()?.blocked ? t('chat.shell.reason') : details().output, details().exitCode) : null);
   const parsedCode = computed(() => codeExec() && ui.codeMounted() ? parseShellOutput(details().output, null) : null);
   const parsedSearch = computed(() => fileSearch() && ui.searchMounted() ? nativeSearchOutput(details(), props.target.directory) : null);
   async function triggerToolMaterialize() {
@@ -161,7 +185,7 @@ export function NativeToolRow(props: NativeToolRowProps) {
     try { await props.materializeTool(); if (current() && toolID() === id && details().slim) setUi('toolMaterializeFailed', true); }
     catch { if (current() && toolID() === id) setUi('toolMaterializeFailed', true); } finally { if (toolID() === id) setUi('toolMaterializing', false); }
   }
-  const rowStyle = nativeToolLabelStyle, palette = nativeToolPaletteTokens, failed = () => ['error', 'failed'].includes(details().status);
+  const rowStyle = nativeToolLabelStyle, palette = nativeToolPaletteTokens, failed = () => background()?.status === 'failed' || ['error', 'failed'].includes(details().status);
   const taskBusy = () => { const d = details(); return d.task && !failed() && (active() || !!d.sessionID && props.childExecuting?.(d.sessionID) === true); };
   const grouped = () => props.agentGroup === true && details().task, titleColor = () => grouped() ? palette()?.description : palette()?.title, descriptionColor = () => grouped() ? palette()?.title : palette()?.description;
   const titleStyle = () => ({ ...rowStyle(), color: failed() ? palette()?.error : titleColor(),
@@ -186,8 +210,11 @@ export function NativeToolRow(props: NativeToolRowProps) {
   const navigation = () => hasSkillOutput() || !!readImagePath() && !expanded() && !!app.runtimeScope() || ((details().task && !!props.onOpenChat) || !!directFile() || (diffTool() && (!!details().files[0] || details().name === 'apply_patch' && !!props.onOpenDiff)));
   effect(() => { if (!current()) setUi({ skillOpen: false, shellOpen: false, codeOpen: false, searchOpen: false }); });
   createInterval(() => now.set(Date.now()), () => (shell() || codeExec()) && active() && details().start !== undefined && details().end === undefined ? 250 : false, { active: current });
-  const durationText = () => nativeToolDuration(details().start, details().end, active() ? now() : undefined);
-  const title = () => details().agent ? details().agent!.charAt(0).toUpperCase() + details().agent!.slice(1) : (details().task && !details().sessionID && !['completed', 'error'].includes(details().status) ? t('chat.assistantStatus.delegatingTask') : toolDisplayName(details().name));
+  const durationText = () => background() ? nativeToolDuration(0, background()!.seconds * 1000, undefined, t) : nativeToolDuration(details().start, details().end, active() ? now() : undefined, t);
+  const title = () => shellResult()?.blocked ? t('chat.shell.blocked') : logPath()
+    ? t(background()?.status === 'completed' ? 'chat.todo.completed' : background()?.status === 'failed' ? 'chat.overview.failed'
+      : background()?.status === 'stopped' ? 'chat.workStatus.shell.stopped' : !background() && props.shellSnapshot?.() ? 'chat.shell.interrupted' : 'chat.workStatus.section.background')
+    : details().agent ? details().agent!.charAt(0).toUpperCase() + details().agent!.slice(1) : (details().task && !details().sessionID && !['completed', 'error'].includes(details().status) ? t('chat.assistantStatus.delegatingTask') : toolDisplayName(details().name));
   const navigate = (work: () => void) => { if (current()) try { work(); } catch { if (current()) props.onError?.('common.unavailable'); } };
   const openChild = () => { const id = details().sessionID; if (!id) return; const known = sessionWork().identities.get(id); navigate(() => props.onOpenChat?.({ kind: 'session', id, title: known?.title || details().title || details().description || id, directory: known?.directory || props.target.directory })); };
   effect(() => { if (ui.pendingOpen() && details().sessionID && current()) { setUi('pendingOpen', false); openChild(); } });
@@ -229,6 +256,7 @@ export function NativeToolRow(props: NativeToolRowProps) {
     if (imagePath && app.runtimeScope()) { void openReadImage(imagePath); return; }
     if (path) return navigate(() => props.onOpenFile?.(path, props.target, d.line));
     if (diffTool()) return void openToolChanges();
+    if (logPath() && props.onTranscriptLink) return props.onTranscriptLink({ path: logPath()! });
     if (shell()) { setUi({ shellMounted: true, shellOpen: true }); if (d.slim && props.materializeTool) void triggerToolMaterialize(); return; }
     if (codeExec()) { setUi({ codeMounted: true, codeOpen: true }); if (d.slim && props.materializeTool) void triggerToolMaterialize(); return; }
     if (fileSearch()) { setUi({ searchMounted: true, searchOpen: true }); if (d.slim && props.materializeTool) void triggerToolMaterialize(); return; }
@@ -261,11 +289,20 @@ export function NativeToolRow(props: NativeToolRowProps) {
           </If>
           <If when={!navigation()}><NativeToolChevron expanded={sheetInspector() ? false : expanded()} /></If>
         </Button>
-        <If when={desktop && props.target.kind === 'session' && details().name === 'bash' && details().status === 'running' && active() && details().input.run_in_background !== true}>
-          <Button testID={`tool-background-${toolID()}`} class={fileActionClass}
-            disabled={!!ui.shellAction()} onPress={() => void controlShell('background')}>
-            <Text class="text-xs text-muted-foreground">{t('chat.overview.detach')}</Text>
+        <If when={desktop && !!logPath() && !!props.onTranscriptLink}>
+          <Button testID={'tool-log-' + toolID()} class={fileActionClass} tooltip={logPath()} accessibilityLabel={t('chat.shell.log')}
+            onPress={() => props.onTranscriptLink?.({ path: logPath()! })}
+            onContextMenu={e => props.onTranscriptLink?.({ path: logPath()! }, e.pagePosition)}>
+            <Icon name="file-text" size={14} color={palette()?.mutedForeground ?? token('muted-foreground')} />
           </Button>
+        </If>
+        <If when={desktop && props.target.kind === 'session' && details().name === 'bash' && active() && (!!logPath() || (details().status === 'running' && details().input.run_in_background !== true))}>
+          <If when={!logPath() && canDetachShellCommand(details().input.command)}>
+            <Button testID={`tool-background-${toolID()}`} class={fileActionClass}
+              disabled={!!ui.shellAction()} onPress={() => void controlShell('background')}>
+              <Text class="text-xs text-muted-foreground">{t('chat.overview.detach')}</Text>
+            </Button>
+          </If>
           <Button testID={`tool-stop-${toolID()}`} class={fileActionClass} accessibilityLabel={t('chat.workStatus.shell.stop')}
             tooltip={t('chat.workStatus.shell.stop')} disabled={!!ui.shellAction()} onPress={() => void controlShell('stop')}>
             <Icon name="stop" size={14} color={palette()?.mutedForeground ?? token('muted-foreground')} />

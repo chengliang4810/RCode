@@ -233,3 +233,17 @@ test('session.updated with null parentID or empty title preserves child ancestry
   await flush();
   expect(state.identities.get('live_child')).toEqual({ id: 'live_child', title: 'Renamed Title', directory: '/project', parentID: 'parent' });
 });
+
+test('background waits clear when execution ends or resumes model work', async () => {
+  let state = emptySessionWork;
+  let waitingShell = true;
+  const owner = createSessionWork({ current: () => true, request: async () => ({ data: { job: { type: 'running', waitingShell } } }), publish: next => { state = next; } });
+  owner.setCatalog([{ id: 'job', title: 'Build', directory: '/project' }]);
+  await owner.refresh(); await flush();
+  expect(state.waitingShell?.has('job')).toBe(true);
+  waitingShell = false;
+  await owner.refresh(); await flush();
+  expect(state.waitingShell?.has('job')).toBe(false);
+  expect(state.executing.has('job')).toBe(true);
+  owner.dispose();
+});

@@ -516,6 +516,7 @@ function createDefaultDesktopStateFields(inherited?: PersistedDesktopLayout) {
     // Bottom Terminal Dock
 
     // Transient session overview
+    waitingShell: new Map<string, boolean>(),
     workStatusOverlayOpen: false,
 
     // Prompt navigator rail (aligned with Electron PromptNavigatorRail)

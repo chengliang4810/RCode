@@ -3770,6 +3770,7 @@ export function DesktopSidebar(props: {
     isProjectCollapsed: projectId => collapsedProjectFlags.has(projectId),
     isLocalProjectLoadingMore: projectId => loadingMoreProjectIds.has(projectId),
     isActive: entityKey => activeEntityFlags.has(entityKey),
+    isWaiting: id => desktopState.waitingShell().get(id) ?? sessionWork().waitingShell?.has(id) ?? false,
     isBusy: entityKey => busyEntityFlags.has(entityKey),
     isUnread: entityKey => unreadEntityFlags.has(entityKey),
     isPinned: entityKey => pinnedEntityFlags.has(entityKey),

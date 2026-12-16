@@ -443,7 +443,64 @@ async function confirmDiscardDesktopFile(windowId: string) {
   return result.action === 'discard';
 }
 
+function DesktopTaskLog(props: { session: string; task: string; active: () => boolean }) {
+  const cursor = signal('tail');
+  const following = signal(true);
+  const running = signal(false);
+  let scroll: ScrollRef | undefined;
+  const lane = createScopeLane({ requireLifecycleActive: false });
+  const page = createQuery<{ text: string; start: number; next: number; length: number }>({
+    lane,
+    active: props.active,
+    key: () => ['task-log', props.session, props.task, cursor()],
+    staleTime: 0,
+    keepPreviousData: false,
+    refetchInterval: () => props.active() && running() && following() ? 2000 : false,
+    queryFn: async ({ request, current }) => {
+      const path = '/api/session/' + encodeURIComponent(props.session) + '/commands/log/' + props.task + '/' + cursor();
+      const row = record(unwrap(await request(path)));
+      if (typeof row.text !== 'string' || typeof row.start !== 'number' || typeof row.next !== 'number' ||
+          typeof row.length !== 'number' || typeof row.running !== 'boolean') throw new Error('Invalid log page');
+      if (current()) running.set(row.running);
+      return { text: row.text, start: row.start, next: row.next, length: row.length };
+    },
+  });
+  function go(offset: string) {
+    following.set(offset === 'tail');
+    if (cursor() === offset) void page.refetch(true);
+    else cursor.set(offset);
+    if (offset === 'tail') scroll?.scrollToEnd({ animated: false });
+    else scroll?.scrollTo({ x: 0, y: 0, animated: false });
+  }
+  const color = () => desktopPalette().mutedForeground;
+  return <View testID="desktop-task-log" class="flex-1 min-h-0">
+    <View class="flex-row items-center gap-1 px-2 py-1">
+      <Text class="flex-1 text-xs text-muted-foreground">{t('chat.shell.log')}</Text>
+      <WorkbenchIconButton accessibilityLabel={t('chat.shell.prev')} disabled={!page.data()?.start}
+        onPress={() => go('before_' + page.data()?.start)}>
+        <Icon name="arrow-up" size={14} color={color()} />
+      </WorkbenchIconButton>
+      <WorkbenchIconButton accessibilityLabel={t('chat.shell.next')} disabled={(page.data()?.next ?? 0) >= (page.data()?.length ?? 0)}
+        onPress={() => go(String(page.data()?.next))}>
+        <Icon name="arrow-down" size={14} color={color()} />
+      </WorkbenchIconButton>
+      <WorkbenchIconButton accessibilityLabel={t('chat.shell.follow')} selected={following()} onPress={() => go('tail')}>
+        <Icon name="time" size={14} color={color()} />
+      </WorkbenchIconButton>
+    </View>
+    <Scroll ref={v => { scroll = v; }} class="flex-1 min-h-0" onScroll={e => {
+      if (cursor() === 'tail') following.set(e.contentSize.height - e.size.height - e.offset.y < 48);
+    }}>
+      <View class="p-3" onLayout={() => { if (following()) scroll?.scrollToEnd({ animated: false }); }}>
+        <Text class="text-xs text-foreground">{page.error() ? t('common.unavailable') : page.data()?.text ?? ''}</Text>
+      </View>
+    </Scroll>
+  </View>;
+}
+
 function DesktopFileTabContent(props: { tab: Extract<DesktopContextTab, { kind: 'file' }>; active: () => boolean }) {
+  const log = /^task-log:([\w-]+):(run_[a-f0-9]{32})$/i.exec(props.tab.id);
+  if (log) return <DesktopTaskLog session={log[1]} task={log[2]} active={props.active} />;
   const {
     owner,
     runInWindow,
