@@ -217,8 +217,13 @@ fn completed_retention_events_match_reopened_sessions() -> io::Result<()> {
                 let info = gcode_sessions::projection::session_info(&session)?;
                 assert!(properties["archivedAt"].as_i64().unwrap() > 0);
                 assert_eq!(properties["archivedAt"], info["time"]["archived"]);
-                let receipt = app.sessions.retention_receipt(event["id"].as_str().unwrap())?;
-                assert_eq!(receipt.unwrap().archived_at(), properties["archivedAt"].as_i64());
+                let receipt = app
+                    .sessions
+                    .retention_receipt(event["id"].as_str().unwrap())?;
+                assert_eq!(
+                    receipt.unwrap().archived_at(),
+                    properties["archivedAt"].as_i64()
+                );
             }
         }
         assert!(targets.is_empty());
@@ -344,14 +349,8 @@ async fn detached_command_protects_its_session_until_the_process_stops() -> io::
     )
     .await
     .unwrap()?;
-    assert_eq!(
-        timeout(Duration::from_secs(10), rx.recv())
-            .await
-            .map_err(io::Error::other)?,
-        Some((None, false))
-    );
     worker.await??;
-    assert!(app.running(&id)?.is_none());
+    assert!(app.running(&id)?.is_some());
     let status = format!("{endpoint}/commands/status");
     let commands = format!("{endpoint}/commands");
     let command_id = timeout(Duration::from_secs(6), async {
@@ -391,6 +390,12 @@ async fn detached_command_protects_its_session_until_the_process_stops() -> io::
     )
     .await
     .unwrap()?;
+    assert_eq!(
+        timeout(Duration::from_secs(6), rx.recv())
+            .await
+            .map_err(io::Error::other)?,
+        Some((None, false))
+    );
     timeout(Duration::from_secs(6), async {
         loop {
             let rows = app

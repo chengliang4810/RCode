@@ -84,6 +84,8 @@ pub struct Control {
     pub shell: Option<(ShellTasks, String)>,
     stopped: Arc<AtomicBool>,
     notify: Notify,
+    inbox_ready: Notify,
+    waiting_shell: AtomicBool,
     parent_turn: Option<String>,
     delegation: delegate::Registry,
 }
@@ -155,9 +157,17 @@ impl Control {
             shell: None,
             stopped: Arc::new(AtomicBool::new(false)),
             notify: Notify::new(),
+            inbox_ready: Notify::new(),
+            waiting_shell: AtomicBool::new(false),
             parent_turn: None,
             delegation: delegate::Registry::default(),
         }
+    }
+    pub fn inbox_changed(&self) {
+        self.inbox_ready.notify_one();
+    }
+    pub fn waiting_shell(&self) -> bool {
+        self.waiting_shell.load(Ordering::Acquire)
     }
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
@@ -277,7 +287,7 @@ async fn execute(
     let cwd = profile.directory.clone();
     let result = if control.stopped() {
         Err("cancelled".to_owned())
-    } else if matches!(call.name.as_str(), "task_output" | "task_stop") {
+    } else if call.name == "task_stop" {
         match &control.shell {
             Some((tasks, sid)) if profile.allows("bash", false) && progress.allows_tool("bash") => {
                 tasks.manage(sid, &call.name, &call.arguments)
@@ -306,7 +316,16 @@ async fn execute(
             .execute(sid, &id, call.arguments, &stop, output, cwd)
             .await
     } else {
+        let logs = control.shell.clone();
         tokio::task::spawn_blocking(move || {
+            if read {
+                if let (Some((tasks, sid)), Some(raw)) = (&logs, call.arguments["path"].as_str()) {
+                    let path = gcode_tools::read_path(&cwd, raw).map_err(|e| e.to_string())?;
+                    tasks
+                        .authorize_log(sid, &path)
+                        .map_err(|_| "Unavailable task log".to_owned())?;
+                }
+            }
             changes.execute(&cwd, &call.name, &call.arguments, &stop, &mut output)
         })
         .await

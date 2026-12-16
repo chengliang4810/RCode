@@ -1,3 +1,5 @@
+mod logs;
+mod wait;
 use super::{Arc, AtomicBool, Mutex, Ordering, Tool};
 use serde_json::{json, Value};
 use std::{
@@ -16,6 +18,9 @@ struct Task {
     session: String,
     call: String,
     command: String,
+    can_detach: bool,
+    log: std::path::PathBuf,
+    changed: Arc<Notify>,
     owner: Weak<AtomicBool>,
     started: Instant,
     stop: AtomicBool,
@@ -26,6 +31,7 @@ struct Task {
 #[derive(Default)]
 struct State {
     background: bool,
+    delivered: bool,
     finalizing: bool,
     truncated: bool,
     details: Value,
@@ -33,7 +39,20 @@ struct State {
     finished: Option<(&'static str, u64)>,
 }
 impl Task {
+    fn protected(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        s.finished.is_none()
+            || (s.background
+                && !s.delivered
+                && self
+                    .owner
+                    .upgrade()
+                    .is_some_and(|o| !o.load(Ordering::Acquire)))
+    }
     fn detach(&self) -> bool {
+        if !self.can_detach {
+            return false;
+        }
         let mut s = self.state.lock().unwrap();
         if s.finalizing || s.finished.is_some() || self.stop.load(Ordering::Acquire) {
             return false;
@@ -56,6 +75,9 @@ impl Task {
             .unwrap_or(("running", self.started.elapsed().as_secs()));
         let mut v = json!({"id":self.id,"callID":self.call,"command":self.command,"status":status,
             "background":s.background,"seconds":seconds,"stopping":self.stop.load(Ordering::Acquire)});
+        if s.background {
+            v["logPath"] = json!(self.log);
+        }
         if output {
             v["output"] = json!(super::batch::preview(&s.tail));
             v["truncated"] = json!(s.truncated);
@@ -93,6 +115,8 @@ impl Task {
                 s.details = json!({"error":e,"truncated":s.truncated});
                 if !s.tail.is_empty() {
                     s.finished = Some((status, self.started.elapsed().as_secs()));
+                    self.completed.notify_all();
+                    self.changed.notify_waiters();
                     return;
                 }
                 e
@@ -103,11 +127,16 @@ impl Task {
         s.tail = bytes[bytes.len().saturating_sub(OUTPUT_LIMIT)..].to_vec();
         s.finished = Some((status, self.started.elapsed().as_secs()));
         self.completed.notify_all();
+        self.changed.notify_waiters();
     }
 }
 
 #[derive(Default)]
 struct Registry {
+    history: Mutex<std::collections::HashMap<String, Vec<Value>>>,
+    waits: Mutex<Vec<(Weak<AtomicBool>, f64)>>,
+    root: std::path::PathBuf,
+    changed: Arc<Notify>,
     closed: AtomicBool,
     rows: Mutex<VecDeque<Arc<Task>>>,
 }
@@ -118,9 +147,71 @@ impl Drop for Registry {
         }
     }
 }
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ShellTasks(Arc<Registry>);
+#[cfg(test)]
+impl Default for ShellTasks {
+    fn default() -> Self {
+        Self::open(std::env::temp_dir().join(gcode_sessions::new_run_id().unwrap())).unwrap()
+    }
+}
 impl ShellTasks {
+    pub(super) fn changes(&self) -> &Notify {
+        &self.0.changed
+    }
+
+    pub(super) fn updates(&self, owner: &Arc<AtomicBool>) -> (usize, Vec<Value>) {
+        let owner = Arc::downgrade(owner);
+        let mut pending = 0;
+        let mut ready = Vec::new();
+        for task in self
+            .0
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .filter(|task| task.owner.ptr_eq(&owner))
+        {
+            let mut state = task.state.lock().unwrap();
+            if !state.background || state.delivered {
+                continue;
+            }
+            if state.finished.is_none() {
+                pending += 1;
+                continue;
+            }
+            state.delivered = true;
+            if task.stop.load(Ordering::Acquire) {
+                continue;
+            }
+            let mut result = task.snapshot(&state, false);
+            result["summary"] = json!(super::batch::preview(&state.tail)
+                .chars()
+                .rev()
+                .take(512)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect::<String>());
+            ready.push(result);
+        }
+        (pending, ready)
+    }
+
+    pub fn stop_session(&self, sid: &str) {
+        for task in self
+            .0
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|task| task.session == sid)
+        {
+            task.cancel(false);
+        }
+    }
+
     pub fn shutdown(&self, budget: Duration) -> bool {
         let started = Instant::now();
         let tasks = {
@@ -166,7 +257,8 @@ impl ShellTasks {
             .cloned()
     }
     pub fn snapshot(&self, sid: &str, output: bool) -> Vec<Value> {
-        self.0
+        let mut result: Vec<_> = self
+            .0
             .rows
             .lock()
             .unwrap()
@@ -181,7 +273,13 @@ impl ShellTasks {
                 }
                 Some(r.snapshot(&s, output))
             })
-            .collect()
+            .collect();
+        if !output {
+            if let Some(rows) = self.0.history.lock().unwrap().get(sid) {
+                result.extend_from_slice(rows)
+            }
+        }
+        result
     }
     pub fn stop(&self, sid: &str, id: &str) -> bool {
         self.find(sid, id).is_some_and(|r| r.cancel(false))
@@ -224,7 +322,7 @@ impl ShellTasks {
         if lines.is_empty() {
             return String::new();
         }
-        format!("\nBackground shell tasks (task_id: status). Use task_output to retrieve results if needed. Do not start duplicates.\n{}",lines.join("\n"))
+        format!("\nBackground shell tasks (task_id: status). Do not start duplicates.\n{}",lines.join("\n"))
     }
     pub(super) fn manage(&self, sid: &str, op: &str, args: &Value) -> Result<Value, String> {
         let id = args["task_id"].as_str().ok_or("Missing task_id")?;
@@ -253,7 +351,13 @@ impl ShellTasks {
         let mut done = 0;
         rows.retain(|r| {
             let state = r.state.lock().unwrap();
-            if state.finished.is_none() {
+            if state.finished.is_none()
+                || (state.background
+                    && !state.delivered
+                    && r.owner
+                        .upgrade()
+                        .is_some_and(|o| !o.load(Ordering::Acquire)))
+            {
                 return true;
             }
             if !state.background {
@@ -268,11 +372,15 @@ impl ShellTasks {
         if rows.len() - done.min(COMPLETED_LIMIT) >= 64 {
             return Err("Too many running shell tasks".into());
         }
+        let id = gcode_sessions::new_run_id().map_err(|e| e.to_string())?;
         let task = Arc::new(Task {
-            id: gcode_sessions::new_run_id().map_err(|e| e.to_string())?,
+            log: self.log_path(session, &id).map_err(|e| e.to_string())?,
+            changed: self.0.changed.clone(),
+            id,
             session: session.into(),
             call: call.into(),
             command: text.chars().take(4096).collect(),
+            can_detach: can_detach(text),
             owner: Arc::downgrade(owner),
             started: Instant::now(),
             stop: AtomicBool::new(false),
@@ -307,12 +415,28 @@ impl ShellTasks {
             .as_str()
             .filter(|t| !t.trim().is_empty())
             .ok_or("Missing command")?;
-        let auto = auto_allowed(text);
+        if !explicit {
+            let mut waits = self.0.waits.lock().unwrap();
+            waits.retain(|(w, _)| w.strong_count() > 0);
+            let key = Arc::downgrade(owner);
+            let i = waits
+                .iter()
+                .position(|(w, _)| w.ptr_eq(&key))
+                .unwrap_or_else(|| {
+                    waits.push((key, 0.));
+                    waits.len() - 1
+                });
+            if let Some(result) = wait::blocked(text, &mut waits[i].1) {
+                return Ok(result);
+            }
+        }
         let task = self.register(session, call, text, owner, explicit)?;
+        let registry = Arc::downgrade(&self.0);
         let worker = task.clone();
         let job = tokio::task::spawn_blocking(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 gcode_tools::execute_managed_shell(
+                    &worker.log,
                     &cwd,
                     &args,
                     &worker.stop,
@@ -337,10 +461,17 @@ impl ShellTasks {
             }))
             .unwrap_or_else(|_| Err("Shell worker failed".into()));
             worker.finish(&result);
+            worker.save_status();
+            if worker.state.lock().unwrap().background {
+                if let Some(registry) = registry.upgrade() {
+                    ShellTasks(registry).prune_logs();
+                }
+            }
             result
         });
         if !explicit {
-            return wait_foreground(task, job, auto.then_some(FOREGROUND_LIMIT)).await;
+            let limit = task.can_detach.then_some(FOREGROUND_LIMIT);
+            return wait_foreground(task, job, limit).await;
         }
         Ok(background_result(&task))
     }
@@ -365,10 +496,10 @@ async fn wait_foreground(
 }
 
 fn background_result(task: &Task) -> Value {
-    json!({"task_id":task.id,"status":"background","message":"Command moved to background. Continue other work. Use task_output for results or task_stop to cancel."})
+    json!({"task_id":task.id,"status":"background","logPath":task.log,"message":"Continue independent work or finish this turn. You will be notified when this task exits. Use read on logPath only for needed interim output; never poll or sleep. Use task_stop to cancel."})
 }
 
-fn auto_allowed(command: &str) -> bool {
+fn can_detach(command: &str) -> bool {
     !matches!(
         command
             .split_whitespace()
@@ -380,14 +511,15 @@ fn auto_allowed(command: &str) -> bool {
     )
 }
 pub(super) fn configure(tools: &mut Vec<Tool>) {
+    if let Some(read) = tools.iter_mut().find(|t| t.name == "read") {
+        read.description.push_str(" For background command output, use this tool with path set to the returned logPath and optional offset and limit. Read only when intermediate output is needed. Do not poll.");
+    }
     let Some(bash) = tools.iter_mut().find(|t| t.name == "bash") else {
         return;
     };
-    bash.parameters["properties"]["run_in_background"] = json!({"type":"boolean","description":"Return a task_id immediately and continue working. Use for servers or long commands whose result is not immediately needed. Do not append &."});
-    bash.description.push_str(" Most commands continue in the background after 120 seconds. An explicit timeout remains a hard limit. A background result does not mean success.");
-    for (name,desc) in [("task_output","Read status and latest output of this session's background shell task. Returns immediately."),("task_stop","Stop one background shell task in this session.") ]{
-        tools.push(Tool{name:name.into(),description:desc.into(),parameters:json!({"type":"object","properties":{"task_id":{"type":"string"}},"required":["task_id"],"additionalProperties":false})});
-    }
+    bash.parameters["properties"]["run_in_background"] = json!({"type":"boolean","description":"Return a task_id immediately and continue working. Use for independent work. Completion automatically resumes this session. Do not sleep or poll. Do not append &."});
+    bash.description.push_str(" Foreground sleep, Start-Sleep or timeout waits of 25 seconds or longer are blocked. Never chain short waits or poll logs. Use run_in_background for long work or bounded condition checks. Finish the turn when waiting; completion resumes you automatically. Use read on logPath only for an interim inspection. Most commands continue in the background after 120 seconds. An explicit timeout remains a hard limit. A background result does not mean success.");
+    tools.push(Tool{name:"task_stop".into(),description:"Stop one background shell task in this session.".into(),parameters:json!({"type":"object","properties":{"task_id":{"type":"string"}},"required":["task_id"],"additionalProperties":false})});
 }
 
 #[cfg(test)]
@@ -415,7 +547,7 @@ mod tests {
     async fn shell_pid(tasks: &ShellTasks, handle: &Value) -> u32 {
         tokio::time::timeout(Duration::from_secs(8), async {
             loop {
-                let row = tasks.manage("s", "task_output", handle).unwrap();
+                let row = tasks.manage("s", "inspect", handle).unwrap();
                 assert_eq!(row["status"], "running", "{row}");
                 let output = row["output"].as_str().unwrap();
                 if output.ends_with('\n') {
@@ -464,7 +596,7 @@ mod tests {
         assert!(shutdown.await.unwrap());
         if let Ok(handle) = racing {
             assert_eq!(
-                tasks.manage("s", "task_output", &handle).unwrap()["status"],
+                tasks.manage("s", "inspect", &handle).unwrap()["status"],
                 "stopped"
             );
         }
@@ -478,6 +610,53 @@ mod tests {
         assert!(alive(sibling));
         assert!(other.shutdown(Duration::from_secs(3)));
         assert!(!alive(sibling));
+    }
+
+    #[test]
+    fn completion_is_scoped_delivered_once_and_never_replayed_on_reopen() {
+        let tasks = ShellTasks::default();
+        let owner = Arc::new(AtomicBool::new(false));
+        let other = Arc::new(AtomicBool::new(false));
+        let job = tasks.register("s", "call", "build", &owner, true).unwrap();
+        std::fs::write(&job.log, "log").unwrap();
+        assert_eq!(tasks.updates(&owner).0, 1);
+        job.finish(&Ok(json!({"text":"done"})));
+        job.save_status();
+        assert!(tasks.updates(&other).1.is_empty());
+        assert_eq!(tasks.updates(&owner).1.len(), 1);
+        assert!(tasks.updates(&owner).1.is_empty());
+        let stopped = tasks.register("s", "stop", "build", &owner, true).unwrap();
+        assert!(tasks.stop("s", &stopped.id));
+        stopped.finish(&Err("stopped".into()));
+        assert_eq!(tasks.updates(&owner), (0, vec![]));
+        let restored = ShellTasks::open(tasks.0.root.clone()).unwrap();
+        assert_eq!(restored.snapshot("s", false)[0]["status"], "completed");
+        assert!(restored.snapshot("s", true).is_empty());
+        assert!(restored.updates(&owner).1.is_empty());
+        restored.forget_session("s");
+        std::fs::remove_dir(&tasks.0.root).unwrap();
+    }
+
+    #[test]
+    fn manual_background_respects_foreground_only_commands_and_preserves_stop() {
+        let tasks = ShellTasks::default();
+        let owner = Arc::new(AtomicBool::new(false));
+        for command in [
+            "sleep 5",
+            "  Start-Sleep -Seconds 420; echo waited",
+            "TIMEOUT /t 30",
+            "timeout.exe /t 3",
+        ] {
+            let task = tasks.register("s", "call", command, &owner, false).unwrap();
+            assert!(!tasks.background("s", &task.id));
+            assert!(!task.state.lock().unwrap().background);
+            assert!(tasks.stop("s", &task.id));
+        }
+        let build = tasks
+            .register("s", "build", "cargo build", &owner, false)
+            .unwrap();
+        assert!(tasks.background("s", &build.id));
+        assert!(build.state.lock().unwrap().background);
     }
 
     #[tokio::test]
@@ -514,11 +693,11 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            tasks.manage("s", "task_output", &res).unwrap()["status"],
+            tasks.manage("s", "inspect", &res).unwrap()["status"],
             "stopped"
         );
-        assert!(!auto_allowed("sleep 4"));
-        assert!(!auto_allowed("Start-Sleep 20"));
-        assert!(auto_allowed("cargo build"));
+        assert!(!can_detach("sleep 4"));
+        assert!(!can_detach("Start-Sleep 20"));
+        assert!(can_detach("cargo build"));
     }
 }

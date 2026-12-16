@@ -1453,6 +1453,7 @@ async fn shell_moves_once_survives_turn_and_accepts_scoped_stop() -> io::Result<
     let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
         let (stream, req) = receive(&listener)?;
         assert!(req["tools"].to_string().contains("run_in_background"));
+        assert!(!req["tools"].to_string().contains("task_output"));
         let command = if cfg!(windows) {
             "[Console]::WriteLine('ready'); Start-Sleep 12"
         } else {
@@ -1465,26 +1466,10 @@ async fn shell_moves_once_survives_turn_and_accepts_scoped_stop() -> io::Result<
         respond(stream, json!({"tool_calls":calls}))?;
         let (stream, req) = receive(&listener)?;
         assert!(req["messages"].to_string().contains("task_id"));
+        assert!(!req.to_string().contains("task_output"));
         respond(stream, json!({"content":"continuing"}))?;
         let (stream, req) = receive(&listener)?;
-        let system = req["messages"][0]["content"].as_str().unwrap();
-        let id = system
-            .lines()
-            .find_map(|l| l.strip_suffix(": stopped"))
-            .unwrap();
-        respond(
-            stream,
-            json!({"tool_calls":[{"index":0,"id":"get","type":"function","function":{
-            "name":"task_output","arguments":json!({"task_id":id}).to_string()}}]}),
-        )?;
-        let (stream, req) = receive(&listener)?;
-        assert!(req["messages"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()
-            .to_string()
-            .contains("ready"));
+        assert!(req["messages"].to_string().contains("read result"));
         respond(stream, json!({"content":"done"}))
     });
     client
@@ -1519,7 +1504,18 @@ async fn shell_moves_once_survives_turn_and_accepts_scoped_stop() -> io::Result<
     client
         .call("POST", "commands/background", json!({"id":fg}))
         .await?;
-    finished(&mut rx, false).await?;
+    timeout(Duration::from_secs(5), async {
+        while client
+            .call("GET", "commands/status", Value::Null)
+            .await
+            .unwrap()["waiting"]
+            != true
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .map_err(io::Error::other)?;
     let rows = client.call("GET", "commands", Value::Null).await?;
     assert_eq!(rows["commands"].as_array().unwrap().len(), 2);
     for id in [fg, bg] {
@@ -1534,6 +1530,7 @@ async fn shell_moves_once_survives_turn_and_accepts_scoped_stop() -> io::Result<
     })
     .await
     .map_err(io::Error::other)?;
+    finished(&mut rx, false).await?;
     client
         .call(
             "POST",
@@ -1571,30 +1568,30 @@ async fn background_shell_keeps_unicode_preview_and_one_complete_log() -> io::Re
         let (stream, _) = receive(&listener)?;
         respond(stream, json!({"content":"started"}))?;
         let (stream, req) = receive(&listener)?;
-        let system = req["messages"][0]["content"].as_str().unwrap();
-        let task = system
-            .lines()
-            .find_map(|line| line.strip_suffix(": completed"))
+        let payload = &req["messages"].as_array().unwrap().last().unwrap()["content"];
+        let notification = payload
+            .as_str()
+            .or_else(|| payload[0]["text"].as_str())
             .unwrap();
-        let read = json!({"task_id":task});
+        assert!(notification.contains("<task-notification>") && notification.contains("completed"));
+        let data: Value = serde_json::from_str(
+            notification
+                .split_once(": [")
+                .unwrap()
+                .1
+                .split_once("]</task-notification>")
+                .unwrap()
+                .0,
+        )?;
+        let read = json!({"path":data["logPath"],"offset":1,"limit":1});
         respond(
             stream,
-            json!({"tool_calls":[{"index":0,"id":"query","type":"function","function":{"name":"task_output","arguments":read.to_string()}}]}),
+            json!({"tool_calls":[{"index":0,"id":"query","type":"function","function":{"name":"read","arguments":read.to_string()}}]}),
         )?;
         let (stream, req) = receive(&listener)?;
         let content = &req["messages"].as_array().unwrap().last().unwrap()["content"];
-        let result: Value = serde_json::from_str(
-            content
-                .as_str()
-                .or_else(|| content[0]["text"].as_str())
-                .unwrap(),
-        )?;
+        assert!(content.to_string().contains("音音音"));
         respond(stream, json!({"content":"done"}))?;
-        let path = result["fullOutputPath"].as_str().unwrap();
-        assert_eq!(std::fs::read_to_string(path)?, "音".repeat(5000));
-        std::fs::remove_file(path)?;
-        assert_eq!(result["truncated"], true);
-        assert_eq!(result["output"], "音".repeat(8192 / 3));
         Ok(())
     });
     client
@@ -1640,16 +1637,14 @@ async fn background_shell_keeps_unicode_preview_and_one_complete_log() -> io::Re
         other.call("GET", "commands/status", Value::Null).await?,
         json!({"commands":[]})
     );
-    client
-        .call(
-            "POST",
-            "prompt",
-            json!({"id":"msg_sound_read","text":"check"}),
-        )
-        .await?;
-    finished(&mut rx, false).await?;
     worker.await??;
-    assert!(!std::path::Path::new(path).exists());
+    assert!(std::path::Path::new(path).exists());
+    let route = format!("commands/log/{}/tail", completed["id"].as_str().unwrap());
+    let page = client.call("GET", &route, Value::Null).await?;
+    assert_eq!(page["text"], "音".repeat(5000));
+    assert_eq!(page["running"], false);
+    assert!(other.call("GET", &route, Value::Null).await.is_err());
+    assert_eq!(completed["logPath"], live["logPath"]);
     assert_eq!(live["truncated"], true);
     assert_eq!(live["output"], "音".repeat(8192 / 3));
     Ok(())

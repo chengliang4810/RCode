@@ -211,7 +211,16 @@ impl Application {
                             std::iter::once((id, &run.run_id))
                                 .chain(run.children.iter().map(|(id, child)| (id, &child.run_id)))
                         })
-                        .map(|(id, run_id)| (id.clone(), json!({"type":"running","runID":run_id})))
+                        .map(|(id, run_id)| {
+                            let mut status = json!({"type":"running","runID":run_id});
+                            if active
+                                .get(id)
+                                .is_some_and(|run| run.control.waiting_shell())
+                            {
+                                status["waitingShell"] = true.into();
+                            }
+                            (id.clone(), status)
+                        })
                         .collect(),
                 )
             }));
@@ -245,9 +254,32 @@ impl Application {
             )));
         }
         match (method, action) {
-            ("GET", "commands" | "commands/status") => Some(Ok(json!({
-                "commands":self.shell.snapshot(sid, action == "commands")
-            }))),
+            ("GET", route) if route.starts_with("commands/log/") => {
+                let (id, cursor) = route.strip_prefix("commands/log/")?.split_once('/')?;
+                let (tasks, sid, id, cursor) = (
+                    self.shell.clone(),
+                    sid.to_owned(),
+                    id.to_owned(),
+                    cursor.to_owned(),
+                );
+                Some(
+                    tokio::task::spawn_blocking(move || tasks.log_page(&sid, &id, &cursor))
+                        .await
+                        .unwrap_or_else(|e| Err(Error::other(e))),
+                )
+            }
+            ("GET", "commands" | "commands/status") => {
+                let mut snapshot = json!({"commands":self.shell.snapshot(sid,action=="commands")});
+                if self
+                    .running(sid)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|control| control.waiting_shell())
+                {
+                    snapshot["waiting"] = true.into();
+                }
+                Some(Ok(snapshot))
+            }
             ("POST", "commands/stop" | "commands/background") => {
                 let id = body["id"].as_str().unwrap_or_default();
                 let ok = if action == "commands/stop" {
@@ -680,6 +712,7 @@ impl Application {
                     Some(mode),
                 );
                 drop(queue);
+                control.inbox_changed();
                 emit(sid.into(), Event::InboxChanged);
             } else if let Some((current, item)) =
                 queue.pending.pending().find(|(_, item)| item.id == id)

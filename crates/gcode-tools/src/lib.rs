@@ -178,7 +178,7 @@ fn check(cancelled: &AtomicBool) -> io::Result<()> {
 fn invalid(e: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, e.to_string())
 }
-fn read_path(cwd: &Path, path: &str) -> io::Result<std::path::PathBuf> {
+pub fn read_path(cwd: &Path, path: &str) -> io::Result<std::path::PathBuf> {
     let Some(rest) = path.strip_prefix('@') else {
         return paths::existing(cwd, path);
     };
@@ -236,7 +236,7 @@ fn run(
             turn,
         ),
         Request::Bash { command, timeout } => {
-            shell::run(cwd, &command, timeout, cancelled, output, || None)
+            shell::run(cwd, &command, timeout, cancelled, output, || None, None)
         }
         Request::Ls { path, limit } => {
             search::list(&dir(path)?, limit.unwrap_or(LIST_LIMIT), cancelled)
@@ -318,6 +318,7 @@ fn parse_request(name: &str, args: &Value) -> Result<Request, String> {
 }
 
 pub fn execute_managed_shell(
+    log_path: &Path,
     cwd: &Path,
     args: &Value,
     cancelled: &AtomicBool,
@@ -334,6 +335,7 @@ pub fn execute_managed_shell(
         cancelled,
         &mut output,
         background_limit,
+        Some(log_path),
     )
     .map_err(|error| format!("bash: {error}"))
 }

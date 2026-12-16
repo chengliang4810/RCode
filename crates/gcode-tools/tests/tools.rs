@@ -541,6 +541,7 @@ fn background_tail_keeps_explicit_byte_limit_and_full_stream() {
     };
     let mut stream = Vec::new();
     let result = gcode_tools::execute_managed_shell(
+        &p.0.join("managed.log"),
         &p.0,
         &json!({"command":command}),
         &AtomicBool::new(false),

@@ -185,6 +185,29 @@ impl Application {
         cleanup: bool,
         emit: impl Fn(&str, Value),
     ) -> Result<Value> {
+        // An explicit deletion may end a shell-only wait. Never cancel unrelated active work.
+        if self.shell.active_session_ids()?.iter().any(|id| id == sid) {
+            let session = self.sessions.snapshot(sid)?;
+            if !directory.is_absolute() || session.header().cwd != directory {
+                return Err(ErrorKind::InvalidInput.into());
+            }
+            if let Some(control) = self.running(sid)? {
+                if !control.waiting_shell() {
+                    return Err(Error::new(ErrorKind::WouldBlock, "session is in use"));
+                }
+                control.stop();
+            }
+            self.shell.stop_session(sid);
+            let start = std::time::Instant::now();
+            while self.running(sid)?.is_some()
+                || self.shell.active_session_ids()?.iter().any(|id| id == sid)
+            {
+                if start.elapsed() > std::time::Duration::from_secs(3) {
+                    return Err(ErrorKind::WouldBlock.into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
         let scheduler = lock(&self.scheduler)?;
         let indexed = self.protected(&scheduler, &Ids::new(), false, |protected| {
             if protected.contains(sid) {
@@ -193,6 +216,7 @@ impl Application {
             self.sessions.delete_local(sid, directory)
         })?;
         drop(scheduler);
+        self.shell.forget_session(sid);
         let layout = self.forget_layout(sid).is_ok() && indexed;
         let tree = if cleanup {
             super::worktrees::release_session_tree(&self.sessions, directory).unwrap_or("retained")

@@ -68,6 +68,7 @@ impl Application {
                 Some(mode),
             );
             drop(queue);
+            control.inbox_changed();
             emit(sid.into(), Event::Enqueued(item.clone()));
             return Ok(item);
         }

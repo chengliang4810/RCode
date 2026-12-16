@@ -104,6 +104,7 @@ pub fn run(
     stop: &AtomicBool,
     output: &mut dyn FnMut(&[u8]),
     background_limit: impl FnOnce() -> Option<usize>,
+    managed_path: Option<&Path>,
 ) -> io::Result<Value> {
     if command.trim().is_empty() {
         return Err(invalid("missing command"));
@@ -125,7 +126,12 @@ pub fn run(
             .as_nanos(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    let stage = path.with_extension("partial");
+    let path = managed_path.map_or(path, Path::to_owned);
+    let stage = if managed_path.is_some() {
+        path.clone()
+    } else {
+        path.with_extension("partial")
+    };
     let mut log = StagedFile::create(&stage).map_err(log_error)?;
     let mut reader = fs::File::open(&stage).map_err(log_error)?;
     #[cfg(unix)]
@@ -151,7 +157,12 @@ pub fn run(
         output(bytes);
     };
     let start = Instant::now();
+    const MAX_LOG: u64 = 64 * 1024 * 1024;
     let status = loop {
+        if managed_path.is_some() && reader.metadata().is_ok_and(|m| m.len() > MAX_LOG) {
+            terminate(&mut child);
+            break Err(io::Error::other("Shell output exceeded the 64 MiB limit"));
+        }
         match child.try_wait() {
             Ok(Some(status)) => break check(stop).map(|_| status),
             Ok(None) => (),
@@ -177,7 +188,14 @@ pub fn run(
             }
         }
     };
-    let len = reader.metadata().map_err(log_error)?.len();
+    let mut len = reader.metadata().map_err(log_error)?.len();
+    let status = if managed_path.is_some() && len > MAX_LOG {
+        log.file().set_len(MAX_LOG).map_err(log_error)?;
+        len = MAX_LOG;
+        Err(io::Error::other("Shell output exceeded the 64 MiB limit"))
+    } else {
+        status
+    };
     let remaining = len.saturating_sub(reader.stream_position().map_err(log_error)?);
     let mut pending = reader.by_ref().take(remaining);
     loop {
@@ -221,7 +239,13 @@ pub fn run(
     let truncated = visible.len() < tail.len() || offset > 0;
     let mut text = visible.to_owned();
     let mut full_output_error = None;
-    if truncated {
+    if managed_path.is_some() && (background.is_some() || truncated) {
+        log.retain();
+        keep = true;
+        if background.is_none() {
+            text.push_str(&format!("\n[Full output: {}]", path.display()));
+        }
+    } else if truncated {
         drop(reader);
         match save_log(log, &path, len) {
             Ok(()) => {

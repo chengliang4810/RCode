@@ -169,7 +169,7 @@ impl Application {
             models: tokio::sync::RwLock::new(models),
             sessions,
             scheduler: Mutex::new(scheduler),
-            shell: Default::default(),
+            shell: gcode_coding_agent::ShellTasks::open(root.join("tasks"))?,
             active: Mutex::default(),
             drafts: Mutex::default(),
             retention: retention::State::default(),

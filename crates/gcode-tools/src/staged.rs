@@ -65,6 +65,18 @@ impl StagedFile {
         &mut self.file
     }
 
+    // Managed commands expose the same exclusively created file while still running.
+    pub(crate) fn retain(mut self) {
+        #[cfg(windows)]
+        {
+            self.published = true;
+        }
+        #[cfg(unix)]
+        {
+            self.path.clear();
+        }
+    }
+
     pub fn publish_new(
         self,
         target: &Path,
