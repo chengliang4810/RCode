@@ -91,6 +91,8 @@ macOS 桌面构建将 `scripts/macos-app.icns` 打包为 `Contents/Resources/ico
 
 Windows 正式包将界面模块、静态资源和更新配置放在 EXE 同级的 `resources/`，宿主从 `resources/bundle.nshc` 启动。构建使用 Windows SDK 的 `rc.exe`（可通过 `RC` 指定路径）将 `scripts/windows-installer.ico` 嵌入主程序，图标组编号为 `1`，供资源管理器和窗口读取。打包时同一文件复制到 `resources/icon.ico`，供系统通知使用。
 
+Windows 使用透明的 GC 线条标志。修改 `assets/brand/gcode-gc-mark-black.svg` 后，在本包运行 `node scripts/generate-windows-icon.mjs` 生成白色 SVG 和带浅色细边的多尺寸 ICO，追加 `--check` 可验证产物。应用内标志跟随窗口外观，系统托盘使用 SVG 模板跟随任务栏颜色，静态 ICO 在两种背景上共用。
+
 Windows 桌面宿主通过 `scripts/build-desktop.mjs` 构建。脚本从 Cargo 解析的 NSH 源码生成 `desktop/target/windows-input`，仅为本次构建覆盖 `nsh-platform-windows` 和 `nsh-base`，接入 RichEdit 行内引用装饰、窗口内弹层、更新前的 Gateway 退出回调和终端粘贴。交互终端支持 `Ctrl+V`、`Ctrl+Shift+V`、`Shift+Insert` 和右键菜单中的粘贴，`Ctrl+C` 仍发送中断。直接运行原始 `cargo build` 缺少这些接口。升级 NSH 时如注入位置变化，构建会报出需要检查的源文件和位置。
 
 Windows 上可在 `packages/nsh` 运行以下检查。

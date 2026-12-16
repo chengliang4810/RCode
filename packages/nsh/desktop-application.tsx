@@ -30,6 +30,7 @@ import {
   type MenuItem,
   type WindowPlacement,
 } from 'nsh/desktop';
+import trayMark from './assets/brand/gcode-gc-mark-black.svg';
 import { id as generateId, projectsFrom, record, unwrap, type Connection, type Session } from './model';
 import { normalizePath } from './shared/lib/pathNormalization';
 import { nativeAppearance } from './appearance';
@@ -2464,6 +2465,7 @@ export function GCodeDesktopApp() {
   if (isDesktopAvailable) {
     if (platform.os === 'windows') {
       Tray.set({
+        icon: trayMark,
         onClick: restoreDesktopWindow,
         menu: [
           { label: 'GCode', onSelect: restoreDesktopWindow },

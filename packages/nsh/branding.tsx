@@ -1,4 +1,6 @@
-import { Image, type ViewStyle } from 'nsh';
+import { Image, platform, type ViewStyle } from 'nsh';
+import windowsBlack from './assets/brand/gcode-gc-mark-black.svg';
+import windowsWhite from './assets/brand/gcode-gc-mark-white.svg';
 import { colorScheme } from './appearance-colors';
 import markBlack from './assets/brand/gcode-b-mark-black.svg';
 import markWhite from './assets/brand/gcode-b-mark-white.svg';
@@ -24,11 +26,12 @@ function BrandImage(props: GCodeBrandProps & { src: () => typeof markBlack; widt
     style={{ width: props.width(), height: props.height(), objectFit: 'contain', ...(props.opacity !== undefined ? { opacity: props.opacity } : {}), ...props.style }} />;
 }
 
-/** The approved GCode B silhouette follows the rendering window's appearance. */
+/** The symbol follows the rendering window's appearance. */
 export function GCodeMark(props: GCodeBrandProps) {
+  const [light, dark] = platform.os === 'windows' ? [windowsBlack, windowsWhite] : [markBlack, markWhite];
   const dimension = () => props.pixelSize ?? gcodeBrandSizes.mark[props.size ?? 'standard'];
   const isDark = () => props.dark ?? (colorScheme() === 'dark');
-  return <BrandImage {...props} src={() => isDark() ? markWhite : markBlack} width={dimension} height={dimension} />;
+  return <BrandImage {...props} src={() => isDark() ? dark : light} width={dimension} height={dimension} />;
 }
 
 /** The approved outlined wordmark, preserving its original aspect ratio. */
